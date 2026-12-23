@@ -1,26 +1,26 @@
 ---
 title: Stránkování
-perex: Omezení stránkovacích požadavků pomáhají procházet velké seznamy záznamů tím, že je rozdělí na několik částí, které jsou požadovány samostatně. Tato technika se používá ke snížení množství dat přenášených po síti a ke snížení zátěže serveru. evitaDB podporuje několik způsobů stránkování výsledků dotazů, které jsou popsány v této sekci.
+perex: Omezení požadavků na stránkování pomáhají procházet velké seznamy záznamů tím, že je rozdělí na několik částí, které jsou požadovány samostatně. Tato technika se používá ke snížení množství dat přenášených po síti a ke snížení zátěže serveru. evitaDB podporuje několik způsobů stránkování výsledků dotazů, které jsou popsány v této sekci.
 date: '23.7.2023'
 author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
+commit: '54f7c71363ab45e77a231d50e1c8f66c4d003b4f'
 ---
 <LS to="g">
 
-V GraphQL existuje několik různých způsobů, jak stránkovat výsledky. Hlavní rozdíl je mezi
+V GraphQL existuje několik různých způsobů stránkování výsledků. Hlavní rozdíl je mezi
 [dotazy typu `list`](../../use/api/query-data.md#list-dotazy) a [dotazy typu `query`](../../use/api/query-data.md#query-dotazy).
-Dotazy typu `query` se dále dělí na stránkování pomocí `page` a `strip`.
+Dotazy typu `query` jsou dále rozděleny na stránkování pomocí `page` a `strip`.
 
 ## Stránkování dotazů typu `list`
 
-Jak je uvedeno v [podrobném popisu dotazů typu `list`](../../use/api/query-data.md#list-dotazy), dotazy typu `list`
-jsou určeny pro rychlý výpis entit, a proto nabízejí pouze omezenou sadu funkcí pro stránkování.
+Jak je zmíněno v [podrobném popisu dotazů typu `list`](../../use/api/query-data.md#list-dotazy), dotazy typu `list`
+jsou určeny pro rychlý výpis entit, a proto nabízejí pouze omezenou sadu funkcí stránkování.
 
-Stránkování je řízeno pomocí argumentů `limit` a `offset` na poli `listCollectionName` a neposkytuje
-žádná metadata o stránkování (např. celkový počet záznamů, číslo stránky apod.):
+Stránkování je řízeno argumenty `limit` a `offset` na poli `listCollectionName` a neposkytuje žádná metadata
+o stránkování (např. celkový počet záznamů, číslo stránky atd.):
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -34,7 +34,9 @@ Stránkování je řízeno pomocí argumentů `limit` a `offset` na poli `listCo
 ##### Výsledek příkladu stránkování dotazu typu list
 </NoteTitle>
 
-Výsledek obsahuje záznamy od 11. do 15. záznamu výpisu. Vrací pouze primární klíč záznamů, protože nebyl specifikován požadavek na obsah, a je seřazen podle primárního klíče vzestupně, protože v dotazu nebylo zadáno žádné řazení.
+Výsledek obsahuje záznamy od 11. do 15. záznamu v seznamu výsledků. Vrací pouze primární klíč
+záznamů, protože nebyl specifikován požadavek na obsah, a je seřazen podle primárního klíče vzestupně, protože
+v dotazu nebylo zadáno žádné řazení.
 
 <LS to="g">
 
@@ -51,7 +53,7 @@ Výsledek obsahuje záznamy od 11. do 15. záznamu výpisu. Vrací pouze primár
 ## Stránkování dotazů typu `query`
 
 Plně vybavené [dotazy typu `query`](../../use/api/query-data.md#query-dotazy) podporují plnohodnotné stránkování.
-Stránkování má v tomto případě dvě verze – `page` (pole `recordPage`) a `strip` (pole `recordStrip`) a obě poskytují metadata o stránkování.
+Stránkování má v tomto případě dvě verze – `page` (pole `recordPage`) a `strip` (pole `recordStrip`) a obě poskytují metadata stránkování.
 
 ### Page (`recordPage`)
 
@@ -79,30 +81,30 @@ page(
     </dd>
     <dt>requireConstraint:spacing?</dt>
     <dd>
-        volitelný požadavek, který určuje pravidla pro ponechání mezer na určitých stránkách výsledku dotazu
-        (podrobnosti viz kapitola [spacing constraint](#spacing))
+        nepovinné omezení, které určuje pravidla pro ponechání mezer na určitých stránkách výsledku dotazu
+        (viz kapitola [spacing constraint](#spacing) pro více detailů)
     </dd>
 </dl>
 
 </LS>
 
-Požadavek `page`
-<LS to="e,j,r">(<SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/Page.java</SourceClass>)</LS><LS to="c">(<SourceClass>EvitaDB.Client/Queries/Requires/Page.cs</SourceClass>)</LS>
+Pole `page`
+<LS to="e,j,r">(<SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/Page.java</SourceClass>)</LS><LS to="c">(<SourceClass>EvitaDB.Client/Queries/Requires/Page.cs</SourceClass>) requirement</LS>
 <LS to="g">přístup</LS>
-řídí počet a výřez entit vrácených v odpovědi na dotaz<LS to="g"> a je zadán pomocí pole `recordPage` (v kombinaci s argumenty `number` a `size`)</LS>.
-Pokud není
-<LS to="e,j,r,c">požadavek na stránku</LS>
-<LS to="g">argumenty stránky</LS> použit
+řídí počet a výřez entit vrácených v odpovědi na dotaz<LS to="g"> a je určeno použitím pole `recordPage` (v kombinaci s argumenty `number` a `size`)</LS>.
+Pokud nejsou
+<LS to="e,j,r,c">požadavky na stránku</LS>
+<LS to="g">argumenty stránky</LS> použity
 <LS to="e,j,r,c">v dotazu</LS>
 <LS to="g">na poli</LS>,
-je použita výchozí stránka `1` s výchozí velikostí stránky `20`. Pokud požadovaná stránka překročí počet dostupných
+je použita výchozí stránka `1` s výchozí velikostí stránky `20`. Pokud požadovaná stránka přesáhne počet dostupných
 stránek, je vrácen výsledek s první stránkou. Prázdný výsledek je vrácen pouze v případě, že dotaz nevrátí žádný výsledek
-nebo je velikost stránky nastavena na nulu. Automatickým vrácením výsledku první stránky při překročení požadované stránky
-se snažíme předejít nutnosti odesílat sekundární požadavek pro získání dat.
+nebo je velikost stránky nastavena na nulu. Automatickým vracením výsledku první stránky při překročení požadované stránky
+se snažíme vyhnout nutnosti zadávat sekundární požadavek pro získání dat.
 
-Informace o skutečně vrácené stránce a statistikách dat lze nalézt v odpovědi na dotaz, která je zabalena
-do tzv. objektu datového bloku. <LS to="e,j,r,c">V případě požadavku `page`
-je jako objekt datového bloku použit
+Informace o skutečně vrácené stránce a statistikách dat lze najít v odpovědi na dotaz, která je zabalena
+do tzv. objektu datového bloku. <LS to="e,j,r,c">V případě omezení `page`
+je jako objekt datového bloku použita
 <LS to="e,j,r"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/PaginatedList.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/DataTypes/PaginatedList.cs</SourceClass></LS>.</LS> Objekt datového bloku obsahuje následující informace:
 
@@ -117,7 +119,7 @@ je jako objekt datového bloku použit
     </dd>
     <dt>lastPageNumber</dt>
     <dd>
-        poslední číslo stránky dostupné pro dotaz, požadavek na `lastPageNumber + 1` vrací první stránku
+        poslední dostupné číslo stránky pro dotaz, požadavek na `lastPageNumber + 1` vrací první stránku
     </dd>
     <dt>firstPageItemNumber</dt>
     <dd>
@@ -137,7 +139,7 @@ je jako objekt datového bloku použit
     </dd>
     <dt>hasNext</dt>
     <dd>
-        `TRUE`, pokud jsou k dispozici data pro následující stránku (tj. `pageNumber + 1 <= lastPageNumber`)
+        `TRUE`, pokud jsou k dispozici data pro další stránku (tj. `pageNumber + 1 <= lastPageNumber`)
     </dd>
     <dt>hasPrevious</dt>
     <dd>
@@ -149,7 +151,7 @@ je jako objekt datového bloku použit
     </dd>
     <dt>singlePage</dt>
     <dd>
-        `TRUE`, pokud dotaz vrátil právě jednu stránku dat (tj. `pageNumber == 1 && lastPageNumber == 1 && totalRecordCount > 0`)
+        `TRUE`, pokud dotaz vrátil přesně jednu stránku dat (tj. `pageNumber == 1 && lastPageNumber == 1 && totalRecordCount > 0`)
     </dd>
     <dt>totalRecordCount</dt>
     <dd>
@@ -161,7 +163,7 @@ je jako objekt datového bloku použit
     </dd>
 </dl>
 
-Požadavek <LS to="e,j,r,c">`page`</LS><LS to="g">pole `recordPage`</LS>
+<LS to="e,j,r,c">Požadavek `page`</LS><LS to="g">Pole `recordPage`</LS>
 je nejpřirozenějším a nejčastěji používaným požadavkem pro stránkování výsledků dotazu.
 Pro získání druhé stránky výsledku dotazu použijte následující dotaz:
 
@@ -178,7 +180,9 @@ Pro získání druhé stránky výsledku dotazu použijte následující dotaz:
 ##### Výsledek příkladu druhé stránky
 </NoteTitle>
 
-Výsledek obsahuje záznamy od 6. do 10. záznamu výsledku dotazu. Vrací pouze primární klíč záznamů, protože nebyl specifikován požadavek na obsah, a je seřazen podle primárního klíče vzestupně, protože v dotazu nebylo zadáno žádné řazení.
+Výsledek obsahuje záznamy od 6. do 10. záznamu výsledku dotazu. Vrací pouze primární klíč
+záznamů, protože nebyl specifikován požadavek na obsah, a je seřazen podle primárního klíče vzestupně, protože
+v dotazu nebylo zadáno žádné řazení.
 
 <LS to="e,j,c">
 
@@ -222,26 +226,38 @@ strip(
     </dd>
     <dt>argument:int</dt>
     <dd>
-        povinný limit počtu záznamů, které mají být vráceny, kladné celé číslo
+        povinný limit záznamů, které mají být vráceny, kladné celé číslo
     </dd>
 </dl>
 
 </LS>
 
-Požadavek `strip`
-<LS to="e,j,r">(<SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/Strip.java</SourceClass>)</LS><LS to="c">(<SourceClass>EvitaDB.Client/Queries/Requires/Strip.cs</SourceClass>)</LS>
-<LS to="g">přístup</LS>
-určuje počet a výřez entit vrácených v odpovědi na dotaz<LS to="g"> a je zadán pomocí pole `recordStrip` (v kombinaci s argumenty `limit` a `offset`)</LS>.
-Pokud požadovaný strip přesáhne počet
-dostupných záznamů, je vrácen výsledek od nultého offsetu s ponechaným limitem. Prázdný výsledek je vrácen pouze tehdy,
-pokud dotaz nevrátí žádný výsledek nebo je limit nastaven na nulu. Automatickým vrácením prvního stripu v případě,
-že požadovaná stránka je překročena, se snažíme předejít nutnosti odesílat další požadavek pro získání dat.
+<Note type="info">
 
-Informace o skutečně vrácené stránce a statistice dat lze nalézt v odpovědi na dotaz, která je zabalena
-do tzv. objektu datového bloku (data chunk). <LS to="e,j,r,c">V případě omezení `strip`
-je jako datový blok použit
+<NoteTitle toggles="true">
+
+##### Mohu použít `page` a `strip` ve stejném dotazu?
+</NoteTitle>
+
+Ne. Každý z nich vybírá jinou formu vráceného datového bloku, takže není možné vrátit kombinovanou odpověď –
+dotaz obsahující oba je odmítnut.
+
+</Note>
+
+Pole `strip`
+<LS to="e,j,r">(<SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/Strip.java</SourceClass>)</LS><LS to="c">(<SourceClass>EvitaDB.Client/Queries/Requires/Strip.cs</SourceClass>) requirement</LS>
+<LS to="g">přístup</LS>
+řídí počet a výřez entit vrácených v odpovědi na dotaz<LS to="g"> a je určeno použitím pole `recordStrip` (v kombinaci s argumenty `limit` a `offset`)</LS>.
+Pokud požadovaný strip přesáhne počet
+dostupných záznamů, je vrácen výsledek od nultého offsetu s ponechaným limitem. Prázdný výsledek je vrácen pouze v případě,
+že dotaz nevrátí žádný výsledek nebo je limit nastaven na nulu. Automatickým vracením výsledku prvního stripu při
+překročení požadované stránky se snažíme vyhnout nutnosti zadávat sekundární požadavek pro získání dat.
+
+Informace o skutečně vrácené stránce a statistikách dat lze najít v odpovědi na dotaz, která je zabalena
+do tzv. objektu datového bloku. <LS to="e,j,r,c">V případě omezení `strip`
+je jako objekt datového bloku použita
 <LS to="e,j,r"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/StripList.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/DataTypes/StripList.cs</SourceClass></LS>.</LS>Objekt datového bloku obsahuje následující informace:
+<LS to="c"><SourceClass>EvitaDB.Client/DataTypes/StripList.cs</SourceClass></LS>.</LS> Objekt datového bloku obsahuje následující informace:
 
 <dl>
     <dt>offset</dt>
@@ -250,7 +266,7 @@ je jako datový blok použit
     </dd>
     <dt>limit</dt>
     <dd>
-        limit počtu záznamů vrácených v odpovědi na dotaz
+        limit záznamů vrácených v odpovědi na dotaz
     </dd>
     <dt>first</dt>
     <dd>
@@ -262,7 +278,7 @@ je jako datový blok použit
     </dd>
     <dt>hasNext</dt>
     <dd>
-        `TRUE`, pokud existují data pro další dostupný strip (tj. `last == false`)
+        `TRUE`, pokud jsou k dispozici data pro další strip (tj. `last == false`)
     </dd>
     <dt>hasPrevious</dt>
     <dd>
@@ -282,16 +298,16 @@ je jako datový blok použit
     </dd>
 </dl>
 
-Požadavek `strip` lze použít k výpisu záznamů dotazu neuniformním způsobem – například pokud je výpis entit
+Požadavek `strip` lze použít pro výpis záznamů dotazu neuniformním způsobem – například když je výpis entit
 prokládán reklamou, která vyžaduje přeskočení vykreslení entity na určitých pozicích. Jinými slovy,
-pokud víte, že každých 20 záznamů je „reklamní“ blok, což znamená, že na této pozici musí být entita přeskočena,
-a chcete správně načíst záznamy pro 5. stránku, musíte požádat o strip s offsetem `76`
+pokud víte, že na každých 20 záznamů je "reklamní" blok, což znamená, že entita musí být na této pozici přeskočena,
+a chcete správně získat záznamy pro 5. stránku, musíte požadovat strip s offsetem `76`
 (4 stránky * 20 pozic na stránku - 4 záznamy vynechané na předchozích 4 stránkách) a limitem 19. Pro získání takového stripu použijte
 následující dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Příklad neuniformního získání stripu výsledků](/documentation/user/en/query/requirements/examples/paging/strip.evitaql)
+[Příklad získání neuniformního stripu výsledků](/documentation/user/en/query/requirements/examples/paging/strip.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
@@ -301,7 +317,9 @@ následující dotaz:
 ##### Výsledek příkladu požadovaného stripu
 </NoteTitle>
 
-Výsledek obsahuje záznamy od 76. do 95. záznamu výsledku dotazu. Vrací pouze primární klíč záznamů, protože nebyl specifikován požadavek na obsah, a je seřazen podle primárního klíče vzestupně, protože v dotazu nebylo zadáno žádné řazení.
+Výsledek obsahuje záznamy od 76. do 95. záznamu výsledku dotazu. Vrací pouze primární klíč
+záznamů, protože nebyl specifikován požadavek na obsah, a je seřazen podle primárního klíče vzestupně, protože
+v dotazu nebylo zadáno žádné řazení.
 
 <LS to="e,j,c">
 
@@ -337,28 +355,34 @@ spacing(
 </dl>
 
 Požadavek `spacing` je kontejner pro jedno nebo více omezení `gap`, která určují pravidla pro ponechání mezer na
-určitých stránkách výsledku dotazu. Mění výchozí chování omezení [`page`](#page), snižuje
+konkrétních stránkách výsledku dotazu. Mění výchozí chování omezení [`page`](#page), snižuje
 počet záznamů vrácených na určitých stránkách. Ovlivňuje také počet stránek (vlastnost `lastPageNumber`
 <LS to="e,j,r"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/PaginatedList.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/DataTypes/PaginatedList.cs</SourceClass></LS>). Pravidla [`gap`](#gap) jsou
+<LS to="c"><SourceClass>EvitaDB.Client/DataTypes/PaginatedList.cs</SourceClass></LS>). Pravidla [`gap`](#gap) jsou 
 aditivní a velikosti mezer jsou součtem všech pravidel gap, která platí pro danou stránku.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výkonnostní aspekty
+##### Výkonnostní hlediska
 
 </NoteTitle>
 
-Abyste se vyhnuli nutnosti přepočítávat pravidlo pro každou stránku ve výsledné sadě, můžete omezit jeho rozsah přidáním konstantního výrazu do pravidla. Například pravidlo `$pageNumber % 2 == 0 && $pageNumber <= 10` bude přepočítáváno pouze pro prvních 10 stránek výsledku dotazu, protože interpret ví, že pro zbývající stránky už pravidlo nikdy splněno nebude.
+Abyste nemuseli přepočítávat pravidlo pro každou stránku v sadě výsledků, můžete rozsah omezit přidáním konstantního 
+výrazu do pravidla. Například pravidlo `$pageNumber % 2 == 0 && $pageNumber <= 10` bude přepočítáno pouze pro 
+prvních 10 stránek výsledku dotazu, protože interpret ví, že pravidlo nebude nikdy splněno pro 
+zbývající stránky.
 </Note>
 
-Omezení spacing jsou užitečná, když potřebujete na určitých stránkách výsledku dotazu uvolnit místo pro další obsah, například reklamy, bannery, blogové příspěvky nebo jiný externí obsah, který chcete zobrazit mezi záznamy. Například pokud chcete zobrazit reklamu na každé sudé stránce až do 10. stránky a zároveň chcete zobrazit blogový příspěvek na 1. a 4. stránce, použijete následující dotaz:
+Omezení spacing jsou užitečná, pokud potřebujete uvolnit místo pro další obsah na určitých stránkách výsledku dotazu, 
+například pro reklamy, bannery, blogové příspěvky nebo jiný externí obsah, který chcete zobrazit mezi záznamy. 
+Například, pokud chcete zobrazit reklamu na každé sudé stránce až do 10. stránky a zároveň chcete zobrazit
+blogový příspěvek na 1. a 4. stránce. K tomu byste použili následující dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Inserted spacing example](/documentation/user/en/query/requirements/examples/paging/spacing_page1.evitaql)
+[Příklad vloženého spacingu](/documentation/user/en/query/requirements/examples/paging/spacing_page1.evitaql)
 
 </SourceCodeTabs>
 
@@ -366,26 +390,29 @@ Omezení spacing jsou užitečná, když potřebujete na určitých stránkách 
 
 <NoteTitle toggles="true">
 
-##### Výsledek požadované stránky s příkladem vloženého odsazení
+##### Výsledek příkladu požadované stránky s vloženým spacingem
 </NoteTitle>
 
-První stránka obsahuje 9 záznamů (jeden slot je vyhrazen pro blogový příspěvek), druhá stránka obsahuje 9 záznamů (jeden slot je vyhrazen pro reklamu, protože číslo stránky je sudé) a čtvrtá stránka obsahuje pouze 8 záznamů (jeden slot je vyhrazen pro blogový příspěvek a jeden slot pro reklamu, protože číslo stránky je sudé). Poslední číslo stránky je přepočítáno, protože na předchozích stránkách bylo celkem 7 záznamů vynecháno.
+První stránka obsahuje 4 záznamy (jeden slot ponechán pro blogový příspěvek), druhá stránka obsahuje 4 záznamy (jeden slot ponechán 
+pro reklamu, protože číslo stránky je sudé), a čtvrtá stránka obsahuje pouze 3 záznamy (jeden slot ponechán pro 
+blogový příspěvek a jeden slot pro reklamu, protože číslo stránky je sudé), poslední číslo stránky je 
+přepočítáno, protože na předních stránkách bylo ponecháno celkem 7 záznamů.
 
 **První stránka:**
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="recordPage">[The data chunk with strip list](/documentation/user/en/query/requirements/examples/paging/spacing_page1.evitaql.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Datový blok se strip listem](/documentation/user/en/query/requirements/examples/paging/spacing_page1.evitaql.json.md)</MDInclude>
 
 </LS>
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[The data chunk with strip list](/documentation/user/en/query/requirements/examples/paging/spacing_page1.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Datový blok se strip listem](/documentation/user/en/query/requirements/examples/paging/spacing_page1.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="recordPage">[The data chunk with strip list](/documentation/user/en/query/requirements/examples/paging/spacing_page1.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Datový blok se strip listem](/documentation/user/en/query/requirements/examples/paging/spacing_page1.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -393,23 +420,23 @@ První stránka obsahuje 9 záznamů (jeden slot je vyhrazen pro blogový přís
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Inserted spacing example](/documentation/user/en/query/requirements/examples/paging/spacing_page2.evitaql)
+[Příklad vloženého spacingu](/documentation/user/en/query/requirements/examples/paging/spacing_page2.evitaql)
 
 </SourceCodeTabs>
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="recordPage">[The data chunk with strip list](/documentation/user/en/query/requirements/examples/paging/spacing_page2.evitaql.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Datový blok se strip listem](/documentation/user/en/query/requirements/examples/paging/spacing_page2.evitaql.json.md)</MDInclude>
 
 </LS>
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[The data chunk with strip list](/documentation/user/en/query/requirements/examples/paging/spacing_page2.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Datový blok se strip listem](/documentation/user/en/query/requirements/examples/paging/spacing_page2.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="recordPage">[The data chunk with strip list](/documentation/user/en/query/requirements/examples/paging/spacing_page2.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Datový blok se strip listem](/documentation/user/en/query/requirements/examples/paging/spacing_page2.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -417,23 +444,23 @@ První stránka obsahuje 9 záznamů (jeden slot je vyhrazen pro blogový přís
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Inserted spacing example](/documentation/user/en/query/requirements/examples/paging/spacing_page4.evitaql)
+[Příklad vloženého spacingu](/documentation/user/en/query/requirements/examples/paging/spacing_page4.evitaql)
 
 </SourceCodeTabs>
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="recordPage">[The data chunk with strip list](/documentation/user/en/query/requirements/examples/paging/spacing_page4.evitaql.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Datový blok se strip listem](/documentation/user/en/query/requirements/examples/paging/spacing_page4.evitaql.json.md)</MDInclude>
 
 </LS>
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[The data chunk with strip list](/documentation/user/en/query/requirements/examples/paging/spacing_page4.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Datový blok se strip listem](/documentation/user/en/query/requirements/examples/paging/spacing_page4.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="recordPage">[The data chunk with strip list](/documentation/user/en/query/requirements/examples/paging/spacing_page4.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Datový blok se strip listem](/documentation/user/en/query/requirements/examples/paging/spacing_page4.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -451,18 +478,17 @@ gap(
 <dl>
     <dt>argument:int</dt>
     <dd>
-        povinné číslo určující velikost mezery, která má být na stránce ponechána prázdná (tj. počet záznamů,
-        které mají být na stránce přeskočeny)
+        povinné číslo určující velikost mezery, kterou je třeba na stránce ponechat prázdnou (tj. počet záznamů, které mají být na stránce přeskočeny)
     </dd>
     <dt>argument:expression</dt>
     <dd>
         povinný [výraz](../expression-language.md), který musí být vyhodnocen na hodnotu boolean, určující,
-        zda má být mezera na dané stránce použita či nikoliv.
+        zda má být mezera na dané stránce aplikována nebo ne.
     </dd>
 </dl>
 
-Požadavek `gap` určuje jedno pravidlo pro ponechání mezery dané velikosti na dané stránce, identifikované
-výrazem pro každou stránku. Podrobný způsob použití je popsán v kapitole [spacing constraint](#spacing).
+Požadavek `gap` určuje jedno pravidlo pro ponechání mezery určité velikosti na dané stránce, identifikované 
+výrazem pro každou stránku. Podrobné použití je zdokumentováno v kapitole [spacing constraint](#spacing).
 
 **Výraz může používat následující proměnné:**
 

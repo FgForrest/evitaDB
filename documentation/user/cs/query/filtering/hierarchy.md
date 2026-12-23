@@ -108,7 +108,7 @@ Pro vypsání všech vnořených kategorií kategorie *Příslušenství* použi
 První argument určuje, že filtr cílí na atributy entity `Category`. V tomto příkladu jsme použili
 [attributeEquals](comparable.md#atribut-rovný) pro unikátní atribut `code`, ale můžete vybrat kategorii
 podle lokalizovaného atributu `url` (ale pak musíte také zadat omezení [entityLocaleEquals](locale.md#entity-locale-equals)
-pro určení správného jazyka), nebo použít [entityPrimaryKeyInSet](constant.md#primární-klíč-entity-v-množině)
+pro určení správného jazyka), nebo použít [entityPrimaryKeyInSet](constant.md#entity-primary-key-in-set)
 a předat primární klíč kategorie.
 
 <Note type="info">
@@ -269,7 +269,7 @@ hierarchyWithinRoot(
 </dl>
 
 Omezení `hierarchyWithinRoot`, které cílí na kolekci `Category`, vrací všechny kategorie kromě těch,
-které by ukazovaly na neexistující rodičovské uzly. Takové uzly hierarchie se nazývají [sirotci](../../use/schema.md#sirotčí-uzly-hierarchie)
+které by ukazovaly na neexistující rodičovské uzly. Takové uzly hierarchie se nazývají [sirotci](../../use/schema.md#osiřelé-uzly-hierarchie)
 a nevyhovují žádnému dotazu na hierarchii.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
@@ -346,7 +346,7 @@ produktů přiřazených do jakékoli kategorie v našem [demo datasetu](../../g
 
 </SourceCodeTabs>
 
-Produkty přiřazené pouze do jedné [sirotčí kategorie](../../use/schema.md#sirotčí-uzly-hierarchie) budou v
+Produkty přiřazené pouze do jedné [sirotčí kategorie](../../use/schema.md#osiřelé-uzly-hierarchie) budou v
 výsledku chybět. Produkty přiřazené do dvou nebo více kategorií se v odpovědi objeví pouze jednou (na rozdíl od toho,
 co byste mohli očekávat, pokud máte zkušenosti s SQL).
 

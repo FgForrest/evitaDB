@@ -1,20 +1,20 @@
 ---
-title: Filtrování cen
+title: Filtrování podle ceny
 date: '11.5.2026'
-perex: 'V oblasti e-commerce uživatelé očekávají, že uvidí ceny přizpůsobené jejich kontextu: v místní měně pro snadné pochopení, přesné prodejní ceny ze správného ceníku a aktuální nabídky, které mohou být platné pouze v určitých obdobích. Splnění těchto očekávání pomocí sofistikovaného filtrování v databázi nejen zvyšuje uživatelský zážitek, ale také zjednodušuje nákupní proces, což vede k vyšší spokojenosti a prodejům.'
+perex: 'V oblasti e-commerce uživatelé očekávají, že uvidí ceny přizpůsobené jejich kontextu: místní měnu pro snadné porozumění, přesné prodejní ceny ze správného ceníku a aktuální nabídky, které mohou být platné pouze v určitých obdobích. Splnění těchto očekávání pomocí sofistikovaného filtrování v databázi nejen zlepšuje uživatelský zážitek, ale také zjednodušuje nákupní proces, což zvyšuje spokojenost i prodeje.'
 author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '4f4bf94120e5667bded014a2e6e81839c94d4a17'
+commit: '0ab841a7baabfd773b73979fa8915b23035fc2bc'
 ---
-Tato kapitola obsahuje popis constraintů evitaDB, které vám pomáhají kontrolovat výběr prodejní ceny a filtrovat produkty podle ceny.
+Tato kapitola obsahuje popis omezení evitaDB, která vám pomáhají kontrolovat výběr prodejní ceny a filtrovat produkty podle ceny.
 
 ## Rychlý průvodce filtrováním podle ceny
 
 ### Typické použití cenových omezení
 
-Ve většině případů bude váš dotaz na entity s cenami vypadat takto:
+Ve většině scénářů bude váš dotaz na entity s cenami vypadat takto:
 
 <SourceCodeTabs requires="/evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -22,24 +22,10 @@ Ve většině případů bude váš dotaz na entity s cenami vypadat takto:
 
 </SourceCodeTabs>
 
-Pro správné určení vhodné prodejní ceny musíte zadat všechny tři omezení v logickém součtu (disjunkci):
-
-1. [`priceInCurrency`](#cena-v-měně) – měna ceny pro prodej
-2. [`priceValidIn`](#cena-platná-v) – datum a čas, kdy musí být cena pro prodej platná
-3. [`priceInPriceLists`](#cena-v-cenících) – sada ceníků, na které má zákazník nárok, seřazená
-   od nejpreferovanějšího po nejméně preferovaný.
-
-<Note type="warning">
-
-V části filtru dotazu je povoleno pouze jediné použití kteréhokoliv z těchto tří omezení. V současné době
-není možné přepínat kontext mezi různými částmi filtru a vytvářet dotazy jako *najdi produkt, jehož cena
-je buď v měně "CZK" nebo "EUR" v tomto či onom čase* pomocí tohoto omezení.
-
-Ačkoliv je technicky možné implementovat podporu těchto úloh v evitaDB, jedná se o okrajové případy a bylo
-nutné řešit důležitější scénáře. Vícenásobné kombinace těchto omezení ve skutečnosti znemožní nalezení
-správné prodejní ceny a umožní pouze vracet odpovídající entity bez prodejní ceny.
-
-</Note>
+Pro výběr prodejní ceny zkombinujte [`priceInCurrency`](#cena-v-měně) a
+[`priceInPriceLists`](#cena-v-cenových-seznamech) ve stejné konjunkci. Uveďte zákazníkovy cenové seznamy od nejvyšší po
+nejnižší prioritu. Pro výběr cen platných v čase vyhodnocení přidejte do konjunkce [`priceValidIn`](#cena-platná-v-čase) nebo
+[`priceValidInNow`](#cena-platná-nyní).
 
 <Note type="info">
 
@@ -72,27 +58,36 @@ Výsledná množina obsahuje pouze produkty, které mají platnou cenu pro prode
 
 <Note type="warning">
 
-Pokud vám budou některá tvrzení v této kapitole nejasná, přečtěte si [dokumentaci k algoritmu výpočtu prodejní ceny](/documentation/user/en/deep-dive/price-for-sale-calculation.md), kde najdete více příkladů a podrobný rozbor postupu krok za krokem.
+Pokud vám některá tvrzení v této kapitole nejsou jasná, přečtěte si [dokumentaci k algoritmu výpočtu prodejní ceny](/documentation/user/en/deep-dive/price-for-sale-calculation.md), kde najdete více příkladů a podrobný rozbor postupu krok za krokem.
 
 </Note>
 
 Výběr prodejní ceny závisí na <LS to="e,j,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceInnerRecordHandling.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/PriceInnerRecordHandling.cs</SourceClass></LS>
-režimu, který má [entita nastavený](../../use/data-model.md#entita), ale pro všechny režimy platí společný jmenovatel –
-prodejní cena je vybírána z [cen](../../use/data-model.md#ceny) označených jako `indexed`, které odpovídají
-zvolené [měně](#cena-v-měně) a [ceníkům](#cena-v-cenících) a jsou platné v určeném [čase](#cena-platná-v). První cena, která splňuje všechna tato kritéria v pořadí ceníků v [argumentu constraintu ceníku](#cena-v-cenících), je vybrána jako prodejní cena.
+režimu, který má [entita nastavený](../../use/data-model.md#entita). V každém režimu výběr prodejní ceny zohledňuje
+[ceny](../../use/data-model.md#ceny) označené jako `indexed` v požadované [měně](#cena-v-měně) a
+[cenových seznamech](#cena-v-cenových-seznamech). Vyhodnocovací [čas](#cena-platná-v-čase) omezuje výběr na ceny platné v tomto okamžiku.
+Bez vyhodnocovacího času jsou způsobilá všechna okna platnosti. První způsobilý cenový seznam v dodaném pořadí
+vítězí pro entitu, variantu nebo komponentu podle režimu. Opakované seznamy si zachovávají svou první pozici.
+V rámci vítězného seznamu vítězí nejnižší čistá částka, při shodě rozhoduje nižší ID ceny. Engine porovnává
+indexované částky a entita porovnává uložené částky. Viz
+[uložené a indexované ceny](../../deep-dive/price-for-sale-calculation.md#uložené-a-indexované-ceny).
 
-Pro nedefaultní režimy zpracování vnitřních záznamů ceny se cena vypočítává takto:
+Pro `NONE` soutěží o jednu prodejní cenu všechny způsobilé ceny v seznamu bez ohledu na ID vnitřního záznamu.
+[`priceBetween`](#cena-v-rozmezí) testuje, že jedna vybraná indexovaná částka ceny odpovídá [typu ceny](../requirements/price.md#typ-ceny) v dotazu.
+
+Pro nedefaultní režimy zpracování vnitřních záznamů ceny se cena počítá takto:
 
 <dl>
    <dt>LOWEST_PRICE</dt>
    <dd>
-      Prodejní cena je vybrána jako nejnižší prodejní cena vypočítaná zvlášť pro bloky cen se stejným
-      ID vnitřního záznamu. Pokud je zadán constraint [price between](#cena-v-rozmezí), cena je nejnižší prodejní cena platná pro zadaný cenový rozsah.
+      Engine vybere prodejní cenu pro každou způsobilou variantu. Produkt odpovídá [`priceBetween`](#cena-v-rozmezí),
+      pokud indexovaná prodejní částka jakékoli varianty v typu ceny dotazu spadá do rozsahu. Entita vrací
+      nejlevnější způsobilou variantu v tomto typu ceny s plnou uloženou přesností, i když její cena je mimo rozsah.
    </dd>
    <dt>SUM</dt>
    <dd>
-      Prodejní cena je vypočítána jako součet prodejních cen vypočítaných zvlášť pro bloky cen se
-      stejným ID vnitřního záznamu. Pokud je zadán constraint [price between](#cena-v-rozmezí), je prodejní cena platná pouze pokud je součet v zadaném cenovém rozsahu.
+      Engine vybere prodejní cenu pro každou způsobilou komponentu. Entita vrací přesný součet vybraných cen komponent.
+      [`priceBetween`](#cena-v-rozmezí) testuje součet jednotlivých indexovaných částek komponent v typu ceny dotazu.
    </dd>
 </dl>
 
@@ -107,33 +102,34 @@ priceInCurrency(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        Povinné určení měny, ve které musí být všechny ceny cílené dotazem.
+        Povinná specifikace měny, které musí všechny ceny cílené dotazem odpovídat.
 
-        Kód měny musí být [třímístný kód dle ISO 4217](https://en.wikipedia.org/wiki/ISO_4217).
+        Kód měny musí být [třímístný kód podle ISO 4217](https://en.wikipedia.org/wiki/ISO_4217).
     </dd>
 </dl>
 
 <LS to="j">
 
-Pokud pracujete s evitaDB v Javě, můžete místo [String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html) ISO kódu použít [`Currency`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Currency.html).
-Toto je přirozený způsob práce s lokalizovanými daty na této platformě.
+Pokud pracujete s evitaDB v Javě, můžete použít [`Currency`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Currency.html)
+místo [String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html) ISO kódu.
+To je přirozený způsob práce s lokalizovanými daty na této platformě.
 
 </LS>
 <LS to="c">
 
 Pokud pracujete s evitaDB v C#, můžete použít vlastní třídu <SourceClass>EvitaDB.Client/DataTypes/Currency.cs</SourceClass>,
-která byla vytvořena pro kompatibilitu s evitaDB Java API. Jedná se o jednoduchý wrapper kolem [string](https://docs.microsoft.com/en-us/dotnet/api/system.string) ISO kódu,
-který lze předat i v surové podobě bez nutnosti vytvářet instanci třídy.
+která byla vytvořena pro kompatibilitu s Java API evitaDB. Je to jednoduchý wrapper kolem [string](https://docs.microsoft.com/en-us/dotnet/api/system.string) ISO kódu,
+který může být zadán v surové podobě bez nutnosti vytvářet instanci třídy.
 
 </LS>
 
-Constraint <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/PriceInCurrency.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/PriceInCurrency.cs</SourceClass></LS>
-lze použít k omezení výsledné množiny pouze na entity, které mají cenu v dané měně. Kromě [standardního použití](#typické-použití-cenových-omezení)
-můžete vytvořit i dotaz pouze s tímto constraintem:
+Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/PriceInCurrency.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/PriceInCurrency.cs</SourceClass></LS>
+lze použít k omezení výsledné množiny na entity, které mají cenu ve zvolené měně. Kromě [standardního použití](#typické-použití-cenových-omezení)
+můžete také vytvořit dotaz pouze s tímto omezením:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Výpis produktů s jakoukoliv cenou v měně EUR](/documentation/user/en/query/filtering/examples/price/price-in-currency.evitaql)
+[Výpis produktů s jakoukoli cenou v měně EUR](/documentation/user/en/query/filtering/examples/price/price-in-currency.evitaql)
 
 </SourceCodeTabs>
 
@@ -141,7 +137,7 @@ můžete vytvořit i dotaz pouze s tímto constraintem:
 
 <NoteTitle toggles="true">
 
-##### Výsledek výpisu produktů s jakoukoliv cenou v měně EUR
+##### Výsledek výpisu produktů s jakoukoli cenou v měně EUR
 
 </NoteTitle>
 
@@ -149,23 +145,23 @@ Výsledná množina obsahuje pouze produkty, které mají alespoň jednu cenu v 
 
 <LS to="e,j,c">
 
-<MDInclude>[Výsledek výpisu produktů s jakoukoliv cenou v měně EUR](/documentation/user/en/query/filtering/examples/price/price-in-currency.evitaql.md)</MDInclude>
+<MDInclude>[Výsledek výpisu produktů s jakoukoli cenou v měně EUR](/documentation/user/en/query/filtering/examples/price/price-in-currency.evitaql.md)</MDInclude>
 
 </LS>
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek výpisu produktů s jakoukoliv cenou v měně EUR](/documentation/user/en/query/filtering/examples/price/price-in-currency.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek výpisu produktů s jakoukoli cenou v měně EUR](/documentation/user/en/query/filtering/examples/price/price-in-currency.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="recordPage">[Výsledek výpisu produktů s jakoukoliv cenou v měně EUR](/documentation/user/en/query/filtering/examples/price/price-in-currency.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Výsledek výpisu produktů s jakoukoli cenou v měně EUR](/documentation/user/en/query/filtering/examples/price/price-in-currency.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
-## Cena v cenících
+## Cena v cenových seznamech
 
 ```evitaql-syntax
 priceInPriceLists(
@@ -176,24 +172,22 @@ priceInPriceLists(
 <dl>
     <dt>argument:string+</dt>
     <dd>
-        Povinné zadání jednoho nebo více názvů ceníků v pořadí od nejpreferovanějšího po nejméně preferovaný.
+        Povinná specifikace jednoho nebo více názvů cenových seznamů v pořadí od nejvyšší po nejnižší prioritu.
     </dd>
 </dl>
 
 Omezení <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/PriceInPriceLists.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/PriceInPriceLists.cs</SourceClass></LS>
-definuje povolenou množinu ceníků, které musí entita obsahovat, aby byla zahrnuta do výsledné množiny. Pořadí
-ceníků v argumentu je důležité pro výpočet finální prodejní ceny – viz
+definuje povolené množiny cenových seznamů, které musí entita mít, aby byla zahrnuta do výsledné množiny. Pořadí
+cenových seznamů v argumentu je důležité pro finální výpočet prodejní ceny – viz
 [dokumentace k algoritmu výpočtu prodejní ceny](/documentation/user/en/deep-dive/price-for-sale-calculation.md).
-Názvy ceníků jsou reprezentovány běžným <LS to="j,e,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS><LS to="c">[string](https://docs.microsoft.com/en-us/dotnet/api/system.string)</LS>
-a rozlišují velikost písmen. Ceníky nemusí být v databázi uložené jako entita, a pokud jsou, aktuálně nejsou
-spojeny s kódem ceníku definovaným v cenách jiných entit. Cenová struktura je nyní jednoduchá
-a plochá (to se však může v budoucnu změnit).
+Názvy cenových seznamů jsou reprezentovány prostým <LS to="j,e,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS><LS to="c">[string](https://docs.microsoft.com/en-us/dotnet/api/system.string)</LS>
+a rozlišují malá a velká písmena. Ceny tyto názvy ukládají nezávisle na jakýchkoli entitách cenových seznamů, které definujete.
 
 Kromě [standardního použití](#typické-použití-cenových-omezení) můžete také vytvořit dotaz pouze s tímto omezením:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Výpis produktů s jakoukoliv cenou v některém z VIP ceníků](/documentation/user/en/query/filtering/examples/price/price-in-price-lists.evitaql)
+[Výpis produktů s jakýmikoli VIP cenovými seznamy](/documentation/user/en/query/filtering/examples/price/price-in-price-lists.evitaql)
 
 </SourceCodeTabs>
 
@@ -201,31 +195,31 @@ Kromě [standardního použití](#typické-použití-cenových-omezení) můžet
 
 <NoteTitle toggles="true">
 
-##### Výsledek výpisu produktů s jakoukoliv cenou v některém z VIP ceníků
+##### Výsledek výpisu produktů s jakoukoli cenou v některém z VIP cenových seznamů
 
 </NoteTitle>
 
-Výsledná množina obsahuje pouze produkty, které mají alespoň jednu cenu v některém z uvedených VIP ceníků:
+Výsledná množina obsahuje pouze produkty, které mají alespoň jednu cenu v některém z uvedených VIP cenových seznamů:
 
 <LS to="e,j,c">
 
-<MDInclude>[Výsledek výpisu produktů s jakoukoliv cenou v některém z VIP ceníků](/documentation/user/en/query/filtering/examples/price/price-in-price-lists.evitaql.md)</MDInclude>
+<MDInclude>[Výsledek výpisu produktů s jakoukoli cenou v některém z VIP cenových seznamů](/documentation/user/en/query/filtering/examples/price/price-in-price-lists.evitaql.md)</MDInclude>
 
 </LS>
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek výpisu produktů s jakoukoliv cenou v některém z VIP ceníků](/documentation/user/en/query/filtering/examples/price/price-in-price-lists.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek výpisu produktů s jakoukoli cenou v některém z VIP cenových seznamů](/documentation/user/en/query/filtering/examples/price/price-in-price-lists.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="recordPage">[Výsledek výpisu produktů s jakoukoliv cenou v některém z VIP ceníků](/documentation/user/en/query/filtering/examples/price/price-in-price-lists.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Výsledek výpisu produktů s jakoukoli cenou v některém z VIP cenových seznamů](/documentation/user/en/query/filtering/examples/price/price-in-price-lists.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
-## Cena platná v
+## Cena platná v čase
 
 ```evitaql-syntax
 priceValidIn(
@@ -236,18 +230,16 @@ priceValidIn(
 <dl>
     <dt>argument:offsetDateTime!</dt>
     <dd>
-        Povinný argument představující datum a čas (s časovým posunem) ve formátu `yyyy-MM-ddTHH:mm:ssXXX`, například
+        Povinný argument data a času (s offsetem) ve formátu `yyyy-MM-ddTHH:mm:ssXXX`, například
         `2007-12-03T10:15:30+01:00`. <LS to="j,e,r,g">V jazyce Java můžete přímo použít [OffsetDateTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/OffsetDateTime.html)</LS><LS to="c">V jazyce C# můžete přímo použít [DateTimeOffset](https://learn.microsoft.com/en-us/dotnet/api/system.datetimeoffset)</LS>
     </dd>
 </dl>
 
-<LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/PriceValidIn.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/PriceValidIn.cs</SourceClass></LS> vyloučí všechny entity,
-které nemají platnou cenu pro prodej v zadaném datu a čase. Pokud cena nemá určenou vlastnost platnosti,
-projde všemi kontrolami platnosti.
+Omezení <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/PriceValidIn.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/PriceValidIn.cs</SourceClass></LS> vylučuje všechny
+entity, které nemají platnou cenu pro prodej ve zvoleném datu a čase. Pokud cena nemá vlastnost platnosti
+uvedenou, projde všemi kontrolami platnosti.
 
-Abychom ukázali efekt platnostních omezení, vytvoříme dotaz, který vypíše produkty v kategorii *Vánoční elektronika*
-a pokusí se získat ceny z jejich *Vánočního ceníku*, s případným přepnutím na *Základní ceník*, přičemž jako referenční
-bod pro kontrolu platnosti ceny použije datum a čas z jarního období svátků:
+Pro ukázku efektu platnosti cen si vytvořme dotaz, který vypíše produkty v kategorii *Vánoční elektronika* a pokusí se získat ceny z jejich *Vánočního cenového seznamu*, s fallbackem na *Základní cenový seznam*, přičemž jako referenční čas pro kontrolu platnosti ceny použije datum a čas jarních svátků:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -255,7 +247,7 @@ bod pro kontrolu platnosti ceny použije datum a čas z jarního období svátk�
 
 </SourceCodeTabs>
 
-Nyní dotaz upravíme tak, aby použil datum a čas v prosinci:
+Další dotaz použije prosincový čas vyhodnocení a zachová stejné pořadí cenových seznamů.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -263,7 +255,8 @@ Nyní dotaz upravíme tak, aby použil datum a čas v prosinci:
 
 </SourceCodeTabs>
 
-Jak můžete vidět, získáte poněkud odlišnou prodejní cenu, protože vánoční ceny jsou nyní aplikovány:
+Prosincové vyhodnocení spadá do okna platnosti vánočních cen. Tyto ceny mají `indexed` nastaveno na
+`false`, takže zobrazené prodejní ceny pocházejí ze Základního cenového seznamu.
 
 <LS to="e,j,c">
 
@@ -289,7 +282,7 @@ Jak můžete vidět, získáte poněkud odlišnou prodejní cenu, protože váno
 
 </NoteTitle>
 
-Ceny pro prodej v květnu byly jiné, protože vánoční ceny v té době nebyly platné:
+Květnové vyhodnocení spadá mimo okno platnosti vánočních cen.
 
 <LS to="e,j,c">
 
@@ -315,82 +308,89 @@ Ceny pro prodej v květnu byly jiné, protože vánoční ceny v té době nebyl
 priceValidInNow()
 ```
 
-Toto je varianta constraintu [`priceValidIn`](#cena-platná-v), která používá aktuální datum a čas jako referenční bod pro kontrolu platnosti ceny. Constraint [`priceValidIn`](#cena-platná-v) vám umožňuje zadat libovolné datum a čas v budoucnosti nebo minulosti jako referenční bod.
+Toto je varianta omezení [`priceValidIn`](#cena-platná-v-čase), která používá aktuální datum a čas jako
+referenční bod pro kontrolu platnosti ceny. Omezení [`priceValidIn`](#cena-platná-v-čase) vám umožňuje zadat
+libovolné datum a čas v budoucnosti nebo minulosti jako referenční bod.
 
 ## Cena v rozmezí
 
 ```evitaql-syntax
 priceBetween(
-    argument:bigDecimal!,
-    argument:bigDecimal!
+    argument:bigDecimal,
+    argument:bigDecimal
 )
 ```
+
+Každou hranici lze vynechat a ponechat tak rozsah na této straně otevřený. V Javě použijte `null`, v evitaQL zavažte parametr `null` nebo použijte `null` na odpovídající pozici v dvouprvkovém poli v GraphQL nebo REST.
+Engine každou zadanou hranici zaokrouhluje na `indexedPricePlaces` směrem nahoru.
 
 <LS to="j,e,r,g">
 
 <dl>
-    <dt>argument:bigDecimal!</dt>
+    <dt>argument:bigDecimal</dt>
     <dd>
-        Povinný argument určující dolní hranici cenového rozmezí. Cenové rozmezí je včetně hranic, takže cena musí být větší nebo rovna dolní hranici. V jazyce Java můžete přímo použít [BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html) v textovém formátu, je třeba použít řetězcovou reprezentaci čísla.
+        Dolní hranice (včetně) cenového rozsahu. Lze ji vynechat a ponechat rozsah neomezený směrem dolů.
     </dd>
-    <dt>argument:bigDecimal!</dt>
+    <dt>argument:bigDecimal</dt>
     <dd>
-        Povinný argument určující horní hranici cenového rozmezí. Cenové rozmezí je včetně hranic, takže cena musí být menší nebo rovna horní hranici. V jazyce Java můžete přímo použít [BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html) v textovém formátu, je třeba použít řetězcovou reprezentaci čísla.
+        Horní hranice (včetně) cenového rozsahu. Lze ji vynechat a ponechat rozsah neomezený směrem nahoru.
     </dd>
 </dl>
 
-Constraint <SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/PriceBetween.java</SourceClass>
-omezuje výslednou množinu na položky, které mají prodejní cenu v zadaném cenovém rozmezí. Tento constraint je
-typicky nastaven uživatelským rozhraním, aby uživatel mohl filtrovat produkty podle ceny, a měl by být vnořen
-do kontejneru constraintu [`userFilter`](behavioral.md#uživatelský-filtr), aby mohl být správně zpracován
-výpočty [referenčního souhrnu](../requirements/reference.md) nebo [histogramu](../requirements/histogram.md).
+Omezení <SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/PriceBetween.java</SourceClass>
+testuje inkluzivní rozsah na indexované přesnosti podle
+[pravidel výběru prodejní ceny](#výběr-prodejní-ceny-v-kostce).
+Testuje jednu prodejní cenu pro `NONE`, jakoukoli prodejní cenu varianty pro `LOWEST_PRICE` a součet vybraných částek komponent pro `SUM`. Toto omezení umístěte do [`userFilter`](behavioral.md#uživatelský-filtr), pokud představuje
+aktivní cenový filtr zákazníka pro [referenční přehled](../requirements/reference.md) nebo
+[histogram](../requirements/histogram.md).
 
 </LS>
 
 <LS to="c">
 
 <dl>
-    <dt>argument:decimal!</dt>
+    <dt>argument:decimal</dt>
     <dd>
-        Povinný argument určující dolní hranici cenového rozmezí. Cenové rozmezí je včetně hranic, takže cena musí být větší nebo rovna dolní hranici. V jazyce C# můžete přímo použít [decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decimal) v textovém formátu, je třeba použít řetězcovou reprezentaci čísla.
+        Dolní hranice (včetně) cenového rozsahu. Lze ji vynechat a ponechat rozsah neomezený směrem dolů.
     </dd>
-    <dt>argument:decimal!</dt>
+    <dt>argument:decimal</dt>
     <dd>
-        Povinný argument určující horní hranici cenového rozmezí. Cenové rozmezí je včetně hranic, takže cena musí být menší nebo rovna horní hranici. V jazyce C# můžete přímo použít [decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decimal) v textovém formátu, je třeba použít řetězcovou reprezentaci čísla.
+        Horní hranice (včetně) cenového rozsahu. Lze ji vynechat a ponechat rozsah neomezený směrem nahoru.
     </dd>
 </dl>
 
-Constraint <SourceClass>EvitaDB.Client/Queries/Filter/PriceBetween.cs</SourceClass>
-omezuje výslednou množinu na položky, které mají prodejní cenu v zadaném cenovém rozmezí. Tento constraint je
-typicky nastaven uživatelským rozhraním, aby uživatel mohl filtrovat produkty podle ceny, a měl by být vnořen
-do kontejneru constraintu [`userFilter`](behavioral.md#uživatelský-filtr), aby mohl být správně zpracován
-výpočty [referenčního souhrnu](../requirements/reference.md) nebo [histogramu](../requirements/histogram.md).
+Omezení <SourceClass>EvitaDB.Client/Queries/Filter/PriceBetween.cs</SourceClass>
+testuje inkluzivní rozsah na indexované přesnosti podle
+[pravidel výběru prodejní ceny](#výběr-prodejní-ceny-v-kostce).
+Testuje jednu prodejní cenu pro `NONE`, jakoukoli prodejní cenu varianty pro `LOWEST_PRICE` a součet vybraných částek komponent pro `SUM`. Toto omezení umístěte do [`userFilter`](behavioral.md#uživatelský-filtr), pokud představuje
+aktivní cenový filtr zákazníka pro [referenční přehled](../requirements/reference.md) nebo
+[histogram](../requirements/histogram.md).
 
 </LS>
 
-Pro demonstraci constraintu cenového rozmezí vytvoříme dotaz, který vypíše produkty v kategorii *E-čtečky* a
-vyfiltruje pouze ty, jejichž cena je mezi `€150` a `€170.5`:
+Pro ukázku omezení cenového rozsahu si vytvořme dotaz, který vypíše produkty v kategorii *E-čtečky* a
+vyfiltruje pouze ty, které jsou mezi `€150` a `€170.5`:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Výpis e-čteček s cenou mezi `€150` a `€170.5`](/documentation/user/en/query/filtering/examples/price/price-between.evitaql)
+[Výpis E-čteček s cenou mezi `€150` a `€170.5`](/documentation/user/en/query/filtering/examples/price/price-between.evitaql)
 
 </SourceCodeTabs>
 
-Rozmezí je poměrně úzké, takže výsledná množina obsahuje pouze jeden produkt:
+Rozsah je poměrně úzký, takže výsledná množina obsahuje pouze jediný produkt:
 
 <LS to="e,j,c">
 
-<MDInclude>[Porovnejte prosincové ceny s květnovými](/documentation/user/en/query/filtering/examples/price/price-between.evitaql.md)</MDInclude>
+<MDInclude>[Výsledek pro E-čtečku v cenovém rozsahu €150–€170.50](/documentation/user/en/query/filtering/examples/price/price-between.evitaql.md)</MDInclude>
 
 </LS>
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Porovnejte prosincové ceny s květnovými](/documentation/user/en/query/filtering/examples/price/price-between.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek pro E-čtečku v cenovém rozsahu €150–€170.50](/documentation/user/en/query/filtering/examples/price/price-between.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="recordPage">[Porovnejte prosincové ceny s květnovými](/documentation/user/en/query/filtering/examples/price/price-between.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Výsledek pro E-čtečku v cenovém rozsahu €150–€170.50](/documentation/user/en/query/filtering/examples/price/price-between.rest.json.md)</MDInclude>
 
 </LS>

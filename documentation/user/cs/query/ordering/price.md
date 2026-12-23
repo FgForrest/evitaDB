@@ -6,9 +6,9 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
+commit: '0ab841a7baabfd773b73979fa8915b23035fc2bc'
 ---
-## Přirozená cena
+## Price natural
 
 ```evitaql-syntax
 priceNatural(
@@ -26,11 +26,12 @@ priceNatural(
 Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/order/PriceNatural.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Order/PriceNatural.cs</SourceClass></LS>
 umožňuje řadit výstupní entity podle jejich [prodejní ceny](../../deep-dive/price-for-sale-calculation.md)
 v jejich přirozeném číselném pořadí. Vyžaduje pouze směr řazení a cenová omezení v sekci `filterBy`
-dotazu. Varianta ceny (s nebo bez daně) je určena požadavkem [`priceType`](../requirements/price.md#typ-ceny)
-v dotazu (ve výchozím nastavení se používá cena s daní).
+dotazu. Cenová varianta (s nebo bez daně) je určena požadavkem [`priceType`](../requirements/price.md#typ-ceny)
+dotazu (výchozí je cena s daní). Řazení využívá
+[indexované částky](../../deep-dive/price-for-sale-calculation.md#uložené-a-indexované-ceny) ve schématu
+`indexedPricePlaces`.
 
-Pro seřazení produktů podle jejich prodejní ceny (aktuálně je zohledněn pouze ceník `basic` a měna `EUR`) můžeme použít
-následující dotaz:
+Tento dotaz řadí produkty podle jejich prodejní ceny v EUR v ceníku `basic`, od nejvyšší.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -64,7 +65,7 @@ následující dotaz:
 
 </Note>
 
-## Sleva z ceny
+## Price discount
 
 ```evitaql-syntax
 priceDiscount(
@@ -80,102 +81,86 @@ priceDiscount(
     </dd>
     <dt>argument:string+</dt>
     <dd>
-        Povinná specifikace jednoho nebo více názvů cenových seznamů v pořadí priority od nejpreferovanějšího po nejméně
-        preferovaný, ze kterých má být referenční cena zohledněna pro výpočet slevy.
+        Povinná specifikace jednoho nebo více názvů ceníků v pořadí priority od nejpreferovanějšího po nejméně
+        preferovaný, ze kterých by měla být referenční cena zohledněna pro výpočet slevy.
     </dd>
 </dl>
 
 Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/order/PriceDiscount.java</SourceClass></LS>
 umožňuje řadit výstupní entity podle rozdílu mezi jejich [prodejní cenou](../../deep-dive/price-for-sale-calculation.md)
-a jakoukoli vypočtenou alternativou v jejich přirozeném číselném pořadí. Vyžaduje definici prioritní sady
-názvů cenových seznamů, které určují pravidla pro výpočet alternativní ceny, a volitelně směr řazení
+a jakoukoli vypočtenou alternativou, v jejich přirozeném číselném pořadí. Vyžaduje definici prioritní sady
+názvů ceníků, které určují pravidla pro výpočet alternativní ceny, a volitelně směr řazení
 (výchozí je `DESC`). Cenová varianta (s nebo bez daně) je určena požadavkem [`priceType`](../requirements/price.md#typ-ceny)
-dotazu (ve výchozím nastavení se používá cena s daní).
+dotazu (výchozí je cena s daní).
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Jak se sleva počítá?
+##### Jak funguje řazení podle slevy
 
 </NoteTitle>
 
-Sleva se počítá z rozdílu mezi prodejní cenou a referenční cenou určenou cenami
-nastavenými na entitě v pořadí cenových seznamů uvedených v omezení. Výpočetní algoritmus je stejný
-jako pro výpočet [prodejní ceny](/documentation/user/en/deep-dive/price-for-sale-calculation.md) – najde první
-dostupnou cenu v pořadí cenových seznamů a použije ji jako referenční cenu.
+Prodejní a referenční ceny se účastní řazení podle slevy pouze pokud jsou označeny jako `indexed`.
+Engine vybírá referenční ceny pomocí stejných
+[pravidel způsobilosti a ceníkových pravidel jako pro prodejní ceny](../../deep-dive/price-for-sale-calculation.md), s
+prioritou ceníků zadanou v `priceDiscount`. Zohledňuje referenční ceny ve stejné měně, které jsou platné
+v čase vyhodnocení dotazu, pokud je zadán. V rámci prvního způsobilého ceníku vítězí nejnižší indexovaná čistá částka,
+při shodě rozhoduje nižší ID ceny.
 
-Pokud referenční cena není nalezena, entita / produkt není tímto omezením řaditelný a bude
+Engine odečte indexovanou prodejní částku od indexované referenční částky v [cenovém typu](../requirements/price.md#typ-ceny) dotazu.
+Referenční částka stejná nebo nižší než prodejní částka dává slevu nula.
+
+Pokud není nalezena referenční cena, entita / produkt není tímto omezením řaditelný a bude
 seřazen podle dalšího řadicího omezení v dotazu (nebo podle svého primárního klíče vzestupně na konci seznamu).
-
-Existují však speciální úpravy pro výpočet slevy. Pokud má produkt strategii zpracování vnitřních záznamů ceny `LOWEST_PRICE` nebo `SUM`,
-referenční cena vychází ze záznamů vnitřních záznamů použitých k výběru ceny pro prodej.
 
 ###### Strategie nejnižší ceny
 
-Strategie nejnižší ceny se obvykle používá pro virtuální produkty, které reprezentují více podobných produktů. Nakonec je pro prodej vybrán pouze jeden z produktů. Pokud dotazujeme produkty podle měny, sady cenových seznamů, časového razítka platnosti,
-virtuální produkt se strategií LOWEST_PRICE se projeví jako subprodukt (varianta) s nejnižší cenou.
-Při výpočtu slevy musíme použít cenu z jiných cenových seznamů, ale pouze cenu, která se vztahuje ke stejnému variantu produktu jako cena pro prodej.
-
-Pokud dále dotaz zúžíme pomocí [omezení ceny mezi](../filtering/price.md#cena-v-rozmezí),
-reprezentativní varianta bude ta s nejnižší cenou ve vybraném cenovém rozmezí. V tomto případě
-musí být referenční cena také vypočtena z různých sad cenových seznamů pro stejnou variantu produktu.
+Strategie `LOWEST_PRICE` se typicky používá pro produkty, které představují více variant. Pro řazení podle slevy
+engine vybere variantu s nejnižší indexovanou prodejní částkou a referenci hledá na téže variantě.
+[`priceBetween`](../filtering/price.md#cena-v-rozmezí) může najít dražší variantu, zatímco sleva stále
+využívá nejlevnější indexovanou variantu a její referenční cenu.
 
 ###### Strategie součtu cen
 
-Strategie součtu cen se typicky používá pro produkty, které se skládají z několika subproduktů (částí). Jejich prodejní cena se
-počítá jako součet cen subproduktů. Pokud určitý subprodukt nemá cenu ve vybraných
-cenových seznamech, je ze součtu vyloučen. Při výpočtu referenční ceny pro tento produkt musíme také vynechat
-ceny těchto subproduktů, i když by pro ně byla referenční cena dostupná. Jinak by vypočtený
-součet nebyl konzistentní s prodejní cenou.
+S `SUM` engine hledá referenci zvlášť pro každou komponentu, která přispěla do celkové prodejní ceny.
+Komponenta bez způsobilé prodejní ceny nepřispívá do žádného součtu, i když má referenční cenu.
+Pokud prodejní komponenta nemá referenční cenu, její prodejní cena se započítává i do referenčního součtu.
+Alespoň jedna prodejní komponenta musí mít referenční cenu, aby balíček mohl být řazen podle slevy.
+Oba součty sčítají jednotlivě indexované částky komponent.
 
 </Note>
 
-<Note type="warning">
-
-<NoteTitle toggles="true">
-
-##### Musí být ceny indexovány pro výpočet slevy?
-
-</NoteTitle>
-
-Ano, ceny musí být v databázi indexovány, aby bylo možné řadit produkty podle výše slevy. Neindexované ceny jsou 
-dostupné pouze při načtení těla entity z disku, což by bylo pro řazení velkých datových sad velmi neefektivní. 
-Proto i „neindexované“ ceny musí být indexovány a uchovávány v paměťových indexech, aby bylo možné efektivně 
-vypočítat výši slevy.
-
-</Note>
-
-Pro řazení produktů podle výše jejich slevy (tj. pro porovnání, jakou slevu získáte s `b2b-basic-price` oproti 
-cenovému seznamu `basic` a měně `EUR`), můžeme použít následující dotaz:
+Pro řazení produktů podle výše slevy (tj. pro porovnání, jakou slevu získáte s `b2b-basic-price` oproti
+ceníku `basic` a měně `EUR`), můžeme použít následující dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[List products with largest discount first](/documentation/user/en/query/ordering/examples/price/price-discount.evitaql)
+[Seznam produktů s největší slevou nejdříve](/documentation/user/en/query/ordering/examples/price/price-discount.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam produktů s nejvyšší slevou na začátku
+##### Seznam produktů s největší slevou nejdříve
 </NoteTitle>
 
 <LS to="e,j">
 
-<MDInclude>[Seznam produktů s nejvyšší slevou na začátku](/documentation/user/en/query/ordering/examples/price/price-discount.evitaql.md)</MDInclude>
+<MDInclude>[Seznam produktů s největší slevou nejdříve](/documentation/user/en/query/ordering/examples/price/price-discount.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Seznam produktů s nejvyšší slevou na začátku](/documentation/user/en/query/ordering/examples/price/price-discount.graphql.json.md)</MDInclude>
+<MDInclude>[Seznam produktů s největší slevou nejdříve](/documentation/user/en/query/ordering/examples/price/price-discount.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Seznam produktů s nejvyšší slevou na začátku](/documentation/user/en/query/ordering/examples/price/price-discount.rest.json.md)</MDInclude>
+<MDInclude>[Seznam produktů s největší slevou nejdříve](/documentation/user/en/query/ordering/examples/price/price-discount.rest.json.md)</MDInclude>
 
 </LS>
 

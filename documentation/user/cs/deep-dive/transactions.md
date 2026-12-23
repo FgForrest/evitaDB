@@ -1,64 +1,83 @@
 ---
 title: Transakce
-perex: Transakce jsou základní součástí databázového systému. Zajišťují, že databáze zůstane v konzistentním stavu i v případě selhání nebo souběžného přístupu více uživatelů. V tomto článku se budeme zabývat pojmem transakcí, jejich vlastnostmi a tím, jak jsou implementovány v evitaDB.
-date: '16.5.2025'
+perex: Transakce jsou základní součástí databázového systému. Zajišťují, že databáze zůstává v konzistentním stavu i v případě selhání nebo souběžného přístupu více uživatelů. V tomto článku se budeme zabývat konceptem transakcí, jejich vlastnostmi a způsobem, jakým jsou implementovány v evitaDB.
+date: '27.11.2026'
 author: Jan Novotný
 translated: 'true'
-commit: '11b89d48b8aa32ddd9661347ff52948281048425'
+commit: '17883166f98d0a6b4c9220ac56f6e562260038c3'
 ---
-Čtenáři, kteří jsou obeznámeni s úrovněmi izolace databází, si možná vzpomenou, že evitaDB podporuje pouze [snapshot isolation](https://en.wikipedia.org/wiki/Snapshot_isolation), takže mohou přeskočit tuto úvodní kapitolu, která popisuje kontext vztahující se k této úrovni izolace.
+Čtenáři, kteří jsou obeznámeni s úrovněmi izolace databází, si možná vzpomenou, že evitaDB podporuje pouze [snapshot isolation](https://en.wikipedia.org/wiki/Snapshot_isolation), takže mohou tuto úvodní kapitolu, která popisuje kontext vztahující se k této úrovni izolace, přeskočit.
 
-Klíčovým konceptem transakce je, že data zapsaná transakcí jsou viditelná pouze v rámci této transakce a nikoliv v ostatních současně probíhajících čtecích sezeních/transakcích. Jakmile je transakce potvrzena (commit), její změny se stanou viditelnými pro všechny čtenáře, kteří otevřou novou transakci poté. V terminologii řízení souběžnosti s více verzemi (multi-version concurrency control) se tomu říká 'snapshot isolation': každý klient se chová, jako by měl plnou kopii databáze v okamžiku, kdy transakce začíná. Pokud klient transakci neotevře explicitně, je otevřena implicitně pro každý dotaz nebo aktualizační příkaz a automaticky uzavřena po jeho dokončení. Tato úroveň izolace zabraňuje konfliktům při zápisu — pokud se dvě paralelní transakce pokusí aktualizovat stejný záznam, jedna z nich bude vrácena zpět (rollback). Nezabraňuje však konfliktům při čtení a zápisu, známým také jako write skew. Například pokud existují dvě transakce A a B, transakce A přečte záznam X, přičte 1 k přečtené hodnotě a uloží výsledek do záznamu Y, a transakce B přečte záznam Y, odečte 1 od hodnoty a uloží výsledek do záznamu X, obě transakce budou úspěšně potvrzeny bez konfliktu. Nedoporučujeme používat evitaDB pro bankovní systémy, ale pro většinu ostatních případů použití je tato úroveň izolace dostačující.
+Klíčovým konceptem transakce je, že data zapsaná transakcí jsou viditelná pouze v rámci této transakce a ne v jiných současně probíhajících sezeních. V terminologii řízení souběžnosti s více verzemi se tomu říká 'snapshot isolation': každé sezení se chová, jako by mělo plnou kopii databáze v podobě, v jaké byla při otevření sezení. Čistě čtecí sezení nikdy neotevírá transakci — po celou dobu svého trvání čte verzi katalogu, která byla aktuální při jeho spuštění. Čtecí-zápisové sezení otevírá svou transakci společně se sezením a potvrzuje ji při uzavření sezení (viz [práce se sezením a transakcemi](../use/api/write-data.md#relace--transakce)); změny se stanou viditelnými pro sezení otevřená po potvrzení, které dosáhlo [kroku 4 svého životního cyklu](#4-propagace-nové-verze-katalogu). Podle výchozí [politiky řešení konfliktů](#úrovně-řešení-konfliktů) tato úroveň izolace zabraňuje zápis-zápis konfliktům — pokud se dvě paralelní transakce pokusí aktualizovat stejnou entitu, ta, která potvrdí později, je vrácena zpět. Nezabrání však konfliktům čtení-zápis, známým také jako write skew. Například pokud existují dvě transakce A a B, transakce A přečte záznam X, přičte 1 k přečtené hodnotě a uloží výsledek do záznamu Y, a transakce B přečte záznam Y, odečte 1 od hodnoty a uloží výsledek do záznamu X, obě transakce budou úspěšně potvrzeny bez konfliktu. Nedoporučujeme používat evitaDB pro bankovní systémy, ale pro většinu ostatních případů použití je tato úroveň izolace dostačující.
 
 ## Atomicita jednotlivých mutací entit
 
-Snapshot isolation popisuje, jak je celá transakce izolována od ostatních. V rámci jedné transakce evitaDB navíc zaručuje, že **každý zápis entity je atomický sám o sobě**. Volání `upsertEntity` nebo `deleteEntity` spolu se všemi změnami indexů, které z toho vyplývají (atributy, reference, facety, ceny, umístění v hierarchii, odražené reference), se buď provede celé, nebo vůbec.
+Snapshot isolation popisuje, jak je celá transakce izolována od ostatních. V rámci jedné transakce
+evitaDB navíc zaručuje, že **každý běžný zápis entity je atomický sám o sobě**. Volání `upsertEntity` nebo
+`deleteEntity` spolu se všemi změnami indexů, které z toho vyplývají (atributy, reference, facety, ceny, umístění v hierarchii,
+odrážené reference), se buď provede celé, nebo vůbec.
 
-Pokud selže mutace jedné entity v průběhu provádění — typicky proto, že poruší unikátní omezení nebo jiná pravidla konzistence poté, co už některé její indexové záznamy byly zapsány — engine přesně tyto dílčí změny dané entity vrátí zpět a zbytek transakce zůstane nedotčen. Selhávající volání vyvolá výjimku, kterou může klient zachytit a poté pokračovat v dalších zápisech ve stejné transakci před jejím potvrzením. Entity zapsané před chybou zůstávají platné a žádný napůl zapsaný indexový záznam (například osiřelá faceta nebo fiktivní cena) nezůstane v databázi.
+Pokud selže mutace jedné entity v průběhu — obvykle proto, že poruší unikátní omezení nebo jinou
+konzistenční podmínku poté, co již některé její položky indexu byly zapsány — engine přesně tyto dílčí změny entity vrátí zpět a zbytek transakce zůstane nedotčen. Selhávající volání vyhodí výjimku, kterou může klient zachytit a poté pokračovat v dalších zápisech ve stejné transakci před potvrzením. Entity zapsané před chybou zůstávají platné a žádná napůl aplikovaná položka indexu (například osiřelý facet nebo fantomová cena) nezůstane pozadu.
 
-Interně je toto realizováno pomocí savepointu nad [transakčními diff vrstvami](#izolace-změn-v-paměťových-indexech): před provedením mutace entity na nejvyšší úrovni engine zaznamená ovlivněné vrstvy a v případě selhání je obnoví do stavu před mutací. Jedná se o jemnější mechanismus než transakčně široká [atomicita popsaná níže](#atomické-transakce) a funguje pouze po dobu aktivní transakce. Je proto dostupný výhradně ve fázi ALIVE; fáze WARM-UP (hromadné indexování) nemá možnost rollbacku jednotlivých zápisů, jak je vysvětleno v [Hromadné vs. inkrementální indexování](bulk-vs-incremental-indexing.md#atomicita-jednotlivých-zápisů).
+Zápis entity může také automaticky vytvořit kolekci nebo implicitně upravit její schéma. Pokud tato změna schématu
+selže, celá transakce se může stát pouze pro rollback, včetně entit zapsaných před chybou. Selhávající volání
+vyhodí výjimku; když `isRollbackOnly()` poté vrátí `true`, uzavření sezení vrátí všechny změny transakce zpět
+a vyhodí `RollbackException` s příčinou chyby, takže klient musí celou transakci zopakovat v novém
+sezení. Běžné chyby při mutaci entity stále vrací zpět pouze tuto entitu, jak je popsáno výše.
+
+Tato záruka na úrovni entity je jemnější než [atomicita na úrovni transakce popsaná níže](#atomické-transakce) a nezávisí na tom, zda je transakce otevřená: zápisy provedené během hromadného indexování ve fázi WARM-UP se chovají přesně stejně — viz [Hromadné vs. inkrementální indexování](bulk-vs-incremental-indexing.md#atomicita-jednotlivých-zápisů).
 
 ## Životní cyklus transakce
 
-Nejprve se posuňme k bodu, kdy je transakce potvrzena (commit). Poté vysvětlíme, jak izolujeme změny provedené nekomitovanými paralelními transakcemi. Commit transakce je vícekrokový proces, který zajišťuje, že všechny změny provedené během transakce jsou bezpečně zapsány do databáze a zpřístupněny ostatním čtenářům, jakmile jsou plně integrovány do všech indexů. Proces commitování se skládá z následujících kroků:
+Nejprve si přibližme okamžik, kdy je transakce potvrzena. Poté vysvětlíme, jak izolujeme změny provedené nekompletními paralelními transakcemi. Potvrzení transakce je vícekrokový proces, který zajišťuje, že všechny změny provedené během transakce jsou bezpečně zapsány do databáze a zpřístupněny ostatním čtenářům, jakmile jsou plně integrovány do všech indexů. Proces potvrzení se skládá z následujících kroků:
 
 1. řešení konfliktů paralelních transakcí
 2. zápis transakce do write-ahead logu (WAL)
-3. zpracování obsahu WAL a vytvoření nové "verze" databáze
-   - začlenění změn do indexů a zápis payloadů záznamů do datových souborů
-   - zápis změn v indexech do datových souborů
+3. zpracování obsahu WAL a vytvoření nové "verze" katalogu
+   - přehrání mutací do indexů a zápis změněných datových záznamů a stránek indexu do datových souborů
    - kompakce datových souborů, pokud je to nutné ([podrobněji popsáno zde](storage-model.md#čištění-nepořádku))
-4. výměna nové verze databáze za aktuální
-5. propagace změn na čtecí uzly v clusterovém prostředí
+4. výměna nové verze katalogu za aktuální
+5. checkpoint — zápis datových souborů na disk a publikování nového bootstrap záznamu, který na ně ukazuje
 
-V následujících sekcích popíšeme každý z těchto kroků podrobněji.
+V budoucím [clusterovém nasazení](#horizontální-škálování) bude šestý krok šířit změny na čtecí uzly.
+
+Klient si vybírá, jak daleko v tomto procesu jeho potvrzení čeká, pomocí chování potvrzení v rámci sezení: `WAIT_FOR_CONFLICT_RESOLUTION` vrací po dokončení kroku 1, `WAIT_FOR_WAL_PERSISTENCE` po zajištění trvanlivosti transakce v kroku 2 a `WAIT_FOR_CHANGES_VISIBLE` (výchozí) po zpřístupnění změn v kroku 4 nově otevřeným sezením. Krok 5 běží samostatně a žádné potvrzení na něj nečeká.
+
+V následujících sekcích popíšeme každý z těchto kroků podrobně.
 
 ### 1. Řešení konfliktů
 
-Prvním krokem je, že procesor transakcí ověří, zda změny provedené paralelními transakcemi nejsou vzájemně vylučující. Každá transakce zná verzi databáze (`catalogVersion`), se kterou byla zahájena — svou *snímekovou verzi* (snapshot version). Při potvrzení transakce je jí přiřazena nová `catalogVersion` — její *verze potvrzení* (commit version) — do které budou začleněny změny provedené touto transakcí. Verze katalogu je monotonicky rostoucí číslo, které se zvyšuje o jedničku s každou transakcí.
+Prvním krokem je, aby procesor transakcí ověřil, že změny provedené paralelními transakcemi se vzájemně nevylučují. Každá transakce zná verzi databáze (`catalogVersion`), se kterou začala — svou *snapshot verzi*. Když je transakce potvrzena, je jí přiřazena nová `catalogVersion` — její *commit verze* — do které budou změny provedené touto transakcí začleněny. Verze katalogu je monotonicky rostoucí číslo, které se zvyšuje o jedna pro každou transakci.
 
-Tyto dvě verze přesně určují, které dvojice transakcí mohou být v konfliktu. Dvě transakce jsou **následníky** tehdy, když snímková verze pozdější transakce je větší nebo rovna verzi potvrzení dřívější transakce — pozdější transakce už viděla změny té dřívější, takže mezi nimi nemůže nastat konflikt. Jsou **současné** tehdy, když verze potvrzení dřívější transakce je větší než snímková verze pozdější transakce — změny dřívější transakce nebyly pro snímek té pozdější viditelné. Řešič konfliktů tedy zkoumá každou změnu potvrzenou po snímkové verzi potvrzované transakce až po nejnovější verzi zapsanou do write-ahead logu — včetně transakcí, které jsou už trvalé, ale ještě nejsou viditelné v aktuálním pohledu. Všechny mutace v transakci generují tzv. klíč konfliktu, který je porovnáván s klíči konfliktu zaregistrovanými transakcemi potvrzenými v tomto okně (každý zaregistrován pod svou verzí potvrzení). Pokud dojde ke konfliktu, je vyvolána výjimka a příchozí transakce je vrácena zpět — vždy vítězí transakce, která byla potvrzena jako první.
+Tyto dvě verze přesně určují, které dvojice transakcí mohou být v konfliktu. Dvě transakce jsou **následníci**, když snapshot verze pozdější transakce je větší nebo rovna commit verzi dřívější transakce — pozdější transakce už viděla změny té dřívější, takže mezi nimi nemůže nastat konflikt. Jsou **souběžné**, když commit verze dřívější transakce je větší než snapshot verze pozdější transakce — změny dřívější transakce byly pro snapshot pozdější neviditelné. Řešič konfliktů proto zkoumá každou změnu potvrzenou po snapshot verzi potvrzované transakce až po nejnovější verzi zapsanou do write-ahead logu — včetně transakcí, které jsou již trvalé, ale ještě nejsou viditelné v živém pohledu. Všechny mutace v transakci produkují tzv. konflikt klíč, který je porovnáván s konflikt klíči zaregistrovanými transakcemi potvrzenými v tomto okně (každý pod svou commit verzí). Pokud dojde ke konfliktu, vyhodí se výjimka a příchozí transakce je vrácena zpět — transakce, která potvrdila jako první, vždy vyhrává.
+
+Změny schématu jsou kontrolovány stejným způsobem. Dvě souběžné transakce jsou v konfliktu, když mění schéma stejné
+kolekce, když zavádějí názvy kolekcí, které se vzájemně vylučují, nebo když jedna z nich závisí na schématu kolekce,
+které druhá mění, například když přidává referenci na kolekci, kterou druhá odstraňuje.
 
 <Note type="info">
 
-Nedávno potvrzené klíče konfliktu jsou uchovávány v paměťovém kruhovém bufferu s konfigurovatelnou velikostí. Pokud je transakce potvrzována ze snímku tak starého, že buffer jej už nepokrývá (například při velmi dlouho běžící relaci za silného zápisového provozu), řešič konfliktů přejde na přehrávání klíčů konfliktu chybějícího okna přímo z write-ahead logu, takže kontrola souběžnosti není nikdy tiše přeskočena.
+Nedávno potvrzené konflikt klíče jsou uchovávány v paměťovém kruhovém bufferu konfigurovatelné velikosti. Když transakce potvrzuje ze snapshotu tak starého, že buffer jej již nepokrývá (například velmi dlouho běžící sezení při vysoké zápisové zátěži), řešič konfliktů přepne na přehrání konflikt klíčů chybějícího okna přímo z write-ahead logu, takže kontrola souběžnosti nikdy není tiše přeskočena.
 
 </Note>
 
+Horní limit kardinality odrážené reference nebo reference, kterou odráží, je chráněn při každé politice konfliktů. Pokud značka může mít pouze jeden produkt, dvě paralelní transakce, které značku přiřadí různým produktům, jsou v konfliktu a ta, která potvrdí později, je odmítnuta. Odrážená reference, která dědí svou kardinalitu, nemá vlastní limit. Když se entita přesune mezi rozsahy, limit se kontroluje pouze v rámci transakce, která ji přesouvá.
+
 #### Úrovně řešení konfliktů
 
-Politika řešení konfliktů má dvě části: povinný **hrubý rozsah** (úroveň, na které jsou dva zápisy považovány za kolidující) a volitelnou sadu **jemných upřesnění**, která zužují rozsah `ENTITY` na jednotlivé části entity.
+Politika konfliktů má dvě části: povinný **hrubý rozsah** (úroveň, na které jsou dva zápisy považovány za kolidující) a volitelnou sadu **jemných upřesnění**, která zužují rozsah `ENTITY` na jednotlivé části entity.
 
-Hrubý rozsah je jedna vzájemně se vylučující hodnota:
+Hrubý rozsah je jediná vzájemně se vylučující hodnota:
 
-| Hrubý rozsah | Ke konfliktu mezi dvěma transakcemi dochází, když obě zasahují… |
+| Hrubý rozsah | Dvě transakce jsou v konfliktu, když obě zasahují… |
 |---|---|
-| `NONE` | nikdy — konfliktní změny jsou povoleny (vítězí poslední zapisující) |
-| `CATALOG` | stejný katalog (jakákoli změna jakékoli entity je konfliktní) |
+| `NONE` | nikdy — konfliktní změny jsou povoleny (vítězí poslední zápis) |
+| `CATALOG` | stejný katalog (jakákoli změna jakékoli entity je v konfliktu) |
 | `COLLECTION` | stejnou kolekci entit |
 | `ENTITY` | stejnou entitu (výchozí) |
 
-Pokud je hrubý rozsah `ENTITY`, lze jej upřesnit tak, že ke kolizi dojde pouze při zápisu do *stejné části* entity. Každé jemné upřesnění připouští specifickou anomálii write-skew výměnou za méně rollbacků:
+Pokud je hrubý rozsah `ENTITY`, lze jej upřesnit tak, že kolidují pouze zápisy do *stejné části* entity. Každé jemné upřesnění připouští konkrétní write-skew anomálii výměnou za méně rollbacků:
 
 | Jemné upřesnění | Konflikty zúženy na stejnou… |
 |---|---|
@@ -69,26 +88,26 @@ Pokud je hrubý rozsah `ENTITY`, lze jej upřesnit tak, že ke kolizi dojde pouz
 | `REFERENCE` | referenci entity |
 | `REFERENCE_ATTRIBUTE` | atribut reference entity |
 
-Jemná upřesnění mají smysl pouze v rámci rozsahu `ENTITY` — zámek na úrovni `CATALOG` nebo `COLLECTION` už zahrnuje všechny jemnější úrovně.
+Jemná upřesnění mají smysl pouze pod rozsahem `ENTITY` — zámek `CATALOG` nebo `COLLECTION` už zahrnuje každý jemnější rozsah.
 
-#### Kde je politika deklarována a jak se vyhodnocuje
+#### Kde se politika deklaruje a jak se vyhodnocuje
 
-Při každém zápisu si evitaDB postupně klade dvě otázky:
+Pro každý zápis evitaDB postupně odpovídá na dvě otázky:
 
-1. **Která `ConflictResolution` platí pro tento typ entity?** — vyhodnocuje se jednou pro každý typ entity.
-2. **Na základě této politiky, jaký klíč konfliktu *toto konkrétní pole* vydává?** — rozhoduje se pro každý zapisovaný prvek.
+1. **Který `ConflictResolution` řídí tento typ entity?** — řeší se jednou pro typ entity.
+2. **Podle této politiky, jaký konflikt klíč vydává *toto konkrétní pole*?** — rozhoduje se pro každý zapisovaný prvek.
 
-Oddělení těchto dvou kroků je klíčem k pochopení modelu. První krok vybírá *politiku*; druhý krok převádí politiku na skutečné *klíče*, které se porovnávají kvůli kolizím.
+Oddělení těchto dvou kroků je klíčem k pochopení modelu. Krok 1 vybírá *politiku*; krok 2 proměňuje politiku na skutečné *klíče*, které se porovnávají pro kolize.
 
-##### Krok 1 — určení politiky (nejkonkrétnější vítězí, bez výjimek)
+##### Krok 1 — vyhodnocení politiky (nejkonkrétnější vítězí, bez výjimky)
 
-Politika pochází vždy ze **schématu**, nikdy ze session — takže dvě souběžné transakce, které pracují se stejným typem entity, vždy dospějí ke *stejné* politice, což je přesně to, co umožňuje, aby se generátory klíčů při zápisu i při přepočtu shodly. evitaDB hledá na třech místech, od nejkonkrétnějšího po nejméně konkrétní, a vezme **první**, které deklaruje `ConflictResolution`:
+Politika pochází ze **schématu**, nikdy ze sezení — takže dvě souběžné transakce zasahující stejný typ entity vždy vyhodnotí *stejnou* politiku, což je přesně to, co umožňuje generátorům klíčů při zápisu i při přepočtu se shodnout. evitaDB hledá na třech místech, od nejkonkrétnějšího po nejméně konkrétní, a bere **první**, která deklaruje `ConflictResolution`:
 
 1. **Schéma entity** — volitelný `ConflictResolution` na kolekci entit.
 2. **Schéma katalogu** — volitelný `ConflictResolution` na katalogu.
-3. **Výchozí nastavení enginu** — nastavení `conflictPolicy` v [konfiguraci transakce](#konfigurace-řešení-konfliktů) (ve výchozím stavu `ENTITY`).
+3. **Výchozí engine** — nastavení `conflictPolicy` v [konfiguraci transakcí](#nastavení-řešení-konfliktů) (`ENTITY` ve výchozím stavu).
 
-Jedná se o **přepsání celé entity**: první deklarovaný `ConflictResolution` vítězí *zcela* — jak svým hrubým rozsahem, tak i svou jemně definovanou sadou — bez slučování polí s úrovněmi pod ním. `ConflictResolution` je hrubý rozsah (`NONE` / `CATALOG` / `COLLECTION` / `ENTITY`) a pouze v případě `ENTITY` také sada jemných upřesnění, jako je `ENTITY_ATTRIBUTE`.
+Toto je **přepis celého záznamu**: první deklarovaný `ConflictResolution` vítězí *zcela* — jeho hrubý rozsah *i* jeho jemná sada — bez slučování polí s nižšími úrovněmi. `ConflictResolution` je hrubý rozsah (`NONE` / `CATALOG` / `COLLECTION` / `ENTITY`) plus, pouze pod `ENTITY`, sada jemných upřesnění jako `ENTITY_ATTRIBUTE`.
 
 <Note type="question">
 
@@ -97,39 +116,39 @@ Jedná se o **přepsání celé entity**: první deklarovaný `ConflictResolutio
 ##### Co v praxi znamenají hrubé rozsahy?
 </NoteTitle>
 
-Hrubý rozsah určuje, *jak širokou síť* při hledání konkurenční transakce jeden zápis vrhá. Od nejširšího po nejužší:
+Hrubý rozsah určuje *jak širokou síť* jeden zápis vrhá při hledání soupeřící transakce. Od nejširšího po nejužší:
 
-- **`CATALOG`** — jakékoli dvě transakce, které mění *cokoli* v katalogu, jsou v konfliktu, i když se dotýkají zcela nesouvisejících entit v různých kolekcích. Pokud transakce A přidá `Brand` a transakce B, spuštěná ze stejné verze katalogu, upraví cenu `Product`, jedna z nich bude vrácena zpět. To fakticky serializuje všechny zápisy do katalogu: na jednu verzi katalogu přežije nejvýše jeden zápis. Používejte pouze tehdy, když zápis musí vidět plně konzistentní, zmrazený snímek *celého* katalogu (hromadné importy, globální přecenění) — vyměňuje propustnost za nejsilnější záruku.
+- **`CATALOG`** — jakékoli dvě transakce, které obě změní *cokoli* v katalogu, jsou v konfliktu, i když zasahují zcela nesouvisející entity v různých kolekcích. Pokud transakce A přidá `Brand` a transakce B, spuštěná ze stejné verze katalogu, upraví cenu `Product`, jedna z nich je vrácena zpět. To efektivně serializuje všechny zápisy do katalogu: na jednu verzi katalogu přežije nejvýše jedna zápisová transakce. Používejte pouze tehdy, když zápis musí pozorovat plně konzistentní, zmrazený snapshot *celého* katalogu (hromadné importy, globální přecenění) — vyměňuje propustnost za nejsilnější záruku.
 
-- **`COLLECTION`** — síť je vymezena kolem jedné kolekce entit. Dvě transakce jsou v konfliktu pouze tehdy, když obě mění entitu *stejného typu* — dva zápisy `Product` se střetnou (i když jde o různé produkty, např. produkt č. 42 a produkt č. 99), ale zápis `Product` a souběžný zápis `Category` mohou proběhnout současně. Sáhněte po tomto rozsahu, pokud potřebujete chránit **invariant napříč typem, který zámek na úrovni entity nevidí, protože konkurenční zápisy se týkají *různých* entit** — tzv. write-skew anomálie. Klasický příklad: *"nejvýše jeden `Product` může být označen jako hrdina výlohy."* Dvě transakce, které každá nastaví příznak hrdiny na *jiném* produktu, zasáhnou různé entity, takže při `ENTITY` oba zápisy projdou a skončíte se dvěma hrdiny; `COLLECTION` způsobí, že se dva zápisy `Product` střetnou, takže jeden bude vrácen zpět. Cena je v hrubosti — serializuje *každý* zápis do kolekce, včetně produktů v nesouvisejících kategoriích — proto jej používejte pouze tehdy, když invariant skutečně nemá jednoho vlastníka. Pokud ho má — například *"právě jeden výchozí produkt na kategorii"* patří **kategorii** — modelujte příznak na této vlastnické entitě (např. `defaultProductId` na `Category`), aby konkurenční zápisy zasáhly *stejnou* entitu a zůstaly v levnějším rozsahu `ENTITY`. evitaDB nemá žádný rozsah "skupina entit sdílejících hodnotu atributu" mezi `ENTITY` a `COLLECTION`.
+- **`COLLECTION`** — síť je nakreslena kolem jedné kolekce entit. Dvě transakce jsou v konfliktu pouze tehdy, když obě změní entitu *stejného typu* — dva zápisy `Product` kolidují (i na různých produktech, např. produkt #42 a produkt #99), ale zápis `Product` a souběžný zápis `Category` probíhají vedle sebe. Sáhněte po tom k obraně **invarianty na úrovni typu, kterou zámek na úrovni entity nevidí, protože soupeřící zápisy zasahují *různé* entity** — write-skew anomálie. Klasický případ: *"nejvýše jeden `Product` může být označen jako hrdina výlohy."* Dvě transakce, které každá nastaví příznak hrdiny *jinému* produktu, dopadnou na různé entity, takže pod `ENTITY` obě potvrdí a skončíte se dvěma hrdiny; `COLLECTION` způsobí, že dva zápisy `Product` kolidují, takže jeden je vrácen zpět. Cena je hrubost — serializuje *každý* zápis do kolekce, včetně produktů v nesouvisejících kategoriích — proto ji preferujte pouze tehdy, když invariana skutečně nemá žádnou vlastnickou entitu. Pokud ji má — například *"přesně jeden výchozí produkt na kategorii"* patří **kategorii** — modelujte příznak na této entitě vlastníka (`defaultProductId` na `Category`), aby soupeřící zápisy zasáhly *stejnou* entitu a zůstaly na levnějším rozsahu `ENTITY`. evitaDB nemá rozsah "skupiny entit sdílejících hodnotu atributu" mezi `ENTITY` a `COLLECTION`.
 
-- **`ENTITY`** (výchozí) — síť je vymezena kolem jedné entity. Dvě transakce jsou v konfliktu pouze tehdy, když mění *stejnou* entitu (stejný typ **a** stejný primární klíč); souběžné úpravy dvou různých produktů se nikdy nestřetnou. Toto je zlatá střední cesta pro většinu zátěží a je to jediný rozsah, který lze dále zúžit jemnými upřesněními (viz [Krok 2](#krok-2--převedení-politiky-na-klíče-pro-každý-zapisovaný-atribut)).
+- **`ENTITY`** (výchozí) — síť je nakreslena kolem jedné entity. Dvě transakce jsou v konfliktu pouze tehdy, když mění *stejnou* entitu (stejný typ **a** stejný primární klíč); souběžné úpravy dvou různých produktů nikdy nekolidují. Toto je zlatá střední cesta pro většinu zátěží a je to jediný rozsah, který lze dále zúžit jemnými upřesněními (viz [Krok 2](#krok-2--proměna-politiky-na-klíče-pro-každé-zapisované-pole)).
 
-- **`NONE`** — žádná síť: souběžné zápisy se nikdy nestřetnou a tichým vítězem je poslední potvrzený zápis (viz varování k last-writer-wins níže).
+- **`NONE`** — žádná síť: souběžné zápisy nikdy nekolidují a poslední potvrzení tiše vítězí (viz varování na konci).
 
-Každý hrubší rozsah *obsahuje* jemnější: konflikt na úrovni `CATALOG` zahrnuje jakýkoli konflikt na úrovni `COLLECTION`, `ENTITY` nebo jemnější kolizi v jeho rámci a konflikt na úrovni `COLLECTION` zahrnuje jakýkoli konflikt na úrovni entity v dané kolekci. Toto zahrnutí je to, co [další sekce](#obsahování--hrubá-politika-vždy-přebije-jemnější) formalizuje.
+Každý hrubší rozsah *obsahuje* jemnější: konflikt `CATALOG` zahrnuje jakýkoli konflikt `COLLECTION`, `ENTITY` nebo jemnější uvnitř něj a konflikt `COLLECTION` zahrnuje jakýkoli konflikt na úrovni entity v této kolekci. Toto zahrnutí formalizuje [další sekce](#zahrnutí--hrubá-politika-vždy-vítězí-nad-jemnější).
 
 </Note>
 
-##### Krok 2 — převedení politiky na klíče (pro každý zapisovaný atribut)
+##### Krok 2 — proměna politiky na klíče (pro každé zapisované pole)
 
-Jakmile je známa politika entity, každý zapisovaný atribut určuje, jaký konfliktový klíč přispívá:
+Jakmile je známa politika entity, každé zapisované pole rozhoduje, jaký konflikt klíč přispívá:
 
-- U hrubé politiky `NONE`, `CATALOG` nebo `COLLECTION` jednotlivá pole nemají žádné slovo — dominuje hrubý rozsah (žádné klíče u `NONE`; jeden katalogový/kolekční klíč jinak). **Přepisování na úrovni položky je zde ignorováno.**
-- U hrubé politiky `ENTITY` každé pole buď vydá svůj vlastní jemnozrnný klíč, nebo spadne zpět na klíč celé entity, podle toho:
-  - jaké má pole **přepisování `ConflictResolutionOverride`** (`INHERITED` / `GRANULAR` / `ENTITY`) deklarované ve schématu atributu / asociovaných dat / reference, a pokud pole dědí,
-  - jaká je **jemnozrnná množina** politiky entity (např. obsahuje `ENTITY_ATTRIBUTE`?).
+- Pod hrubou politikou `NONE`, `CATALOG` nebo `COLLECTION` jednotlivá pole nemají vliv — dominuje hrubý rozsah (žádné klíče pod `NONE`; jeden klíč katalogu/kolekce jinak). **Přepis na úrovni položky se zde ignoruje.**
+- Pod hrubou politikou `ENTITY` každé pole vydává buď svůj vlastní jemný klíč, nebo se vrací k celému klíči entity, podle:
+  - **přepisu `ConflictResolutionOverride`** pole (`INHERITED` / `GRANULAR` / `ENTITY`) deklarovaného na schématu atributu / asociovaných dat / reference, a pokud pole dědí,
+  - **jemné sady** politiky entity (např. obsahuje `ENTITY_ATTRIBUTE`?).
 
-  `GRANULAR` zajistí, že pole má svůj vlastní klíč; `ENTITY` ho připne ke klíči celé entity; `INHERITED` (výchozí) následuje jemnozrnnou množinu. Protože přepisování na úrovni položky má efekt pouze u hrubé politiky `ENTITY`, přepisování `GRANULAR` na poli entity s politikou `NONE` nedělá **nic** — pro opětovné zapnutí detekce je třeba zvýšit *hrubou* politiku, ne pole.
+  `GRANULAR` nastaví tomuto poli vlastní klíč; `ENTITY` jej připne k celému klíči entity; `INHERITED` (výchozí) následuje jemnou sadu. Protože přepis na úrovni položky má vliv pouze pod hrubou politikou `ENTITY`, přepis `GRANULAR` na poli entity s vyhodnocenou politikou `NONE` nedělá **nic** — pro opětovné zapnutí detekce musíte zvýšit *hrubou* politiku, ne pole.
 
 <Note type="question">
 
 <NoteTitle toggles="true">
 
-##### Jak mohu zajistit, aby úpravy *stejného* atributu vedly ke konfliktu, ale úpravy *různých* atributů mohly koexistovat?
+##### Jak zajistím, aby úpravy *stejného* atributu kolidovaly, ale úpravy *různých* atributů koexistovaly?
 </NoteTitle>
 
-Představte si, že dva editoři uloží `Product` ve stejný okamžik: jeden změní `quantity`, druhý změní `name`. Chcete, aby dva souběžné zápisy **toho samého** atributu vedly ke konfliktu (aby se nikdy tiše neztratila aktualizace zásob), ale úpravy **různých** atributů aby mohly koexistovat. Přepínačem, který toto umožňuje, je zpřesnění `ENTITY_ATTRIBUTE`, deklarované ve schématu entity:
+Představte si, že dva editoři ukládají `Product` současně: jeden změní `quantity`, druhý změní `name`. Chcete, aby dvě souběžné úpravy **stejného** atributu kolidovaly (aby se aktualizace skladu nikdy tiše neztratila), ale úpravy **různých** atributů mohly koexistovat. Přepínačem je upřesnění `ENTITY_ATTRIBUTE`, deklarované na schématu entity:
 
 ```java
 session.defineEntitySchema("Product")
@@ -144,18 +163,18 @@ session.defineEntitySchema("Product")
 	.updateVia(session);
 ```
 
-Nyní každý zápis atributu nese klíč vztažený *k tomuto atributu* (`quantity of Product #42`) místo ke celé entitě, a dvě transakce se střetnou pouze tehdy, když se jejich klíče shodují:
+Nyní každý zápis atributu nese klíč vázaný na *tento atribut* (`quantity of Product #42`) místo na celý produkt a dvě transakce kolidují pouze tehdy, když se jejich klíče shodují:
 
 | Transakce A zapisuje | Transakce B zapisuje | Konflikt? | Proč |
 |---|---|---|---|
-| `quantity` u #42 | `quantity` u #42 | **ano** | identický klíč — `quantity of Product #42` |
-| `quantity` u #42 | `name` u #42 | ne | různé klíče — nezávislé části téže entity |
-| `name` u #42 | `name` u #42 | **ano** | identický klíč — `name of Product #42` |
-| `quantity` u #42 | `quantity` u #99 | ne | jiná entita |
+| `quantity` of #42 | `quantity` of #42 | **ano** | shodný klíč — `quantity of Product #42` |
+| `quantity` of #42 | `name` of #42 | ne | různé klíče — nezávislé části stejné entity |
+| `name` of #42 | `name` of #42 | **ano** | shodný klíč — `name of Product #42` |
+| `quantity` of #42 | `quantity` of #99 | ne | jiná entita |
 
-Jedna jemnost, kterou stojí za to zdůraznit: toto činí *různé* atributy nezávislými, ale **ne** vylučuje detekci konfliktu u jednotlivého atributu — dva zapisující do stejného `name` se stále střetnou (řádek 3). Záměrně zde není žádné "poslední zápis vítězí" na úrovni atributu; nejjemnější výjimka, kterou evitaDB nabízí, je *"střet pouze na stejném atributu"*, a ta platí symetricky pro každý atribut. Pokud chcete detekci pro pole zcela vypnout, musíte snížit *hrubou* politiku na `NONE` (viz varování níže), což ji vypne pro celou entitu, nikoli jen pro jedno pole.
+Jedna jemnost stojí za explicitní zmínku: toto činí *různé* atributy nezávislými, ale **ne** vyjímá žádný atribut z detekce — dva editoři upravující stejný `name` stále kolidují (řádek 3). Záměrně neexistuje per-atributní "vítězí poslední zápis"; nejjemnější výjimka, kterou evitaDB nabízí, je *"kolidovat pouze na stejném atributu,"* a platí symetricky pro každý atribut. Pro úplné vypnutí detekce pro pole musíte snížit *hrubou* politiku na `NONE` (viz varování níže), což ji vypne pro celou entitu, ne pro jedno pole.
 
-Pokud odeberete zpřesnění `ENTITY_ATTRIBUTE` (pouze `new ConflictResolution(ConflictPolicy.ENTITY)`), každý zápis atributu spadne zpět na klíč celé entity — v takovém případě by i řádek 2 vedl ke konfliktu, protože jednotkou sporu je celá entita.
+Odeberte upřesnění `ENTITY_ATTRIBUTE` (pouhý `new ConflictResolution(ConflictPolicy.ENTITY)`) a každý zápis atributu spadne zpět na klíč celé entity — řádek 2 by pak také kolidoval, protože entita jako celek je jednotkou kolize.
 
 </Note>
 
@@ -163,63 +182,63 @@ Pokud odeberete zpřesnění `ENTITY_ATTRIBUTE` (pouze `new ConflictResolution(C
 
 <NoteTitle toggles="true">
 
-##### Jak mohu uvolnit obsahový spor pouze na jednom poli, zatímco zbytek entity zůstane serializovaný?
+##### Jak uvolním kolizi jen na jednom poli, ale zbytek entity nechám serializovaný?
 </NoteTitle>
 
-Výše uvedené schéma přepíná *každý* atribut `Product` na detekci na úrovni atributu. Pokud však chcete, aby entita zůstala serializovaná jako celek, ale uvolnit obsahový spor pouze na jednom často upravovaném poli — například u `description`, kterou mnoho editorů upravuje nezávisle — deklarujte zpřesnění pro konkrétní položku pomocí `ConflictResolutionOverride` místo pro celou entitu:
+Výše uvedené schéma přepíná *každý* atribut `Product` na detekci na úrovni atributu. Pokud místo toho chcete, aby entita zůstala serializovaná jako celek, ale uvolnit kolizi na jednom často upravovaném poli — například `description`, které upravuje mnoho editorů nezávisle — deklarujte upřesnění na úrovni položky pomocí `ConflictResolutionOverride` místo na celé entitě:
 
 ```java
 session.defineEntitySchema("Product")
-	// celá entita zůstává na úrovni sporu celé entity…
+	// entita jako celek zůstává na úrovni kolize celé entity…
 	.withConflictResolution(new ConflictResolution(ConflictPolicy.ENTITY))
 	.withAttribute(
 		"description", String.class,
-		// …kromě tohoto jednoho pole, které má svůj vlastní klíč na úrovni atributu
+		// …kromě tohoto pole, které má vlastní klíč na úrovni atributu
 		whichIs -> whichIs.withConflictResolutionOverride(ConflictResolutionOverride.GRANULAR)
 	)
-	.withAttribute("quantity", Integer.class) // DĚDĚNO → spor na úrovni celé entity
+	.withAttribute("quantity", Integer.class) // INHERITED → kolize na celé entitě
 	.updateVia(session);
 ```
 
-Zde `quantity` (a každý další `DĚDĚNÝ` atribut) stále koliduje s *jakýmkoli* souběžným zápisem do stejného produktu, zatímco dvě úpravy `description` se střetnou pouze mezi sebou. Zrcadlový případ — tedy připnutí jednoho konzistenčně kritického pole na úroveň celé entity, zatímco zbytek entity běží na granularitě atributů — využívá `ConflictResolutionOverride.ENTITY` na tomto jednom poli.
+Zde `quantity` (a každé další pole s `INHERITED`) stále koliduje s jakýmkoli souběžným zápisem do zbytku produktu, zatímco dvě úpravy `description` kolidují pouze mezi sebou. Zrcadlový případ — připnutí jednoho kritického pole k celé entitě, zatímco zbytek entity běží na granularitě atributů — použije na toto pole `ConflictResolutionOverride.ENTITY`.
 
 </Note>
 
 ##### Mutace schématu
 
-Mutace schématu neumožňují přizpůsobitelné politiky řešení konfliktů a vždy používají stejnou strategii klíče konfliktu: mutace schématu entity zamítají změny ve stejné kolekci entit a mutace schématu katalogu zamítají změny ve stejném katalogu.
+Mutace schématu neumožňují přizpůsobitelné politiky konfliktů a vždy používají stejnou strategii konflikt klíčů: mutace schématu entity zamítají změny stejné kolekce entit a mutace schématu katalogu zamítají změny stejného katalogu.
 
-#### Obsahování — hrubá politika vždy přebije jemnější
+#### Zahrnutí — hrubá politika vždy vítězí nad jemnější
 
-Detekce konfliktů je založena na **obsahování, nikoli pouze na rovnosti**. Hrubý klíč konfliktu je v konfliktu se všemi jemnějšími klíči, které obsahuje, a to **v obou** časových směrech (bez ohledu na to, která transakce byla potvrzena jako první). Hierarchie klíčů stoupá následovně: `reference-attribute → reference → entity`, `attribute / associated-data / price / hierarchy → entity` a `entity → collection`; klíč `CATALOG` obsahuje vše v katalogu.
+Detekce konfliktů je založena na **zahrnutí, ne pouze na rovnosti**. Hrubý konflikt klíč koliduje se všemi jemnějšími klíči, které obsahuje, v **obou** časových směrech (bez ohledu na to, která transakce potvrdila jako první). Hierarchie klíčů stoupá `reference-attribute → reference → entity`, `attribute / associated-data / price / hierarchy → entity` a `entity → collection`; klíč `CATALOG` obsahuje vše v katalogu.
 
-To způsobuje, že následující dvojice jsou v konfliktu, i když obě strany pracují na různé úrovni podrobnosti:
+To způsobuje, že následující dvojice kolidují, i když obě strany pracují na různých granularitách:
 
-- **smazání entity** vs. granulární aktualizace atributu této entity,
-- **změna rozsahu** (přesun entity mezi rozsahy) vs. granulární aktualizace,
+- **smazání entity** vs. jemná aktualizace atributu této entity,
+- **změna rozsahu** (přesun entity mezi rozsahy) vs. jemná aktualizace,
 - **odstranění reference** vs. aktualizace atributu této reference,
-- dva souběžné **vytvoření** stejného primárního klíče přiřazeného klientem s disjunktními sadami atributů (vytvoření vždy vydává klíč na úrovni entity),
+- dvě souběžné **vytvoření** stejného klientem přiřazeného primárního klíče s disjunktními sadami atributů (vytvoření vždy vydává klíč na úrovni entity),
 - smazání entity vs. komutativní **delta** zápis.
 
 <Note type="info">
 
-Existují také speciální typy bezpečných mutací, které mohou pomoci minimalizovat konflikty. Nejužitečnější je **"delta" mutace atributu** (přičtení/odečtení hodnoty): dvě delta mutace stejného atributu jsou *komutativní*, takže spolu nikdy nekolidují. Delta mutace používejte přednostně vždy, když několik transakcí zvyšuje nebo snižuje stejnou často měněnou hodnotu (počty zásob, čítače), a k absolutním zápisům přistupujte jen tehdy, když skutečně potřebujete přepsat hodnotu. Delta, která nese kontrolu rozsahu po aplikaci (například „výsledek musí zůstat ≥ 0“), je stále v konfliktu s jakýmkoli *absolutním* přepisem stejného atributu, protože přepis by zneplatnil kontrolu rozsahu.
+Existují také speciální typy bezpečných mutací, které mohou pomoci minimalizovat konflikt. Nejvhodnější je **"delta" mutace atributu** (přičtení/odečtení hodnoty): dvě delta mutace stejného atributu jsou komutativní, takže spolu nikdy nekolidují. Sáhněte po delta mutacích vždy, když několik transakcí zvyšuje nebo snižuje stejnou horkou hodnotu (počty zásob, čítače), a k absolutním zápisům přistupujte pouze tehdy, když opravdu potřebujete přepsat. Delta, která nese kontrolu rozsahu po aplikaci (například "výsledek musí zůstat ≥ 0"), stále koliduje s jakýmkoli *absolutním* přepisem stejného atributu, protože přepis by zneplatnil rozsahovou podmínku.
 
 </Note>
 
 <Note type="warning">
 
-**`NONE` (last-writer-wins) vypíná detekci konfliktů.** Při použití `NONE` nejsou generovány žádné klíče konfliktů (jedinou výjimkou je delta s omezením rozsahu, u které je třeba provést kontrolu po aplikaci), takže konflikty zápis-zápis jsou tiše řešeny transakcí, která je potvrzena jako poslední. Stejné upozornění platí, v užším smyslu, pro každé granulární zpřesnění: pokud některý atribut vyjmete z detekce na úrovni entity, mohou dvě transakce současně měnit *různé* části téže entity a obě uspějí, což může narušit mezisoučtové invarianty (klasická anomálie write-skew). Nejjemnější granularitu volte pouze pro části, u nichž můžete zaručit nezávislost.
+**`NONE` (vítězí poslední zápis) vypíná detekci konfliktů.** Pod `NONE` se nevytvářejí žádné konflikt klíče (jedinou výjimkou je delta s omezením rozsahu, jejíž kontrola po aplikaci se musí stále provést), takže zápis-zápis konflikty jsou tiše vyřešeny transakcí, která potvrdí jako poslední. Stejné upozornění platí, v užší podobě, pro každé jemné upřesnění: vyjmutí atributu z detekce na úrovni entity znamená, že dvě transakce mohou současně změnit *různé* části stejné entity a obě uspějí, což může narušit invarianty napříč částmi (klasická write-skew anomálie). Nejjemnější granularitu volte pouze pro části, jejichž nezávislost můžete zaručit.
 
 </Note>
 
 #### Diagnostika konfliktu
 
-Když konflikt způsobí vrácení transakce, vyvolaná výjimka `ConflictingCatalogMutationException` hlásí kolidující **klíč konfliktu**, **verzi katalogu**, při které byla konfliktní změna potvrzena, **efektivní politiku**, která byla v danou chvíli platná, a **vrstvu schématu**, ze které byla vyhodnocena (schéma entity / schéma katalogu / výchozí nastavení enginu). Díky tomu lze na první pohled zjistit, zda k rollbacku došlo kvůli příliš širokému výchozímu nastavení, nebo kvůli záměrně hrubému nastavení ve schématu.
+Když konflikt vrátí transakci zpět, vyhozená `ConflictingCatalogMutationException` hlásí kolidující **konflikt klíč**, **verzi katalogu**, ve které byla kolidující změna potvrzena, **efektivní politiku**, která byla v platnosti, a **vrstvu schématu**, ze které byla vyhodnocena (schéma entity / schéma katalogu / výchozí engine). Díky tomu lze na první pohled poznat, zda rollback způsobil příliš široký výchozí stav nebo záměrně hrubé schéma.
 
-#### Konfigurace řešení konfliktů
+#### Nastavení řešení konfliktů
 
-Výchozí nastavení pro celý engine se nachází pod `transaction.conflictPolicy` v [konfiguraci serveru](../operate/configure.md). Přijímá objekt s hrubou volbou `policy` a volitelným seznamem `granularity`:
+Výchozí nastavení na úrovni engine je pod `transaction.conflictPolicy` v [konfiguraci serveru](../operate/configure.md). Přijímá objekt s hrubou `policy` a volitelným seznamem `granularity`:
 
 ```yaml
 transaction:
@@ -228,247 +247,214 @@ transaction:
     granularity: [ ENTITY_ATTRIBUTE, PRICE ]
 ```
 
-Je možné použít i jednoduchou hodnotu jako zkratku pro politiku pouze s hrubou úrovní (`conflictPolicy: ENTITY`).
+Samotná hodnota je přijata jako zkratka pro politiku pouze s hrubým rozsahem (`conflictPolicy: ENTITY`).
 
-### 2. Zápis do write-ahead logu
+### 2. Zápis do write ahead logu
 
-Všechny transakce a jejich mutace v databázích evitaDB jsou nejprve zapsány do [write-ahead logu](https://en.wikipedia.org/wiki/Write-ahead_logging). Write-ahead log (zkráceně WAL) je podrobněji popsán v [článku o úložném modelu](storage-model.md#write-ahead-log-wal). Transakce jsou do WAL přidávány v pořadí, v jakém jsou potvrzovány, přičemž verze katalogu následujících transakcí jsou vždy vyšší než u předchozích transakcí. Zápis do WAL je blokující operace, což znamená, že procesor transakcí čeká, dokud není celá transakce úspěšně zapsána do WAL souboru a synchronizována s diskem. To zajišťuje, že je transakce trvalá a lze ji obnovit v případě havárie.
+Všechny transakce a jejich mutace v databázích evitaDB jsou nejprve zapsány do [write-ahead logu](https://en.wikipedia.org/wiki/Write-ahead_logging). Write-ahead log (zkráceně WAL) je podrobněji popsán v [článku o úložném modelu](storage-model.md#write-ahead-log-wal). Transakce jsou do WAL přidávány v pořadí svých verzí katalogu, takže verze katalogu každé transakce je vždy větší než předchozí. Transakce je trvalá — a obnovitelná po pádu — jakmile byl WAL zapsán na disk.
+
+Procesor transakcí nečeká na toto zapsání, než vezme další transakci. Přidá transakci do WAL a pokračuje, zatímco samostatný úkol zapíše WAL na disk a teprve poté označí pokryté transakce jako trvalé. Vše, co je přidáno během jednoho zápisu na disk, je zapsáno při dalším zápisu, takže jedno synchronizované zapsání zařízení obslouží celou dávku transakcí (technika známá jako *group commit*). Při zatížení to znamená, že potvrzení může čekat o něco déle na konci fronty, výměnou za propustnost potvrzení, kterou neomezuje cena jednoho zápisu na disk na transakci. Pokud zápis WAL selže, katalog přestane přijímat další potvrzení, protože žádné z nich by nemohlo být trvalé.
 
 <Note type="info">
 
-Ve skutečnosti existují dva typy WAL souborů. První typ, "izolovaný" WAL, je vytvořen pro každou transakci v samostatném souboru. To umožňuje zapisovat transakce do jejich příslušných izolovaných WAL souborů současně (paralelně bez vzájemného blokování). Druhým typem je "globální" WAL soubor, do kterého jsou izolované WAL soubory transakcí kopírovány v jedné nízkoúrovňové operaci. Tato kopírovací operace je prováděna sekvenčně ve fázi "WAL persistence", jakmile je každá transakce zpracována. Izolované WAL soubory jsou ihned po zkopírování obsahu do globálního WAL souboru odstraněny.
+Dokud je transakce otevřená, její mutace jsou zaznamenávány do vlastního WAL — "izolovaného" WAL — takže souběžné transakce mohou zaznamenávat své mutace paralelně bez vzájemného blokování. Izolovaný WAL je uchováván v oblasti paměťového bufferu mimo heap, kterou si každý katalog rezervuje pro tento účel (`transactionMemoryBufferLimitSizeBytes`, rozděleno na `transactionMemoryRegionCount` oblastí, viz [konfigurace transakcí](../operate/configure.md#konfigurace-transakcí)). Když není žádná oblast volná nebo transakce překročí svou oblast, izolovaný WAL pokračuje v dočasném souboru v `transactionWorkDirectory`, což je pomalejší. Při potvrzení je izolovaný WAL připojen do sdíleného WAL katalogu jako jeden blok, bez deserializace jeho mutací, a jeho oblast nebo soubor je uvolněn.
 
-**Poznámka:** Usnadnili jsme si život tím, že jsme vynutili jediného zapisovače pro všechny datové soubory. Jinými slovy, to znamená, že můžeme zpracovávat transakce sekvenčně. Pokud bychom věděli, že transakce zapisují do neprolínajících se datových souborů, mohli bychom data zapisovat paralelně. Nicméně, protože to neočekáváme jako běžný případ použití, rozhodli jsme se to neimplementovat.
+**Poznámka:** Usnadnili jsme si život tím, že jsme vynutili jednoho zapisovatele pro všechny datové soubory. Jinými slovy, to znamená, že můžeme zpracovávat transakce sekvenčně. Pokud bychom věděli, že transakce zapisují do nepřekrývajících se datových souborů, mohli bychom data zapisovat paralelně. Protože však toto není očekávaný běžný případ, rozhodli jsme se to neimplementovat.
 
 </Note>
 
-WAL se neúčastní standardního [procesu kompakce](storage-model.md#čištění-nepořádku), takže by rostl donekonečna. Proto je nakonfigurován práh pro omezení maximální velikosti WAL souboru. Pokud je tohoto prahu dosaženo, evitaDB začne zapisovat do samostatného souboru (segmentu), ale původní soubor ponechá na místě. Jedna transakce musí být vždy plně zapsána do stejného WAL segmentu, takže obrovské transakce mohou způsobit, že velikost WAL souboru překročí nastavené limity. Počet uchovávaných WAL souborů je omezen a tento limit může být překročen pouze v případě, že změny v nich ještě nebyly aplikovány do indexů. WAL soubory jsou odstraněny, jakmile procesor transakcí potvrdí, že všechny změny byly aplikovány do indexů (a pokud běží v distribuovaném režimu, také propagovány na všechny ostatní uzly).
+WAL se neúčastní standardního [procesu kompakce](storage-model.md#čištění-nepořádku), takže by rostl neomezeně. Proto je nastaven práh pro omezení maximální velikosti souboru WAL. Pokud je práh dosažen, evitaDB začne zapisovat do samostatného souboru (segmentu), ale původní soubor ponechá na místě. Jedna transakce musí být vždy plně zapsána do stejného WAL segmentu, takže transakce větší než nastavený limit je odmítnuta s <SourceClass>evita_api/src/main/java/io/evitadb/api/exception/TransactionTooBigException.java</SourceClass>. Počet uchovávaných WAL souborů je omezen a soubor je odstraněn až poté, co každá transakce v něm je pokryta publikovaným [checkpointem](#5-checkpoint) — do té doby je WAL jedinou trvalou kopií těchto změn, takže limit může být dočasně překročen.
 
-WAL soubory jsou klíčovou součástí databáze a slouží k následujícím účelům:
+WAL soubory jsou klíčovou součástí databáze a používají se k následujícím účelům:
 
-* aplikace zmeškané potvrzené transakce do indexů na primárním uzlu (obnova po havárii)
-* replikace změn mezi více čtecími uzly
+* aplikace zmeškané potvrzené transakce do indexů na primárním uzlu (obnova po pádu).
+* replikace změn na čtecí uzly v budoucím [clusterovém nasazení](#horizontální-škálování).
 * [záloha a obnova v čase (PITR)](../operate/backup-restore.md)
 * [zachycení změn dat (CDC)](../use/api/capture-changes.md) — streamování změn do externích systémů
 * auditování v evitaLab
 
-Až do tohoto bodu, pokud dojde k výjimce, je transakce efektivně vrácena zpět, ale svět se točí dál.
+Až do tohoto bodu, pokud dojde k výjimce, je transakce efektivně vrácena zpět a ostatní transakce pokračují — s jednou výjimkou: když nelze WAL zapsat na disk, katalog přestane přijímat potvrzení, jak je popsáno výše.
 
 ### 3. Zpracování obsahu WAL
 
-V této fázi čteme nezpracovaný obsah WAL souboru a aplikujeme změny do indexů aktuální verze katalogu a vytváříme payload záznamy ve sdílených datových souborech. Tyto změny jsou izolované a stále neviditelné pro ostatní čtenáře. Tato fáze funguje v režimu "časového okna", což znamená, že se snaží přehrát co nejvíce transakcí v rámci vyhrazeného časového okna. Když je dosaženo časového limitu nebo byl zpracován celý obsah WAL souboru, procesor transakcí vytvoří novou instanci datové struktury katalogu s konkrétní verzí (tj. poslední zpracovaná transakce dostane hodnotu proměnné catalogVersion). Tato nová instance je poté předána do další fáze.
+V této fázi čteme nezpracovaný obsah WAL a přehráváme jeho mutace na aktuální verzi katalogu, aplikujeme je do indexů a zapisujeme změněné datové záznamy a stránky indexu do datových souborů. Tyto změny jsou izolované a stále neviditelné ostatním čtenářům. Tato fáze pracuje v režimu "časového okna", což znamená, že se snaží přehrát co nejvíce transakcí v jednom kole, omezeném `flushFrequencyInMillis`. Když je dosaženo časového limitu nebo byl zpracován celý obsah WAL, procesor transakcí sloučí změny všech přehrávaných transakcí najednou do nové instance datové struktury katalogu s konkrétní verzí (tj. verzí poslední zpracované transakce). Tato nová instance je poté předána do další fáze. Datové soubory jsou zapsány v rámci kola, ale na disk jsou zapsány až při dalším [checkpointu](#5-checkpoint).
 
-Pokud engine selže v této fázi, veškeré zpracování transakcí bude zastaveno. Engine nemůže přeskočit potvrzenou transakci uloženou ve WAL souboru, ani nemůže postoupit k další. Bude se neustále pokoušet přehrát poslední transakci z WAL souboru. To nakonec signalizuje chybu v databázovém engine, kterou je třeba analyzovat a opravit. Mechanismus však nezacyklí vlákno do nekonečné smyčky; vždy se pokusí zpracovat problematickou transakci znovu, jakmile bude potvrzena nová transakce.
+Engine nikdy nepřeskočí potvrzenou transakci uloženou ve WAL. Pokud přehrání transakce selže, změny kola jsou zahozeny a kolo se zkouší znovu: úloha na pozadí to opakuje krátce poté — opakovaně, pokud příčina vypadá přechodně, například když konec WAL ještě nelze přečíst — a každá nově potvrzená transakce spustí další pokus. Přehrání, které stále selhává, proto zadržuje všechny pozdější transakce, což značí chybu v databázovém engine, kterou je třeba analyzovat a opravit.
+
+Pokud k chybě dojde při zápisu změn kola do datových souborů nebo při slučování do nové instance katalogu, opakování kola nepomůže, takže engine pozastaví zpracování transakcí pro tento katalog: další potvrzení jsou odmítnuta a potvrzení již čekající ve frontě selžou. Čtenáři nejsou ovlivněni; nadále obsluhují poslední verzi katalogu, která byla úspěšně zpracována. Log uvádí, která ze dvou situací nastala. Buď se selhaná verze nikdy nedostala na disk, který je neporušený na verzi, která se stále obsluhuje, a znovunačtení katalogu přehraje transakci z WAL; nebo selhaná verze již byla na disku, v takovém případě ji musí ověřit před znovunačtením katalogu a může být nutná obnova ze zálohy.
 
 <Note type="info">
 
-Úložný model evitaDB je striktně pouze pro přidávání (append-only). Jakmile je záznam zapsán do datového souboru, nelze jej změnit ani smazat. Toto zásadní rozhodnutí nám umožňuje vyhnout se složitosti synchronizace mezi zapisovacími a čtecími vlákny. Záznamy v souboru jsou lokalizovány pomocí ukazatelů uložených v indexech. Pokud v indexu není ukazatel na záznam, je záznam považován za odpad a je automaticky odstraněn při příští kompakci.
+Úložný model evitaDB je striktně pouze přidávací. Jakmile je záznam zapsán do datového souboru, nelze jej změnit ani smazat. Toto zásadní rozhodnutí nám umožňuje vyhnout se složitosti synchronizace mezi zapisovacími a čtecími vlákny. Záznamy v souboru jsou lokalizovány pomocí ukazatelů uložených v indexech. Pokud v indexu není na záznam ukazatel, je záznam považován za odpad a je automaticky odstraněn při příští kompakci.
 
 </Note>
 
 ### 4. Propagace nové verze katalogu
 
-Tato fáze je velmi rychlá a jednoduše zahrnuje nahrazení kořenového ukazatele "aktuální" instance katalogu nově vytvořenou. Jakmile je hotovo, nově vytvořená sezení/transakce uvidí změny provedené v této konkrétní transakci. Starší instance katalogu není okamžitě odstraněna, ale je ponechána v paměti, dokud nejsou uzavřena všechna sezení používající tuto verzi katalogu (jak vyžaduje úroveň izolace snapshot). Jakmile již žádná sezení nepoužívají starou instanci katalogu, je odstraněna z paměti a poté se o ni postará garbage collector Javy.
+Tato fáze je velmi rychlá a spočívá jednoduše v nahrazení kořenového ukazatele "aktuální" instance katalogu nově vytvořenou. Jakmile je dokončena, nově vytvořená sezení vidí změny provedené ve zpracovaných transakcích a potvrzení čekající na `WAIT_FOR_CHANGES_VISIBLE` jsou uvolněna. Stará instance katalogu není ihned odstraněna, ale je držena v paměti, dokud nejsou všechna sezení používající tuto verzi katalogu uzavřena (jak vyžaduje úroveň snapshot isolation). Jakmile již žádné sezení starou instanci nepoužívá, je odstraněna z paměti a poté ji převezme garbage collector Javy.
+
+### 5. Checkpoint
+
+Zpřístupnění nové verze katalogu ještě neznamená, že datové soubory jsou trvalé: bajty zapsané ve fázi 3 mohou stále být v page cache operačního systému. Checkpoint je zapíše na disk a poté zapíše [bootstrap záznam](storage-model.md#zaváděcí-soubor), který na ně ukazuje — jediný akt, který způsobí, že se nový stav stane tím, ze kterého katalog po restartu startuje. Checkpointy běží každých `checkpointIntervalInMillis` (výchozí každou sekundu) nebo na konci každého kola, pokud je interval nastaven na `0`.
+
+Tím není oslabena žádná záruka daná klientovi. Potvrzené potvrzení je trvalé, protože je ve WAL, ne proto, že byly datové soubory checkpointovány: vše, co bylo zapsáno po posledním checkpointu, je po restartu přehráno z WAL. To, co interval mění, je retence WAL a čas přehrání po restartu výměnou za propustnost zápisu — checkpoint stojí pevný počet zápisů na disk bez ohledu na to, kolik transakcí pokrývá. Nastavení nemá vliv, pokud je `storage.syncWrites` vypnuto.
 
 ## Horizontální škálování
 
 <Note type="warning">
 
-Distribuovaný režim evitaDB je stále ve vývoji (viz [issue #109](https://github.com/FgForrest/evitaDB/issues/109)).
+Distribuovaný režim evitaDB je stále ve fázi vývoje (viz [issue #109](https://github.com/FgForrest/evitaDB/issues/109)).
 
 </Note>
 
-Plánujeme implementovat replikační model podobný [streaming replication v PostgreSQL](https://scalegrid.io/blog/comparing-logical-streaming-replication-postgresql/)
-nebo [statement-based replication v MySQL](https://dev.mysql.com/doc/refman/8.0/en/replication-sbr-rbr.html). evitaDB je navržena pro prostředí s převahou čtení, proto plánujeme model s jedním masterem a více čtecími uzly s dynamickou volbou mastera (leader election). Všechny zápisy budou směřovat na master uzel, který bude udržovat primární [WAL](storage-model.md#write-ahead-log-wal).
+evitaDB je navržena pro prostředí s převahou čtecích operací, takže v distribuovaném režimu bude existovat pouze jeden zapisovač: jeden uzel leader bude přijímat všechny zápisy a udržovat primární [WAL](storage-model.md#write-ahead-log-wal), zatímco repliky budou tento WAL streamovat a přehrávat lokálně. Jakmile transakce dosáhne fáze [propagace katalogu](#4-propagace-nové-verze-katalogu) na leaderu, její mutace budou streamovány do replik. Všechny konflikty jsou řešeny na leaderu před zápisem transakce do WAL, takže se očekává, že každá replika úspěšně přehraje každou mutaci.
 
-Všechny čtecí uzly udržují otevřené spojení s master uzlem, streamují a lokálně přehrávají změny v WAL souboru. Toto spojení je vždy otevřené a stahuje všechny změny obsažené ve WAL souboru na každý replikační uzel. To znamená, že jakmile zpracování transakce dosáhne finální fáze [propagace katalogu](#4-propagace-nové-verze-katalogu), mutace se začnou streamovat na repliky. Všechny konflikty jsou řešeny na master uzlu před potvrzením transakce a zápisem do WAL souboru, takže se očekává, že všechny mutace budou úspěšně zpracovány všemi replikami.
+Uzel budou koordinovat pomocí [Viewstamped Replication](https://dspace.mit.edu/handle/1721.1/71763), replikačního protokolu postaveného na jednom primárním uzlu, který v případě selhání přebírají repliky — model, který odpovídá výše popsanému návrhu s jedním zapisovačem:
 
-Když je do clusteru přidán nový replikační uzel, vybere si jinou repliku nebo master uzel a stáhne si binární verzi jejich datových souborů, které jsou očištěny od zastaralých záznamů (viz [aktivní záloha](storage-model.md#zálohování-a-obnovení)). Streamovací producent zahazuje zastaralé záznamy od správce datových souborů (vybraný replikační nebo master uzel) za běhu, takže na nový uzel není streamována žádná zastaralá data. Proces zálohování je vždy uzamčen na platná data v konkrétní verzi katalogu (včetně pozice ve WAL souboru) a díky append-only povaze datových souborů není nutné pozastavovat zpracování nových transakcí na tomto uzlu a uzel funguje jako obvykle. Všechny tyto operace probíhají na "binární úrovni", takže vytvoření nové repliky je poměrně rychlý proces.
+- informace o topologii clusteru budou verzované a ukládány ve stavu enginu, který se bude měnit pouze na leaderu
+- leader si udrží své vedení pomocí zamčeného zámku; pokud se mu nepodaří obnovit zámek nebo havaruje, jakákoli replika, která získá sdílený zámek, může zahájit převzetí vedení
+- transakce budou nést epochu, aby bývalý leader nemohl pokračovat v zápisu po převzetí novým leaderem
+- evitaDB definuje obecné API pro tento protokol, s počáteční implementací pro Kubernetes
 
-## Izolace paralelních transakcí podrobně
+Klienti budou používat dva endpointy: `evita-ro` pro read-only sezení a `evita-rw` pro read-write sezení. Když leader selže, bude odstraněn z endpointu `evita-rw` a nový leader se tam zaregistruje, jakmile si sladí svůj stav. Do té doby bude cluster poskytovat pouze čtení, takže klient, jehož read-write spojení se přeruší, se bude muset znovu připojit a operaci zopakovat.
 
-Je třeba řešit dvě oblasti týkající se transakcí:
+Nový replikační uzel začne z binární kopie datových souborů jiného uzlu, očištěné od zastaralých záznamů stejným způsobem jako [aktivní záloha](storage-model.md#zálohování-a-obnovení), a poté dožene zpoždění přehráváním WAL. Protože datové soubory jsou pouze přidávací (append-only), uzel poskytující kopii nebude muset pozastavit své vlastní zpracování transakcí, a protože kopie probíhá na "binární úrovni", přidání repliky bude poměrně rychlý proces.
 
-1. payload dat záznamů
+## Paralelní izolace transakcí podrobně
+
+Je třeba řešit dvě oblasti související s transakcemi:
+
+1. datová část záznamu (payload)
 2. indexy odkazující na tato data
 
-### Izolace nekomitovaných payload dat záznamů
+### Izolace necommitnutých datových částí záznamu
 
-Nekomitované transakce zapisují svá payload data do dočasné paměti, která je vymazána po dokončení transakce (ať už commit, nebo rollback). Dlouhé transakce s velkými payloady mohou aktuálně ovlivnit zdraví databázového engine, proto doporučujeme se takovým transakcím vyhýbat.
+Necommitnuté transakce uchovávají své změny na dvou místech, která jsou uvolněna při ukončení transakce (ať už commit nebo rollback): mutace jsou zaznamenány v izolovaném WAL transakce (viz [WAL persistence](#2-zápis-do-write-ahead-logu)), který žije mimo heap a přetéká do dočasného souboru, a změněné indexové struktury a datové části záznamů jsou uchovávány v diff vrstvách na Java heapu. Dlouhé transakce s velkými datovými částmi mohou aktuálně ovlivnit zdraví databázového enginu, proto doporučujeme se takovým transakcím vyhýbat.
 
 <Note type="warning">
 
-Transakční paměť se nachází na Java heapu spolu se všemi ostatními klíčovými datovými strukturami evitaDB. Pokud je transakce velmi velká, může spotřebovat veškerou dostupnou paměť, což způsobí `OutOfMemoryException` a ovlivní zbytek systému, včetně pouze-čtecích sezení. Abychom tomu zabránili, musíme omezit rozsah transakce. Získání informací o velikosti datových struktur však není na [Java platformě](https://dzone.com/articles/java-object-size-estimation-measuring-verifying) jednoduchý úkol a můžeme získat pouze hrubý odhad. Plánujeme vypočítat odhad velikosti transakce a omezit celkovou velikost transakce i celkovou velikost všech paralelně zpracovávaných transakcí, abychom zabránili vyčerpání veškeré volné paměti. Ale toto je stále ve vývoji - [viz issue #877](https://github.com/FgForrest/evitaDB/issues/877).
+Diff vrstvy se nacházejí na Java heapu spolu se všemi ostatními klíčovými datovými strukturami evitaDB. Pokud je transakce velmi velká, může spotřebovat veškerou dostupnou paměť, což způsobí `OutOfMemoryError` a ovlivní zbytek systému, včetně read-only sezení. Abychom tomu předešli, musíme omezit rozsah transakce. Získání informací o velikosti datových struktur však není na [Java platformě](https://dzone.com/articles/java-object-size-estimation-measuring-verifying) jednoduché a lze získat pouze hrubý odhad. Plánujeme vypočítat odhad velikosti transakce a omezit celkovou velikost transakce i celkovou velikost všech paralelně zpracovávaných transakcí, abychom zabránili vyčerpání veškeré volné paměti. Toto je však stále ve vývoji - [viz issue #877](https://github.com/FgForrest/evitaDB/issues/877).
 
 </Note>
 
 ### Izolace změn v paměťových indexech
 
-Druhá část — indexy — je místo, kde leží veškerá složitost. Často používaným přístupem v databázích je mechanismus zamykání tabulek/řádků nebo číslo ID transakce uložené vedle ukazatele na záznam v B-stromu. To se konzultuje, když má být záznam přečten/aktualizován v konkrétní transakci (viz [Goetz Graefe Modern B-Tree Techniques](https://w6113.github.io/files/papers/btreesurvey-graefe.pdf), nebo tým Helsinské univerzity [Concurrency Control for B-Trees with Differential Indices](https://citeseerx.ist.psu.edu/viewdoc/download?doi=10.1.1.85.602&rep=rep1&type=pdf)).
+Druhá část — indexy — je místem, kde spočívá veškerá složitost. Často používaným přístupem v databázích je mechanismus zamykání tabulek/řádků nebo číslo ID transakce uložené vedle ukazatele na záznam v B-stromu. To se konzultuje, když má být záznam čten/aktualizován v konkrétní transakci (viz [Goetz Graefe Modern B-Tree Techniques](https://doi.org/10.1561/1900000028) nebo tým Helsinské univerzity [Concurrency Control for B-Trees with Differential Indices](https://doi.org/10.1109/IDEAS.2000.880589)).
 
-Protože všechny indexy držíme v paměti, uchovávání 8B `catalogVersion` vedle každého záznamu by vyžadovalo hodně paměti, a proto můžeme použít jiný přístup: softwarová transakční paměť. Myšlenka je udržovat původní datovou strukturu neměnnou a vytvořit vrstvu rozdílů (diff), která se aplikuje za běhu při čtení upravených dat, ale pouze vláknem, které zpracovává otevřenou transakci. Tímto způsobem se vyhneme zamykání indexů a umožníme více transakcím číst a zapisovat do sdílené "neměnné" základny současně.
+Protože všechny indexy držíme v paměti, uchovávání 8B `catalogVersion` vedle každého záznamu by vyžadovalo hodně paměti, a proto můžeme použít jiný přístup: softwarová transakční paměť. Myšlenka je udržovat původní datovou strukturu neměnnou a vytvořit diff vrstvu, která se aplikuje za běhu při čtení změněných dat, ale pouze vláknem, které obsluhuje otevřenou transakci. Tímto způsobem se vyhneme zamykání indexů a umožníme více transakcím současně číst a zapisovat do sdílené "neměnné" základny.
 
-Naše indexy se skládají z více transakčních datových struktur, které jsou podrobněji vysvětleny v [referenční sekci](#transakční-datové-struktury).
+Naše indexy se skládají z několika transakčních datových struktur, které jsou podrobněji vysvětleny v [referenční sekci](#transakční-datové-struktury).
 
 #### Softwarová transakční paměť
 
-Izolujeme souběžné aktualizace indexů prováděné různými vlákny tím, že je ukládáme do samostatných paměťových bloků ve formě překryvné vrstvy rozdílů pro čtení a zápis, která obaluje původní, neměnnou datovou strukturu. Když vlákno čte data během transakce, přistupuje k nim přes překryvnou vrstvu, která aplikuje rozdíl v reálném čase, což umožňuje transakci dynamicky vidět své vlastní změny. Pokud v transakci nejsou žádné aktualizace, nejsou ani žádné vrstvy rozdílů, což znamená, že transakce čte přímo z podkladové neměnné datové struktury. Protože jsou překryvné vrstvy uloženy v ThreadLocal objektu navázaném na vlákno zpracovávající konkrétní transakci, transakce nemohou vidět změny ostatních. Tento přístup je často označován jako softwarová transakční paměť [STM](https://en.wikipedia.org/wiki/Software_transactional_memory).
+Izolujeme souběžné aktualizace indexů prováděné různými vlákny, umístěním do samostatných paměťových bloků ve formě read-write diff overlaye, který obaluje původní, neměnnou datovou strukturu. Když vlákno čte data během transakce, přistupuje k nim přes overlay, který v reálném čase aplikuje diff, což transakci umožňuje dynamicky vidět vlastní změny. Pokud v transakci nejsou žádné aktualizace, nejsou ani diff vrstvy, což znamená, že transakce čte přímo z podkladové neměnné datové struktury. Diff overlaye jsou uloženy v ThreadLocal objektu vázaném na vlákno zpracovávající konkrétní transakci, takže transakce nemohou vidět změny ostatních. Tento přístup se často označuje jako softwarová transakční paměť [STM](https://en.wikipedia.org/wiki/Software_transactional_memory).
 
 ##### Atomické transakce
 
-Jediný způsob, jak učinit transakční změny atomickými, je shromáždit všechny změny do volatilní vrstvy rozdílů, která je použita pouze pro konkrétní transakci. Při potvrzení transakce musí být vytvořena nová instance celé datové struktury katalogu (tj. nové instance aktualizovaných kolekcí entit, indexů atd.). Tato nová instance poté nahradí aktuální instanci katalogu jediným voláním metody `AtomicReference#compareAndExchange`.
+Jediný způsob, jak učinit transakční změny atomickými, je shromáždit všechny změny do volatilní diff vrstvy, kterou používá pouze konkrétní transakce. Během otevřené transakce tato vrstva umožňuje číst vlastní změny; samotné mutace jsou zaznamenány v izolovaném WAL. Při commitu je vrstva splnila svůj účel a je zahozena — změny jsou aplikovány do sdíleného katalogu ve [fázi 3](#3-zpracování-obsahu-wal), kde jsou mutace jedné nebo více commitnutých transakcí přehrány z WAL na nejnovější verzi katalogu, opět do diff vrstev, a najednou sloučeny do nové instance katalogové datové struktury (tj. nové instance aktualizovaných kolekcí entit, indexů atd.). Tato nová instance pak nahradí aktuální instanci katalogu jediným atomickým přepnutím reference.
 
 <Note type="info">
 
-Ačkoli uvádíme, že celá datová struktura katalogu má být reinstancována, není to zcela pravda. Pokud by tomu tak bylo, byly by transakce příliš nákladné pro velké datové sady a mechanismus by nebyl proveditelný. Ve skutečnosti vytváříme nové instance pouze pro změněné části datových struktur katalogu a samotný katalog. Představte si datovou strukturu katalogu jako strom, s instancí katalogu na vrcholu a všemi vnitřními daty jako orientovaný acyklický graf. Uvědomíte si, že nové instance jsou potřeba pouze pro změněnou datovou strukturu samotnou plus všechny její "rodiče" směrem ke katalogu na vrcholu grafu. Tato technika se nazývá [path copying](https://en.wikipedia.org/wiki/Persistent_data_structure#Path_copying).
+Ačkoli uvádíme, že celá katalogová datová struktura bude reinstancována, není to úplně pravda. Pokud by tomu tak bylo, transakce by byly příliš nákladné pro velké datové sady a tento mechanismus by nebyl proveditelný. Ve skutečnosti vytváříme nové instance pouze pro změněné části katalogových datových struktur a samotného katalogu. Představte si katalogovou datovou strukturu jako strom, s instancí katalogu nahoře a všemi vnitřními daty jako orientovaným acyklickým grafem. Uvědomíte si, že nové instance jsou potřeba pouze pro změněnou datovou strukturu samotnou a všechny její "rodiče" směrem k instanci katalogu nahoře v grafu. Tato technika se nazývá [path copying](https://en.wikipedia.org/wiki/Persistent_data_structure#Path_copying).
 
 </Note>
 
-Pokud je transakce vrácena zpět, jednoduše zahodíme celý paměťový blok vrstvy rozdílů z ThreadLocal proměnné a necháme garbage collector Javy, aby se o něj postaral.
+Pokud je transakce vrácena zpět (rollback), jednoduše zahodíme celý paměťový blok diff vrstvy z ThreadLocal proměnné, uvolníme její izolovaný WAL a necháme zasáhnout garbage collector Javy.
 
 <Note type="info">
 
-Přístup s vrstvou rozdílů se nepoužívá ve speciálním případě <SourceClass>evita_store/evita_store_key_value/src/main/java/io/evitadb/store/offsetIndex/OffsetIndex.java</SourceClass>. Tento index sleduje všechny pozice záznamů v datovém souboru v jedné hash mapě, což umožňuje rychlý přístup k payload záznamům v čase O(1). Přestavba tohoto indexu pomocí vrstvy rozdílů by znamenala neustálé realokace celé hash mapy, což by bylo neefektivní. Proto tento index uchovává pouze nejnovější ukazatele na záznamy a sleduje všechny změny této mapy mezi aktuální a předchozí verzí katalogu. Tato historie je uchovávána tak dlouho, dokud existuje sezení používající konkrétní starou verzi katalogu. Sezení zaměřená na staré verze katalogu narazí na hodnotu, kterou by neměla vidět, takže analyzují historii tohoto záznamu a získají správný ukazatel pro svou verzi katalogu.
+Přístup s diff vrstvou se nepoužívá ve speciálním případě <SourceClass>evita_store/evita_store_key_value/src/main/java/io/evitadb/store/offsetIndex/OffsetIndex.java</SourceClass>. Tento index sleduje pozici každého záznamu v datovém souboru v jedné mapě a poskytuje rychlý přístup O(1) k datovým záznamům. Místo diff vrstvy udržuje jednu neměnnou [persistentní hash mapu](https://en.wikipedia.org/wiki/Hash_array_mapped_trie) pozic záznamů pro každou uchovávanou verzi katalogu. Nová verze kopíruje pouze tu část mapy, která se změnila, a zbytek sdílí se svým předchůdcem, takže uchovávání mnoha verzí stojí málo paměti. Sezení zaměřené na starší verzi katalogu jednoduše čte mapu nejnovější verze, která nepřevyšuje jeho vlastní — jeden bezlockový lookup. Verze, které již žádné sezení nepoužívá, jsou uvolněny při publikování další verze.
 
 </Note>
 
 ##### Prevence ztráty aktualizací
 
-Klíčovým problémem popsaného přístupu je, že aktualizace mohou být snadno ztraceny, pokud vrstva rozdílů není aplikována na původní datovou strukturu a zahrnuta do procesu nové instanciace katalogu.
+Klíčovým problémem popsaného přístupu je, že aktualizace mohou být snadno ztraceny, pokud diff vrstva není aplikována na původní datovou strukturu a zahrnuta do procesu nové instanciace katalogu.
 
-Abychom tomuto problému předešli, sledujeme každou vrstvu rozdílů vytvořenou v konkrétní transakci a označíme ji jako spotřebovanou procesem instanciace při potvrzení transakce. Nakonec na konci transakce zkontrolujeme, že všechny vrstvy rozdílů byly označeny jako zpracované; pokud ne, je vyvolána výjimka a transakce je vrácena zpět. To připomíná [podvojné účetnictví](https://www.investopedia.com/terms/d/double-entry.asp), kde každá kladná operace musí být doprovázena zápornou.
+Abychom tomuto problému předešli, sledujeme každou diff vrstvu vytvořenou v konkrétní transakci a označíme je jako spotřebované instančním procesem při commitu transakce. Nakonec na konci transakce ověříme, že všechny diff vrstvy byly označeny jako zpracované; pokud ne, je vyhozena výjimka a transakce je vrácena zpět. To připomíná [podvojné účetnictví](https://www.investopedia.com/terms/d/double-entry.asp), kde každá kladná operace musí být doprovázena zápornou.
 
-Takové problémy se vyskytují během vývoje, takže musí existovat způsob, jak tyto problémy identifikovat a vyřešit. To je ve skutečnosti velmi obtížné, protože může existovat tisíce vrstev rozdílů a přiřazení konkrétní vrstvy jejímu tvůrci/vlastníkovi je náročné. Proto přiřazujeme jedinečné ID verze transakčního objektu při vytvoření vrstvy rozdílů a zahrnujeme jej do výjimky vyvolané pro nesebrané vrstvy rozdílů. Když problémovou transakci replikujeme v testu, vrstva rozdílů dostane opakovaně stejné ID verze a můžeme sledovat přesný okamžik a místo jejího vzniku umístěním podmíněného breakpointu do třídy generátoru ID verze.
+Takové problémy se vyskytují během vývoje, proto musí existovat způsob, jak tyto problémy identifikovat a vyřešit. To je však velmi složité, protože může existovat tisíce diff vrstev a přiřadit konkrétní vrstvu jejímu tvůrci/vlastníkovi je náročné. Proto při vytvoření diff vrstvy přiřazujeme jedinečné ID verze transakčního objektu a zahrnujeme jej do výjimky vyvolané pro nesebrané diff vrstvy. Když problémovou transakci replikujeme v testu, diff vrstva opakovaně získá stejné ID verze a můžeme přesně vystopovat okamžik a místo jejího vzniku pomocí podmíněného breakpointu ve třídě generátoru ID verzí.
 
 ##### Testování
 
-Integrita datových struktur je pro databázi zásadní. Kromě standardních jednotkových testů existuje vždy jeden "generační" test, který používá [property based testing approach](https://en.wikipedia.org/wiki/Property_testing). Tyto testy používají dvě datové struktury: naši testovanou STM implementaci a [test double](https://en.wikipedia.org/wiki/Test_double) reprezentovanou ověřenou externí implementací. Například v generačním testu datové struktury <SourceClass>evita_engine/src/main/java/io/evitadb/index/map/TransactionalMap.java</SourceClass> používáme implementaci JDK HashMap jako test double.
+Integrita datových struktur je pro databázi zásadní. Kromě standardních jednotkových testů je vždy jeden "generační" test využívající přístup [property based testing](https://en.wikipedia.org/wiki/Property_testing). Tyto testy používají dvě datové struktury: naši testovanou STM implementaci a [test double](https://en.wikipedia.org/wiki/Test_double) reprezentovanou dobře prověřenou externí implementací. Například v generačním testu datové struktury <SourceClass>evita_engine/src/main/java/io/evitadb/index/map/TransactionalMap.java</SourceClass> používáme jako test double implementaci JDK HashMap.
 
 Testovací sekvence je vždy podobná.
 
-1. na začátku testu jsou vytvořeny jak testovaná instance, tak test double instance
+1. na začátku testu jsou vytvořeny instance testované i test double struktury
 2. obě jsou naplněny stejnými počátečními náhodnými daty
 3. v iteraci s náhodným počtem opakování:
-   - je vybrána náhodná operace a provedena s náhodnou hodnotou na obou instancích (například "vložit hodnotu X" nebo "odstranit hodnotu Y")
-   - test poté ověří, že změny jsou ihned viditelné na testované instanci
-   - transakce je potvrzena (commit)
+   - je vybrána náhodná operace a provedena s náhodnou hodnotou na obou instancích (např. "vložit hodnotu X" nebo "odstranit hodnotu Y")
+   - test ověří, že změny jsou ihned viditelné na testované instanci
+   - transakce je commitnuta
 4. po commitu jsou obsahy obou datových struktur porovnány a musí být shodné
 5. nové instance datových struktur jsou vytvořeny s počátečními daty převzatými z výsledku commitu
-6. kroky 3-5 se opakují do nekonečna
+6. kroky 3-5 se opakují, dokud nevyprší časový limit; každý běh používá nové náhodné semínko, které je reportováno, aby bylo možné selhání přesně reprodukovat
 
-Jakmile tento generační test běží několik minut bez problémů, můžeme si být jisti, že STM datová struktura je správně implementována. Vždy však existuje malá šance, že samotný test je nesprávný. [Quis custodiet ipsos custodes?](https://en.wikipedia.org/wiki/Quis_custodiet_ipsos_custodes%3F)
+Jakmile tento generační test běží několik minut bez problémů, můžeme si být jisti, že STM datová struktura je správně implementována. Vždy však existuje malá šance, že samotný test je chybný. [Quis custodiet ipsos custodes?](https://en.wikipedia.org/wiki/Quis_custodiet_ipsos_custodes%3F)
 
 ## Transakční datové struktury
 
-<Note type="warning">
-
-**Datové struktury budou nahrazeny**
-
-Většina transakčních datových struktur je suboptimální, protože při commitu kopíruje celý obsah do nové instance třídy (původní instance musí zůstat nezměněná pro ostatní čtenáře). Naším hlavním cílem byl výkon čtení, takže výkon zápisu nebyl prioritou. Plánujeme v budoucnu zlepšit výkon těchto datových struktur (viz issue [#760](https://github.com/FgForrest/evitaDB/issues/760)) a vytvořit Clojure datové struktury, které jsou ověřené a fungují v prostředí přátelském k neměnnosti (například [HAMT](https://en.wikipedia.org/wiki/Hash_array_mapped_trie)).
-
-</Note>
+Naše indexy jsou složeny z malého počtu transakčních datových struktur. Protože původní instance musí zůstat nezměněná pro ostatní čtenáře, náklady commitu závisí na tom, kolik struktury je třeba zkopírovat. Struktury, které drží velká nebo často měněná data — B+ stromy, persistentní hash mapy a bitmapy — proto sdílí vše, co se nezměnilo, s předchozí verzí a kopírují pouze části dotčené transakcí, takže náklady commitu jsou úměrné velikosti změny, nikoli velikosti indexu. Stejná granularita se promítá i na disk: velký index založený na stromu je uložen jako samostatné listové stránky a commit přepisuje pouze stránky, které změnil.
 
 ### Transakční pole (seřazené)
 
-Transakční pole (např. <SourceClass>evita_engine/src/main/java/io/evitadb/index/array/TransactionalIntArray.java</SourceClass> a podobné) napodobuje chování běžného pole a existuje několik jeho implementací.
+<SourceClass>evita_engine/src/main/java/io/evitadb/index/array/TransactionalIntArray.java</SourceClass> napodobuje chování obyčejného pole primitivních čísel `int`. Pole je přirozeně seřazené a neumožňuje duplicitní hodnoty. Proto při jakémkoli vkládání/odstraňování pole ví, které indexy budou interně ovlivněny. Není možné nastavit hodnotu na index předaný z vnější logiky. Databáze jej používá pro malé množiny ID záznamů, například potomky uzlu v hierarchickém indexu.
 
-- TransactionalIntArray: pro ukládání primitivních čísel `int`
-- TransactionalObjectArray: pro ukládání běžných objektů libovolného typu
-- TransactionalComplexObjectArray: pro ukládání vnořených objektových struktur, které umožňují slučování a automatické odstranění "prázdných" kontejnerů.
+V transakčním režimu jdou všechny aktualizace do transakční vrstvy, která zachytává:
 
-Všechna pole jsou přirozeně seřazena. V případě objektových implementací musí být objekt porovnatelný. Implementace pole neumožňuje duplicitní hodnoty. Proto v případě jakýchkoli vkládání/odstraňování pole interně ví, které indexy budou ovlivněny. Není možné nastavit hodnotu na index předaný z vnější logiky.
+- vkládání na určité indexy do interního pole vložených hodnot
+- mazání na určité indexy do interního pole odstraněných indexů.
 
-Všechny tyto implementace sdílejí stejnou myšlenku: v transakčním režimu všechny aktualizace směřují do transakční překryvné vrstvy, která zachycuje:
+S využitím těchto informací může STM pole sestavit nové pole kombinující původní hodnoty se všemi změnami. Aby se zabránilo vytváření nového pole (a alokacím paměti) při každé operaci, existují optimalizované metody, které pracují přímo na diffu:
 
-- vkládání na určité indexy v interním poli vložených hodnot
-- mazání na určité indexy v interním poli odstraněných indexů.
-
-Pomocí těchto informací může STM pole sestavit nové pole kombinující původní hodnoty se všemi změnami. Aby se zabránilo vytváření nového pole (a alokacím paměti) pro každou operaci, existují optimalizované metody, které pracují přímo na diffu:
-
-* `indexOf`
 * `contains`
-* `length`
-
-Třída <SourceClass>evita_engine/src/main/java/io/evitadb/index/array/TransactionalComplexObjArray.java</SourceClass> je mnohem složitější — přijímá funkce, které pracují s vnořenými strukturami.
-
-- `BiConsumer producer`: tato funkce vezme dva kontejnery a spojí je do jednoho výstupního kontejneru obsahujícího agregovaná vnořená data
-- `BiConsumer reducer`: tato funkce vezme dva kontejnery a odstraní/odečte vnořená data druhého kontejneru od prvního
-- `Predicate obsoleteChecker`: tato funkce testuje, zda kontejner obsahuje nějaká vnořená data. Pokud ne, může být kontejner považován za odstraněný; predikát je konzultován po redukční operaci
-
-Tato implementace umožňuje částečně aktualizovat objekty, které obsahuje. Například uvažujme záznam s následující strukturou:
-
-* `String: label`
-* `int[]: recordIds`
-
-Pokud pak vložíme dva takové záznamy do TransactionalComplexObjectArray s následujícími daty:
-
-* label = `a` recordIds = `[1, 2]`
-* label = `a` recordIds = `[3, 4]`
-
-Pole vrátí výsledek s jedním záznamem: `a`: `[1, 2, 3, 4]`.
-
-Pokud odstraníme záznam `a`: `[2, 4]`, pole vrátí výsledek: `a`: `[1, 3]`.
-
-Pokud odstranění aplikujeme znovu - `a`: `[1, 3]`, pole vrátí prázdný výsledek.
-
-Bohužel s touto implementací nemůžeme poskytnout optimalizované metody jako:
-
-* `indexOf`
-* `length`
-
-Nejprve musíme vypočítat celé sloučené pole, abychom k těmto vlastnostem získali přístup. Tato datová struktura by mohla být významně optimalizována, ale je také poměrně náročná na správnou implementaci kvůli povaze vnořených struktur.
+* `getLength`
+* `isEmpty`
 
 ### Transakční neuspořádané pole
 
-Tato verze transakčního pole se liší od [předchozí](#transakční-pole-seřazené) tím, že umožňuje duplicitní hodnoty. Je také neuspořádané a umožňuje klientovi řídit, kam budou nové hodnoty vloženy nebo stávající odstraněny.
+Tato verze transakčního pole se liší od [předchozí](#transakční-pole-seřazené) tím, že není seřazená a umožňuje klientovi ovládat pozici, na kterou jsou nové hodnoty vkládány nebo stávající odebírány. Hodnoty zůstávají unikátní. Databáze používá jedinou implementaci této struktury: <SourceClass>evita_engine/src/main/java/io/evitadb/index/array/TransactionalUnorderedIntArray.java</SourceClass>, která uchovává pořadí záznamů v sort a chain indexech.
 
-Databáze vyžaduje pouze jednu implementaci této struktury: <SourceClass>evita_engine/src/main/java/io/evitadb/index/array/TransactionalUnorderedIntArray.java</SourceClass>.
-
-Implementace vrstvy rozdílů pro neuspořádané pole je v podstatě stejná jako pro [uspořádané pole](#transakční-pole-seřazené), s jednou výjimkou. Vložené hodnoty si uchovávají informaci o relativním indexu v rámci segmentu vloženého na konkrétní pozici v původním poli.
-
-Toto pole má speciální, rychlou implementaci, která pracuje na vrstvě rozdílů pro následující metody:
-
-* `indexOf`
-* `contains`
-* `length`
-
-### Transakční seznam
-
-<SourceClass>evita_engine/src/main/java/io/evitadb/index/list/TransactionalList.java</SourceClass> napodobuje chování rozhraní Java util List, což umožňuje obsahovat libovolný objekt. Seznam může obsahovat duplicity a je neuspořádaný. Aktuální implementace je suboptimální a mohla by být vylepšena podobně jako [neuspořádané pole](#transakční-neuspořádané-pole).
-
-Vrstva rozdílů obsahuje seřazenou množinu indexů, které byly odstraněny z původního seznamu, a také mapu nových hodnot a indexů, na které byly vloženy. Když je do vrstvy rozdílů vložena nebo z ní odstraněna nová položka, všechny indexy za touto hodnotou je třeba inkrementovat nebo dekrementovat. Proto má operace "přidat/odebrat první" vždy složitost O(N). Naproti tomu neuspořádané pole rozděluje vkládání do více segmentů, takže složitost je obvykle nižší — O(N) je pouze nejhorší případ pro neuspořádané pole.
+Pole nemá vlastní diff vrstvu. Je to fasáda nad dvěma koordinovanými [B+ stromy](#b-strom): *strom pozic*, který uchovává hodnoty v jejich logickém pořadí a odpovídá na poziční dotazy počítáním přes své uzly, a *index hodnot*, který mapuje každou hodnotu na její místo ve stromu pozic. Oba stromy izolují transakční změny stejným způsobem jako každý B+ strom, takže vkládání, odebírání a vyhledávání pozice hodnoty (`indexOf`) trvá O(log N), bez realokace celého pole.
 
 ### Transakční mapa
 
-Třída <SourceClass>evita_engine/src/main/java/io/evitadb/index/map/TransactionalMap.java</SourceClass> napodobuje chování rozhraní Java `java.util.Map`, což umožňuje obsahovat libovolné páry klíč/hodnota. V tomto případě je implementace přímočará: vrstva rozdílů obsahuje množinu všech klíčů odstraněných z původní mapy a také mapu všech párů klíč/hodnota, které byly aktualizovány nebo vloženy do mapy.
+Třída <SourceClass>evita_engine/src/main/java/io/evitadb/index/map/TransactionalMap.java</SourceClass> napodobuje chování rozhraní Java `java.util.Map`, což umožňuje obsahovat libovolné páry klíč/hodnota. V tomto případě je implementace přímočará: diff vrstva obsahuje množinu všech klíčů odstraněných z původní mapy a také mapu všech klíč/hodnota párů, které byly aktualizovány nebo vloženy do mapy.
 
-Když se logika pokusí získat hodnotu z mapy, nejprve se konzultuje vrstva rozdílů, aby se zjistilo, zda klíč existuje v původní mapě bez příkazu k odstranění ve vrstvě, nebo zda byl do vrstvy přidán. Iterátor položek/klíčů/hodnot nejprve iteruje přes všechny existující, neodstraněné položky, a poté přes položky přidané do vrstvy rozdílů.
+Když logika zkouší získat hodnotu z mapy, nejprve se konzultuje diff vrstva, aby se zjistilo, zda klíč existuje v původní mapě bez příkazu k odstranění v diff vrstvě, nebo zda byl přidán do vrstvy. Iterátor položek/klíčů/hodnot nejprve iteruje přes všechny existující, neodstraněné položky a poté přes položky přidané do diff vrstvy.
+
+Obyčejná transakční mapa při commitu znovu sestaví celou svou podkladovou mapu. Mapy, které jsou velké nebo se často mění, používají místo toho persistentní variantu postavenou na [CHAMP](https://michael.steindorfer.name/publications/oopsla15.pdf) hash trie: během transakce připraví stejný diff, ale při commitu jej aplikuje na neměnný snapshot tím, že kopíruje pouze cesty ke změněným klíčům a zbytek sdílí, takže náklady commitu jsou úměrné počtu změněných klíčů, nikoli velikosti mapy.
 
 ### Transakční množina
 
-Třída <SourceClass>evita_engine/src/main/java/io/evitadb/index/set/TransactionalSet.java</SourceClass> napodobuje chování rozhraní Java `java.util.Set`. V tomto případě je implementace přímočará: vrstva rozdílů obsahuje množinu všech klíčů odstraněných z původní mapy a také množinu přidaných klíčů.
+Třída <SourceClass>evita_engine/src/main/java/io/evitadb/index/set/TransactionalSet.java</SourceClass> napodobuje chování rozhraní Java `java.util.Set`. V tomto případě je implementace přímočará: diff vrstva obsahuje množinu všech klíčů odstraněných z původní množiny a také množinu přidaných klíčů.
 
 ### Transakční bitmapa
 
-Bitmapa je množina unikátních celých čísel v rostoucím pořadí. Tato datová struktura je podobná [transakčnímu poli](#transakční-pole-seřazené), ale je omezena pouze na celá čísla a umožňuje mnohem rychlejší operace s množinou čísel. Tato implementace obaluje instanci interní třídy RoaringBitmap. Důvody použití této datové struktury a podrobnější informace o [RoaringBitmaps](https://github.com/RoaringBitmap/RoaringBitmap) jsou uvedeny v [kapitole o vyhodnocování dotazů](https://evitadb.io/research/in-memory/thesis#boolean-algebra). RoaringBitmap je mutabilní datová struktura a knihovna třetí strany. Protože nad ní nemáme kontrolu, chtěli jsme ji skrýt pomocí našeho rozhraní. Proto bylo vytvořeno rozhraní <SourceClass>evita_engine/src/main/java/io/evitadb/index/bitmap/Bitmap.java</SourceClass>, aby celý kód pracoval s ním místo přímo s `RoaringBitmap`.
+Bitmapa je množina unikátních celých čísel v rostoucím pořadí. Tato datová struktura je podobná [transakčnímu poli](#transakční-pole-seřazené), ale je omezena pouze na celá čísla a umožňuje mnohem rychlejší operace s množinou čísel. Je postavena na [RoaringBitmap](https://github.com/RoaringBitmap/RoaringBitmap). Důvody pro použití této datové struktury jsou uvedeny v [kapitole o vyhodnocování dotazů](https://evitadb.io/research/in-memory/thesis#boolean-algebra). evitaDB používá vlastní fork této knihovny, synchronizovaný s upstream projektem, a skrývá jej za rozhraním <SourceClass>evita_engine/src/main/java/io/evitadb/index/bitmap/Bitmap.java</SourceClass>, takže zbytek kódu nikdy nepracuje přímo s implementací bitmapy.
 
-<SourceClass>evita_engine/src/main/java/io/evitadb/index/bitmap/TransactionalBitmap.java</SourceClass> umožňuje zachytit vkládání a mazání z původní bitmapy ve vrstvě rozdílů. Když je bitmapa potřeba pro čtení, je nová `RoaringBitmap` vypočtena aplikací vkládání pomocí booleovského AND na původní bitmapu a aplikací mazání pomocí booleovského AND NOT za běhu. Aby se zabránilo této nákladné operaci, výsledek je uložen do mezipaměti pro následné čtecí požadavky, ale musí být vymazán při prvním následném zápisu.
+<SourceClass>evita_engine/src/main/java/io/evitadb/index/bitmap/TransactionalBitmap.java</SourceClass> zachytává vkládání a mazání v diff vrstvě místo jejich aplikace na původní bitmapu. Když je bitmapa potřeba číst, aktuální obsah se spočítá za běhu aplikací vkládání pomocí booleovského OR a mazání pomocí booleovského AND NOT; výsledek je cachován pro následná čtení až do dalšího zápisu.
 
-Tato výpočetní metoda dvakrát klonuje celou původní `RoaringBitmap` a je tedy suboptimální. Bohužel `RoaringBitmap` nám neposkytuje lepší možnosti. Ideální implementace by vyžadovala, aby byla `RoaringBitmap` interně neměnná a při každé zápisové operaci vytvářela novou instanci. Protože `RoaringBitmaps` interně pracují se samostatnými bloky dat, nová neměnná verze by mohla znovu použít všechny bloky, které nebyly zápisem ovlivněny, a klonovat nebo měnit pouze bloky, kde ke změnám došlo. To by však vyžadovalo zásadní změny v interní implementaci a pravděpodobně by to bylo autorským týmem zamítnuto.
+RoaringBitmap interně rozděluje číselný rozsah do samostatných kontejnerů. Náš fork toho využívá: výsledek takové operace i klon sdílí každý kontejner, který zůstává nezměněn, se svým zdrojem a kopíruje kontejner pouze v okamžiku, kdy má být změněn. Vytvoření nové verze bitmapy tak stojí paměť úměrnou počtu kontejnerů, kterých se transakce dotkla, nikoli velikosti celé bitmapy.
 
 ### B+ strom
 
-Jedná se o standardní implementaci B+ stromu s transakční vrstvou rozdílů. Implementace vytváří vrstvu rozdílů pro každý upravený listový segment stromu a také pro řetězec rodičů až ke kořeni, s novými instancemi, které odkazují na podkladové vrstvy rozdílů (a původní, neupravené listy). Nový B+ strom je materializován v okamžiku commitu. Celý proces připomíná copy-on-write datové struktury, ale kopírované bloky jsou poměrně malé ve srovnání s celým stromem. B+ strom se používá pro všechny indexy, které vyžadují seřazené klíče.
+Jedná se o standardní implementaci B+ stromu s transakční diff vrstvou. Každý změněný uzel stromu — měněný list a řetězec jeho rodičů až ke kořeni — získá svou vlastní transakční kopii, která odkazuje na původní, nezměněné uzly všude jinde. Nový strom je materializován v okamžiku commitu. Celý proces připomíná copy-on-write datové struktury, ale kopírované bloky jsou poměrně malé ve srovnání s celým stromem.
+
+evitaDB používá rodinu B+ stromů, které se liší typy svých klíčů a hodnot, takže primitivní klíče a hodnoty nejsou nikdy boxovány. Uchovávají hodnoty filtrů, unikátních, rozsahových a sort indexů a cenové záznamy — všude, kde je potřeba seřazené pořadí klíčů. Strom, který přesahuje jeden list, je také perzistentní po jednotlivých listech, takže commit zapisuje pouze listové stránky, které změnil.
 
 ### Sekvence
 
-evitaDB používá několik sekvencí pro přiřazování unikátních, monotonicky rostoucích identifikátorů různým objektům. Tyto sekvence nejsou součástí transakčního procesu a jejich průběh není vracen zpět. Všechny sekvence jsou interně implementovány buď jako `AtomicLong`, nebo `AtomicInteger`, což umožňuje získání inkrementovaných hodnot thread-safe způsobem.
+evitaDB používá několik sekvencí pro přiřazování unikátních, monotónně rostoucích identifikátorů různým objektům. Tyto sekvence nejsou součástí transakčního procesu a jejich průběh není vracen zpět. Všechny sekvence jsou interně implementovány buď jako `AtomicLong` nebo `AtomicInteger`, což umožňuje získávat inkrementované hodnoty thread-safe způsobem.
 
-V současnosti neplánujeme podporovat režim více zapisovačů v [distribuovaném prostředí](#horizontální-škálování), což znamená, že můžeme bezpečně používat interní atomické typy Javy pro správu sekvencí, protože nová čísla budou vždy vydávána jediným master uzlem (JVM).
+Nepředpokládáme podporu režimu více zapisovačů v [distribuovaném nasazení](#horizontální-škálování), což znamená, že můžeme bezpečně používat interní atomické typy Javy pro správu sekvencí, protože nová čísla bude vždy vydávat pouze jeden leader uzel (JVM).
 
 Sekvence spravované evitaDB jsou:
 
-* sekvence typů entit: přiřazuje nové ID každé kolekci entit, což umožňuje adresovat kolekci malým číslem místo duplikování a zvětšování velikosti řetězcové hodnoty
+* sekvence typů entit: přiřazuje nové ID každé kolekci entit, což umožňuje adresovat kolekci malým číslem místo duplikace a zvětšování velikosti řetězce
 * sekvence primárních klíčů entit: přiřazuje nové ID každé vytvořené entitě, pokud schéma entity vyžaduje automatické přiřazení primárního klíče
-* sekvence primárních klíčů indexu: přiřazuje nové ID každému vytvořenému internímu indexu
-* sekvence ID transakce: přiřazuje nové ID každé otevřené transakci
+* sekvence primárních klíčů indexů: přiřazuje nové ID každému vytvořenému internímu indexu
+* sekvence ID cen: přiřazuje nové interní ID každé vytvořené ceně
+
+Transakce nejsou číslovány sekvencí; každá transakce je identifikována náhodným UUID.

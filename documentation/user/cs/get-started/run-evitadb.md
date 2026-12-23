@@ -1,17 +1,17 @@
 ---
-title: Spusťte evitaDB
-perex: Pokud jste v evitaDB noví, vyzkoušejte tyto jednoduché kroky, jak si zprovoznit vlastní server.
+title: Spuštění evitaDB
+perex: Pokud jste v evitaDB noví, vyzkoušejte tyto jednoduché kroky pro spuštění vlastního serveru.
 date: '1.3.2023'
 author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '1cc37e3842c67cf4b239f8c6abb8b5db4a85b013'
+commit: '9fce2ef90e45132cf96c17ec225a1ae3361ed266'
 ---
 evitaDB je [Java aplikace](https://openjdk.org/), kterou můžete spustit jako
-[embedded databázi](../use/connectors/java.md) v libovolné Java aplikaci nebo jako
+[vestavěnou databázi](../use/connectors/java.md) v jakékoli Java aplikaci nebo jako
 [samostatnou službu](../operate/run.md) připojenou k aplikacím přes
-HTTPS protokol pomocí některého z dostupných webových API.
+protokol HTTPS pomocí některého z poskytovaných webových API.
 
 <LS to="j">
 
@@ -27,7 +27,7 @@ Java aplikace podporují více platforem v závislosti na
 architektury (x86_64, ARM64) a operační systémy (Linux, MacOS, Windows). Vzhledem k velikosti našeho
 týmu pravidelně testujeme evitaDB pouze na platformě Linux AMD64 (kterou můžete použít i na Windows díky
 [Windows Linux Subsystem](https://learn.microsoft.com/en-us/windows/wsl/install)). Výkon může být horší
-a můžete narazit na drobné problémy při spuštění evitaDB v jiných (ne-Linuxových) prostředích. Prosíme, hlaste nám jakékoli chyby,
+a při spuštění evitaDB v jiných (ne-Linuxových) prostředích se mohou objevit drobné problémy. Prosíme, hlaste jakékoli chyby,
 na které narazíte, a my se je pokusíme co nejdříve opravit.
 </Note>
 
@@ -35,28 +35,28 @@ na které narazíte, a my se je pokusíme co nejdříve opravit.
 
 <NoteTitle toggles="true">
 
-##### Jaké jsou výhody a nevýhody spuštění embedded evitaDB?
+##### Jaké jsou výhody a nevýhody spuštění vestavěné evitaDB?
 </NoteTitle>
 
-Embedded evitaDB bude rychlejší, protože můžete pracovat přímo s datovými objekty načtenými z disku a nemusíte
-procházet několika překladovými vrstvami, které jsou potřeba pro vzdálený přístup přes API. Můžete také vypnout všechna standardní API
-a vyhnout se spuštění embedded HTTP serveru, což snižuje zátěž systému.
+Vestavěná evitaDB bude rychlejší, protože můžete pracovat přímo s datovými objekty načtenými z disku a nemusíte
+procházet několika překladovými vrstvami, které jsou nutné pro vzdálený přístup přes API. Můžete také zakázat všechna standardní API
+a vyhnout se spuštění vestavěného HTTP serveru, což snižuje zátěž systému.
 
-Nevýhodou je, že heap vaší aplikace bude zaplněn velkými datovými strukturami evitaDB v paměťových indexech,
-což ztěžuje hledání memory leaků ve vaší aplikaci. Doporučujeme používat embedded evitaDB pro
+Nevýhodou je, že heap vaší aplikace bude zaplněn velkými datovými strukturami evitaDB pro in-memory indexy,
+což ztěžuje hledání úniků paměti ve vaší aplikaci. Doporučujeme používat vestavěnou evitaDB pro
 [psaní testů](../use/api/write-tests.md), což výrazně zjednodušuje integrační testování s evitaDB a umožňuje
 rychlé a snadné nastavení / odstranění testovacích dat.
 </Note>
 
 <Note type="info">
-Tento úvodní článek popisuje, jak spustit evitaDB v embedded režimu. Pokud dáváte přednost spuštění evitaDB v režimu klient & server,
+Tento úvodní článek popisuje, jak spustit evitaDB v režimu vestavění. Pokud dáváte přednost spuštění evitaDB v režimu klient & server,
 podívejte se prosím na samostatné kapitoly popisující [jak spustit evitaDB v Dockeru](../operate/run.md) a
 [jak nastavit EvitaClient](../use/connectors/java.md).
 </Note>
 
 ### Zabalte evitaDB do své aplikace
 
-Pro integraci evitaDB do vašeho projektu postupujte podle následujících kroků:
+Pro integraci evitaDB do vašeho projektu postupujte podle těchto kroků:
 
 <CodeTabs>
 <CodeTabsBlock>
@@ -76,10 +76,46 @@ implementation 'io.evitadb:evita_db:2026.3.0'
 </CodeTabsBlock>
 </CodeTabs>
 
+#### Slaďte verze pomocí BOM
+
+Importujte `evita_bom`, abyste udrželi své závislosti evitaDB na jedné verzi. BOM spravuje pouze artefakty evitaDB;
+vaše aplikace si volí verze knihoven třetích stran sama.
+
+<CodeTabs>
+<CodeTabsBlock>
+```Maven
+<dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>io.evitadb</groupId>
+            <artifactId>evita_bom</artifactId>
+            <version>2026.3.0</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
+<dependencies>
+    <dependency>
+        <groupId>io.evitadb</groupId>
+        <artifactId>evita_db</artifactId>
+        <type>pom</type>
+    </dependency>
+</dependencies>
+```
+</CodeTabsBlock>
+<CodeTabsBlock>
+```Gradle
+implementation platform('io.evitadb:evita_bom:2026.3.0')
+implementation 'io.evitadb:evita_db'
+```
+</CodeTabsBlock>
+</CodeTabs>
+
 ### Spusťte evitaDB server
 
 Pro spuštění evitaDB serveru je potřeba vytvořit instanci <SourceClass>evita_engine/src/main/java/io/evitadb/core/Evita.java</SourceClass>
-a uchovat si na ni referenci, aby ji vaše aplikace mohla používat dle potřeby.
+a uchovat si na ni referenci, aby ji vaše aplikace mohla používat podle potřeby.
 <SourceClass>evita_engine/src/main/java/io/evitadb/core/Evita.java</SourceClass> je náročná na prostředky, protože při startu načítá všechny
 indexy do paměti.
 
@@ -88,18 +124,18 @@ indexy do paměti.
 </SourceCodeTabs>
 
 <Note type="warning">
-Nezapomeňte zajistit, že metoda `close` bude zavolána předtím, než uvolníte referenci na instanci
+Nezapomeňte zajistit, aby byla metoda `close` zavolána předtím, než uvolníte referenci na instanci
 <SourceClass>evita_engine/src/main/java/io/evitadb/core/Evita.java</SourceClass>. Pokud to neuděláte,
-dojde k úniku file handlerů a můžete také přijít o aktualizace uložené v cache, což znamená ztrátu některých
-posledních změn v databázi.
+dojde k úniku obslužných rutin souborů a můžete také přijít o změny uložené v cache, čímž ztratíte některé
+poslední aktualizace databáze.
 </Note>
 
 ### Povolení webových API evitaDB
 
-Pokud chcete, aby evitaDB mohla otevřít svá webová API (je potřeba [toto nastavit](../operate/configure.md)), musíte
-také přidat závislosti na tyto varianty API. Pokud to neuděláte, dostanete
-<SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/exception/ExternalApiInternalError.java</SourceClass>
-výjimku při povolení příslušného API v konfiguraci evitaDB.
+Pokud chcete, aby evitaDB mohla otevřít svá webová API (je potřeba [toto nakonfigurovat](../operate/configure.md)),
+musíte také přidat závislosti na tyto varianty API. Pokud to neuděláte, dostanete
+výjimku <SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/exception/ExternalApiInternalError.java</SourceClass>
+při povolení příslušného API v konfiguraci evitaDB.
 
 #### gRPC
 
@@ -110,7 +146,6 @@ výjimku při povolení příslušného API v konfiguraci evitaDB.
     <groupId>io.evitadb</groupId>
     <artifactId>evita_external_api_grpc</artifactId>
     <version>2026.3.0</version>
-    <type>pom</type>
 </dependency>
 ```
 </CodeTabsBlock>
@@ -130,7 +165,6 @@ implementation 'io.evitadb:evita_external_api_grpc:2026.3.0'
     <groupId>io.evitadb</groupId>
     <artifactId>evita_external_api_graphql</artifactId>
     <version>2026.3.0</version>
-    <type>pom</type>
 </dependency>
 ```
 </CodeTabsBlock>
@@ -150,7 +184,6 @@ implementation 'io.evitadb:evita_external_api_graphql:2026.3.0'
     <groupId>io.evitadb</groupId>
     <artifactId>evita_external_api_rest</artifactId>
     <version>2026.3.0</version>
-    <type>pom</type>
 </dependency>
 ```
 </CodeTabsBlock>
@@ -164,26 +197,26 @@ implementation 'io.evitadb:evita_external_api_rest:2026.3.0'
 ### Spusťte HTTP server webového API
 
 Webová API evitaDB jsou spravována samostatnou třídou <SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/http/ExternalApiServer.java</SourceClass>.
-Musíte tuto třídu vytvořit, nakonfigurovat a předat jí referenci na instanci
+Musíte tuto třídu vytvořit a nakonfigurovat a předat jí referenci na instanci
 <SourceClass>evita_engine/src/main/java/io/evitadb/core/Evita.java</SourceClass>:
 
-<SourceCodeTabs requires="/documentation/user/en/get-started/example/server-startup.java" local>
+<SourceCodeTabs local>
 [Příklad spuštění webového API v Javě](/documentation/user/en/get-started/example/api-startup.java)
 </SourceCodeTabs>
 
 <Note type="warning">
 Při ručním propojení `ExternalApiServer` s `Evita` tímto způsobem vytvořte engine pomocí
-`new Evita(config, false)` místo jednoargumentového konstruktoru. Boolean příznak odkládá
-načítání katalogů až do zavolání `ExternalApiServer.start()`, kdy jsou všichni poskytovatelé API
-přihlášeni k systémovému CDC streamu. Bez toho mohou rychle načítané katalogy dokončit dříve, než se
-přihlásí odběratelé, a jejich GraphQL/REST endpointy nebudou zaregistrovány (host CDC události jsou
+`new Evita(config, false)` místo jednoargumentového konstruktoru. Boolean příznak odloží
+načítání katalogů až do zavolání `ExternalApiServer.start()`, poté co se každý poskytovatel API
+přihlásí k odběru systémového CDC streamu. Bez toho mohou katalogy s rychlým načítáním skončit dříve, než se
+připojí odběratelé, a jejich GraphQL/REST endpointy nebudou zaregistrovány (host CDC události jsou
 pouze live-tail). Uživatelé `EvitaServer` se tímto nemusí zabývat — je to již správně zapojené interně.
 </Note>
 
 <Note type="warning">
-Nezapomeňte uzavřít API při ukončení vaší aplikace zavoláním metody `close` na instanci
+Nezapomeňte při ukončení aplikace zavřít API zavoláním metody `close` na instanci
 <SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/http/ExternalApiServer.java</SourceClass>.
-Jednou z možností je naslouchat ukončení Java procesu:
+Jednou z možností je poslouchat ukončení procesu Java:
 
 <SourceCodeTabs requires="/documentation/user/en/get-started/example/api-startup.java" local>
 [Příklad ukončení webového API v Javě](/documentation/user/en/get-started/example/server-teardown.java)
@@ -191,10 +224,10 @@ Jednou z možností je naslouchat ukončení Java procesu:
 
 </Note>
 
-Po spuštění webového API serveru byste měli vidět v konzoli následující informace:
+Po spuštění webového serveru API byste měli vidět v konzoli následující informace:
 
 ```plain
-Root CA Certificate fingerprint:        CERTIFICATE AUTHORITY FINGERPRINT
+Server certificate fingerprint:         SERVER CERTIFICATE FINGERPRINT
 API `gRPC` listening on                 https://your-domain:5555/
 API `graphQL` listening on              https://your-domain:5555/gql/
 API `rest` listening on                 https://your-domain:5555/rest/
@@ -206,17 +239,17 @@ API `system` listening on               http://your-domain:5555/system/
 
 ### Instalace Dockeru
 
-Než začnete, musíte si nainstalovat Docker. Návod pro vaši platformu najdete v
+Než začneme, je potřeba nainstalovat Docker. Pokyny pro vaši platformu najdete v
 [dokumentaci Dockeru](https://docs.docker.com/get-docker/).
 
 ### Stažení a spuštění image
 
-Jakmile je Docker nainstalován, musíte stáhnout image evitaDB z
+Jakmile je Docker nainstalován, potřebujete stáhnout image evitaDB z
 [Docker Hubu](https://hub.docker.com/repository/docker/evitadb/evitadb/general) a vytvořit kontejner.
-Obojí můžete provést jedním příkazem pomocí `docker run`. Toto je nejjednodušší způsob, jak spustit evitaDB pro testovací účely:
+Obojí můžete provést jedním příkazem pomocí `docker run`. Toto je nejjednodušší způsob, jak spustit evitaDB pro účely testování:
 
 ```shell
-# Varianta pro Linux: běh v popředí, zničení kontejneru po ukončení, použití hostitelských portů bez NAT
+# Varianta pro Linux: běžet v popředí, zničit kontejner po ukončení, použít hostitelské porty bez NAT
 docker run --name evitadb -i --rm --net=host \       
        index.docker.io/evitadb/evitadb:latest
 
@@ -243,23 +276,13 @@ Server name: evitaDB-a22be76c5dbd8c33
 13:40:48.034 INFO  i.e.e.g.GraphQLManager - Built GraphQL API in 0.000002503s
 13:40:48.781 INFO  i.e.e.r.RestManager - Built REST API in 0.000000746s
 13:40:49.612 INFO  i.e.e.l.LabManager - Built Lab in 0.000000060s
-Root CA Certificate fingerprint:        8A:78:A6:ED:E9:D6:83:0F:8D:99:A6:F2:1A:D5:41:B9:12:40:24:67:55:84:2C:4A:65:F7:B5:E7:33:00:35:9C
+Server certificate fingerprint:         8A:78:A6:ED:E9:D6:83:0F:8D:99:A6:F2:1A:D5:41:B9:12:40:24:67:55:84:2C:4A:65:F7:B5:E7:33:00:35:9C
 API `graphQL` listening on              https://localhost:5555/gql/
 API `rest` listening on                 https://localhost:5555/rest/
 API `gRPC` listening on                 https://localhost:5555/
 API `system` listening on               http://localhost:5555/system/
    - server name served at:             http://localhost:5555/system/server-name
-   - CA certificate served at:          http://localhost:5555/system/evitaDB-CA-selfSigned.crt
    - server certificate served at:      http://localhost:5555/system/server.crt
-   - client certificate served at:      http://localhost:5555/system/client.crt
-   - client private key served at:      http://localhost:5555/system/client.key
-
-************************* WARNING!!! *************************
-You use mTLS with automatically generated client certificate.
-This is not safe for production environments!
-Supply the certificate for production manually and set `useGeneratedCertificate` to false.
-************************* WARNING!!! *************************
-
 API `lab` listening on                  https://localhost:5555/lab/
 ```
 
@@ -269,4 +292,4 @@ Více informací o spuštění evitaDB Serveru v Dockeru najdete v [samostatné 
 
 ## Co dál?
 
-Můžete si [vytvořit svou první databázi](create-first-database.md) nebo si [vyzkoušet náš dataset](query-our-dataset.md).
+Možná budete chtít [vytvořit svou první databázi](create-first-database.md) nebo si [vyzkoušet náš dataset](query-our-dataset.md).

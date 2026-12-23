@@ -1,61 +1,64 @@
 ---
 title: Hierarchie – další výsledky
 perex: |
-  Požadavky na hierarchii umožňují vypočítávat datové struktury ze stromově orientovaných dat, která jsou důležitá pro vykreslování menu.
+  Požadavky na hierarchii umožňují vypočítat datové struktury ze stromově orientovaných dat, které jsou relevantní pro vykreslování menu.
   V e-commerce projektech je hierarchická struktura reprezentována stromem kategorií a položky, které na něj odkazují, jsou obvykle produkty nebo nějaký druh „inventáře“.
 date: '5.5.2023'
 author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '2d78184b99ed6b84f220e455ab3790d8ca8013b7'
+commit: ec3d647ccf015bdafb4534c5beb4a80e3ea8cb2f
 ---
-Na e-commerce stránkách lze najít mnoho typů menu. Počínaje různými typy mega menu...
+Na e-commerce stránkách lze nalézt mnoho typů menu. Počínaje mega menu různých typů ...
 
-![Příklad mega-menu](../../../en/query/requirements/assets/mega-menu.png "Mega-menu example")
+![Mega-menu example](../../../en/query/requirements/assets/mega-menu.png "Mega-menu example")
 
-... přes menu s přímými podkategoriemi...
+... přes přímá menu podkategorií ...
 
-![Menu s přímými podkategoriemi](../../../en/query/requirements/assets/category-listing.png "Direct subcategories menu")
+![Direct subcategories menu](../../../en/query/requirements/assets/category-listing.png "Direct subcategories menu")
 
-... až po vysoce dynamické menu, které lze rozbalovat postupně pomocí plus/mínus symbolů, aniž by to ovlivnilo skutečný seznam položek vpravo na obrazovce (ten se aktualizuje podle zvolené kategorie)...
+... až po vysoce dynamické menu, které lze postupně rozbalovat pomocí plus/mínus znaků, aniž by to ovlivnilo skutečný výpis položek
+vpravo na obrazovce (ten se aktualizuje podle zvolené kategorie) ...
 
-![Příklad vysoce dynamického stromu](../../../en/query/requirements/assets/dynamic-tree.png "Highly dynamic tree example")
+![Highly dynamic tree example](../../../en/query/requirements/assets/dynamic-tree.png "Highly dynamic tree example")
 
-... až po hybridní menu, které se částečně otevírá do aktuálně vybrané kategorie a zobrazuje pouze přímé sourozenecké kategorie na rodičovské ose:
+... až po hybridní menu, které se částečně otevře na aktuálně vybranou kategorii a zobrazí pouze přímou sesterskou kategorii
+na rodičovské ose:
 
-![Příklad hybridního menu](../../../en/query/requirements/assets/hybrid-menu.png "Hybrid menu example")
+![Hybrid menu example](../../../en/query/requirements/assets/hybrid-menu.png "Hybrid menu example")
 
-Existuje obrovské množství možných variant a je obtížné podpořit všechny jedním omezením.
-Proto existuje rozšiřitelný mechanismus, pomocí kterého můžete požádat o výpočet více různých částí stromu hierarchie, přesně podle toho, jak je potřebujete pro konkrétní uživatelské rozhraní.
+Existuje obrovské množství možných variant a je obtížné všechny podpořit jedním omezením.
+Proto existuje rozšiřitelný mechanismus, kterým můžete požadovat výpočet více různých částí
+stromu hierarchie, jak je skutečně potřebujete pro svůj konkrétní případ uživatelského rozhraní.
 
 <LS to="e,j,c,r">
 
-Existují dva typy požadavků na vrchní úroveň hierarchie:
+Existují dva typy požadavků na horní úroveň hierarchie:
 
 <LS to="e,j,c,r">
 <dl>
     <dt>[`hierarchyOfSelf`](#hierarchie-sebe-sama)</dt>
     <dd>
         realizováno pomocí <LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/HierarchyOfSelf.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/HierarchyOfSelf.cs</SourceClass></LS>
-        a používá se pro výpočet datových struktur z dat přímo dotazované hierarchické entity
+        a používá se ke zpracování datových struktur z dat přímo dotazované hierarchické entity
     </dd>
     <dt>[`hierarchyOfReference`](#hierarchie-reference)</dt>
     <dd>
         realizováno pomocí <LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/HierarchyOfReference.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/HierarchyOfReference.cs</SourceClass></LS>
-        a používá se pro výpočet datových struktur z dat entit odkazujících na hierarchickou entitu
+        a používá se ke zpracování datových struktur z dat entit odkazujících na hierarchickou entitu
     </dd>
 </dl>
 </LS>
 
-Tyto požadavky na vrchní úroveň hierarchie musí obsahovat alespoň jedno z následujících podomezení hierarchie:
+Tyto požadavky na horní úroveň hierarchie musí obsahovat alespoň jeden z následujících pod-omezení hierarchie:
 </LS>
 <LS to="g">
 
-Datové struktury hierarchie lze vyžádat specifikováním pole `hierarchy` v extra výsledcích dotazu.
-Konkrétní datové struktury lze vyžádat buď z dat přímo dotazované hierarchické entity, nebo
+Hierarchické datové struktury lze požadovat zadáním pole `hierarchy` v extra výsledcích dotazu.
+Konkrétní datové struktury lze požadovat buď z dat přímo dotazované hierarchické entity, nebo
 z dat entit odkazujících na hierarchickou entitu.
-V obou případech pak můžete požadovat jednu nebo více z následujících datových struktur hierarchie:
+V obou případech pak můžete požadovat jednu nebo více z následujících hierarchických datových struktur:
 
 </LS>
 
@@ -69,8 +72,8 @@ V obou případech pak můžete požadovat jednu nebo více z následujících d
 
 <LS to="e,j,r,c">
 
-Může existovat více podomezení a každé omezení může být duplikováno (obvykle s různým nastavením).
-Každé podomezení hierarchie definuje argument <LS to="e,j,r">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS><LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS>
+Může existovat více pod-omezení a každé omezení může být duplikováno (obvykle s různým nastavením).
+Každé hierarchické pod-omezení definuje argument <LS to="e,j,r">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS><LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS>
 s pojmenovanou hodnotou, která umožňuje přiřadit požadavek k vypočtené datové struktuře výsledku
 v <LS to="e,j,r"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/extraResult/Hierarchy.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/ExtraResults/Hierarchy.cs</SourceClass></LS>
 extra výsledku.
@@ -84,8 +87,8 @@ V GraphQL je vracení stromových datových struktur neznámé hloubky problemat
 Proto jsme zvolili řešení, kdy je strom vrácen jako plochý seznam uzlů. Každý uzel obsahuje informaci
 o své úrovni v původním stromu, takže strom lze na straně klienta rekonstruovat.
 
-Všimněte si, že seznam uzlů je seřazen v [depth-first](https://en.wikipedia.org/wiki/Depth-first_search) pořadí, což
-lze využít ke zjednodušení rekonstrukce stromu na straně klienta.
+Všimněte si, že seznam uzlů je seřazen v [depth-first](https://en.wikipedia.org/wiki/Depth-first_search) pořadí,
+což lze využít ke zjednodušení rekonstrukce stromu na straně klienta.
 
 </Note>
 </LS>
@@ -98,8 +101,8 @@ lze využít ke zjednodušení rekonstrukce stromu na straně klienta.
 </NoteTitle>
 
 Následující ukázka kódu obsahuje dotaz, který vypíše všechny (tranzitivní) kategorie v kategorii *Audio* a zároveň
-vrací položky menu, které obsahují přímé potomky kategorie *Audio* a její přímou nadřazenou kategorii (kterou jsou
-*Příslušenství*):
+vrátí položky menu, které obsahují přímé potomky kategorie *Audio* a její přímou rodičovskou kategorii (kterou je
+*Accessories*):
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -109,10 +112,10 @@ vrací položky menu, které obsahují přímé potomky kategorie *Audio* a jej�
 <LS to="e,j,r,c">
 
 Obě komponenty menu jsou uloženy ve struktuře extra výsledku <LS to="e,j,r"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/extraResult/Hierarchy.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/ExtraResults/Hierarchy.cs</SourceClass></LS>
-a jsou dostupné pod názvy, které odpovídají těm použitým v požadavkových omezeních.
+a jsou dostupné pod štítky, které odpovídají těm použitým v požadavcích.
 </LS>
 <LS to="g">
-Použitím vlastních aliasů pro hierarchie můžete snadno vytvářet vlastní datové struktury menu.
+Pomocí vlastních aliasů pro hierarchie můžete snadno vytvářet vlastní datové struktury menu.
 </LS>
 
 <LS to="e,j,c">
@@ -149,14 +152,14 @@ hierarchyOfSelf(
 <dl>
     <dt>orderConstraint:any</dt>
     <dd>
-        volitelné omezení řazení, které umožňuje určit pořadí
+        volitelné pořadí, které vám umožní určit pořadí
         <LS to="e,j,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/extraResult/Hierarchy.java</SourceClass></LS>
         <LS to="c"><SourceClass>EvitaDB.Client/Models/ExtraResults/Hierarchy.cs</SourceClass></LS>
-        prvků `LevelInfo` ve výsledné datové struktuře hierarchie
+        prvků `LevelInfo` ve výsledné hierarchické datové struktuře
     </dd>
     <dt>requireConstraint:(fromRoot|fromNode|siblings|children|parents)+</dt>
     <dd>
-        povinné jedno nebo více omezení, která umožňují instruovat evitaDB k výpočtu komponent menu;
+        povinné jedno nebo více omezení, která umožňují instruovat evitaDB, aby vypočítala komponenty menu;
         může být přítomno jedno nebo všechna omezení:
         <ul>
             <li>[fromRoot](#from-root)</li>
@@ -168,27 +171,41 @@ hierarchyOfSelf(
     </dd>
 </dl>
 
-Požadavek spouští výpočet datové struktury
+Požadavek spouští výpočet
 <LS to="e,j,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/extraResult/Hierarchy.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/Models/ExtraResults/Hierarchy.cs</SourceClass></LS> pro hierarchii, jejíž je součástí.
+<LS to="c"><SourceClass>EvitaDB.Client/Models/ExtraResults/Hierarchy.cs</SourceClass></LS> datové
+struktury pro hierarchii, jejíž je součástí.
 
 Hierarchie sebe sama může být stále kombinována s [`hierarchyOfReference`](#hierarchie-reference), pokud je dotazovaná entita
 hierarchickou entitou, která je zároveň propojena s jinou hierarchickou entitou. Takové situace jsou však v praxi spíše výjimečné.
 
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Může být `hierarchyOfSelf` opakováno v jednom dotazu?
+</NoteTitle>
+
+Ano – takto požadujete několik komponent menu najednou. Všechny opakování přispívají svými výstupními názvy do
+jednoho kontejneru hierarchie ve výsledku a tento kontejner nese jedno pořadí: opakování bez `orderConstraint` zachová pořadí deklarované vedle něj a dvě opakování s různými pořadími jsou odmítnuta.
+Uveďte stejné `orderConstraint` u každého z nich, nebo jej uveďte pouze u jednoho.
+
+</Note>
+
 </LS>
 <LS to="g">
 
-Datové struktury "self" hierarchie lze vyžádat v rámci `extraResult` → `hierarchy` pomocí rezervovaného pole `self`, podobně jako
-[u odkazovaných hierarchií](#hierarchie-reference).
-To spouští výpočet datových struktur pro hierarchii přímo dotazované hierarchické entity.
+Datové struktury "self" hierarchie lze požadovat uvnitř `extraResult` → `hierarchy` pomocí rezervovaného pole `self`, podobně jako
+[u referenčních hierarchií](#hierarchie-reference).
+To spouští výpočet hierarchických datových struktur pro hierarchii přímo dotazované hierarchické entity.
 
 Rezervované pole `self` v `extraResult` → `hierarchy` má vnitřní strukturu specifickou pro přímo dotazovanou hierarchickou entitu.
-To znamená, že pokud požadujete entity pro uzly hierarchie, můžete použít stejná [pole pro načítání](fetching.md) jako
-byste použili pro hlavní dotaz.
+To znamená, že když požadujete entity pro uzly hierarchie, můžete použít stejná [pole pro načítání](fetching.md) jako
+byste použili v hlavním dotazu.
 
 ### Datové struktury
 
-V rámci pole `self` pak můžete požadovat jednu nebo více z následujících datových struktur hierarchie:
+V rámci pole `self` pak můžete požadovat jednu nebo více z následujících hierarchických datových struktur:
 
 - [`fromRoot`](#from-root)
 - [`fromNode`](#from-node)
@@ -198,8 +215,8 @@ V rámci pole `self` pak můžete požadovat jednu nebo více z následujících
 
 ### Řazení
 
-Na poli `self` můžete zadat volitelné omezení řazení jako argument, který umožňuje určit pořadí vrácených
-uzlů ve výsledné datové struktuře hierarchie.
+Na poli `self` můžete zadat volitelný argument pro pořadí, který vám umožní určit pořadí vrácených
+uzlů ve výsledné hierarchické datové struktuře.
 
 </LS>
 
@@ -219,33 +236,33 @@ hierarchyOfReference(
 <dl>
     <dt>argument:string+</dt>
     <dd>
-        specifikace jednoho nebo více [názvů referencí](../../use/schema.md#reference), které identifikují referenci
+        specifikace jednoho nebo více [názvů referencí](../../use/schema.md#reference), které určují referenci
         na cílovou hierarchickou entitu, pro kterou má být výpočet menu proveden;
-        obvykle má smysl pouze jeden název reference, ale aby bylo omezení přizpůsobeno chování jiných podobných
-        omezení, evitaQL přijímá více názvů referencí pro případ, že stejný požadavek platí pro různé
+        obvykle má smysl pouze jeden název reference, ale pro přizpůsobení omezení chování jiným podobným
+        omezením akceptuje evitaQL více názvů referencí pro případ, že stejný požadavek platí pro různé
         reference dotazované entity.
     </dd>
     <dt>argument:enum(LEAVE_EMPTY|REMOVE_EMPTY)</dt>
     <dd>
         volitelný argument typu <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/EmptyHierarchicalEntityBehaviour.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/EmptyHierarchicalEntityBehaviour.cs</SourceClass></LS>
-        enum umožňující určit, zda vracet prázdné hierarchické entity (např. ty, které nemají
-        žádné dotazované entity, které by splňovaly aktuální filtr dotazu - přímo nebo
+        enum, který umožňuje určit, zda se mají vracet prázdné hierarchické entity (např. ty, které nemají
+        žádné dotazované entity splňující aktuální filtr dotazu přiřazený k nim – přímo nebo
         tranzitivně):
 
         - **LEAVE_EMPTY**: prázdné hierarchické uzly zůstanou ve vypočtených datových strukturách
-        - **REMOVE_EMPTY**: prázdné hierarchické uzly jsou z vypočtených datových struktur vynechány (výchozí chování)
+        - **REMOVE_EMPTY**: prázdné hierarchické uzly jsou vynechány z vypočtených datových struktur (výchozí chování)
     </dd>
     <dt>orderConstraint:any</dt>
     <dd>
-        volitelné omezení řazení, které umožňuje určit pořadí
+        volitelné pořadí, které vám umožní určit pořadí
                 <LS to="e,j,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/extraResult/Hierarchy.java</SourceClass></LS>
                 <LS to="c"><SourceClass>EvitaDB.Client/Models/ExtraResults/Hierarchy.cs</SourceClass></LS>
-                prvků `LevelInfo` ve výsledné datové struktuře hierarchie
+                prvků `LevelInfo` ve výsledné hierarchické datové struktuře
 
     </dd>
     <dt>requireConstraint:(fromRoot|fromNode|siblings|children|parents)+</dt>
     <dd>
-        povinné jedno nebo více omezení, která umožňují instruovat evitaDB k výpočtu komponent menu;
+        povinné jedno nebo více omezení, která umožňují instruovat evitaDB, aby vypočítala komponenty menu;
         může být přítomno jedno nebo všechna omezení:
         <ul>
             <li>[fromRoot](#from-root)</li>
@@ -257,32 +274,44 @@ hierarchyOfReference(
     </dd>
 </dl>
 
-Požadavek spouští výpočet datové struktury
+Požadavek spouští výpočet
 <LS to="e,j,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/extraResult/Hierarchy.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/ExtraResults/Hierarchy.cs</SourceClass></LS>
-pro hierarchie [referencovaného typu entity](../../use/schema.md#reference).
+datové struktury pro hierarchie [referencovaného typu entity](../../use/schema.md#reference).
 
 Hierarchie reference může být stále kombinována s [`hierarchyOfSelf`](#hierarchie-sebe-sama), pokud je dotazovaná entita
 hierarchickou entitou, která je zároveň propojena s jinou hierarchickou entitou. Takové situace jsou však v praxi spíše výjimečné.
 
-`hierarchyOfReference` lze v jednom dotazu použít vícekrát, pokud potřebujete různá nastavení výpočtu
+`hierarchyOfReference` může být v jednom dotazu opakován vícekrát, pokud potřebujete různá nastavení výpočtu
 pro různé typy referencí.
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Co když dvě opakování pojmenují *stejnou* referenci?
+</NoteTitle>
+
+To je také povoleno a jejich výstupní názvy jsou sloučeny do jednoho kontejneru hierarchie této reference. Stejně jako
+u [`hierarchyOfSelf`](#hierarchie-sebe-sama) nese kontejner jedno pořadí: opakování bez `orderConstraint` zachová pořadí deklarované vedle něj a dvě opakování s různými pořadími jsou odmítnuta.
+
+</Note>
 
 </LS>
 <LS to="g">
 
-Datové struktury hierarchie pro [referencované hierarchické entity](../../use/schema.md#reference) lze vyžádat
+Hierarchické datové struktury pro [referencované hierarchické entity](../../use/schema.md#reference) lze požadovat
 uvnitř polí `extraResult` → `hierarchy` → `{reference name}`.
-To spouští výpočet datových struktur pro hierarchii entit odkazujících na hierarchickou entitu.
+To spouští výpočet hierarchických datových struktur pro hierarchii entit odkazujících na hierarchickou entitu.
 
 Pro každou takovou hierarchickou referenci existuje samostatné pole v `extraResult` → `hierarchy` a každé takové pole
 má vnitřní strukturu specifickou pro data referencované entity.
-To znamená, že pokud požadujete entity pro uzly hierarchie, můžete použít stejná [pole pro načítání](fetching.md) jako
-byste použili pro hlavní dotaz pro danou referencovanou entitu.
+To znamená, že když požadujete entity pro uzly hierarchie, můžete použít stejná [pole pro načítání](fetching.md) jako
+byste použili v hlavním dotazu pro danou konkrétní referencovanou entitu.
 
 ### Datové struktury
 
-V rámci pole `{reference name}` pak můžete požadovat jednu nebo více z následujících datových struktur hierarchie:
+V rámci pole `{reference name}` pak můžete požadovat jednu nebo více z následujících hierarchických datových struktur:
 
 - [`fromRoot`](#from-root)
 - [`fromNode`](#from-node)
@@ -292,16 +321,17 @@ V rámci pole `{reference name}` pak můžete požadovat jednu nebo více z nás
 
 ### Řazení
 
-Na poli `{reference name}` můžete zadat volitelné omezení řazení jako argument, který umožňuje určit
-pořadí vrácených uzlů ve výsledné datové struktuře hierarchie.
+Na poli `{reference name}` můžete zadat volitelný argument pro pořadí, který vám umožní určit
+pořadí vrácených uzlů ve výsledné hierarchické datové struktuře.
 
 ### Chování prázdných hierarchických entit
 
-Volitelný argument pole `{reference name}` umožňuje určit, zda vracet prázdné hierarchické entity
-(např. ty, které nemají žádné dotazované entity, které by splňovaly aktuální filtr dotazu - přímo nebo tranzitivně):
+Volitelný argument pole `{reference name}` umožňuje určit, zda se mají vracet prázdné hierarchické entity
+(např. ty, které nemají žádné dotazované entity splňující aktuální filtr dotazu přiřazený k nim –
+přímo nebo tranzitivně):
 
 - **LEAVE_EMPTY**: prázdné hierarchické uzly zůstanou ve vypočtených datových strukturách
-- **REMOVE_EMPTY**: prázdné hierarchické uzly jsou z vypočtených datových struktur vynechány (výchozí chování)
+- **REMOVE_EMPTY**: prázdné hierarchické uzly jsou vynechány z vypočtených datových struktur (výchozí chování)
 
 </LS>
 
@@ -321,16 +351,16 @@ fromRoot(
     <dd>
         povinný argument <LS to="e,j,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS>
         <LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS>
-        určující název výstupu pro vypočtenou datovou strukturu
+        určující výstupní název pro vypočtenou datovou strukturu
         (viz [asociace omezení a výsledku](#asociace-omezení-a-výsledku))
     </dd>
     <dt>requireConstraint:(entityFetch|stopAt|statistics)*</dt>
     <dd>
-        volitelné jedno nebo více omezení, která umožňují definovat úplnost hierarchických entit, rozsah
-        procházeného stromu hierarchie a statistiky vypočtené během procesu;
-        může být přítomno jedno nebo všechna omezení:
+        volitelné jedno nebo více omezení, která vám umožní definovat úplnost hierarchických entit, rozsah
+        procházeného stromu hierarchie a statistiky vypočtené během průchodu;
+        může být přítomno jakékoli nebo všechna omezení:
         <ul>
-            <li>[entityFetch](fetching.md#načtení-entity)</li>
+            <li>[entityFetch](fetching.md#entity-fetch)</li>
             <li>[stopAt](#stop-at)</li>
             <li>[statistics](#statistics)</li>
         </ul>
@@ -339,18 +369,19 @@ fromRoot(
 
 </LS>
 
-Omezení `fromRoot` <LS to="e,j,r,c">požadavek</LS><LS to="g">datová struktura</LS>
-vypočítá strom hierarchie od "virtuálního" neviditelného vrcholu hierarchie,
+Požadavek `fromRoot` <LS to="e,j,r,c">požadavek</LS><LS to="g">datová struktura</LS>
+vypočítá strom hierarchie od "virtuálního" neviditelného horního kořene hierarchie,
 bez ohledu na případné použití omezení `hierarchyWithin` ve filtrační části dotazu. Rozsah
 vypočtených informací lze řídit pomocí omezení [`stopAt`](#stop-at) <LS to="e,j,r,c">omezení</LS><LS to="g">argument</LS>.
-Ve výchozím nastavení probíhá procházení
-až na dno stromu hierarchie, pokud neurčíte, kde má skončit. Pokud potřebujete přistupovat ke statistickým údajům,
-použijte <LS to="e,j,r,c">omezení [`statistics`](#statistics)</LS><LS to="g">pole [`childrenCount` a `queriedEntityCount`](#statistics) na objektu uzlu</LS>.
-Vypočtená data nejsou ovlivněna filtrem `hierarchyWithin` -
-dotaz může filtrovat entity pomocí `hierarchyWithin` z kategorie *Accessories*, přičemž stále umožňuje správně
+Ve výchozím nastavení probíhá průchod až
+na dno stromu hierarchie, pokud nezadáte, kde má skončit. Pokud potřebujete přistupovat ke statistickým údajům,
+použijte <LS to="e,j,r,c">omezení [`statistics`](#statistics)</LS><LS to="g">pole [`childrenCount` a `queriedEntityCount`](#statistics) v objektu uzlu</LS>.
+Vypočtená data nejsou ovlivněna filtračním omezením `hierarchyWithin` –
+dotaz může filtrovat entity pomocí `hierarchyWithin` z kategorie *Accessories*, ale stále vám umožní správně
 vypočítat menu na úrovni kořene.
 
-Mějte na paměti, že úplný výpočet statistik může být v případě požadavku `fromRoot` obzvláště náročný - obvykle vyžaduje agregaci nad celou dotazovanou množinou dat
+Mějte na paměti, že úplný výpočet statistik může být v případě požadavku `fromRoot` obzvláště náročný – obvykle
+vyžaduje agregaci nad celou dotazovanou množinou dat
 (viz [více informací o výpočtu](#výpočetní-náročnost-výpočtu-statistických-dat)).
 
 <Note type="info">
@@ -361,7 +392,7 @@ Mějte na paměti, že úplný výpočet statistik může být v případě pož
 </NoteTitle>
 
 Následující dotaz vypíše produkty v kategorii *Audio* a jejích podkategoriích. Spolu s vrácenými produkty také
-vyžaduje vypočtenou datovou strukturu *megaMenu*, která obsahuje první 2 úrovně stromu hierarchie *Category* s
+požaduje vypočtenou datovou strukturu *megaMenu*, která vypíše horní 2 úrovně stromu hierarchie *Category* s
 vypočteným počtem podkategorií pro každou položku menu a agregovaným počtem všech filtrovaných produktů, které by
 spadaly do dané kategorie.
 
@@ -372,7 +403,7 @@ spadaly do dané kategorie.
 
 Vypočtený výsledek *megaMenu* vypadá takto:
 
-![Vizualizace dvou nejvyšších kategorií](../../../en/query/requirements/assets/hierarchy-top-two-menu.png "Vizualizace dvou nejvyšších kategorií")
+![Top 2 categories visualization](../../../en/query/requirements/assets/hierarchy-top-two-menu.png "Top 2 categories visualization")
 
 ... a zde je výstup datové struktury ve formátu JSON:
 
@@ -400,8 +431,8 @@ Vypočtený výsledek pro `fromRoot` není ovlivněn pivotním uzlem hierarchie 
 Pokud [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within) obsahuje vnitřní omezení
 [`having`](../filtering/hierarchy.md#having) nebo [`excluding`](../filtering/hierarchy.md#excluding), `fromRoot` je respektuje.
 Důvod je jednoduchý: když vykreslujete menu pro výsledek dotazu, chcete, aby vypočtené [statistiky](#statistics)
-respektovaly pravidla, která platí pro [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within), aby
-vypočtené číslo zůstalo pro koncového uživatele konzistentní.
+respektovaly pravidla platná pro [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within), aby
+vypočtené číslo zůstalo konzistentní pro koncového uživatele.
 
 ## From node
 
@@ -420,21 +451,21 @@ fromNode(
     <dd>
         povinný argument <LS to="e,j,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS>
         <LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS>
-        určující název výstupu pro vypočtenou datovou strukturu
+        určující výstupní název pro vypočtenou datovou strukturu
         (viz [asociace omezení a výsledku](#asociace-omezení-a-výsledku))
     </dd>
     <dt>requireConstraint:node!</dt>
     <dd>
-        povinné omezení [`node`](#node), které musí odpovídat přesně jedné pivotní hierarchické entitě, která
+        povinné omezení [`node`](#node), které musí přesně odpovídat jednomu pivotnímu hierarchickému objektu, jenž
         představuje kořenový uzel procházeného podstromu hierarchie.
     </dd>
     <dt>requireConstraint:(entityFetch|stopAt|statistics)*</dt>
     <dd>
-        volitelné jedno nebo více omezení, která umožňují definovat úplnost hierarchických entit, rozsah
-        procházeného stromu hierarchie a statistiky vypočtené během procesu;
-        může být přítomno jedno nebo všechna omezení:
+        volitelné jedno nebo více omezení, která vám umožní definovat úplnost hierarchických entit, rozsah
+        procházeného stromu hierarchie a statistiky vypočtené během průchodu;
+        může být přítomno jakékoli nebo všechna omezení:
         <ul>
-            <li>[entityFetch](fetching.md#načtení-entity)</li>
+            <li>[entityFetch](fetching.md#entity-fetch)</li>
             <li>[stopAt](#stop-at)</li>
             <li>[statistics](#statistics)</li>
         </ul>
@@ -443,26 +474,27 @@ fromNode(
 
 </LS>
 
-Omezení `fromNode` <LS to="e,j,r,c">požadavek</LS><LS to="g">datová struktura</LS>
-vypočítá strom hierarchie od pivotního uzlu hierarchie, který je identifikován
-pomocí vnitřního omezení [`node`](#node) <LS to="e,j,c,r">omezení</LS><LS to="g">argument</LS>.
+Požadavek `fromNode` <LS to="e,j,r,c">požadavek</LS><LS to="g">datová struktura</LS>
+vypočítá strom hierarchie od pivotního uzlu hierarchie, který je určen
+vnitřním omezením [`node`](#node) <LS to="e,j,c,r">vnitřní omezení</LS><LS to="g">argument</LS>.
 `fromNode` vypočítá výsledek bez ohledu na případné použití
 omezení `hierarchyWithin` ve filtrační části dotazu. Rozsah vypočtených
 informací lze řídit pomocí omezení [`stopAt`](#stop-at) <LS to="e,j,c,r">omezení</LS><LS to="g">argument</LS>.
-Ve výchozím nastavení probíhá procházení až na dno stromu hierarchie, pokud neurčíte, kde má skončit. Vypočtená data nejsou ovlivněna
-filtrem `hierarchyWithin` - dotaz může filtrovat entity pomocí `hierarchyWithin` z kategorie
-*Accessories*, přičemž stále umožňuje správně vypočítat menu na jiném uzlu definovaném v požadavku `fromNode`.
-Pokud potřebujete přistupovat ke statistickým údajům, použijte <LS to="e,j,r,c">omezení [`statistics`](#statistics)</LS><LS to="g">pole [`childrenCount` a `queriedEntityCount`](#statistics) na objektu uzlu</LS>.
+Ve výchozím nastavení probíhá průchod až
+na dno stromu hierarchie, pokud nezadáte, kde má skončit. Vypočtená data nejsou ovlivněna
+filtračním omezením `hierarchyWithin` – dotaz může filtrovat entity pomocí `hierarchyWithin` z kategorie
+*Accessories*, ale stále vám umožní správně vypočítat menu na jiném uzlu definovaném v požadavku `fromNode`.
+Pokud potřebujete přistupovat ke statistickým údajům, použijte <LS to="e,j,r,c">omezení [`statistics`](#statistics)</LS><LS to="g">pole [`childrenCount` a `queriedEntityCount`](#statistics) v objektu uzlu</LS>.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Jak v jednom dotazu vypočítat různé podnabídky pomocí `hierarchyWithin` a `fromNode`?
+##### Jak vypočítat různé podmenu pomocí `hierarchyWithin` a `fromNode` v jednom dotazu?
 </NoteTitle>
 
 Následující dotaz vypíše produkty v kategorii *Audio* a jejích podkategoriích. Spolu s vrácenými produkty také
-vrací vypočtené datové struktury *sideMenu1* a *sideMenu2*, které obsahují plochý seznam kategorií pro kategorie
+vrací vypočtené datové struktury *sideMenu1* a *sideMenu2*, které vypisují plochý seznam kategorií pro kategorie
 *Portables* a *Laptops* s vypočteným počtem podkategorií pro každou položku menu a agregovaným počtem všech
 produktů, které by spadaly do dané kategorie.
 
@@ -471,9 +503,9 @@ produktů, které by spadaly do dané kategorie.
 [Příklad použití `hierarchyWithin` a `fromNode` v jednom dotazu](/documentation/user/en/query/requirements/examples/hierarchy/hierarchy-from-node.java)
 </SourceCodeTabs>
 
-Vypočtený výsledek jak pro *sideMenu1*, tak pro *sideMenu2* vypadá takto:
+Vypočtený výsledek *sideMenu1* i *sideMenu2* vypadá takto:
 
-![Vizualizace dotazu from node](../../../en/query/requirements/assets/hierarchy-from-node.png "Vizualizace dotazu from node")
+![From node query visualization](../../../en/query/requirements/assets/hierarchy-from-node.png "From node query visualization")
 
 ... a zde je výstup datové struktury ve formátu JSON:
 
@@ -501,8 +533,8 @@ Vypočtený výsledek pro `fromNode` není ovlivněn pivotním uzlem hierarchie 
 Pokud [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within) obsahuje vnitřní omezení
 [`having`](../filtering/hierarchy.md#having) nebo [`excluding`](../filtering/hierarchy.md#excluding), `fromNode` je respektuje.
 Důvod je jednoduchý: když vykreslujete menu pro výsledek dotazu, chcete, aby vypočtené [statistiky](#statistics)
-respektovaly pravidla, která platí pro [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within), aby
-vypočtené číslo zůstalo pro koncového uživatele konzistentní.
+respektovaly pravidla platná pro [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within), aby
+vypočtené číslo zůstalo konzistentní pro koncového uživatele.
 
 ## Children
 
@@ -520,16 +552,16 @@ children
     <dd>
         povinný argument <LS to="e,j,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS>
         <LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS>
-        určující název výstupu pro vypočtenou datovou strukturu
+        určující výstupní název pro vypočtenou datovou strukturu
         (viz [asociace omezení a výsledku](#asociace-omezení-a-výsledku))
     </dd>
     <dt>requireConstraint:(entityFetch|stopAt|statistics)*</dt>
     <dd>
-        volitelné jedno nebo více omezení, která umožňují definovat úplnost hierarchických entit, rozsah
-        procházeného stromu hierarchie a statistiky vypočtené během procesu;
-        může být přítomno jedno nebo všechna omezení:
+        volitelné jedno nebo více omezení, která vám umožní definovat úplnost hierarchických entit, rozsah
+        procházeného stromu hierarchie a statistiky vypočtené během průchodu;
+        může být přítomno jakékoli nebo všechna omezení:
         <ul>
-            <li>[entityFetch](fetching.md#načtení-entity)</li>
+            <li>[entityFetch](fetching.md#entity-fetch)</li>
             <li>[stopAt](#stop-at)</li>
             <li>[statistics](#statistics)</li>
         </ul>
@@ -538,13 +570,14 @@ children
 
 </LS>
 
-Omezení `children` <LS to="e,j,r,c">požadavek</LS><LS to="g">datová struktura</LS>
+Požadavek `children` <LS to="e,j,r,c">požadavek</LS><LS to="g">datová struktura</LS>
 vypočítá strom hierarchie od stejného uzlu hierarchie, na který cílí
 filtrační část stejného dotazu pomocí omezení [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within) nebo
 [`hierarchyWithinRoot`](../filtering/hierarchy.md#hierarchy-within-root). Rozsah vypočtených
 informací lze řídit pomocí omezení [`stopAt`](#stop-at) <LS to="e,j,c,r">omezení</LS><LS to="g">argument</LS>.
-Ve výchozím nastavení probíhá procházení až na dno stromu hierarchie, pokud neurčíte, kde má skončit. Pokud potřebujete přistupovat ke statistickým údajům, použijte
-<LS to="e,j,r,c">omezení [`statistics`](#statistics)</LS><LS to="g">pole [`childrenCount` a `queriedEntityCount`](#statistics) na objektu uzlu</LS>.
+Ve výchozím nastavení probíhá průchod až
+na dno stromu hierarchie, pokud nezadáte, kde má skončit. Pokud potřebujete přistupovat ke statistickým údajům, použijte
+<LS to="e,j,r,c">omezení [`statistics`](#statistics)</LS><LS to="g">pole [`childrenCount` a `queriedEntityCount`](#statistics) v objektu uzlu</LS>.
 
 <Note type="info">
 
@@ -554,9 +587,9 @@ Ve výchozím nastavení probíhá procházení až na dno stromu hierarchie, po
 </NoteTitle>
 
 Následující dotaz vypíše produkty v kategorii *Audio* a jejích podkategoriích. Spolu s vrácenými produkty také
-vrací vypočtenou datovou strukturu *subcategories*, která obsahuje plochý seznam kategorií aktuálně zaměřené kategorie
-*Audio* s vypočteným počtem podkategorií pro každou položku menu a agregovaným počtem všech produktů,
-které by spadaly do dané kategorie.
+vrací vypočtenou datovou strukturu *subcategories*, která vypisuje plochý seznam kategorií pro aktuálně zaměřenou kategorii
+*Audio* s vypočteným počtem podkategorií pro každou položku menu a agregovaným počtem všech produktů, které
+by spadaly do dané kategorie.
 
 <SourceCodeTabs  requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -565,7 +598,7 @@ které by spadaly do dané kategorie.
 
 Vypočtený výsledek *subcategories* vypadá takto:
 
-![Vizualizace výpisu podkategorií](../../../en/query/requirements/assets/hierarchy-children.png "Vizualizace výpisu podkategorií")
+![Children listing visualization](../../../en/query/requirements/assets/hierarchy-children.png "Children listing visualization")
 
 ... a zde je výstup datové struktury ve formátu JSON:
 
@@ -589,14 +622,14 @@ Vypočtený výsledek *subcategories* vypadá takto:
 
 </Note>
 
-Vypočtený výsledek pro `children` je propojen s pivotním uzlem hierarchie zadaným v omezení [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within)
-(nebo s „virtuálním“ neviditelným horním kořenem, na který odkazuje
+Vypočtený výsledek pro `children` je propojen s pivotním uzlem hierarchie [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within)
+(nebo "virtuálním" neviditelným horním kořenem, na který odkazuje
 omezení [`hierarchyWithinRoot`](../filtering/hierarchy.md#hierarchy-within-root)).
 Pokud [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within) obsahuje vnitřní omezení
-[`having`](../filtering/hierarchy.md#having) nebo [`excluding`](../filtering/hierarchy.md#excluding), bude je `children`
-také respektovat. Důvod je jednoduchý: když vykreslujete menu pro výsledek dotazu, chcete, aby vypočtené
+[`having`](../filtering/hierarchy.md#having) nebo [`excluding`](../filtering/hierarchy.md#excluding), `children`
+je bude také respektovat. Důvod je jednoduchý: když vykreslujete menu pro výsledek dotazu, chcete, aby vypočtené
 [statistiky](#statistics) respektovaly pravidla platná pro [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within),
-aby vypočtený počet zůstal pro koncového uživatele konzistentní.
+aby vypočtené číslo zůstalo konzistentní pro koncového uživatele.
 
 ## Parents
 

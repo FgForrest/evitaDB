@@ -1,14 +1,16 @@
 ---
-title: Dotazujte se na náš dataset
+title: Dotazujte se naší datové sady
 perex: Tento článek vám ukáže, jak se připojit k naší demo instanci nebo jak spustit demo instanci na vlastním hardwaru a experimentovat s dotazovacím jazykem evitaDB.
 date: '17.1.2023'
 author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
+commit: '9fce2ef90e45132cf96c17ec225a1ae3361ed266'
 ---
-Ačkoli je mnohem lepší pracovat se schématem a daty, která odpovídají vašemu vlastnímu e-commerce případu použití, věříme, že mnoho z vás bude chtít otestovat Query API bez zbytečné práce. Proto jsme pro vás připravili ukázkové schéma virtuálního e-shopu s daty pro více než tisíc produktů, se kterými si můžete ihned pohrát.
+I když je mnohem lepší si hrát se schématem a daty, které odpovídají vašemu vlastnímu e-commerce případu použití, věříme, že
+mnozí z vás budou chtít otestovat Query API bez přílišné námahy. Proto jsme pro vás vytvořili ukázkové schéma
+virtuálního e-shopu s daty pro více než tisíc produktů, se kterými si můžete ihned pohrát.
 
 Existují dva způsoby, jak si s touto datovou sadou můžete pohrát:
 
@@ -17,27 +19,31 @@ Existují dva způsoby, jak si s touto datovou sadou můžete pohrát:
 
 ## Použijte naši instanci serveru evitaDB.io
 
-Demo dataset hostujeme přímo na stránkách [evitadb.io](https://evitadb.io), ale abychom zajistili spolehlivý provoz pro všechny, museli jsme jej nastavit pouze pro čtení. Nemůžete tedy provádět žádné změny. Stále jej však můžete využít k testování všech našich webových API a podporovaných ovladačů.
+Demo dataset hostujeme přímo na stránkách [evitadb.io](https://evitadb.io), ale abychom zajistili jeho spolehlivý chod pro
+všechny z vás, museli jsme jej nastavit pouze pro čtení. Nemůžete tedy provádět žádné změny. Stále jej však můžete využít k testování všech našich
+webových API a všech podporovaných ovladačů.
 
-Dalším omezením je, že server běží na levné sdílené infrastruktuře
-[Contabo hostingu](https://contabo.com/en/vps/) (který je známý tím, že nakupuje starší servery pro poskytování levného hostingu) s následujícími parametry:
+Dalším omezením je, že server je hostován na levné sdílené infrastruktuře
+[Contabo hosting](https://contabo.com/en/vps/) (který je známý tím, že nakupuje starší servery pro poskytování levného hostingu)
+s následujícími parametry:
 
 ![Server specs](../../en/get-started/assets/contabo-hosting.png)
 
 Pokud zaznamenáte pomalé odezvy, dejte nám vědět a
-[vyzkoušejte evitaDB na vlastním hardwaru](#spusťte-si-vlastní-server-evitadb-s-naší-datovou-sadou).
+[vyzkoušejte evitaDB na svém vlastním hardwaru](#spusťte-si-vlastní-server-evitadb-s-naší-datovou-sadou).
 
-Naše API jsou dostupná na těchto adresách:
+Všechna naše API jsou dostupná na těchto adresách:
 
 - `graphQL` API: [https://demo.evitadb.io:5555/gql/](https://demo.evitadb.io:5555/gql/evita)
-   - můžete prozkoumat GraphQL API s naší datovou sadou pomocí [online GraphiQL editoru](https://cloud.hasura.io/public/graphiql?endpoint=https%3A%2F%2Fdemo.evitadb.io%3A5555%2Fgql%2Fevita) (více v dokumentaci [GraphQL](../use/connectors/graphql.md))
+   - můžete prozkoumat GraphQL API s naší datovou sadou pomocí [online GraphiQL editoru](https://cloud.hasura.io/public/graphiql?endpoint=https%3A%2F%2Fdemo.evitadb.io%3A5555%2Fgql%2Fevita) (více viz [dokumentace GraphQL](../use/connectors/graphql.md))
 - `REST` API: [https://demo.evitadb.io:5555/rest/](https://demo.evitadb.io:5555/rest/evita)
-   - OpenAPI schéma můžete získat odesláním GET požadavku na tuto URL (více v dokumentaci [REST](../use/connectors/rest.md))
+   - OpenAPI schéma můžete získat jednoduše odesláním GET požadavku na tuto URL (více viz [dokumentace REST](../use/connectors/rest.md))
 - `gRPC` API: [https://demo.evitadb.io:5555/](https://demo.evitadb.io:5555/)
 
 ## Spusťte si vlastní server evitaDB s naší datovou sadou
 
-Tato možnost vyžaduje více práce, ale získáte kontrolu nad výkonem a budete moci libovolně upravovat data v sadě. Abyste mohli přistupovat k datové sadě na svém vlastním hardwaru, je potřeba:
+Tato možnost vyžaduje více práce, ale budete mít kontrolu nad výkonem a budete moci libovolně upravovat data
+v sadě. Pro přístup k datové sadě na vašem hardwaru je potřeba:
 
 1. [stáhnout archiv s datovou sadou](https://evitadb.io/download/evita-demo-dataset.zip)
    ```shell
@@ -59,8 +65,8 @@ Tato možnost vyžaduje více práce, ale získáte kontrolu nad výkonem a bude
           -v "./data:/evita/data" \
           index.docker.io/evitadb/evitadb:latest
 
-   # existuje otevřený issue https://github.com/docker/roadmap/issues/238 pro Windows / Mac OS
-   # a je potřeba ručně otevřít porty a předat IP adresu hostitele do kontejneru
+   # je otevřený issue https://github.com/docker/roadmap/issues/238 pro Windows / Mac OS
+   # a je potřeba ručně otevřít porty a propagovat IP adresu hostitele do kontejneru
    docker run --name evitadb -i -p 5555:5555 \        
           -v "./data:/evita/data" \
           index.docker.io/evitadb/evitadb:latest
@@ -98,23 +104,17 @@ Visit us at: https://evitadb.io
 	- Stock (1)
 19:45:37.091 INFO  i.e.s.c.DefaultCatalogPersistenceService - Catalog loaded in 0.054817170s
 19:45:41.363 INFO  i.e.c.Evita - Catalog evita fully loaded.
-Root CA Certificate fingerprint:        43:51:C6:A0:9C:21:9A:8A:BE:18:2B:53:93:CF:4E:1A:CE:7F:FF:B0:16:99:A5:4C:22:52:25:09:72:6F:5C:E3
+Server certificate fingerprint:         43:51:C6:A0:9C:21:9A:8A:BE:18:2B:53:93:CF:4E:1A:CE:7F:FF:B0:16:99:A5:4C:22:52:25:09:72:6F:5C:E3
 API `graphQL` listening on              https://localhost:5555/gql/
 API `rest` listening on                 https://localhost:5555/rest/
 API `gRPC` listening on                 https://localhost:5555/
 API `system` listening on               http://localhost:5555/system/
-   - server certificate served at:      http://localhost:5555/system/evitaDB-CA-selfSigned.crt
-   - client certificate served at:      http://localhost:5555/system/client.crt
-   - client private key served at:      http://localhost:5555/system/client.key
-
-************************* WARNING!!! *************************
-You use mTLS with automatically generated client certificate.
-This is not safe for production environments!
-Supply the certificate for production manually and set `useGeneratedCertificate` to false.
-************************* WARNING!!! *************************
+   - server name served at:             http://localhost:5555/system/server-name
+   - server certificate served at:      http://localhost:5555/system/server.crt
 ```
 
-To znamená, že váš server evitaDB je spuštěný a také že načetl katalogovou datovou sadu `evita` s několika tisíci produkty.
+To znamená, že váš server evitaDB je spuštěný a běží, a také že načetl katalogovou datovou sadu `evita` s několika
+tisíci produkty.
 
 <LS to="e,j">
 
@@ -145,7 +145,7 @@ Poté vytvořte instanci <SourceClass>evita_external_api/evita_external_api_grpc
 [Připojení k demo serveru](/documentation/user/en/get-started/example/connect-demo-server.java)
 </SourceCodeTabs>
 
-Následně můžete vytvořit novou session a vyzkoušet libovolné evitaQL dotazy popsané v
+Poté můžete vytvořit novou session a vyzkoušet libovolné evitaQL dotazy popsané v
 [referenční dokumentaci](../query/basics.md):
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
@@ -158,12 +158,12 @@ Následně můžete vytvořit novou session a vyzkoušet libovolné evitaQL dota
 
 <NoteTitle toggles="true">
 
-##### Potřebujete podrobnější návod?
+##### Potřebujete více instrukcí?
 
 </NoteTitle>
 
-Kompletní návod k nastavení Java klienta najdete v [kapitole o Java ovladačích](../use/connectors/java.md).
-Pokud potřebujete více tipů k dotazování na data, zkuste [kapitolu o Query API](../use/api/query-data.md).
+Kompletní návod na nastavení Java klienta najdete v [kapitole o Java driverech](../use/connectors/java.md).
+Pokud potřebujete další tipy pro dotazování na data, zkuste [kapitolu o query API](../use/api/query-data.md).
 
 </Note>
 
@@ -183,15 +183,19 @@ Otevřete své .NET IDE a vytvořte instanci <SourceClass>EvitaDB.Client/EvitaCl
 
 <NoteTitle toggles="true">
 
-##### Proč je EvitaClient inicializován statickou asynchronní metodou místo konstruktoru?
+##### Proč je EvitaClient inicializován statickou async metodou místo konstruktoru?
 
 </NoteTitle>
 
-Při inicializaci klient potřebuje získat `server-name` z *system* endpointu evitaDB a v případě použití generovaných self-signed certifikátů potřebuje získat certifikát ze serveru. Protože obě tyto operace jsou v .NET asynchronní, rozhodli jsme se, že i inicializace bude asynchronní. Tyto asynchronní volání nelze provádět v konstruktoru (aniž by došlo k blokování hlavního vlákna aplikace, což by mohlo způsobit vážné problémy ve vaší aplikaci), proto jsme zvolili statickou asynchronní metodu.
+Při inicializaci klient potřebuje získat `server-name` z *system* endpointu evitaDB a v případě
+použití vygenerovaných self-signed certifikátů potřebuje získat certifikát ze serveru. Protože obě tyto operace
+jsou v .NET asynchronní, rozhodli jsme se, že i inicializační proces bude asynchronní. Tyto asynchronní volání
+nelze provádět v konstruktoru (aniž by došlo k blokování hlavního aplikačního vlákna, což by mohlo způsobit vážné problémy ve
+vaší aplikaci), proto jsme se rozhodli použít místo toho statickou async metodu.
 
 </Note>
 
-Následně můžete vytvořit novou session a vyzkoušet libovolné evitaQL dotazy popsané v
+Poté můžete vytvořit novou session a vyzkoušet libovolné evitaQL dotazy popsané v
 [referenční dokumentaci](../query/basics.md):
 
 <SourceCodeTabs requires="/documentation/user/en/get-started/example/connect-demo-server.java" langSpecificTabOnly>
@@ -204,12 +208,12 @@ Následně můžete vytvořit novou session a vyzkoušet libovolné evitaQL dota
 
 <NoteTitle toggles="true">
 
-##### Potřebujete podrobnější návod?
+##### Potřebujete více instrukcí?
 
 </NoteTitle>
 
-Kompletní návod k nastavení C# klienta najdete v [kapitole o C# ovladačích](../use/connectors/c-sharp.md).
-Pokud potřebujete více tipů k dotazování na data, zkuste [kapitolu o Query API](../use/api/query-data.md).
+Kompletní návod na nastavení C# klienta najdete v [kapitole o C# driverech](../use/connectors/c-sharp.md).
+Pokud potřebujete další tipy pro dotazování na data, zkuste [kapitolu o query API](../use/api/query-data.md).
 
 </Note>
 
@@ -217,12 +221,12 @@ Pokud potřebujete více tipů k dotazování na data, zkuste [kapitolu o Query 
 
 <LS to="g">
 
-## Připojení k GraphQL API
+## Připojení ke GraphQL API
 
-Otevřete svého [GraphQL klienta](../use/connectors/graphql.md#doporučená-vývojová-prostředí-ide) dle výběru a zadejte
+Otevřete svého [GraphQL klienta](../use/connectors/graphql.md#doporučená-ide) dle výběru a zadejte
 URL API katalogových dat našeho demo katalogu `https://demo.evitadb.io:5555/gql/evita`.
 
-Poté můžete na tuto adresu posílat GraphQL požadavky a vyzkoušet libovolné GraphQL dotazy popsané v
+Poté můžete na tuto URL odesílat GraphQL požadavky a vyzkoušet libovolné GraphQL dotazy popsané v
 [referenční dokumentaci](../query/basics.md):
 
 <SourceCodeTabs langSpecificTabOnly>
@@ -235,12 +239,12 @@ Poté můžete na tuto adresu posílat GraphQL požadavky a vyzkoušet libovoln�
 
 <NoteTitle toggles="true">
 
-##### Potřebujete podrobnější návod?
+##### Potřebujete více instrukcí?
 
 </NoteTitle>
 
-Kompletní návod k nastavení GraphQL klienta najdete v [kapitole o GraphQL ovladačích](../use/connectors/graphql.md).
-Pokud potřebujete více tipů k dotazování na data, zkuste [kapitolu o Query API](../use/api/query-data.md).
+Kompletní návod na nastavení GraphQL klienta najdete v [kapitole o GraphQL driverech](../use/connectors/graphql.md).
+Pokud potřebujete další tipy pro dotazování na data, zkuste [kapitolu o query API](../use/api/query-data.md).
 
 </Note>
 
@@ -250,10 +254,10 @@ Pokud potřebujete více tipů k dotazování na data, zkuste [kapitolu o Query 
 
 ## Připojení k REST API
 
-Otevřete svého [REST klienta](../use/connectors/rest.md#doporučená-vývojová-prostředí-ide) dle výběru a zadejte
+Otevřete svého [REST klienta](../use/connectors/rest.md#doporučené-ide) dle výběru a zadejte
 základní URL API katalogových dat našeho demo katalogu `https://demo.evitadb.io:5555/rest/evita`.
 
-Poté můžete na různé varianty této adresy posílat REST požadavky a vyzkoušet libovolné REST dotazy popsané v
+Poté můžete na různé varianty této URL odesílat REST požadavky a vyzkoušet libovolné REST dotazy popsané v
 [referenční dokumentaci](../query/basics.md):
 
 <SourceCodeTabs langSpecificTabOnly>
@@ -266,12 +270,12 @@ Poté můžete na různé varianty této adresy posílat REST požadavky a vyzko
 
 <NoteTitle toggles="true">
 
-##### Potřebujete podrobnější návod?
+##### Potřebujete více instrukcí?
 
 </NoteTitle>
 
-Kompletní návod k nastavení REST klienta najdete v [kapitole o REST ovladačích](../use/connectors/rest.md).
-Pokud potřebujete více tipů k dotazování na data, zkuste [kapitolu o Query API](../use/api/query-data.md).
+Kompletní návod na nastavení REST klienta najdete v [kapitole o REST driverech](../use/connectors/rest.md).
+Pokud potřebujete další tipy pro dotazování na data, zkuste [kapitolu o query API](../use/api/query-data.md).
 
 </Note>
 

@@ -1,11 +1,11 @@
 ---
 title: GraphQL
-perex: GraphQL je open-source jazyk pro dotazování a manipulaci s daty pro API, který představuje výkonnou alternativu k REST tím, že umožňuje klientům přesně specifikovat, jaká data potřebují, a tím snižuje nadměrné nebo nedostatečné načítání dat. Vyvinutý společností Facebook v roce 2012 a open-sourcovaný v roce 2015 umožňuje deklarativní získávání dat, kde si klient může vyžádat přesně to, co potřebuje, a dostane právě to.
+perex: GraphQL je open-source jazyk pro dotazování a manipulaci s daty pro API, který poskytuje silnou alternativu k REST tím, že umožňuje klientům přesně specifikovat, jaká data potřebují, čímž snižuje nadměrné nebo nedostatečné načítání dat. Vyvinutý společností Facebook v roce 2012 a open-sourcovaný v roce 2015 umožňuje deklarativní načítání dat, kdy si klient může vyžádat přesně to, co potřebuje, a dostane právě to.
 date: '21.3.2023'
 author: Lukáš Hornych
 preferredLang: graphql
 translated: 'true'
-commit: d8486a0e6853c4657c60a4fa9cb28f5179b91fb5
+commit: ba616bb27bec73466eba3bf073aef71c3f5c5f38
 ---
 <LS to="e,j,c,r">
 Tato kapitola popisuje GraphQL protokol pro evitaDB a nedává smysl pro jiné jazyky. Pokud vás zajímají
@@ -13,13 +13,13 @@ detaily implementace GraphQL, změňte prosím preferovaný jazyk v pravém horn
 </LS>
 <LS to="g">
 [GraphQL](https://graphql.org/) API bylo vyvinuto tak, aby uživatelům umožnilo snadno dotazovat doménově specifická data z
-evitaDB s vysokou mírou přizpůsobení dotazů a se samo-dokumentací, kterou GraphQL API poskytuje.
+evitaDB s vysokou mírou přizpůsobení dotazů a se samo-dokumentačními vlastnostmi, které GraphQL API poskytují.
 
 Hlavní myšlenkou naší implementace GraphQL API je, že schéma API je dynamicky generováno na základě
-[interních schémat](/documentation/user/en/use/schema.md) evitaDB. To znamená, že uživatelé vidí pouze ta data, která
-mohou skutečně získat. Nevidí žádné obecné řetězce názvů. Například, pokud jste v evitaDB definovali
+[interních schémat](/documentation/user/en/use/schema.md) evitaDB. To znamená, že uživatelé vidí pouze data, která
+mohou skutečně získat. Nevidí žádné obecné řetězce názvů. Například pokud jste v evitaDB definovali
 entitu `Product` s atributy `code` a `name`, GraphQL API vám umožní dotazovat pouze tyto dva atributy
-takto:
+následujícím způsobem:
 
 ```graphql
 getProduct {
@@ -30,7 +30,8 @@ getProduct {
 }
 ```
 
-a navíc budou mít datové typy, které odpovídají těm, které jsou specifikovány v evitaDB, a ne nějaké obecné.
+a navíc budou mít datové typy, které odpovídají těm, které jsou specifikovány v evitaDB, a ne nějaké obecné
+typy.
 
 ## Instance GraphQL API
 
@@ -39,45 +40,46 @@ a navíc budou mít datové typy, které odpovídají těm, které jsou specifik
     <dl>
         <dt>catalog data API</dt>
         <dd>
-			Instance GraphQL API, která umožňuje dotazovat a aktualizovat skutečná data (typicky entity a související data)
+			Instance GraphQL API, která poskytuje způsoby, jak dotazovat a aktualizovat skutečná data (typicky entity a související data)
             jednoho katalogu.
 
 	        Vzor URL: `/gql/{catalog-name}`
         </dd>
         <dt>catalog schema API</dt>
         <dd>
-            Instance GraphQL API, která umožňuje získávat a měnit vnitřní strukturu jednoho katalogu.
+            Instance GraphQL API, která poskytuje způsoby, jak získat a upravit vnitřní strukturu jednoho katalogu.
 
 	        Vzor URL: `/gql/{catalog-name}/schema`
         </dd>
         <dt>system API</dt>
         <dd>
-            Instance GraphQL API, která umožňuje spravovat samotnou evitaDB.
+            Instance GraphQL API, která poskytuje způsoby, jak spravovat samotnou evitaDB.
 
             Vzor URL: `/gql/system`
         </dd>
     </dl>
 </UsedTerms>
 
-Neexistuje jedna jediná instance GraphQL API pro celou instanci evitaDB. Místo toho má každý [katalog](/documentation/user/en/use/data-model.md#catalog) evitaDB
-vlastní GraphQL API (ve skutečnosti má každý katalog dvě instance GraphQL API, ale o tom později) na vlastní URL s daty pouze z daného katalogu.
-Navíc existuje ještě jedna instance GraphQL API, která je vyhrazena pro administraci evitaDB
-(například vytváření nových katalogů, odstraňování existujících katalogů), nazývaná <Term>system API</Term>.
+Neexistuje jedna jediná instance GraphQL API pro celou instanci evitaDB. Místo toho má každý [katalog](/documentation/user/en/use/data-model.md#catalog)
+evitaDB své vlastní GraphQL API (ve skutečnosti má každý katalog dvě instance GraphQL
+API, ale o tom později) na své vlastní URL pouze s daty z daného katalogu.
+Navíc existuje další instance GraphQL API, která je vyhrazena pro administraci evitaDB
+(např. vytváření nových katalogů, odstraňování existujících katalogů), která se nazývá <Term>systémové API</Term>.
 
-Každá URL instance GraphQL API začíná `/gql`, za kterou následuje katalogové jméno ve formátu URL pro konkrétní
-API katalogu, nebo rezervované klíčové slovo `system` pro výše zmíněné <Term>system API</Term>. Pro každý katalog existuje
-<Term>catalog data API</Term> umístěné na základní URL `/gql/{catalog name}` a <Term>catalog schema API</Term> umístěné na URL
-`/gql/{catalog name}/schema`. <Term>catalog data API</Term> slouží k získávání a aktualizaci skutečných dat daného katalogu.
-<Term>catalog schema API</Term> je spíše "introspekční" API, protože umožňuje uživatelům zobrazit a měnit interní schémata evitaDB,
+Každá URL instance GraphQL API začíná `/gql`, následovanou URL-formátovaným názvem katalogu pro konkrétní
+katalogová API, nebo rezervovaným klíčovým slovem `system` pro výše zmíněné <Term>systémové API</Term>. Pro každý katalog existuje
+<Term>rozhraní API katalogových dat</Term> umístěné na základní URL `/gql/{catalog name}` a <Term>catalog schema API</Term> umístěné na
+URL `/gql/{catalog name}/schema`. <Term>rozhraní API katalogových dat</Term> slouží k získávání a aktualizaci skutečných dat daného katalogu.
+<Term>catalog schema API</Term> je spíše "introspekční" API, protože umožňuje uživatelům zobrazit a upravit interní schémata evitaDB,
 což následně ovlivňuje schéma GraphQL API.
 
 Každá instance GraphQL API podporuje pouze HTTP metodu `POST` pro provádění dotazů a mutací.
 
-### Získání schématu GraphQL
+### Získání GraphQL schématu
 
-Každá instance GraphQL API podporuje standardní [introspekční možnosti](https://graphql.org/learn/introspection/) pro rekonstrukci schématu GraphQL.
-Kromě toho každá instance umožňuje získat rekonstruované schéma GraphQL ve formátu DSL pomocí
-HTTP požadavku `GET` na URL instance. Například pro získání schématu GraphQL katalogu `fashion` můžete provést
+Každá instance GraphQL API podporuje standardní [introspekční schopnosti](https://graphql.org/learn/introspection/) pro rekonstrukci schématu GraphQL.
+Kromě toho každá instance podporuje získání rekonstruovaného GraphQL schématu ve formátu DSL pomocí
+HTTP požadavku `GET` na URL instance. Například pro získání GraphQL schématu katalogu `fashion` můžete provést
 následující HTTP požadavek:
 ```http request
 GET /gql/fashion
@@ -90,8 +92,8 @@ GET /gql/fashion
 ##### Význam metody `GET` ve specifikaci GraphQL
 </NoteTitle>
 
-Jsme si vědomi, že tato implementace není správným způsobem použití metody `GET` dle specifikace GraphQL.
-Nicméně jsme se rozhodli pro tuto implementaci, protože stejný přístup používáme pro získání OpenAPI specifikací REST API.
+Jsme si vědomi, že tato implementace není správným způsobem použití metody `GET` podle specifikace GraphQL.
+Nicméně jsme se rozhodli pro tuto implementaci, protože stejný přístup používáme pro získávání OpenAPI specifikací REST API.
 Také neplánujeme podporovat provádění dotazů a mutací pomocí metody `GET`, protože to zahrnuje zbytečné
 escapování dotazovacího řetězce a podobně.
 
@@ -101,64 +103,64 @@ escapování dotazovacího řetězce a podobně.
 
 <NoteTitle toggles="true">
 
-##### Jaké URL adresy budou zpřístupněny pro sadu definovaných katalogů?
+##### Jaké URL budou vystaveny pro sadu definovaných katalogů?
 </NoteTitle>
 
-Představme si, že máte katalogy `fashion` a `electronics`. evitaDB by zpřístupnila následující instance GraphQL API, každou
-s vlastní relevantní GraphQL schématem:
+Představte si, že máte katalogy `fashion` a `electronics`. evitaDB by vystavila následující instance GraphQL API, každou
+s vlastním relevantním GraphQL schématem:
 
-- `/gql/fashion` - <Term>API pro data katalogu</Term> pro dotazování nebo aktualizaci skutečných dat katalogu `fashion`
-- `/gql/fashion/schema` - <Term>API pro schéma katalogu</Term> pro zobrazení a úpravu vnitřní struktury katalogu `fashion`
-- `/gql/electronics` - <Term>API pro data katalogu</Term> pro dotazování nebo aktualizaci skutečných dat katalogu `electronics`
-- `/gql/electronics/schema` - <Term>API pro schéma katalogu</Term> pro zobrazení a úpravu vnitřní struktury katalogu `electronics`
+- `/gql/fashion` - <Term>API katalogových dat</Term> pro dotazování nebo aktualizaci skutečných dat katalogu `fashion`
+- `/gql/fashion/schema` - <Term>catalog schema API</Term> pro zobrazení a úpravu vnitřní struktury katalogu `fashion`
+- `/gql/electronics` - <Term>rozhraní API katalogových dat</Term> pro dotazování nebo aktualizaci skutečných dat katalogu `electronics`
+- `/gql/electronics/schema` - <Term>catalog schema API</Term> pro zobrazení a úpravu vnitřní struktury katalogu `electronics`
 - `/gql/system` - <Term>systémové API</Term> pro správu samotné evitaDB
 
 </Note>
 
 ## Struktura API
 
-### Struktura catalog data API
+### Struktura katalogových datových API
 
-Jedno <Term>catalog data API</Term> pro jeden katalog obsahuje jen několik typů dotazů a mutací, ale většina z nich je "duplikována" pro
-každou [kolekci](/documentation/user/en/use/data-model.md#collection) v rámci tohoto katalogu.
+Jedno <Term>rozhraní API katalogových dat</Term> pro jeden katalog obsahuje jen několik typů dotazů a mutací, ale většina z nich je "duplikována" pro
+každou [kolekci](/documentation/user/en/use/data-model.md#collection) v rámci daného katalogu.
 Každý dotaz nebo mutace pak přijímá argumenty a vrací data specifická pro danou kolekci a [její schéma](/documentation/user/en/use/schema.md#entity).
 
 Kromě uživatelsky definovaných kolekcí existuje v GraphQL API pro každý katalog "virtuální" zjednodušená kolekce s názvem `entity`,
-která umožňuje uživatelům získávat entity podle globálních atributů bez znalosti cílové kolekce. Nicméně "kolekce" `entity`
-má k dispozici pouze omezenou sadu dotazů.
+která umožňuje uživatelům získávat entity podle globálních atributů bez znalosti cílové kolekce. Kolekce `entity`
+má však pouze omezenou sadu dostupných dotazů.
 
 #### Model
 
 Schéma se skládá především z:
 
-- dynamických typů objektů entity
-  - samostatné typy objektů pro každou kolekci na základě interního schématu evitaDB
+- dynamických objektových typů entit
+  - samostatné objektové typy pro každou kolekci na základě interního schématu evitaDB
 - vstupních typů pro dotazovací omezení
-  - kontejnery pro dotazování na entity na základě definic omezení evitaDB a interního schématu evitaDB
+  - kontejnery pro dotazování entit na základě definic omezení evitaDB a interního schématu evitaDB
 - společných pomocných typů
-  - výčty, mutace atd.
+  - enumy, mutace, atd.
 
 ##### Znovupoužitelnost
 
-Ačkoli je většina typů generována na základě uživatelsky definovaného schématu bez vzájemných vazeb, existují některé
-oblasti, kde můžeme automaticky vypočítat znovupoužitelné rozhraní typů. To může výrazně pomoci klientskému kódu
+I když je většina typů generována na základě uživatelsky definovaného schématu bez vzájemných vazeb, existují některé
+oblasti, kde můžeme automaticky vypočítat znovupoužitelné rozhraní (interface) typy. To může výrazně pomoci klientskému kódu
 vytvářet znovupoužitelné komponenty.
 
-Znovupoužitelné rozhraní typů lze nalézt v:
+Znovupoužitelné interface typy lze nalézt v:
 
-**Datových blocích**. Existují dvě základní implementace: stránkované seznamy
-a pásové seznamy. Obvykle entity a reference implementují své vlastní rozšíření těchto rozhraní.
+**Datové bloky**. Existují dvě základní implementace: stránkované seznamy
+a strip seznamy. Obvykle entity a reference implementují své vlastní rozšíření těchto rozhraní.
 
 **Reference na entity** jsou rozděleny do několika úrovní rozhraní a objektových typů na základě rozsahu zobecnění:
 
 - obecná reference na libovolnou entitu
-  - lze k ní přistupovat z jakékoli reference na entitu
+  - lze přistupovat z jakékoliv entity reference
 - reference na konkrétní entitu (např. `Category`)
-  - lze k ní přistupovat z jakékoli reference na entitu, která cílí na tento typ entity
+  - lze přistupovat z jakékoliv entity reference, která cílí na daný typ entity
 - reference na konkrétní entitu se sadou atributů a skupinou
-  - lze k ní přistupovat z jakékoli reference na entitu, která cílí na tuto sadu dat
+  - lze přistupovat z jakékoliv entity reference, která cílí na takovou sadu dat
 - konkrétní reference mezi konkrétní zdrojovou entitou a cílovou entitou (např. `Product` -> `ParameterValues`)
-  - lze k ní přistupovat pouze z konkrétní zdrojové entity
+  - lze přistupovat pouze z konkrétní zdrojové entity
 
 <Note type="info">
 
@@ -259,17 +261,17 @@ classDiagram
 ```
 </Note>
 
-Aby bylo možné znovu použít také filtrování a řazení referencí přímo v řádku, je pro každou kombinaci názvu reference, typu referencované entity, sady atributů a skupiny generováno rozhraní `With*Reference`. Každá zdrojová entita pak implementuje takové rozhraní, které odpovídá její definici reference.
+Aby bylo možné znovu použít i inline filtrování a řazení referencí, je pro každou kombinaci názvu reference, typu referencované entity, sady atributů a skupiny generováno rozhraní `With*Reference`. Každá zdrojová entita pak
+implementuje takové rozhraní, které odpovídá její definici reference.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
 ##### Příklad hierarchie rozhraní `With*Reference`
-
 </NoteTitle>
 
-Následující diagram ukazuje hierarchii rozhraní `With*Reference` pro entitu `ParameterValues`, která je dostupná na entitě `Product`.
+Následující diagram ukazuje hierarchii rozhraní `With*Reference` pro entitu `ParameterValues` dostupnou na entitě `Product`.
 
 ```mermaid
 classDiagram
@@ -294,13 +296,24 @@ classDiagram
 
 <Note type="info">
 
-Zkoumáme další místa, kde bychom mohli generovat znovupoužitelné typy rozhraní na základě reálných případů použití.
-Nechceme však zbytečně komplikovat schéma API jen kvůli této možnosti.
+Zkoumáme další místa, kde bychom mohli generovat znovupoužitelné interface typy na základě reálných případů použití.
+Nechceme schéma API zbytečně komplikovat jen kvůli této možnosti.
 
 </Note>
-  
 
-### Struktura catalog schema API
+#### Stabilita hashovaných názvů typů
+
+Některé sdílené typy referencí nesou v názvu hash (například `WithImage<hash>Reference`). Hash je odvozen
+z *šablony* – první reference s danou definicí, nalezené procházením kolekcí v pořadí jejich vytvoření a v rámci kolekce referencí v pořadí jejich názvů. Tyto názvy:
+
+- jsou stabilní napříč restarty, změnami schématu a nahrazením katalogu,
+- změní se pouze tehdy, když se jiná reference stane první výskytem definice – první je odstraněna,
+  přejmenována nebo se její definice odchýlí od ostatních, nebo je do stejné kolekce přidána reference s nižším názvem a stejnou definicí,
+- jsou stejné ve dvou katalozích se stejným schématem pouze tehdy, pokud byly jejich kolekce vytvořeny ve stejném pořadí.
+
+V klientském kódu preferujte názvy bez hashe (`ProductImageReference`, `ImageReference`, `Reference`).
+  
+### Struktura katalogových schémat API
 
 Jedno <Term>catalog schema API</Term> pro jeden katalog obsahuje pouze základní dotazy a mutace pro každou
 [kolekci](/documentation/user/en/use/data-model.md#collection) a nadřazený [katalog](/documentation/user/en/use/data-model.md#catalog)
@@ -308,21 +321,21 @@ pro získání nebo změnu jeho schématu.
 
 #### Model
 
-Schéma se skládá především z dynamicky generovaných objektových typů, které reprezentují různé komponenty schématu.
+Schéma se skládá především z dynamicky generovaných objektových typů reprezentujících různé komponenty schématu.
 
 ### Struktura system API
 
-Na <Term>system API</Term> není nic speciálního, pouze sada základních dotazů a mutací.
+Na <Term>systémové API</Term> není nic zvláštního, pouze sada základních dotazů a mutací.
 
 ## Dotazovací jazyk
 
-evitaDB je dodávána s vlastním [dotazovacím jazykem](/documentation/user/en/query/basics.md), pro který má naše GraphQL API vlastní rozhraní.
+evitaDB je dodávána s vlastním [dotazovacím jazykem](/documentation/user/en/query/basics.md), pro který má naše GraphQL API vlastní fasádu.
 Hlavní rozdíl mezi těmito dvěma je, že původní jazyk evitaDB má obecnou sadu omezení a nezajímá se o konkrétní
 strukturu dat [kolekce](/documentation/user/en/use/data-model.md#collection), zatímco
-verze GraphQL má stejná omezení, ale přizpůsobená na základě struktury dat [kolekce](/documentation/user/en/use/data-model.md#collection),
-aby poskytla konkrétní dostupná omezení pro definovanou datovou strukturu.
+GraphQL verze má stejná omezení, ale přizpůsobená na základě struktury dat [kolekce](/documentation/user/en/use/data-model.md#collection),
+aby poskytla konkrétně dostupná omezení pro definovanou datovou strukturu.
 
-Tato vlastní verze dotazovacího jazyka je možná, protože v našem GraphQL API je schéma dotazovacího jazyka dynamicky generováno
+Tato vlastní verze dotazovacího jazyka je možná proto, že v našem GraphQL API je schéma dotazovacího jazyka dynamicky generováno
 na základě [interních schémat kolekcí](/documentation/user/en/use/schema.md#entity), aby zobrazovalo pouze omezení, která
 lze skutečně použít pro dotazování dat (což se také mění podle kontextu vnořených omezení). To také poskytuje argumenty omezení s datovými typy, které odpovídají
 interním datům. To pomáhá se samo-dokumentací, protože nemusíte nutně znát
@@ -334,37 +347,36 @@ doménový model, jelikož většina GraphQL IDE automaticky doplňuje dostupná
 
 ## Doporučené použití
 
-Naše GraphQL API jsou v souladu s oficiální specifikací, takže je lze používat jako jakékoli jiné běžné GraphQL API, tj. se
+Naše GraphQL API odpovídají oficiální specifikaci, takže je lze používat jako jakékoliv jiné běžné GraphQL API, tj. se
 standardními nástroji. Níže však uvádíme naše doporučení na nástroje atd., které používáme v evitaDB.
 
-### Doporučená vývojová prostředí (IDE)
+### Doporučená IDE
 
-Vyvinuli jsme vlastní GUI nástroj nazvaný [evitaLab](https://evitadb.io/blog/09-our-new-web-client-evitalab), který podporuje GraphQL s užitečnými nástroji (např. vizualizace dat).
-Obsahuje také další užitečné nástroje pro prozkoumávání instancí evitaDB, nejen pro práci s GraphQL API.
+Vyvinuli jsme vlastní GUI nástroj s názvem [evitaLab](https://evitadb.io/blog/09-our-new-web-client-evitalab), který podporuje GraphQL s užitečnými nástroji (např. vizualizace dat).
+Obsahuje také další užitečné nástroje pro prozkoumávání instancí evitaDB, nejen pro použití GraphQL API.
 Proto je to naše doporučená volba IDE pro naše API.
 
-Pokud však chcete použít obecný nástroj pro GraphQL, máme i pro to doporučení.
-Během vývoje jsme narazili na několik nástrojů pro práci s GraphQL API a některé z nich jsme vyzkoušeli, ale doporučit můžeme jen několik z nich.
+Pokud však chcete použít obecný GraphQL nástroj, máme doporučení i pro to.
+Během vývoje jsme narazili a vyzkoušeli několik nástrojů pro konzumaci GraphQL API, ale jen několik z nich můžeme doporučit.
 
-Pro desktopové IDE na testování a prozkoumávání GraphQL API se velmi osvědčil klient [Altair](https://altairgraphql.dev/). Je to
-skvělý desktopový klient pro GraphQL API s vynikajícím doplňováním kódu a přehledným prohlížečem schématu API.
-Můžete také použít obecnější desktopový HTTP klient jako [Insomnia](https://insomnia.rest/), který také nabízí nástroje pro GraphQL
-s prohlížečem schématu API, i když v omezené míře. Lze použít i [Postman](https://www.postman.com/).
-Obvykle můžete dokonce využít GraphQL pluginy ve svém vývojovém IDE, např. [IntelliJ IDEA](https://www.jetbrains.com/idea/)
-nabízí [GraphQL plugin](https://plugins.jetbrains.com/plugin/8097-graphql), který se pěkně integruje do vašeho pracovního postupu,
-i když neposkytuje dokumentaci API jako samostatná IDE.
+Pro desktopové IDE pro testování a prozkoumávání GraphQL API se ukázal jako skvělý klient [Altair](https://altairgraphql.dev/). Je to
+fantastický desktopový klient pro GraphQL API s vynikajícím doplňováním kódu a pěkným průzkumníkem schématu API.
+Můžete také použít obecnější desktopový HTTP klient jako [Insomnia](https://insomnia.rest/), který také obsahuje GraphQL
+nástroje s průzkumníkem schématu API, i když omezeným. Lze použít i [Postman](https://www.postman.com/).
+Obvykle můžete dokonce použít GraphQL pluginy ve svém kódovacím IDE, např. [IntelliJ IDEA](https://www.jetbrains.com/idea/)
+nabízí [GraphQL plugin](https://plugins.jetbrains.com/plugin/8097-graphql), který se pěkně integruje do vašeho workflow,
+i když bez dokumentace API jako nabízejí jiné samostatné IDE.
 
 Pokud hledáte webového klienta, kterého můžete integrovat do své aplikace, existuje oficiální lehký
-[GraphiQL](https://github.com/graphql/graphiql), který poskytuje všechny základní nástroje, které byste mohli potřebovat.
+[GraphiQL](https://github.com/graphql/graphiql), který poskytuje všechny základní nástroje, které můžete potřebovat.
 
-Základní myšlenkou použití IDE je nejprve načíst schéma GraphQL API z jedné z výše uvedených URL, které jsou
-vystaveny evitaDB. Poté prozkoumejte schéma API pomocí dokumentace/prohlížeče schématu API v IDE a začněte psát dotaz nebo mutaci, kterou odešlete na server.
-V případě např. [Altair](https://altairgraphql.dev/) nemusíte schéma API procházet ručně, protože
-Altair, stejně jako mnoho dalších, nabízí doplňování kódu v editoru na základě načteného schématu API.
+Základní myšlenka použití IDE je nejprve získat schéma GraphQL API z jedné z výše zmíněných URL, které
+evitaDB vystavuje. Poté prozkoumat schéma API pomocí dokumentace/průzkumníka schématu IDE a začít psát dotaz nebo mutaci, kterou odešlete na server.
+V případě např. [Altair](https://altairgraphql.dev/) nemusíte ani ručně prozkoumávat schéma API, protože
+Altair, stejně jako mnoho dalších, má doplňování kódu v editoru na základě získaného schématu API.
 
 ### Doporučené klientské knihovny
 
-Všechny dostupné knihovny najdete na [oficiální webové stránce GraphQL](https://graphql.org/code/#language-support), kde si můžete
-vybrat pro svůj vlastní klientský jazyk. Některé dokonce dokáží generovat třídy/typy na základě schématu API, které můžete použít ve
-své kódové základně.
+Všechny dostupné knihovny najdete na [oficiálních stránkách GraphQL](https://graphql.org/code/#language-support), kde si můžete
+vybrat pro svůj vlastní klientský jazyk. Některé dokonce umí generovat třídy/typy na základě schématu API, které pak můžete použít ve svém kódu.
 </LS>

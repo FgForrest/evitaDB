@@ -1,12 +1,12 @@
 ---
-title: Kontejnery s požadavky na chování
+title: Kontejnery s požadavkem na chování
 date: '11.5.2026'
-perex: Speciální kontejnery s požadavky na chování se používají k definování rozsahu požadavkových omezení.
+perex: Speciální kontejnery s požadavkem na chování se používají k definování rozsahu požadavkového omezení.
 author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '4f4bf94120e5667bded014a2e6e81839c94d4a17'
+commit: '3d21b4294f6d14152a267beab6f0488c1187e991'
 ---
 ## V rozsahu
 
@@ -20,58 +20,67 @@ inScope(
 <dl>
     <dt>argument:enum(LIVE|ARCHIVED)</dt>
     <dd>
-        povinný argument typu enum, který představuje rozsah, na který se vztahují require podmínky v druhém a následujících
-        argumentech
+        povinný enum argument určující jeden z rozsahů požadovaných v dotazu
     </dd>
     <dt>requireConstraint:any+</dt>
     <dd>
-        jedna nebo více povinných require podmínek, které jsou spojeny logickým operátorem a slouží k vyžádání entit pouze
-        v konkrétním rozsahu
+        jedna nebo více require podmínek, které se mají vyhodnotit v pojmenovaném rozsahu
     </dd>
 </dl>
 
 Kontejner `inScope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/RequireInScope.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/Queries/Require/RequireInScope.cs</SourceClass></LS>) se používá
-k omezení require podmínek tak, aby se vztahovaly pouze na konkrétní rozsah.
+<LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/RequireInScope.cs</SourceClass></LS>) pro require podmínky
+vyhodnocuje doplňkové výsledky, které obaluje, jako jsou souhrny facety, histogramy a statistiky hierarchie, v pojmenovaném
+rozsahu: z indexů tohoto rozsahu a entit, které dotaz v tomto rozsahu najde, každý doplňkový výsledek podle vlastních pravidel počítání.
+Histogramy se řídí
+[pravidly základní linie histogramu](histogram.md#uvolnění-základny--posuvníky-se-nesmršťují-pod-vlastními-úchyty).
+Neobalený histogram pokrývá všechny rozsahy, které dotaz prohledává. Histogram ceny, histogram atributu a
+pojmenovaný histogram reference lze v dotazu požadovat vždy jen pro jednu sadu rozsahů. Požadavky na stejný histogram
+s různými sadami rozsahů jsou odmítnuty.
 
-Dotazovací engine evitaDB je striktní ohledně indexů a neumožňuje vyžadovat nebo řadit podle dat (atributů, referencí
-atd.), pro která nebyl předem připraven index (snaží se vyhnout situacím, kdy by úplné prohledání zhoršilo výkon dotazu).
-Rozsahy nám naopak umožňují zbavit se zbytečných indexů, pokud víme, že je nebudeme potřebovat
-(archivovaná data se neočekávají, že budou dotazována tak často jako živá data), a uvolnit tak prostředky pro důležitější
-úkoly.
+Doplňkový výsledek vyžaduje své indexy ve všech rozsazích, ve kterých je plánován. Dotaz, který prohledává oba rozsahy, může doplňkový výsledek obalit do `inScope` s názvem rozsahu, který je má.
 
-Require omezení [inScope](#v-rozsahu) nám umožňuje dotazovat entity v obou rozsazích najednou,
-což by nebylo možné, pokud bychom nemohli určit, která require podmínka se vztahuje na který rozsah. Kontejner `inScope`
-je navržen právě pro tuto situaci.
+Hlavní `entityFetch` načítá požadovaný obsah pro každou vrácenou entitu bez ohledu na rozsah, i když
+se nachází uvnitř require-úrovňového `inScope`. Jeho obsahové podmínky jsou kontrolovány v rozsazích, ve kterých je obsah načítán –
+ve všech rozsazích, které dotaz prohledává, pokud filtr reference neurčuje rozsahy referencovaných entit.
 
 <Note type="info">
 
-Je zřejmé, že kontejner `inScope` není nutný, pokud dotazujeme entity pouze v jednom rozsahu. Pokud jej však v tomto
-případě použijete, musí odpovídat rozsahu dotazu. Pokud použijete kontejner `inScope` s rozsahem `LIVE`, ale dotaz je
-prováděn v rozsahu `ARCHIVED`, engine vrátí chybu.
+Rozsah pojmenovaný v `inScope` musí být jedním z těch, které dotaz požaduje. Dotaz, který prohledává pouze `ARCHIVED`, odmítne
+`inScope(LIVE, ...)`.
+
+Kontejner `inScope` nemůže být vnořen do jiného kontejneru `inScope` ve stejném requirement kontextu. S
+odlišným rozsahem by vnitřní požadavky platily pouze pro entity, které jsou současně v obou rozsazích, což žádné nejsou,
+a se stejným rozsahem by byl vnitřní kontejner zbytečný – proto je dotaz v obou případech odmítnut s chybou.
+Umístěte kontejnery vedle sebe. Toto pravidlo se nevztahuje na requirementy, které popisují obsah jiných entit – například `entityFetch`, `referenceContent`, `facetSummary` nebo `hierarchyOfReference`.
 
 </Note>
 
 <LS to="g">
 
-<Note type="warning">
+<Note type="info">
 
-Kontejner omezení `inScope` má omezenou podporu v GraphQL API (zatím lze v konkrétních rozsazích požadovat pouze
-dodatečné výsledky).
-Stav této záležitosti můžete sledovat v issue [#752](https://github.com/FgForrest/evitaDB/issues/1012).
+GraphQL API většinu require podmínek nevyjadřuje přímo, ale prostřednictvím výstupních polí, takže kontejner `inScope`
+je dostupný pouze pro doplňkové výsledky. Reference a rodiče entit takový kontejner nepotřebují: načítají se pro entity ze všech dotazovaných rozsahů, protože jejich načtení nevyžaduje žádný index
+rozsahu, ve kterém entita žije (viz [obsah reference](fetching.md#referenční-obsah) a
+[obsah hierarchie](fetching.md#obsah-hierarchie)). Odmítnuty jsou pouze podmínky zanořené v polích reference nebo rodičů,
+které skutečně čtou index: `entityHaving` nebo filtr uzlu `stopAt` podle atributu filtrovatelného pouze v jednom
+rozsahu, a řazení referencí, které nejsou indexovány ve všech dotazovaných rozsazích. Takový filtr obalte do
+kontejneru `inScope` v zanořeném argumentu `filterBy` (nebo pojmenujte rozsah přímo v `entityHaving`), a takové
+řazení do kontejneru `inScope` v zanořeném argumentu `orderBy`.
 
 </Note>
 
 </LS>
 
-Například v naší demo databázi jsme pro archivované entity nevytvořili indexy pro facety ani hierarchii. Informace o
-cenách také nejsou indexovány. Pokud byste se pokusili vypočítat souhrn facet nebo histogram pro entity v archivním
-rozsahu, engine dotazu by vrátil chybu. Pokud dotazujete entity ve více rozsazích, měli byste použít kontejner `inScope`
-a omezit tyto výpočty pouze na ty rozsahy, kde jsou indexy připraveny:
+Například v našem demo datasetu jsme nevytvořili indexy facety ani hierarchie pro archivované entity. Informace o ceně
+také nejsou indexovány. Pokud byste se tedy pokusili vypočítat souhrn facety nebo informace o histogramu pro entity v
+archivním rozsahu, dostali byste od dotazovacího enginu chybu. Pokud dotazujete entity ve více rozsazích, měli byste
+použít kontejner `inScope` a omezit tyto výpočty pouze na ty rozsahy, kde jsou indexy připraveny:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Odlišení require v různých rozsazích](/documentation/user/en/query/requirements/examples/behavioral/archived-entities-requirements.evitaql)
+[Odlišení require podmínek v různých rozsazích](/documentation/user/en/query/requirements/examples/behavioral/archived-entities-requirements.evitaql)
 
 </SourceCodeTabs>
 
@@ -79,43 +88,54 @@ a omezit tyto výpočty pouze na ty rozsahy, kde jsou indexy připraveny:
 
 <NoteTitle toggles="true">
 
-##### Výsledek požadovaného souhrnu facet a histogramu cen pouze pro entity v živém rozsahu
+##### Histogram cen požadovaný pro entity v rozsahu LIVE
 </NoteTitle>
 
-Jak vidíte, výsledek obsahuje výpočty pouze pro data, která engine dokáže spočítat.
+Jak vidíte, výsledek obsahuje výpočty pro data, která engine může spočítat.
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="extraResults.PriceHistogram">[##### Výsledek požadovaného histogramu cen pouze pro entity v živém rozsahu
+<MDInclude sourceVariable="extraResults.PriceHistogram">[##### Výsledek požadovaného histogramu cen pouze pro entity v live rozsahu
 ](/documentation/user/en/query/requirements/examples/behavioral/archived-entities-requirements.evitaql.string.md)</MDInclude>
 
 </LS>
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.extraResults.inScope.priceHistogram">[##### Výsledek požadovaného histogramu cen pouze pro entity v živém rozsahu
+<MDInclude sourceVariable="data.queryProduct.extraResults.inScope.priceHistogram">[##### Výsledek požadovaného histogramu cen pouze pro entity v live rozsahu
 ](/documentation/user/en/query/requirements/examples/behavioral/archived-entities-requirements.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="extraResults.priceHistogram">[##### Výsledek požadovaného histogramu cen pouze pro entity v živém rozsahu
+<MDInclude sourceVariable="extraResults.priceHistogram">[##### Výsledek požadovaného histogramu cen pouze pro entity v live rozsahu
 ](/documentation/user/en/query/requirements/examples/behavioral/archived-entities-requirements.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
+Umístěte hlavní `entityFetch` vedle kontejneru `inScope`. Při dotazování produktů v obou rozsazích tato require
+sekce načte kód každého vráceného produktu a vypočítá histogram cen pro odpovídající live produkty,
+pomocí [základní linie histogramu cen](histogram.md#cenový-histogram).
+
+```evitaql
+require(
+  entityFetch(attributeContent("code")),
+  inScope(LIVE, priceHistogram(5))
+)
+```
+
 <Note type="info">
 
-Podobné kontejnery `inScope` jsou k dispozici také pro [filtrační omezení](../filtering/behavioral.md#v-rozsahu)
-a [řadicí omezení](../ordering/behavioral.md#v-rozsahu) se stejným účelem a významem.
+Podobné kontejnery `inScope` jsou dostupné pro [filtrační podmínky](../filtering/behavioral.md#in-scope)
+a [podmínky řazení](../ordering/behavioral.md#in-scope) se stejným účelem a významem.
 
 </Note>
 
 <Note type="info">
 
-Některá require omezení umožňují kombinovat výsledky z více referencí. Například [souhrn referencí](reference.md#referenční-souhrn),
-[histogram atributů](histogram.md#histogram-atributu) a [histogram cen](histogram.md#histogram-cen) lze
-vypočítat jak pro živé, tak pro archivované entity, pokud jsou k dispozici odpovídající indexy.
+Některé require podmínky umožňují kombinovat výsledky z více referencí. Například [souhrn referencí](reference.md#souhrn-referencí),
+[histogram atributu](histogram.md#histogram-atributu) a [histogram cen](histogram.md#cenový-histogram) lze
+vypočítat jak pro live, tak pro archivované entity, pokud jsou k dispozici příslušné indexy.
 
 </Note>
