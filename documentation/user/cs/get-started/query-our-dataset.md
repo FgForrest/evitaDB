@@ -1,6 +1,6 @@
 ---
-title: Dotazujte se naší datové sady
-perex: Tento článek vám ukáže, jak se připojit k naší demo instanci nebo jak spustit demo instanci na vlastním hardwaru a experimentovat s dotazovacím jazykem evitaDB.
+title: Dotazy nad naší datovou sadou
+perex: Tento článek vám ukáže, jak se připojit k naší ukázkové instanci nebo jak spustit ukázkovou instanci na vlastním hardwaru a experimentovat s dotazovacím jazykem evitaDB.
 date: '17.1.2023'
 author: Ing. Jan Novotný
 proofreading: done
@@ -8,26 +8,26 @@ preferredLang: java
 translated: 'true'
 commit: '9fce2ef90e45132cf96c17ec225a1ae3361ed266'
 ---
-I když je mnohem lepší si hrát se schématem a daty, které odpovídají vašemu vlastnímu e-commerce případu použití, věříme, že
-mnozí z vás budou chtít otestovat Query API bez přílišné námahy. Proto jsme pro vás vytvořili ukázkové schéma
-virtuálního e-shopu s daty pro více než tisíc produktů, se kterými si můžete ihned pohrát.
+Nejvíc vám dá práce se schématem a daty, které odpovídají tomu, co ve svém e-shopu řešíte. Mnozí z vás si ale
+budou chtít dotazovací API nejdřív vyzkoušet bez větší námahy. Proto jsme připravili ukázkové schéma
+virtuálního e-shopu s daty o více než tisíci produktech, se kterými můžete začít pracovat hned.
 
-Existují dva způsoby, jak si s touto datovou sadou můžete pohrát:
+Ukázkovou datovou sadu si můžete vyzkoušet dvěma způsoby:
 
-1. jednoduché, ale omezené: [použijte naši instanci serveru evitaDB.io](#použijte-naši-instanci-serveru-evitadbio)
+1. jednoduchý, ale s omezeními: [použijte náš server na evitadb.io](#použijte-náš-server-na-evitadbio)
 2. složitější, ale bez omezení: [spusťte si vlastní server evitaDB s naší datovou sadou](#spusťte-si-vlastní-server-evitadb-s-naší-datovou-sadou)
 
-## Použijte naši instanci serveru evitaDB.io
+## Použijte náš server na evitadb.io
 
-Demo dataset hostujeme přímo na stránkách [evitadb.io](https://evitadb.io), ale abychom zajistili jeho spolehlivý chod pro
-všechny z vás, museli jsme jej nastavit pouze pro čtení. Nemůžete tedy provádět žádné změny. Stále jej však můžete využít k testování všech našich
-webových API a všech podporovaných ovladačů.
+Ukázkovou datovou sadu hostujeme přímo na [evitadb.io](https://evitadb.io). Aby byla spolehlivě dostupná všem,
+zpřístupnili jsme ji jen pro čtení. Data tedy nemůžete měnit, můžete si na nich ale vyzkoušet všechna naše
+webová API i všechny podporované ovladače.
 
-Dalším omezením je, že server je hostován na levné sdílené infrastruktuře
-[Contabo hosting](https://contabo.com/en/vps/) (který je známý tím, že nakupuje starší servery pro poskytování levného hostingu)
-s následujícími parametry:
+Server navíc běží na levné sdílené infrastruktuře [hostingu Contabo](https://contabo.com/en/vps/),
+který je známý tím, že pro levný hosting nakupuje starší servery. Náš server má následující
+parametry:
 
-![Server specs](../../en/get-started/assets/contabo-hosting.png)
+![Parametry serveru](../../en/get-started/assets/contabo-hosting.png)
 
 Pokud zaznamenáte pomalé odezvy, dejte nám vědět a
 [vyzkoušejte evitaDB na svém vlastním hardwaru](#spusťte-si-vlastní-server-evitadb-s-naší-datovou-sadou).
@@ -35,15 +35,15 @@ Pokud zaznamenáte pomalé odezvy, dejte nám vědět a
 Všechna naše API jsou dostupná na těchto adresách:
 
 - `graphQL` API: [https://demo.evitadb.io:5555/gql/](https://demo.evitadb.io:5555/gql/evita)
-   - můžete prozkoumat GraphQL API s naší datovou sadou pomocí [online GraphiQL editoru](https://cloud.hasura.io/public/graphiql?endpoint=https%3A%2F%2Fdemo.evitadb.io%3A5555%2Fgql%2Fevita) (více viz [dokumentace GraphQL](../use/connectors/graphql.md))
+   - API GraphQL si s naší datovou sadou můžete vyzkoušet v [online editoru GraphiQL](https://cloud.hasura.io/public/graphiql?endpoint=https%3A%2F%2Fdemo.evitadb.io%3A5555%2Fgql%2Fevita) (podrobnosti najdete v [dokumentaci GraphQL](../use/connectors/graphql.md))
 - `REST` API: [https://demo.evitadb.io:5555/rest/](https://demo.evitadb.io:5555/rest/evita)
-   - OpenAPI schéma můžete získat jednoduše odesláním GET požadavku na tuto URL (více viz [dokumentace REST](../use/connectors/rest.md))
+   - schéma OpenAPI získáte odesláním požadavku GET na tuto adresu (podrobnosti najdete v [dokumentaci REST](../use/connectors/rest.md))
 - `gRPC` API: [https://demo.evitadb.io:5555/](https://demo.evitadb.io:5555/)
 
 ## Spusťte si vlastní server evitaDB s naší datovou sadou
 
-Tato možnost vyžaduje více práce, ale budete mít kontrolu nad výkonem a budete moci libovolně upravovat data
-v sadě. Pro přístup k datové sadě na vašem hardwaru je potřeba:
+Tato možnost vyžaduje více práce, ale budete mít kontrolu nad výkonem a budete moci libovolně upravovat data.
+Na vlastním hardwaru postupujte takto:
 
 1. [stáhnout archiv s datovou sadou](https://evitadb.io/download/evita-demo-dataset.zip)
    ```shell
@@ -55,7 +55,7 @@ v sadě. Pro přístup k datové sadě na vašem hardwaru je potřeba:
    unzip -d data evita-demo-dataset.zip
    ```
 
-3. stáhnout docker image evitaDB
+3. stáhnout image evitaDB pro Docker
    ```shell
    docker pull index.docker.io/evitadb/evitadb:latest
    ```
@@ -113,14 +113,14 @@ API `system` listening on               http://localhost:5555/system/
    - server certificate served at:      http://localhost:5555/system/server.crt
 ```
 
-To znamená, že váš server evitaDB je spuštěný a běží, a také že načetl katalogovou datovou sadu `evita` s několika
-tisíci produkty.
+Výpis potvrzuje, že server evitaDB běží a načetl katalog `evita`
+s několika tisíci produktů.
 
 <LS to="e,j">
 
 ## Připojení Java klienta
 
-Otevřete své Java IDE a přidejte do svého projektu následující závislost:
+Otevřete vývojové prostředí pro Javu a přidejte do projektu následující závislost:
 
 <CodeTabs>
 <CodeTabsBlock>
@@ -145,7 +145,7 @@ Poté vytvořte instanci <SourceClass>evita_external_api/evita_external_api_grpc
 [Připojení k demo serveru](/documentation/user/en/get-started/example/connect-demo-server.java)
 </SourceCodeTabs>
 
-Poté můžete vytvořit novou session a vyzkoušet libovolné evitaQL dotazy popsané v
+Pak můžete otevřít novou relaci a vyzkoušet libovolný dotaz v evitaQL popsaný v
 [referenční dokumentaci](../query/basics.md):
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
@@ -158,12 +158,12 @@ Poté můžete vytvořit novou session a vyzkoušet libovolné evitaQL dotazy po
 
 <NoteTitle toggles="true">
 
-##### Potřebujete více instrukcí?
+##### Potřebujete podrobnější návod?
 
 </NoteTitle>
 
-Kompletní návod na nastavení Java klienta najdete v [kapitole o Java driverech](../use/connectors/java.md).
-Pokud potřebujete další tipy pro dotazování na data, zkuste [kapitolu o query API](../use/api/query-data.md).
+Kompletní návod k nastavení klienta pro Javu najdete v [kapitole o ovladačích pro Javu](../use/connectors/java.md).
+Další tipy k dotazování najdete v [kapitole o dotazovacím API](../use/api/query-data.md).
 
 </Note>
 
@@ -173,7 +173,7 @@ Pokud potřebujete další tipy pro dotazování na data, zkuste [kapitolu o que
 
 ## Připojení C# klienta
 
-Otevřete své .NET IDE a vytvořte instanci <SourceClass>EvitaDB.Client/EvitaClient.cs</SourceClass>:
+Otevřete vývojové prostředí pro .NET a vytvořte instanci <SourceClass>EvitaDB.Client/EvitaClient.cs</SourceClass>:
 
 <SourceCodeTabs langSpecificTabOnly local>
 [Připojení k demo serveru](/documentation/user/en/get-started/example/connect-demo-server.cs)
@@ -183,19 +183,19 @@ Otevřete své .NET IDE a vytvořte instanci <SourceClass>EvitaDB.Client/EvitaCl
 
 <NoteTitle toggles="true">
 
-##### Proč je EvitaClient inicializován statickou async metodou místo konstruktoru?
+##### Proč se EvitaClient inicializuje statickou asynchronní metodou?
 
 </NoteTitle>
 
-Při inicializaci klient potřebuje získat `server-name` z *system* endpointu evitaDB a v případě
-použití vygenerovaných self-signed certifikátů potřebuje získat certifikát ze serveru. Protože obě tyto operace
-jsou v .NET asynchronní, rozhodli jsme se, že i inicializační proces bude asynchronní. Tyto asynchronní volání
-nelze provádět v konstruktoru (aniž by došlo k blokování hlavního aplikačního vlákna, což by mohlo způsobit vážné problémy ve
-vaší aplikaci), proto jsme se rozhodli použít místo toho statickou async metodu.
+Při inicializaci si klient načte `server-name` z endpointu *system* v evitaDB. Pokud server používá vygenerovaný
+certifikát podepsaný sebou samým, klient si ze serveru stáhne i tento certifikát. Obě operace jsou v .NET
+asynchronní, proto jsme asynchronně vyřešili i inicializaci. V konstruktoru by tato volání blokovala hlavní
+vlákno aplikace, což by mohlo způsobit vážné problémy. Použili jsme proto statickou
+asynchronní metodu.
 
 </Note>
 
-Poté můžete vytvořit novou session a vyzkoušet libovolné evitaQL dotazy popsané v
+Pak můžete otevřít novou relaci a vyzkoušet libovolný dotaz v evitaQL popsaný v
 [referenční dokumentaci](../query/basics.md):
 
 <SourceCodeTabs requires="/documentation/user/en/get-started/example/connect-demo-server.java" langSpecificTabOnly>
@@ -208,12 +208,12 @@ Poté můžete vytvořit novou session a vyzkoušet libovolné evitaQL dotazy po
 
 <NoteTitle toggles="true">
 
-##### Potřebujete více instrukcí?
+##### Potřebujete podrobnější návod?
 
 </NoteTitle>
 
-Kompletní návod na nastavení C# klienta najdete v [kapitole o C# driverech](../use/connectors/c-sharp.md).
-Pokud potřebujete další tipy pro dotazování na data, zkuste [kapitolu o query API](../use/api/query-data.md).
+Kompletní návod k nastavení klienta pro C# najdete v [kapitole o ovladačích pro C#](../use/connectors/c-sharp.md).
+Další tipy k dotazování najdete v [kapitole o dotazovacím API](../use/api/query-data.md).
 
 </Note>
 
@@ -223,10 +223,10 @@ Pokud potřebujete další tipy pro dotazování na data, zkuste [kapitolu o que
 
 ## Připojení ke GraphQL API
 
-Otevřete svého [GraphQL klienta](../use/connectors/graphql.md#doporučená-ide) dle výběru a zadejte
-URL API katalogových dat našeho demo katalogu `https://demo.evitadb.io:5555/gql/evita`.
+Otevřete [klienta pro GraphQL](../use/connectors/graphql.md#doporučená-ide) podle svého výběru a zadejte
+adresu API s daty ukázkového katalogu `https://demo.evitadb.io:5555/gql/evita`.
 
-Poté můžete na tuto URL odesílat GraphQL požadavky a vyzkoušet libovolné GraphQL dotazy popsané v
+Pak můžete na tuto adresu posílat požadavky GraphQL a vyzkoušet libovolný dotaz popsaný v
 [referenční dokumentaci](../query/basics.md):
 
 <SourceCodeTabs langSpecificTabOnly>
@@ -239,12 +239,12 @@ Poté můžete na tuto URL odesílat GraphQL požadavky a vyzkoušet libovolné 
 
 <NoteTitle toggles="true">
 
-##### Potřebujete více instrukcí?
+##### Potřebujete podrobnější návod?
 
 </NoteTitle>
 
-Kompletní návod na nastavení GraphQL klienta najdete v [kapitole o GraphQL driverech](../use/connectors/graphql.md).
-Pokud potřebujete další tipy pro dotazování na data, zkuste [kapitolu o query API](../use/api/query-data.md).
+Kompletní návod k nastavení klienta pro GraphQL najdete v [kapitole o ovladačích pro GraphQL](../use/connectors/graphql.md).
+Další tipy k dotazování najdete v [kapitole o dotazovacím API](../use/api/query-data.md).
 
 </Note>
 
@@ -254,10 +254,10 @@ Pokud potřebujete další tipy pro dotazování na data, zkuste [kapitolu o que
 
 ## Připojení k REST API
 
-Otevřete svého [REST klienta](../use/connectors/rest.md#doporučené-ide) dle výběru a zadejte
-základní URL API katalogových dat našeho demo katalogu `https://demo.evitadb.io:5555/rest/evita`.
+Otevřete [klienta pro REST](../use/connectors/rest.md#doporučené-ide) podle svého výběru a zadejte
+základní adresu API s daty ukázkového katalogu `https://demo.evitadb.io:5555/rest/evita`.
 
-Poté můžete na různé varianty této URL odesílat REST požadavky a vyzkoušet libovolné REST dotazy popsané v
+Pak můžete posílat požadavky na různé varianty této adresy a vyzkoušet libovolný dotaz REST popsaný v
 [referenční dokumentaci](../query/basics.md):
 
 <SourceCodeTabs langSpecificTabOnly>
@@ -270,12 +270,12 @@ Poté můžete na různé varianty této URL odesílat REST požadavky a vyzkou�
 
 <NoteTitle toggles="true">
 
-##### Potřebujete více instrukcí?
+##### Potřebujete podrobnější návod?
 
 </NoteTitle>
 
-Kompletní návod na nastavení REST klienta najdete v [kapitole o REST driverech](../use/connectors/rest.md).
-Pokud potřebujete další tipy pro dotazování na data, zkuste [kapitolu o query API](../use/api/query-data.md).
+Kompletní návod k nastavení klienta pro REST najdete v [kapitole o ovladačích pro REST](../use/connectors/rest.md).
+Další tipy k dotazování najdete v [kapitole o dotazovacím API](../use/api/query-data.md).
 
 </Note>
 

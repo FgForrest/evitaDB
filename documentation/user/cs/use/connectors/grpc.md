@@ -1,6 +1,6 @@
 ---
 title: gRPC
-perex: gRPC API byla navržena tak, aby poskytovala velmi výkonný a jednotný způsob ovládání databáze evitaDB z různých programovacích jazyků pomocí stávající Java API evitaDB.
+perex: Rozhraní gRPC bylo navrženo tak, aby poskytovalo velmi výkonný a jednotný způsob ovládání databáze evitaDB z různých programovacích jazyků pomocí stávajícího rozhraní Java API evitaDB.
 date: '26.7.2023'
 author: Ing. Tomáš Pozler
 preferredLang: java
@@ -8,60 +8,57 @@ translated: 'true'
 commit: e8e06af7e9b2183c73ba8a77c6bc034e39ac6129
 ---
 <LS to="e,g,r">
-Tato kapitola popisuje gRPC protokol pro evitaDB a vztahuje se pouze na ovladače pro Javu nebo C#. Pokud vás zajímají
-detaily implementace gRPC, změňte prosím preferovaný jazyk v pravém horním rohu.
+Tato kapitola popisuje protokol gRPC pro evitaDB a týká se pouze ovladačů pro Javu a C#. Pokud vás zajímají
+podrobnosti implementace gRPC, změňte preferovaný jazyk v pravém horním rohu.
 </LS>
 <LS to="j,c">
-Hlavní myšlenkou návrhu bylo definovat univerzální komunikační protokol, který vychází z návrhu [Java API](https://github.com/FgForrest/evitaDB/tree/dev/evita_api/src/main/java/io/evitadb/api).
-Na rozdíl od [REST](rest.md) a [GraphQL](graphql.md) není toto API určeno pro přímé použití koncovými uživateli / vývojáři, ale
-primárně jako stavební kámen pro ovladače evitaDB nebo podobné nástroje vytvořené pro spotřebitele databáze.
+Cílem bylo navrhnout univerzální komunikační protokol podle [API pro Javu](https://github.com/FgForrest/evitaDB/tree/dev/evita_api/src/main/java/io/evitadb/api).
+Zatímco [REST](rest.md) a [GraphQL](graphql.md) mohou používat přímo koncoví uživatelé a vývojáři, gRPC API slouží
+především jako základ pro ovladače evitaDB a podobné nástroje pro práci s databází.
 
 ## Struktura API
 
-S evitaDB se pracuje pomocí kontraktů vystavených v [evita_api](https://github.com/FgForrest/evitaDB/tree/dev/evita_api/src/main/java/io/evitadb/api),
+S evitaDB se pracuje přes rozhraní z [evita_api](https://github.com/FgForrest/evitaDB/tree/dev/evita_api/src/main/java/io/evitadb/api),
 konkrétně rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass> a
 <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass>.
-Navrhované gRPC API si klade za cíl definovat odpovídající služby s co nejmenšími odchylkami, ale v některých případech
-bylo nutné model přizpůsobit možnostem gRPC. V návrhu nebylo možné přímo modelovat generika,
-dědičnost nebo lambda funkce, ale tyto problémy bylo možné obejít úpravou definovaných modelů za cenu redundantních informací.
+Při návrhu gRPC API jsme se snažili, aby odpovídající služby co nejvěrněji kopírovaly tato rozhraní. Někde jsme
+ale model museli přizpůsobit možnostem gRPC. Generika, dědičnost a lambda funkce nešlo vyjádřit přímo. Úpravou
+modelů to šlo obejít za cenu nadbytečných údajů.
 
-Není také možné volat metody na instancích objektů umístěných na serveru, jako jsou sessiony, které se používají
-pro většinu operací manipulace s daty a jejich získávání. Tyto problémy však lze řešit implementací
-knihovny ovladače s bohatým API. Použití těchto metod na objektu session bylo nahrazeno nutností
-specifikovat identifikátor uživatelem vytvořené session, který pak musí být předán v metadatech dotazu u všech metod
-založených na rozhraní EvitaSessionContract.
+Přímo nelze volat ani metody objektů na serveru, například relací, přes které se provádí většina operací čtení
+a úprav dat. Tento problém může řešit knihovna ovladače s vlastním API. Identifikátor relace, kterou uživatel vytvořil,
+se pak předává v metadatech požadavku při každém volání metody založené na rozhraní EvitaSessionContract.
 
-Jedním ze způsobů, jak tento proces zjednodušit, je uložit ID session do sdíleného paměťového prostoru (příklad třídy `SessionIdHolder`
-vložené v <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/interceptor/ClientSessionInterceptor.java</SourceClass>)
-a nastavit jej do metadat při každém volání metody pomocí <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/interceptor/ClientSessionInterceptor.java</SourceClass>.
+Pro zjednodušení můžete ID relace uložit do sdílené paměti (viz třída `SessionIdHolder` vnořená do
+<SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/interceptor/ClientSessionInterceptor.java</SourceClass>)
+a při každém volání metody ho doplnit do metadat pomocí <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/interceptor/ClientSessionInterceptor.java</SourceClass>.
 Kromě `sessionId` lze do metadat nastavit další identifikátory pro [pozorovatelnost](../../operate/observe.md).
-Konkrétně se jedná o parametry `clientId` a `clientVersion`, jejichž nastavení slouží k přidání informací o
-klientovi, který v dané instanci databázi používá (například to může být název aplikace využívající evitaDB)
-a případně další identifikátor pro každý dotaz nebo provedenou metodu. Nastavení a použití těchto dvou parametrů je
-zcela volitelné.
+Pomocí parametrů `clientId` a `clientVersion` můžete doplnit údaje o klientovi (například název aplikace, která
+používá evitaDB) a případně přidat další identifikátor pro každý dotaz nebo volání metody. Oba parametry jsou volitelné.
 
-gRPC funguje na principu vzdáleného volání metod (RPC), tj. klient používá metody definované v protobuf službách ve
-svém kódu a jejich implementace je volána na serveru, kde je požadavek zpracován a odpověď je odeslána zpět
-klientovi. Pro výše zmíněné kontrakty <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass>
-a <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass> existují odpovídající
-služby ve formě <SourceClass>evita_external_api/evita_external_api_grpc/server/src/main/java/io/evitadb/externalApi/grpc/services/EvitaService.java</SourceClass>
-a <SourceClass>evita_external_api/evita_external_api_grpc/server/src/main/java/io/evitadb/externalApi/grpc/services/EvitaSessionService.java</SourceClass>
-s obsaženými metodami podporujícími stejnou funkcionalitu jako základní [Java API](https://github.com/FgForrest/evitaDB/tree/dev/evita_api/src/main/java/io/evitadb/api), ale méně pohodlným způsobem
-kvůli omezením protokolu gRPC.
+gRPC využívá vzdálené volání metod (RPC). Klient ve svém kódu volá metody služeb definovaných v protobufu. Server
+provede jejich implementaci, zpracuje požadavek a pošle klientovi odpověď. Rozhraním
+<SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass>
+a <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass> odpovídají služby
+<SourceClass>evita_external_api/evita_external_api_grpc/server/src/main/java/io/evitadb/externalApi/grpc/services/EvitaService.java</SourceClass>
+a <SourceClass>evita_external_api/evita_external_api_grpc/server/src/main/java/io/evitadb/externalApi/grpc/services/EvitaSessionService.java</SourceClass>.
+Jejich metody nabízejí stejné funkce jako základní [API pro Javu](https://github.com/FgForrest/evitaDB/tree/dev/evita_api/src/main/java/io/evitadb/api),
+omezení protokolu gRPC ale práci s nimi ztěžují.
 
 ### Protocol buffers
 
-Protocol buffers jsou způsob, jak definovat strukturu dat pomocí zpráv s využitím podporovaných datových typů a struktur.
-Nejsou náhradou za formáty JSON nebo XML používané pro serializaci dat, ale spíše jazykově a platformově nezávislou alternativou.
+Protocol buffers definují strukturu dat pomocí zpráv složených z podporovaných datových typů a struktur.
+Při serializaci dat představují alternativu k formátům JSON a XML nezávislou na jazyce a platformě.
 
-Hlavní výhodou použití protocol buffers je, že umožňují reprezentovat data strukturovaným způsobem. Objekty, které
-odpovídají definovaným typům zpráv, lze serializovat do proudu bajtů pomocí příslušné knihovny.
+Hlavní výhodou protocol buffers je strukturovaný zápis dat. Objekty odpovídající definovaným typům zpráv můžete
+pomocí příslušné knihovny serializovat do proudu bajtů.
 
-V kombinaci s knihovnou gRPC je proces serializace ještě jednodušší. Není třeba přímo manipulovat se soubory protobuf a knihovna gRPC se postará o kompilaci protobuf souborů do nativních tříd a automatickou serializaci objektů.
+S knihovnou gRPC je serializace ještě jednodušší. Se soubory protobuf nemusíte pracovat přímo. Knihovna z nich
+vygeneruje třídy v cílovém jazyce a objekty serializuje automaticky.
 
-Všechny *protobuf* soubory, které definují gRPC protokol, lze najít [ve složce META-INF](https://github.com/FgForrest/evitaDB/tree/dev/evita_external_api/evita_external_api_grpc/shared/src/main/resources/META-INF/io/evitadb/externalApi/grpc).
+Všechny soubory *protobuf*, které definují protokol gRPC, najdete [ve složce META-INF](https://github.com/FgForrest/evitaDB/tree/dev/evita_external_api/evita_external_api_grpc/shared/src/main/resources/META-INF/io/evitadb/externalApi/grpc).
 Níže je ukázka návrhu <SourceClass>evita_external_api/evita_external_api_grpc/server/src/main/java/io/evitadb/externalApi/grpc/services/EvitaSessionService.java</SourceClass>
-a několik vybraných procedur v protobuf souboru <SourceClass>evita_external_api/evita_external_api_grpc/shared/src/main/resources/META-INF/io/evitadb/externalApi/grpc/GrpcEvitaSessionAPI.proto</SourceClass>:
+a několik vybraných procedur ze souboru protobuf <SourceClass>evita_external_api/evita_external_api_grpc/shared/src/main/resources/META-INF/io/evitadb/externalApi/grpc/GrpcEvitaSessionAPI.proto</SourceClass>:
 
 ```protobuf
 service EvitaSessionService {
@@ -70,10 +67,10 @@ service EvitaSessionService {
 }
 ```
 
-spolu s definicí použitých vstupních/výstupních zpráv
+Následují definice použitých vstupních a výstupních zpráv
 (kromě typu [Empty](https://protobuf.dev/reference/protobuf/google.protobuf/#empty), který pochází
-[z kolekce standardních typů zpráv](https://protobuf.dev/reference/protobuf/google.protobuf/), jež jsou součástí
-protokolu a proto jsou zahrnuty v knihovně):
+[ze sady standardních typů zpráv](https://protobuf.dev/reference/protobuf/google.protobuf/) protokolu,
+a proto je součástí knihovny):
 
 ```protobuf
 message GrpcGoLiveAndCloseResponse {
@@ -94,117 +91,107 @@ message GrpcQueryResponse {
 
 <Note type="warning">
 
-Všechny protobuf soubory, které definují gRPC API protokol, by měly být vždy synchronizovány mezi klientem a serverem.
-Ačkoli gRPC poskytuje určité mechanismy pro zpětnou kompatibilitu, neexistuje záruka, že klient bude schopen
-se serverem komunikovat, pokud protokol není stejný. Nezměněné RPC by měly fungovat i při rozdílném protokolu, jakékoli změny nebo rozšíření však fungovat nebudou.
+Klient i server by vždy měly používat stejné soubory protobuf s definicí protokolu gRPC API. gRPC sice nabízí
+mechanismy zpětné kompatibility, spojení mezi klientem a serverem s různými verzemi protokolu ale nezaručuje.
+Nezměněná volání RPC by měla fungovat i při rozdílných verzích protokolu. Změněná ani přidaná volání fungovat nebudou.
 
-Java klient, který poskytujeme, zachovává stejný schéma verzování jako serverová knihovna. Verzi serveru lze snadno
-získat ze serveru zavoláním metody `ServerStatus` ze služby `GrpcEvitaManagementAPI`. Měli byste
-se snažit udržovat hlavní/vedlejší verzi klientské a serverové knihovny stejnou, ale patch verze se může lišit.
+Náš klient pro Javu používá stejné schéma verzování jako serverová knihovna. Verzi serveru zjistíte voláním metody
+`ServerStatus` služby `GrpcEvitaManagementAPI`. Hlavní i vedlejší verzi klientské a serverové knihovny udržujte
+pokud možno shodnou. Číslo opravné verze se může lišit.
 
 </Note>
 
-## Připojení k serveru a vytváření session
+## Připojení k serveru a vytváření relací
 
 Pro připojení k serveru je třeba vytvořit kanál a stub pro službu, kterou chcete používat. Můžete použít jednoduchého
-gRPC java klienta nebo výkonnější implementaci klienta jako [Armeria](https://armeria.dev/), která poskytuje další
-funkce jako poolování spojení, vyvažování zátěže a další. Protože Armerii používáme i na straně serveru, doporučujeme
-použít také jejich klienta.
+klienta gRPC pro Javu nebo vybavenějšího klienta, například [Armerii](https://armeria.dev/), která nabízí správu
+poolu spojení, vyvažování zátěže a další funkce. Armerii používáme i na serveru, proto doporučujeme jejího klienta.
 
-Nejprve je třeba vytvořit evita službu, ze které můžete vytvořit session. Za druhé je třeba vytvořit službu session,
-která je klíčová pro všechny operace manipulace s daty a odesílání dotazů. Session je vždy vázána na
-konkrétní katalog a je třeba ji dekorovat pomocí <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/interceptor/ClientSessionInterceptor.java</SourceClass>, který bude propagovat ID session na server při každém volání
-služby session v gRPC metadatech.
+Nejprve vytvořte službu evita, přes kterou založíte relaci. Poté vytvořte službu relace, přes kterou budete pracovat
+s daty a odesílat dotazy. Relace je vždy vázaná na konkrétní katalog. Ke službě relace připojte interceptor
+<SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/interceptor/ClientSessionInterceptor.java</SourceClass>,
+který při každém volání služby předá serveru ID relace v metadatech gRPC.
 
 <SourceCodeTabs>
 
-[Příklad vytvoření Armeria gRPC klienta a připojení k serveru](/documentation/user/en/use/connectors/examples/grpc-create-session.java)
+[Příklad vytvoření klienta gRPC v Armerii a připojení k serveru](/documentation/user/en/use/connectors/examples/grpc-create-session.java)
 
 </SourceCodeTabs>
 
-## Dotazování na databázi
+## Dotazy do databáze
 
-Jednou z výzev návrhu bylo najít způsob, jak reprezentovat databázové dotazy s využitím možností protobuf. Zatímco je
-možné definovat typ zprávy, která reprezentuje dotaz a předat serializovaný dotaz v binární podobě, rozhodli jsme se
-pro parametrizovanou řetězcovou podobu, kde parametry lze nahradit symbolem `?` a seznam parametrů lze předat s takovým
-dotazem. Alternativou je použití pojmenovaných parametrů s prefixem `@`, které se používají s unikátním názvem v dotazu a zároveň jsou vloženy do mapy jako klíče, kde každý pojmenovaný parametr má
-odpovídající hodnotu. Tato forma je vývojářské komunitě dobře známá a používá ji mnoho databázových ovladačů – zejména
-ve formě JDBC statementů nebo [pojmenovaných dotazů](https://www.baeldung.com/spring-jdbc-jdbctemplate#2-queries-with-named-parameters)
-zavedených frameworkem Spring.
+Při návrhu jsme hledali způsob, jak databázový dotaz vyjádřit pomocí protobufu. Dotaz by šlo definovat jako typ
+zprávy a posílat ho v binární podobě. Zvolili jsme parametrizovaný textový zápis. V dotazu můžete místo hodnot
+napsat znak `?` a hodnoty předat v seznamu. Druhou možností jsou pojmenované parametry s předponou `@`. Každý
+má v dotazu jedinečný název, který slouží i jako klíč v mapě hodnot. Tento zápis znají vývojáři z mnoha databázových
+ovladačů, například z příkazů JDBC nebo z [dotazů s pojmenovanými parametry](https://www.baeldung.com/spring-jdbc-jdbctemplate#2-queries-with-named-parameters)
+ve frameworku Spring.
 
-V této podobě uživatel odešle dotaz na server, který zpracuje řetězcovou podobu a vytvoří objekt reprezentující
-požadovaný dotaz, připravený k provedení databází.
+Po odeslání server text dotazu rozebere a sestaví z něj objekt, který databáze může rovnou použít k provedení dotazu.
 
 <SourceCodeTabs requires="/documentation/user/en/use/connectors/examples/grpc-create-session.java">
 
-[Příklad vytvoření gRPC kanálu a služby nad ním a provedení dotazu](/documentation/user/en/use/connectors/examples/grpc-client-query-call.java)
+[Příklad vytvoření kanálu gRPC, vytvoření služby a provedení dotazu](/documentation/user/en/use/connectors/examples/grpc-client-query-call.java)
 
 </SourceCodeTabs>
 
-Příklad využívá metodu `convertQueryParam` ze třídy <SourceClass>evita_external_api/evita_external_api_grpc/shared/src/main/java/io/evitadb/externalApi/grpc/query/QueryConverter.java</SourceClass>. Podobnou metodu je třeba implementovat v cílovém jazyce gRPC klienta pro registraci
-vstupních parametrů konkrétního gRPC datového typu pro dotaz.
+Příklad využívá metodu `convertQueryParam` ze třídy
+<SourceClass>evita_external_api/evita_external_api_grpc/shared/src/main/java/io/evitadb/externalApi/grpc/query/QueryConverter.java</SourceClass>.
+V jazyce klienta gRPC potřebujete obdobnou metodu, která do dotazu přidá vstupní parametry s příslušným datovým typem gRPC.
 
-Hlavním účelem evitaDB je provádění dotazů. Jak však ukazuje výše uvedený příklad, práce s databází
-tímto způsobem není nejpohodlnější. Bohužel v současné době není k dispozici podpora pro intellisense ani
-validaci dotazů a zatím jsme nevyvinuli žádné IDE nástroje, které by tuto nevýhodu řešily.
+Hlavním účelem evitaDB je provádět dotazy. Jak ale ukazuje příklad, práce s databází tímto způsobem není příliš
+pohodlná. Zatím chybí podpora automatického doplňování i kontroly dotazů a pro tento účel jsme dosud nevytvořili
+žádný nástroj do IDE.
 
 <Note type="info">
 
 <NoteTitle toggles="false">
 
-##### Existuje lepší způsob, jak volat dotazy přes gRPC API?
+##### Jak pohodlněji posílat dotazy přes gRPC API?
 </NoteTitle>
 
-Ano, existuje, a v našich integračních testech tento způsob použití neuvidíte. Místo toho pracujeme s dotazem v jeho
-původní typově bezpečné podobě:
+V integračních testech pracujeme s dotazem v jeho původní typově bezpečné podobě:
 
 <SourceCodeTabs requires="/documentation/user/en/use/connectors/examples/grpc-create-session.java">
 
-[Příklad alternativního volání gRPC dotazu](/documentation/user/en/use/connectors/examples/grpc-optimized-client-query-call.java)
+[Příklad odeslání typově bezpečného dotazu přes gRPC](/documentation/user/en/use/connectors/examples/grpc-optimized-client-query-call.java)
 
 </SourceCodeTabs>
 
-Tento přístup však vyžaduje, aby model dotazovacího jazyka byl implementován v cílovém gRPC jazyce, což
-vyžaduje značné úsilí. Vždy doporučujeme používat vhodné klientské ovladače, pokud jsou pro cílový jazyk k dispozici,
-protože to posouvá vývojářský zážitek na vyšší úroveň.
+Tento přístup však vyžaduje implementaci modelu dotazovacího jazyka v programovacím jazyce klienta gRPC, což je
+pracné. Pokud je pro daný jazyk k dispozici vhodný ovladač, doporučujeme ho použít. Práce s databází je pak pohodlnější.
 
 </Note>
 
 ## Doporučené použití
 
-Pro maximální využití gRPC API důrazně doporučujeme použít některý z námi implementovaných ovladačů nebo si vytvořit vlastní nástroj pro
-usnadnění dotazování. To výrazně zlepší vaši zkušenost s evitaDB. Přímé použití gRPC API vývojáři nebylo zamýšleno a bylo navrženo spíše jako rozhraní „stroj-stroj“.
+Práci s evitaDB vám výrazně usnadní některý z našich ovladačů nebo vlastní nástroj pro sestavování dotazů. gRPC API
+jsme navrhli především pro komunikaci mezi aplikacemi.
 
 Pokud začínáte vyvíjet ovladač pro svůj preferovaný jazyk, doporučujeme prostudovat si ovladač
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>,
-který obsahuje mnoho inspirativních řešení pro lepší výkon, například jak řešit poolování kanálů nebo jak vytvářet a
-používat cache schémat.
+ve kterém najdete postupy pro zlepšení výkonu, například jak využít pool kanálů nebo jak vytvořit a používat cache schémat.
 
-Důležité je také nezapomenout na TLS certifikáty, které je třeba správně nastavit jak na straně serveru, tak na straně
-klienta. gRPC komunikuje přes HTTP/2 a data jsou posílána přes TCP spojení, přičemž obecně se doporučuje
-používat TLS pro šifrování obousměrné komunikace. Naše API to vyžaduje, proto doporučujeme přečíst si
-[instrukce](../../operate/tls.md) týkající se TLS a v případě potřeby jej nastavit na serveru.
+Zkontrolujte také nastavení certifikátů TLS na serveru i u klienta. gRPC komunikuje přes HTTP/2 na spojení TCP.
+Pro šifrování obousměrné komunikace se obecně doporučuje TLS a naše API ho vyžaduje. Přečtěte si proto
+[pokyny k nastavení TLS](../../operate/tls.md) a podle potřeby TLS nastavte na serveru.
 
-Pokud zvažujete vývoj vlastního ovladače, rádi vám nabídneme podporu a vedení v průběhu celého procesu. Jsme více než ochotni poskytnout potřebnou zpětnou vazbu, doporučení a asistenci, abychom zajistili
-bezproblémové fungování vašeho ovladače. Na vašem úspěchu nám záleží a jsme odhodláni s vámi úzce spolupracovat,
-aby integrace vašeho ovladače s naším API byla úspěšná a přínosná zkušenost. Neváhejte nás kontaktovat.
-Jsme tu, abychom vám pomohli!
+Pokud zvažujete vývoj vlastního ovladače, ozvěte se nám. Rádi s vámi budeme spolupracovat od návrhu až po integraci
+s naším API. Poskytneme vám zpětnou vazbu, doporučení i technickou pomoc, aby ovladač fungoval spolehlivě.
 
 ### Doporučené nástroje
 
-Je důležité si uvědomit, že gRPC je navrženo pro použití z jakéhokoliv podporovaného programovacího jazyka pomocí
-tříd generovaných na základě protobuf, případně s přívětivým IDE, které poskytuje výhody jako intellisense, takže jeho použití je poměrně přímočaré a na webu je k dispozici mnoho zdrojů a návodů.
-Pro testovací účely bez psaní kódu, tedy pro vyzkoušení dostupných služeb a volání poskytovaných procedur,
-lze použít klasické nástroje pro testování API jako [Postman](https://www.postman.com/) nebo
-[Insomnia](https://insomnia.rest/), které již podporují komunikaci s gRPC API.
-Pokud však s gRPC začínáte, doporučujeme nástroj [BloomRPC](https://github.com/bloomrpc/bloomrpc), i když je
-deprecated, protože je intuitivnější a věnovaný této technologii. Alternativně existuje mnoho skvělých
-alternativ pro testování gRPC API, které lze najít [zde](https://github.com/grpc-ecosystem/awesome-grpc).
+gRPC můžete používat z kteréhokoli podporovaného programovacího jazyka přes třídy vygenerované z definic protobuf.
+Práci usnadňuje IDE s funkcemi, jako je automatické doplňování, a na webu najdete řadu návodů. Chcete-li si dostupné
+služby a volání procedur vyzkoušet bez psaní kódu, můžete použít běžné nástroje pro testování API, například
+[Postman](https://www.postman.com/) nebo [Insomnia](https://insomnia.rest/), které gRPC API podporují.
+Pokud s gRPC začínáte, doporučujeme intuitivní nástroj [BloomRPC](https://github.com/bloomrpc/bloomrpc), který byl
+vytvořen přímo pro gRPC, i když se už nevyvíjí. K dispozici je také
+[přehled dalších nástrojů](https://github.com/grpc-ecosystem/awesome-grpc) pro testování gRPC API.
 
 ### Doporučené knihovny
 
-Všechny oficiálně udržované knihovny najdete na webu [gRPC](https://grpc.io), odkud si můžete vybrat knihovnu pro
-váš vlastní programovací jazyk. Spolu s knihovnou je také třeba stáhnout vhodný protokolový [kompilátor](https://grpc.io/docs/protoc-installation/),
-který není přímo součástí žádné z knihoven. Přichází ve formě pluginů, nástrojů nebo zcela samostatných
-knihoven – záleží jen na použitém jazyce.
+Na webu [gRPC](https://grpc.io) najdete všechny oficiálně udržované knihovny a můžete si vybrat tu pro svůj jazyk.
+Spolu s knihovnou je potřeba stáhnout i vhodný [kompilátor definic protokolu](https://grpc.io/docs/protoc-installation/),
+který samotné knihovny neobsahují. Podle použitého jazyka je k dispozici jako plugin, nástroj nebo samostatná knihovna.
 </LS>

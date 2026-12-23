@@ -7,18 +7,18 @@ proofreading: done
 translated: 'true'
 commit: '734e5a570edecd6d7697813622fe09fc1de1cd83'
 ---
-## Přirozené modelování
+## Základní model ceníků
 
-Ve většině scénářů existuje jeden hlavní ceník s prodejními cenami – obvykle jej nazýváme *základní*, který obsahuje ceny pro všechny produkty. Velmi často existuje také další ceník nazývaný *"referenční"*, který obsahuje referenční tržní ceny nebo nejnižší cenu za poslední období. Ceny v *"referenčním"* ceníku jsou označeny jako neprodejní a slouží ke srovnání se skutečnou prodejní cenou a k výpočtu slevy.
+Ve většině případů máte jeden hlavní ceník s prodejními cenami všech produktů. Obvykle mu říkáme *základní*. Velmi často se používá také *referenční* ceník, který obsahuje referenční tržní ceny nebo nejnižší ceny za poslední období. Ceny v referenčním ceníku označujeme jako neprodejní. Slouží ke srovnání se skutečnou prodejní cenou a k výpočtu slevy.
 
-Dále existují různé další ceníky, které obvykle obsahují ceny pouze pro podmnožinu produktů a mají přednost před *základním* ceníkem. Tyto ceníky se obvykle používají pro speciální zákazníky, speciální produkty, speciální regiony apod.
+Další ceníky obvykle obsahují ceny jen pro část produktů a mají přednost před základním ceníkem. Používají se například pro vybrané zákazníky, produkty nebo regiony.
 
-Když je uživatel autentizován, systém vybere sadu ceníků relevantních pro daného uživatele a seřadí je podle priority. Tato sada je uložena v uživatelově relaci nebo v [JWT tokenu](https://en.wikipedia.org/wiki/JSON_Web_Token) a používá se pro všechny výpočty cen.
+Po ověření totožnosti uživatele systém vybere ceníky, které pro něj platí, a seřadí je podle priority. Seznam uloží do relace nebo do [tokenu JWT](https://en.wikipedia.org/wiki/JSON_Web_Token) a použije ho při každém výpočtu ceny.
 
 ## Vyhněte se unikátnímu ceníku pro každého zákazníka
 
-V některých případech je lákavé vytvořit unikátní ceník pro každého zákazníka. Doporučujeme tomuto přístupu se co nejdéle vyhýbat, protože není dobře škálovatelný. Počet ceníků roste s počtem zákazníků a produktů a databáze velmi rychle narůstá. Také není běžné, aby měl prodejce skutečně unikátní cenu za produkt pro každého zákazníka, protože by bylo velmi obtížné takovou databázi udržovat. Pokud se pokusíte odhalit pozadí tohoto mechanismu, obvykle zjistíte, že existují nějaká pravidla, která lze využít ke snížení počtu ceníků.
+V některých případech je lákavé vytvořit unikátní ceník pro každého zákazníka. Doporučujeme se tomu co nejdéle vyhýbat, protože se tento přístup špatně škáluje. S počtem zákazníků a produktů roste počet ceníků a databáze se rychle zvětšuje. Prodejce málokdy stanovuje cenu každého produktu pro každého zákazníka zvlášť, protože by se taková databáze těžko udržovala. Když se podíváte, jak prodejce ceny stanovuje, většinou najdete pravidla, podle kterých můžete počet ceníků snížit.
 
-### Sleva na zákazníka
+### Sleva pro jednotlivé zákazníky
 
-Někdy jsou ceny v B2B systémech počítány jako sleva ze základního ceníku. Prodejce se vás může snažit přesvědčit, že každý zákazník má unikátní slevu. V takovém případě se pokuste získat rozložení těchto slev a možná zjistíte, že nejvyšší sleva je 15 % a slevy jsou vždy zaokrouhleny na celá procenta. Tuto situaci lze poměrně snadno modelovat – místo ukládání slevy pro každého zákazníka můžete mít speciální ceník pro každou výši slevy (tím vznikne pouze 15 takových ceníků) a pak jen vyberete správný ceník podle slevy zákazníka.
+V B2B systémech se ceny někdy počítají tak, že se od ceny ze základního ceníku odečte sleva. Prodejce se vás může snažit přesvědčit, že každý zákazník má unikátní slevu. Podívejte se, jak jsou slevy rozložené. Možná zjistíte, že nejvyšší sleva je 15 % a že se všechny slevy zaokrouhlují na celá procenta. Takový případ snadno namodelujete. Místo ukládání slevy pro každého zákazníka vytvoříte pro každou výši slevy jeden ceník. Těch bude jen 15 a z nich pak vyberete podle slevy zákazníka.

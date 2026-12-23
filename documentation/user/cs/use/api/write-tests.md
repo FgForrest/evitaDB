@@ -9,11 +9,11 @@ translated: 'true'
 commit: '9fce2ef90e45132cf96c17ec225a1ae3361ed266'
 ---
 <LS to="e">
-Výběr jazyka evitaQL pro tento článek nedává smysl.
+Tento článek neobsahuje ukázky v evitaQL.
 </LS>
 
 <LS to="c">
-Bohužel zatím nemáme podporu napsanou pro C# klienta. Chcete
+Pro klienta v C# zatím podporu nenabízíme. Chcete
 [přispět](https://github.com/FgForrest/evitaDB)?
 </LS>
 
@@ -24,17 +24,16 @@ Bohužel zatím nemáme podporu napsanou pro C# klienta. Chcete
 	<dl>
 		<dt>autowiring</dt>
 		<dd>
-        Autowiring je proces vložení instance beanu do zadaného argumentu metody. Tento
-        mechanismus je známý jako [dependency injection pattern](https://en.wikipedia.org/wiki/Dependency_injection)
-        a umožňuje *frameworku* vyřešit správnou instanci pro argument daného jména a typu a
-        automaticky ji poskytnout aplikačnímu kódu. Tento proces umožňuje oddělit aplikační logiku
-        od integrační logiky a výrazně ji zjednodušuje.
+        Autowiring znamená, že *framework* automaticky předá instanci beanu jako argument metody. Jde o
+        [vkládání závislostí](https://en.wikipedia.org/wiki/Dependency_injection). Framework najde
+        správnou instanci podle názvu a typu argumentu a předá ji aplikačnímu kódu.
+        Aplikační logiku tak můžete oddělit od integrační a výrazně ji zjednodušit.
         </dd>
 	</dl>
 </UsedTerms>
 
-Abyste mohli využít naši podporu pro testování aplikací s evitaDB, musíte nejprve importovat artefakt
-`evita_test_support` do svého projektu:
+Pokud chcete využít podporu pro testování aplikací s evitaDB, nejprve do projektu přidejte artefakt
+`evita_test_support`:
 
 <CodeTabs>
 <CodeTabsBlock>
@@ -54,27 +53,27 @@ implementation 'io.evitadb:evita_test_support:2026.3.0'
 </CodeTabsBlock>
 </CodeTabs>
 
-Naše podpora pro testování vyžaduje a je napsána pro testovací framework [JUnit 5](https://junit.org/junit5/docs/current/user-guide/).
+Podpora pro testování vyžaduje framework [JUnit 5](https://junit.org/junit5/docs/current/user-guide/), pro který jsme ji napsali.
 
-## JUnit testovací třída
+## Testovací třída v JUnit
 
-Nejprve se podívejme, jak by mohl vypadat běžně psaný automatizovaný test, který používá data v evitaDB:
+Nejprve se podívejme, jak může vypadat běžný automatizovaný test, který používá data z evitaDB:
 
 <SourceCodeTabs local>
-[Příklad JUnit5 testu](/documentation/user/en/use/api/example/test-with-empty-dataset-example.java)
+[Příklad testu v JUnit 5](/documentation/user/en/use/api/example/test-with-empty-dataset-example.java)
 </SourceCodeTabs>
 
-To je poměrně dost práce. Proto poskytujeme lepší podporu pro inicializaci serveru evitaDB pomocí
+To je poměrně dost práce. Inicializaci serveru evitaDB vám usnadní
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>,
-který lze integrovat do vašeho testu pomocí JUnit 5 anotace `@ExtendWith(EvitaParameterResolver.class)`:
+který v testu zapojíte pomocí anotace JUnit 5 `@ExtendWith(EvitaParameterResolver.class)`:
 
 <SourceCodeTabs local>
 [Alternativní příklad testu](/documentation/user/en/use/api/example/test-with-empty-dataset-alternative.java)
 </SourceCodeTabs>
 
-Tato ukázková třída vytvoří *anonymní instanci* prázdného embedded evitaDB serveru a ihned ji zničí po dokončení testu.
-Pokud chcete instanci serveru evitaDB pojmenovat a použít ji ve více testech (a případně s nějakým počátečním datovým
-fixturou), musíte ve svém testu definovat novou inicializační funkci a použít dvě nové anotace
+Ukázková třída vytvoří *anonymní instanci* prázdného vestavěného serveru evitaDB a hned po skončení testu ji odstraní.
+Pokud chcete instanci serveru evitaDB pojmenovat a používat ji ve více testech, případně ji předem naplnit daty,
+definujte v testu inicializační metodu a použijte dvě další anotace
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/annotation/DataSet.java</SourceClass>
 a <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/annotation/UseDataSet.java</SourceClass>:
 
@@ -82,19 +81,19 @@ a <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/annot
 [Příklad testu s pojmenovanou a naplněnou datovou sadou](/documentation/user/en/use/api/example/test-with-prefilled-dataset.java)
 </SourceCodeTabs>
 
-Jak můžete vidět v příkladu, metoda `setUpData` deklaruje, že inicializuje datovou sadu pojmenovanou
-`dataSetWithAFewData`, vytvoří novou kolekci `Brand` s jedinou entitou obsahující atribut `name` s hodnotou `Siemens`.
+Metoda `setUpData` v příkladu deklaruje inicializaci datové sady
+`dataSetWithAFewData` a vytvoří kolekci `Brand` s jedinou entitou, která má atribut `name` s hodnotou `Siemens`.
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
-automaticky <Term name="autowiring">autowireuje</Term>
+do metody <Term name="autowiring">automaticky vloží</Term>
 objekt <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass>,
-který umožňuje komunikaci s instancí evitaDB (viz [reference](#reference-anotací) pro další možnosti
-anotace `@DataSet`).
+přes který můžete komunikovat s instancí evitaDB. Další možnosti anotace `@DataSet` popisuje
+[přehled anotací](#reference-anotací).
 
-Navíc zde existuje testovací metoda `exampleTestCaseWithAssertions`, která deklaruje, že používá datovou sadu
-pojmenovanou `dataSetWithAFewData` pomocí anotace `@UseDataSet`. Stejný
+Testovací metoda `exampleTestCaseWithAssertions` si anotací `@UseDataSet` vyžádá datovou sadu
+`dataSetWithAFewData`. Stejný
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
-automaticky <Term name="autowiring">autowireuje</Term> odkaz na další objekt session evitaDB, který je použit v
-implementaci testovací metody pro dotazování a ověřování výsledků dat v databázi.
+<Term name="autowiring">automaticky vloží</Term> odkaz na další relaci evitaDB, přes kterou se test dotazuje
+na data v databázi a ověřuje výsledky.
 
 ### Testování webových API
 
@@ -102,75 +101,70 @@ implementaci testovací metody pro dotazování a ověřování výsledků dat v
 
 <LS to="j">
 
-Podobný přístup je možný s Java klientem evitaDB přes gRPC API. Při nastavování vaší datové sady stačí deklarovat, že
-chcete také inicializovat gRPC web server a otevřít požadovanou sadu webových API:
+Podobně můžete testovat s klientem evitaDB pro Javu přes gRPC API. Při nastavení datové sady stačí určit,
+že se má spustit webový server gRPC a zpřístupnit požadovaná webová API:
 
 <SourceCodeTabs local>
 [Příklad testu webového API](/documentation/user/en/use/api/example/test-with-prefilled-dataset-and-grpc-web-api.java)
 </SourceCodeTabs>
 
-Příklad je totožný s předchozím, s jediným významným rozdílem – místo komunikace s embedded evitaDB serverem pomocí
-přímých volání metod používá
+Příklad se od předchozího liší hlavně tím, že místo přímého volání metod vestavěného serveru evitaDB používá
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>,
-který komunikuje se stejným embedded evitaDB serverem pomocí gRPC protokolu přes HTTP/2 a lokální síť. Server
-otevře volný port, vygeneruje self-signed <Term location="/documentation/user/en/operate/tls.md">certifikační autoritu</Term>
-certifikát. <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
+který se stejným vestavěným serverem komunikuje přes gRPC po místní síti pomocí HTTP/2. Server
+otevře volný port a vygeneruje certifikát <Term location="/documentation/user/en/operate/tls.md">certifikační autority</Term>
+podepsaný vlastním klíčem. <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
 vytvoří instanci
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>,
-která je správně nakonfigurována pro komunikaci s tímto gRPC API, klient stáhne self-signed
-<Term location="/documentation/user/en/operate/tls.md">certifikační autoritu</Term> certifikát a obecný klientský
-certifikát pro splnění [mTLS ověření](../../operate/tls.md#výchozí-chování-mtls-nebezpečné) a
-komunikuje s *embedded evitaDB* po síti.
+nakonfigurovanou pro komunikaci s tímto gRPC API. Klient si stáhne certifikát
+<Term location="/documentation/user/en/operate/tls.md">certifikační autority</Term> podepsaný vlastním klíčem
+a obecný klientský certifikát, aby prošel [ověřením mTLS](../../operate/tls.md#mtls-s-výchozími-certifikáty-pro-vývoj).
+Potom komunikuje s *vestavěnou evitaDB* po síti.
 
 </LS>
 
 <LS to="g">
 
-Podobný přístup je možný s GraphQL API evitaDB. Při nastavování vaší datové sady stačí deklarovat, že
-chcete také inicializovat GraphQL web server a otevřít požadované webové API:
+Podobně můžete testovat přes GraphQL API evitaDB. Při nastavení datové sady stačí určit, že se má spustit
+webový server GraphQL a zpřístupnit požadované webové API:
 
 <SourceCodeTabs local>
 [Příklad testu webového API](/documentation/user/en/use/api/example/test-with-prefilled-dataset-and-graphql-web-api.java)
 </SourceCodeTabs>
 
-Příklad je podobný předchozímu, s jediným významným rozdílem – místo komunikace s embedded evitaDB serverem pomocí
-přímých volání metod používá vystavené GraphQL API,
-které komunikuje se stejným embedded evitaDB serverem pomocí GraphQL protokolu přes HTTP a lokální síť. Server
-otevře volný port a vygeneruje self-signed <Term location="/documentation/user/en/operate/tls.md">certifikační autoritu</Term>
-certifikát. <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
+Příklad se od předchozího liší hlavně tím, že místo přímého volání metod vestavěného serveru evitaDB používá
+zpřístupněné GraphQL API. Komunikace se stejným vestavěným serverem probíhá přes HTTP po místní síti.
+Server otevře volný port a vygeneruje certifikát <Term location="/documentation/user/en/operate/tls.md">certifikační autority</Term>
+podepsaný vlastním klíčem. <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
 vytvoří instanci
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/GraphQLTester.java</SourceClass>,
-která je správně nakonfigurována pro komunikaci s tímto GraphQL API a
-komunikuje s *embedded evitaDB* po síti.
-<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/GraphQLTester.java</SourceClass> je v podstatě
-jen wrapper kolem knihovny [REST-assured](https://rest-assured.io/), který poskytuje přednastavený tester se stavitelem
-požadavků specifickým pro naše GraphQL API. Po zavolání metody `.executeAndThen()` je požadavek odeslán
-a můžete použít asserční metody přímo z knihovny [REST-assured](https://github.com/rest-assured/rest-assured/wiki/Usage#verifying-response-data).
+nakonfigurovanou pro toto GraphQL API. Tester komunikuje s *vestavěnou evitaDB* po síti.
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/GraphQLTester.java</SourceClass>
+obaluje knihovnu [REST-assured](https://rest-assured.io/) a nabízí přednastavený tester s nástrojem pro sestavování
+požadavků pro naše GraphQL API. Voláním metody `.executeAndThen()` požadavek odešlete a výsledek můžete ověřit
+přímo metodami z knihovny [REST-assured](https://github.com/rest-assured/rest-assured/wiki/Usage#verifying-response-data).
 
 </LS>
 
 <LS to="r">
 
-Podobný přístup je možný s REST API evitaDB. Při nastavování vaší datové sady stačí deklarovat, že
-chcete také inicializovat REST web server a otevřít požadované webové API:
+Podobně můžete testovat přes REST API evitaDB. Při nastavení datové sady stačí určit, že se má spustit
+webový server pro REST a zpřístupnit požadované webové API:
 
 <SourceCodeTabs local>
 [Příklad testu webového API](/documentation/user/en/use/api/example/test-with-prefilled-dataset-and-rest-web-api.java)
 </SourceCodeTabs>
 
-Příklad je podobný předchozímu, s jediným významným rozdílem – místo komunikace s embedded evitaDB serverem pomocí
-přímých volání metod používá vystavené REST API,
-které komunikuje se stejným embedded evitaDB serverem pomocí REST protokolu přes HTTP a lokální síť. Server
-otevře volný port a vygeneruje self-signed <Term location="/documentation/user/en/operate/tls.md">certifikační autoritu</Term>
-certifikát. <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
+Příklad se od předchozího liší hlavně tím, že místo přímého volání metod vestavěného serveru evitaDB používá
+zpřístupněné REST API. Komunikace se stejným vestavěným serverem probíhá přes HTTP po místní síti.
+Server otevře volný port a vygeneruje certifikát <Term location="/documentation/user/en/operate/tls.md">certifikační autority</Term>
+podepsaný vlastním klíčem. <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
 vytvoří instanci
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/RestTester.java</SourceClass>,
-která je správně nakonfigurována pro komunikaci s tímto REST API a
-komunikuje s *embedded evitaDB* po síti.
-<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/RestTester.java</SourceClass> je v podstatě
-jen wrapper kolem knihovny [REST-assured](https://rest-assured.io/), který poskytuje přednastavený tester se stavitelem
-požadavků specifickým pro naše REST API. Po zavolání metody `.executeAndThen()` je požadavek odeslán
-a můžete použít asserční metody přímo z knihovny [REST-assured](https://github.com/rest-assured/rest-assured/wiki/Usage#verifying-response-data).
+nakonfigurovanou pro toto REST API. Tester komunikuje s *vestavěnou evitaDB* po síti.
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/RestTester.java</SourceClass>
+obaluje knihovnu [REST-assured](https://rest-assured.io/) a nabízí přednastavený tester s nástrojem pro sestavování
+požadavků pro naše REST API. Voláním metody `.executeAndThen()` požadavek odešlete a výsledek můžete ověřit
+přímo metodami z knihovny [REST-assured](https://github.com/rest-assured/rest-assured/wiki/Usage#verifying-response-data).
 
 </LS>
 
@@ -178,81 +172,78 @@ a můžete použít asserční metody přímo z knihovny [REST-assured](https://
 
 ### Inicializace sdílených datových objektů
 
-V inicializační metodě označené anotací `@DataSet` můžete vytvořit sadu dalších objektů, které budou
-spojeny s testovací datovou sadou daného jména a budou dostupné pro <Term>automatické zapojování</Term> v jakémkoli vašem
-testu spolu s dalšími objekty souvisejícími s evitaDB. Podívejme se na následující příklad:
+V inicializační metodě s anotací `@DataSet` můžete vytvořit další objekty a přidružit je k pojmenované datové sadě.
+Tyto objekty pak můžete v libovolném testu <Term>automaticky vkládat</Term> spolu s dalšími objekty evitaDB:
 
 <SourceCodeTabs local>
 [Inicializace objektů společnosti](/documentation/user/en/use/api/example/test-company-objects.java)
 </SourceCodeTabs>
 
-V počáteční metodě vracíme speciální
-<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass>. Jedná se
-o wrapper kolem [Map](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html), který nese
-sdílený objekt *jméno* a *hodnotu*. Všechny takové objekty, které jsou vráceny v
-<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass>, budou
-dostupné pro <Term>automatické zapojování</Term> v vstupních argumentech testovací metody. Argumenty jsou <Term
-name="autowiring">autowireovány</Term> primárně podle jména (a odpovídajícího typu), sekundárně podle kompatibility typu.
-Pokud potřebujete propagovat pouze jeden sdílený objekt, může být vrácen přímo jako návratová hodnota
-inicializační metody bez zabalení do
+Inicializační metoda vrací objekt
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass>.
+Jde o obal nad [Map](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html), který uchovává
+*název* a *hodnotu* každého sdíleného objektu. Všechny objekty, které metoda vrátí v
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass>,
+lze <Term>automaticky vložit</Term> jako argumenty testovací metody. Framework <Term
+name="autowiring">vybírá</Term> objekty nejprve podle názvu a odpovídajícího typu, potom podle kompatibility typů.
+Pokud potřebujete předat jen jeden sdílený objekt, můžete ho vrátit z inicializační metody přímo, bez obalu
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass>.
 
-Můžete vidět, že v testovací metodě přijímáme argumenty `SealedEntity brand` a `String expectedBrandName`, které
-přesně odpovídají pojmenovaným hodnotám poskytnutým v datovém nosiči inicializační metody.
+Testovací metoda přijímá argumenty `SealedEntity brand` a `String expectedBrandName`, které přesně odpovídají
+pojmenovaným hodnotám vráceným inicializační metodou.
 
 ### Izolace testů
 
-Podpora datových sad umožňuje spouštět více izolovaných instancí evitaDB najednou – zcela izolovaných od sebe navzájem.
-Tato skutečnost vám umožňuje spouštět integrační testy paralelně. O této technice si můžete přečíst více v našem
+Podpora datových sad umožňuje spouštět více zcela oddělených instancí evitaDB najednou.
+Integrační testy tak můžete spouštět paralelně. Podrobnosti najdete v našem
 blogovém příspěvku [o bleskově rychlých integračních testech](../../../../blog/en/04-blazing-fast-integration-tests.md).
 
-Každá datová sada je uložena ve složce s náhodně vygenerovaným názvem v dočasné složce OS. Když datová sada otevře webové API,
-otevřené porty jsou konzultovány s <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/PortManager.java</SourceClass>.
-Ten poskytuje webovému serveru evitaDB informace o volných portech, které lze použít pro webová API této datové sady.
-Když je datová sada zničena, porty jsou uzavřeny a vráceny zpět do
+Každá datová sada má v dočasné složce operačního systému vlastní složku s náhodným názvem.
+Při zpřístupnění webového API se server poradí s <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/PortManager.java</SourceClass>.
+Ten webovému serveru evitaDB sdělí, které volné porty může použít pro webová API dané datové sady.
+Při odstranění datové sady se porty zavřou a vrátí do
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/PortManager.java</SourceClass>.
 
-Všechny datové sady jsou po počátečním naplnění přepnuty do režimu pouze pro čtení, takže data nemohou být
-nechtěně změněna v implementacích testů a způsobit problémy v různých testech běžících současně
-nebo při opětovném použití stejné datové sady později.
+Po prvním naplnění přepneme všechny datové sady do režimu pouze pro čtení. Testy tak nemohou data omylem
+změnit a ovlivnit jiné souběžně běžící testy ani testy, které tutéž sadu použijí později.
 
-Datovou sadu můžete přepnout do režimu pro čtení i zápis, ale doporučujeme si být této skutečnosti vědomi a označit datovou sadu,
-aby byla zničena po dokončení testovací metody nebo celé testovací třídy. Všechny objekty session evita, které jsou vytvořeny a
-<Term>autowirovány</Term> v argumentech testovací metody, jsou vytvořeny jako sessiony pro čtení i zápis s
-[příznakem dry-run](write-data.md#relace-pro-suchý-běh-dry-run). To znamená, že nikdy neovlivní data v datové sadě
-mimo rozsah této konkrétní session. Tento vzor se nazývá
+Datovou sadu můžete přepnout do režimu pro čtení i zápis. V takovém případě ji doporučujeme označit k odstranění
+po skončení testovací metody nebo celé testovací třídy. Všechny relace, které podpora pro testování vytvoří a
+<Term>automaticky vloží</Term> do argumentů testovací metody, umožňují čtení i zápis a mají nastavený
+[příznak dry-run](write-data.md#relace-pro-suchý-běh-dry-run). Změny v nich tedy neovlivní data mimo danou relaci.
+Tento vzor se nazývá
 [transaction rollback teardown pattern](http://xunitpatterns.com/Transaction%20Rollback%20Teardown.html)
-a je úspěšně používán již dlouhou dobu v
+a už dlouho se používá v
 [Spring Framework Tests](https://relentlesscoding.com/posts/automatic-rollback-of-transactions-in-spring-tests/).
 
 ## Reference anotací
 
-Všechny metody anotované testovacími anotacemi evitaDB mohou deklarovat následující argumenty, které budou
-naší testovací podporou <Term>autowirovány</Term>:
+Ve všech metodách s testovacími anotacemi evitaDB můžete deklarovat následující argumenty. Podpora pro testování
+do nich <Term>automaticky vloží</Term> příslušné objekty:
 
 <dl>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass></dt>
-    <dd>Odkaz na aktivní instanci embedded evitaDB.</dd>
+    <dd>Odkaz na aktivní instanci vestavěné evitaDB.</dd>
     <dt>`String` catalogName</dt>
     <dd>Název počátečního katalogu uvnitř instance evitaDB.</dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass></dt>
     <dd>
-        Odkaz na otevřenou evitaDB session pro čtení i zápis. Session je označena jako
-        [dry-run](write-data.md#relace-pro-suchý-běh-dry-run), pokud je použita v testovací metodě anotované anotací `@UseDataSet`.
-        Sessiony <Term name="autowiring">autowirované</Term> do init nebo teardown metod jsou čistě pro čtení i zápis.
+        Odkaz na otevřenou relaci evitaDB pro čtení i zápis. V testovací metodě s anotací `@UseDataSet`
+        má relace příznak [dry-run](write-data.md#relace-pro-suchý-běh-dry-run).
+        Do metod pro inicializaci nebo úklid framework <Term name="autowiring">vkládá</Term> běžné relace pro čtení i zápis.
     </dd>
     <dt><SourceClass>evita_server/src/main/java/io/evitadb/server/EvitaServer.java</SourceClass></dt>
-    <dd>Odkaz na aktivní instanci "webového" serveru evitaDB.</dd>
+    <dd>Odkaz na aktivní instanci „webového“ serveru evitaDB.</dd>
 </dl>
 
-V metodách anotovaných `@UseDataSet` nebo `@OnDataSetTearDown` (jiných než inicializační metoda) můžete také použít
-libovolné z [sdílených objektů](#inicializace-sdílených-datových-objektů) inicializovaných a vrácených metodou anotovanou
-anotací `@DataSet`.
+V metodách s anotací `@UseDataSet` nebo `@OnDataSetTearDown` (mimo inicializační metodu) můžete také použít
+kterýkoli ze [sdílených objektů](#inicializace-sdílených-datových-objektů), které vytvoří a vrátí
+metoda s anotací `@DataSet`.
 
 ### @DataSet
 
-Anotace se očekává na netestovací metodě, která připravuje novou instanci evitaDB se vzorovou datovou sadou
-pro použití v testech. Je analogická metodě JUnit `@BeforeEach`.
+Anotaci použijte na pomocné metodě, která pro testy připravuje novou instanci evitaDB s ukázkovou datovou sadou.
+Je obdobou anotace `@BeforeEach` v JUnit.
 
 <dl>
     <dt>`value`</dt>
@@ -260,14 +251,14 @@ pro použití v testech. Je analogická metodě JUnit `@BeforeEach`.
     <dt>`catalogName`</dt>
     <dd>
         <p>**Výchozí:** `testCatalog`</p>
-        <p>Definuje název katalogu pro počáteční katalog vytvořený v nové instanci evitaDB.</p>
+        <p>Určuje název prvního katalogu v nové instanci evitaDB.</p>
     </dd>
     <dt>`expectedCatalogState`</dt>
     <dd>
         <p>**Výchozí:** `ALIVE`</p>
-        <p>Definuje stav počátečního katalogu. Ve výchozím nastavení je po nastavení počáteční datové sady katalog
-        přepnut do transakčního režimu, aby bylo možné otevřít více session v tomto katalogu (více testů může
-        přistupovat k obsahu tohoto katalogu paralelně).</p>
+        <p>Určuje stav počátečního katalogu. Ve výchozím nastavení se katalog po přípravě datové sady
+        přepne do transakčního režimu. Můžete v něm pak otevřít více relací a přistupovat k jeho obsahu
+        souběžně z více testů.</p>
     </dd>
     <dt>`openWebApi`</dt>
     <dd>
@@ -283,32 +274,31 @@ pro použití v testech. Je analogická metodě JUnit `@BeforeEach`.
     <dt>`readOnly`</dt>
     <dd>
         <p>**Výchozí:** `true`</p>
-        <p>Označuje záznam jako pouze pro čtení po dokončení inicializační metody. Jde o bezpečnostní zámek. Pokud
-        potřebujete zapisovat do datové sady z unit testovacích metod, pravděpodobně ji nechcete sdílet s jinými testy,
-        nebo pouze s kontrolovanou podmnožinou (obvykle ve stejné testovací třídě).</p>
-	    <p>Pokud deaktivujete bezpečnostní zámek readOnly, měli byste pravděpodobně nastavit atributy
+        <p>Po dokončení inicializační metody přepne datovou sadu do režimu pouze pro čtení a chrání ji tak
+        před zápisem. Pokud do datové sady potřebujete zapisovat z jednotkových testů, nejspíš ji budete chtít
+        vyhradit jednomu testu nebo ji sdílet jen s vybranými testy (obvykle ve stejné testovací třídě).</p>
+	    <p>Pokud ochranu readOnly vypnete, pravděpodobně budete chtít nastavit atribut
         `destroyAfterClass` nebo `destroyAfterTest` na `true`.</p>
-	    <p>Proto je `readOnly` ve výchozím nastavení `true`, chceme, abyste o tom přemýšleli, než tento
-        bezpečnostní zámek vypnete.</p>
+	    <p>Proto je `readOnly` ve výchozím nastavení `true`. Než tuto ochranu vypnete, zvažte,
+        které testy datovou sadu sdílejí.</p>
     </dd>
     <dt>`destroyAfterClass`</dt>
     <dd>
         <p>**Výchozí:** `false`</p>
-        <p>Pokud je nastaveno na true, instance serveru evitaDB bude uzavřena a smazána po dokončení všech testovacích
-        metod testovací třídy, ve které je deklarována anotace `@DataSet`.</p>
-        <p>Ve výchozím nastavení zůstává datová sada aktivní, aby ji mohly znovu použít jiné testovací třídy. Ujistěte
-        se prosím, že neexistuje více (odlišných) verzí inicializačních metod datové sady, které by ji inicializovaly
-        různě. Doporučený přístup je mít jednu abstraktní třídu s jednou implementací setup metody a více testů,
-        které z ní dědí a používají stejnou datovou sadu.</p>
-        <p>Pokud máte různé implementace inicializační metody záznamu, není zaručeno, která verze bude zavolána jako
-        první a která bude přeskočena (kvůli existenci již inicializovaného záznamu).</p>
+        <p>Při hodnotě true se instance serveru evitaDB zavře a smaže po dokončení všech testovacích metod
+        ve třídě, ve které je deklarovaná anotace `@DataSet`.</p>
+        <p>Ve výchozím nastavení zůstává datová sada aktivní, aby ji mohly znovu použít jiné testovací třídy.
+        Pro jednu datovou sadu proto nepoužívejte různé inicializační metody. Doporučujeme jednu abstraktní třídu
+        s jedinou inicializační metodou. Testy pak mohou z této třídy dědit a používat stejnou datovou sadu.</p>
+        <p>Pokud máte různé implementace inicializační metody pro tutéž datovou sadu, nelze zaručit, kterou
+        framework zavolá jako první a kterou přeskočí, protože už sada existuje.</p>
     </dd>
 </dl>
 
 ### @UseDataSet
 
-Anotace se očekává na metodě `@Test` nebo na argumentu této metody. Spojuje argument/metodu s datovou sadou
-inicializovanou metodou [`@DataSet`](#dataset).
+Anotaci použijte na metodě s anotací `@Test` nebo na jejím parametru. Přiřazuje k metodě nebo parametru datovou sadu,
+kterou inicializovala metoda s anotací [`@DataSet`](#dataset).
 
 <dl>
     <dt>`value`</dt>
@@ -316,9 +306,9 @@ inicializovanou metodou [`@DataSet`](#dataset).
     <dt>`destroyAfterTest`</dt>
     <dd>
         <p>**Výchozí:** `false`</p>
-        <p>Pokud je nastaveno na true, instance serveru evitaDB bude uzavřena a smazána po dokončení této testovací metody.</p>
-        <p>Je lepší sdílet jednu datovou sadu mezi více testovacími metodami, ale pokud víte, že zápis do ní
-        v rámci testovací metody ji výrazně poškodí, je lepší ji úplně zahodit a nechat systém připravit novou.</p>
+        <p>Při hodnotě true se instance serveru evitaDB zavře a smaže po dokončení této testovací metody.</p>
+        <p>Obvykle je lepší sdílet datovou sadu mezi více testovacími metodami. Pokud ji však test zápisem
+        výrazně změní, nechte ji odstranit a systém připraví novou.</p>
     </dd>
 </dl>
 
@@ -326,31 +316,31 @@ inicializovanou metodou [`@DataSet`](#dataset).
 
 <LS to="j">
 
-Kromě standardních [autowirovaných argumentů](#reference-anotací) můžete také injektovat
+Vedle běžných [automaticky vkládaných argumentů](#reference-anotací) můžete nechat vložit také
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>
-do libovolného z definovaných argumentů. Klient otevře gRPC spojení na webové API
+do kteréhokoli z deklarovaných argumentů. Klient naváže spojení přes gRPC s webovým API serveru
 <SourceClass>evita_server/src/main/java/io/evitadb/server/EvitaServer.java</SourceClass> a můžete začít komunikovat
-se serverem po síti, i když server běží lokálně jako embedded databáze.
+se serverem po síti, i když běží místně jako vestavěná databáze.
 
 </LS>
 
 <LS to="g">
 
-Kromě standardních [autowirovaných argumentů](#reference-anotací) můžete také injektovat
+Vedle běžných [automaticky vkládaných argumentů](#reference-anotací) můžete nechat vložit také
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/GraphQLTester.java</SourceClass>
-do libovolného z definovaných argumentů. Tester otevře GraphQL spojení na webové API
+do kteréhokoli z deklarovaných argumentů. Tester se připojí ke GraphQL API serveru
 <SourceClass>evita_server/src/main/java/io/evitadb/server/EvitaServer.java</SourceClass> a můžete začít komunikovat
-se serverem po síti, i když server běží lokálně jako embedded databáze.
+se serverem po síti, i když běží místně jako vestavěná databáze.
 
 </LS>
 
 <LS to="r">
 
-Kromě standardních [autowirovaných argumentů](#reference-anotací) můžete také injektovat
+Vedle běžných [automaticky vkládaných argumentů](#reference-anotací) můžete nechat vložit také
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/RestTester.java</SourceClass>
-do libovolného z definovaných argumentů. Tester otevře REST spojení na webové API
+do kteréhokoli z deklarovaných argumentů. Tester se připojí k REST API serveru
 <SourceClass>evita_server/src/main/java/io/evitadb/server/EvitaServer.java</SourceClass> a můžete začít komunikovat
-se serverem po síti, i když server běží lokálně jako embedded databáze.
+se serverem po síti, i když běží místně jako vestavěná databáze.
 
 </LS>
 
@@ -358,11 +348,11 @@ se serverem po síti, i když server běží lokálně jako embedded databáze.
 
 ### @OnDataSetTearDown
 
-Anotace se očekává na netestovací metodě. Metoda je volána frameworkem těsně před tím, než je datová sada
-daného jména uzavřena a zničena. Je analogická metodě JUnit `@AfterEach`. Obvykle není potřeba nic dělat, protože se
-staráme o správné uzavření všech věcí souvisejících s evitaDB. Také voláme metodu `close`
-na všech [sdílených objektech](#inicializace-sdílených-datových-objektů), které implementují Java rozhraní `AutoCloseable`. Někdy však
-můžete potřebovat speciální úklidový postup pro vaše sdílené objekty a v takovém případě tuto destroy callback podporu oceníte.
+Anotaci použijte na pomocné metodě. Framework ji zavolá těsně před uzavřením a odstraněním pojmenované datové sady.
+Je obdobou anotace `@AfterEach` v JUnit. Obvykle ji nepotřebujete, protože prostředky evitaDB uvolňujeme
+automaticky. Voláme také metodu `close` u všech [sdílených objektů](#inicializace-sdílených-datových-objektů),
+které implementují rozhraní Javy `AutoCloseable`. Tuto anotaci využijete, pokud sdílené objekty vyžadují
+vlastní postup úklidu.
 
 <dl>
     <dt>`value`</dt>

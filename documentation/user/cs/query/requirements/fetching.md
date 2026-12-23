@@ -1,6 +1,6 @@
 ---
 title: Načítání
-perex: Omezení načítání požadavků pomáhají řídit množství dat vrácených v odpovědi na dotaz. Tato technika se používá ke snížení objemu dat přenášených po síti a ke snížení zátěže serveru. Načítání je podobné spojování (joins) a výběru sloupců v SQL, ale je inspirováno načítáním dat v protokolu GraphQL postupným sledováním vztahů v datech.
+perex: Požadavky na načítání pomáhají řídit množství dat vrácených v odpovědi na dotaz. Tato technika se používá ke snížení objemu dat přenášených po síti a ke snížení zátěže serveru. Načítání je podobné spojování (joins) a výběru sloupců v SQL, ale je inspirováno načítáním dat v protokolu GraphQL postupným sledováním vztahů v datech.
 date: '5.5.2026'
 author: Ing. Jan Novotný
 proofreading: done
@@ -10,7 +10,7 @@ commit: db22fc3114a674fa1d094ea1840cd6e6f3959f88
 ---
 <LS to="e,j,c,r">
 
-Pokud v dotazu není použita žádná obsahová podmínka, výsledek bude obsahovat pouze primární klíč entity. I když to může být pro některé dotazy dostačující, obvykle je potřeba získat nějaká data z entity nebo dokonce z dalších entit, které s entitou souvisejí. K tomuto účelu slouží požadavek [`entityFetch`](#entity-fetch) a vnořené *content* požadavky popsané v této sekci:
+Pokud v dotazu neurčíte, která data chcete načíst, výsledek bude obsahovat jen primární klíč entity. U některých dotazů to stačí, obvykle ale potřebujete i další data entity nebo data souvisejících entit. K tomu slouží požadavek [`entityFetch`](#entity-fetch) a vnořené požadavky na obsah popsané v této kapitole:
 
 ## Entity fetch
 
@@ -39,8 +39,8 @@ entityFetch(
 <dl>
     <dt>requireConstraint:(...)*</dt>
     <dd>
-        volitelné jedna nebo více podmínek, které umožňují instruovat evitaDB, aby načetla obsah entity;
-        může být přítomna jedna nebo všechny podmínky:
+        volitelná omezení určující, která data entity má evitaDB načíst.
+        Můžete uvést jedno, několik nebo všechna:
         <ul>
             <li>[attributeContent](#obsah-atributů)</li>
             <li>[attributeContentAll](#všechny-atributy)</li>
@@ -50,13 +50,13 @@ entityFetch(
             <li>[dataInLocalesAll](#všechna-data-v-lokalizacích)</li>
             <li>[hierarchyContent](#obsah-hierarchie)</li>
             <li>[priceContent](#obsah-cen)</li>
-            <li>[priceContentAll](#obsah-všech-cen)</li>
-            <li>[priceContentRespectingFilter](#obsah-cen-respektující-filtr)</li>
-            <li>[referenceContent](#referenční-obsah)</li>
-            <li>[referenceContentAll](#všechen-referenční-obsah)</li>
-            <li>[referenceContentWithAttributes](#referenční-obsah-s-atributy)</li>
-            <li>[referenceContentAllWithAttributes](#všechen-referenční-obsah-s-atributy)</li>
-            <li>[accompanyingPriceContent](#doprovodný-obsah-ceny)</li>
+            <li>[priceContentAll](#všechny-ceny)</li>
+            <li>[priceContentRespectingFilter](#ceny-podle-filtru)</li>
+            <li>[referenceContent](#obsah-referencí)</li>
+            <li>[referenceContentAll](#všechny-reference)</li>
+            <li>[referenceContentWithAttributes](#reference-s-atributy)</li>
+            <li>[referenceContentAllWithAttributes](#všechny-reference-s-atributy)</li>
+            <li>[accompanyingPriceContent](#načítání-doprovodných-cen)</li>
         </ul>
     </dd>
 </dl>
@@ -64,14 +64,14 @@ entityFetch(
 </LS>
 
 Požadavek `entityFetch` (<LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/EntityFetch.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/EntityFetch.cs</SourceClass></LS>)
-se používá k vyvolání načtení jednoho nebo více kontejnerů dat entity z disku podle jejího primárního klíče.
-Tato operace vyžaduje přístup na disk, pokud již entita není načtena v cache databáze (často načítané entity mají větší šanci zůstat v cache).
+načte podle primárního klíče jeden nebo více kontejnerů s daty entity. Pokud entita není v cache databáze,
+musí ji evitaDB načíst z disku. Často načítané entity mají větší šanci zůstat v cache.
 
 <LS to="j,c">
-<LS to="j">V Java API</LS><LS to="c">V C# klientovi</LS>,
-zařazení požadavku `entityFetch` do dotazu mění typ výstupu v kontejneru odpovědi.
-Namísto vrácení <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/structure/EntityReference.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/Structure/EntityReference.cs</SourceClass></LS>
-pro každou entitu je vrácen typ <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/ISealedEntity.cs</SourceClass></LS>.
+<LS to="j">V API pro Javu</LS><LS to="c">V klientu pro C#</LS>
+požadavek `entityFetch` mění typ položek v kontejneru odpovědi.
+Každou entitu pak místo <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/structure/EntityReference.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/Structure/EntityReference.cs</SourceClass></LS>
+zastupuje objekt typu <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/ISealedEntity.cs</SourceClass></LS>.
 </LS>
 
 <LS to="e,j,c,r">
@@ -102,8 +102,8 @@ entityGroupFetch(
 <dl>
     <dt>requireConstraint:(...)*</dt>
     <dd>
-        volitelné jedna nebo více podmínek, které umožňují instruovat evitaDB, aby načetla obsah skupinové entity;
-        může být přítomna jedna nebo všechny podmínky:
+        volitelná omezení určující, která data entity reprezentující skupinu má evitaDB načíst.
+        Můžete uvést jedno, několik nebo všechna:
         <ul>
             <li>[attributeContent](#obsah-atributů)</li>
             <li>[attributeContentAll](#všechny-atributy)</li>
@@ -113,25 +113,25 @@ entityGroupFetch(
             <li>[dataInLocalesAll](#všechna-data-v-lokalizacích)</li>
             <li>[hierarchyContent](#obsah-hierarchie)</li>
             <li>[priceContent](#obsah-cen)</li>
-            <li>[priceContentAll](#obsah-všech-cen)</li>
-            <li>[priceContentRespectingFilter](#obsah-cen-respektující-filtr)</li>
-            <li>[referenceContent](#referenční-obsah)</li>
-            <li>[referenceContentAll](#všechen-referenční-obsah)</li>
-            <li>[referenceContentWithAttributes](#referenční-obsah-s-atributy)</li>
-            <li>[referenceContentAllWithAttributes](#všechen-referenční-obsah-s-atributy)</li>
+            <li>[priceContentAll](#všechny-ceny)</li>
+            <li>[priceContentRespectingFilter](#ceny-podle-filtru)</li>
+            <li>[referenceContent](#obsah-referencí)</li>
+            <li>[referenceContentAll](#všechny-reference)</li>
+            <li>[referenceContentWithAttributes](#reference-s-atributy)</li>
+            <li>[referenceContentAllWithAttributes](#všechny-reference-s-atributy)</li>
         </ul>
     </dd>
 </dl>
 
-Stejné jako [`entityFetch`](#entity-fetch), ale používá se pro načítání entit, které představují referenční skupinu.
+Funguje stejně jako [`entityFetch`](#entity-fetch) a slouží k načítání entit, které představují skupinu referencí.
 
 </LS>
 
-## Dva obsahové požadavky stejného typu v jednom entityFetch
+## Dva požadavky na obsah stejného typu v jednom entityFetch
 
 <LS to="e,j,c">
 
-Dva obsahové požadavky stejného typu se mohou snadno objevit vedle sebe v jednom `entityFetch` – dotaz může být sestaven z několika míst ve vašem kódu, nebo jste mohli přidat požadavek vedle zkratky pro načtení všeho, která už jeden stejného typu obsahuje. Taková dvojice není chybou a žádná její část se neztratí. Požadavky se sloučí do jednoho požadavku, se kterým je dotaz vykonán, a všude, kde mají nadmnožinu, platí pravidlo: **nadmnožina vítězí**. Kde žádnou nemají – například dvě různá výběrová kritéria na stejné reference – evitaDB dotaz odmítne místo tichého výběru jednoho; případy jsou uvedeny na konci této sekce.
+Dva požadavky na obsah stejného typu se mohou v jednom `entityFetch` objevit třeba tehdy, když dotaz skládáte na několika místech v kódu nebo když přidáte požadavek ke zkratce pro načtení všech dat, která stejný typ požadavku už obsahuje. Pokud existuje požadavek pokrývající oba, evitaDB je před vyhodnocením dotazu sloučí a nic se neztratí. Platí, že **nadmnožina má přednost**. Pokud taková nadmnožina neexistuje, například u dvou různých výběrů téže reference, evitaDB dotaz odmítne. Tyto případy jsou uvedeny na konci kapitoly.
 
 ```evitaql
 entityFetch(
@@ -140,13 +140,13 @@ entityFetch(
 )
 ```
 
-Výše uvedený dotaz načte `code` **a** `name`, přesně jako by to udělal `attributeContent("code", "name")`. Každý typ obsahového požadavku má svůj vlastní pojem nadmnožiny:
+Dotaz načte `code` **a** `name`, stejně jako `attributeContent("code", "name")`. Co tvoří nadmnožinu, závisí na typu požadavku:
 
-- [`attributeContent`](#obsah-atributů) a [`associatedDataContent`](#obsah-asociovaných-dat) sjednocují své seznamy názvů a [`attributeContentAll`](#všechny-atributy) a [`associatedDataContentAll`](#všechna-asociovaná-data) pohltí jakéhokoli sourozence, který jmenuje konkrétní položky
-- [`dataInLocales`](#data-v-lokalizacích) sjednocuje své jazyky, a [`dataInLocalesAll`](#všechna-data-v-lokalizacích) pohltí sourozence, který jmenuje konkrétní jazyky
-- [`priceContent`](#obsah-cen) ponechá bohatší z obou režimů načítání a sjednotí dodatečné seznamy cen
-- [`hierarchyContent`](#obsah-hierarchie) sjednocuje těla požadovaná pro nadřazené entity a hranice `stopAt` přítomná pouze na jedné straně je vypuštěna – strana bez hranice požaduje celý řetězec rodičů, což je nadmnožina jakékoli omezené
-- [`referenceContent`](#referenční-obsah) a [`accompanyingPriceContent`](#doprovodný-obsah-ceny) se mohou legitimně objevit několikrát v jednom `entityFetch`, takže se slučují **podle klíče** – viz dvě sekce níže
+- U [`attributeContent`](#obsah-atributů) a [`associatedDataContent`](#obsah-asociovaných-dat) se sjednotí seznamy názvů. Požadavky [`attributeContentAll`](#všechny-atributy) a [`associatedDataContentAll`](#všechna-asociovaná-data) už pokrývají každý požadavek stejného typu, který uvádí konkrétní položky.
+- U [`dataInLocales`](#data-v-lokalizacích) se sjednotí seznamy lokalizací. Požadavek [`dataInLocalesAll`](#všechna-data-v-lokalizacích) už pokrývá každý požadavek na konkrétní lokalizace.
+- [`priceContent`](#obsah-cen) ponechá širší z obou režimů načítání a sjednotí doplňkové ceníky.
+- [`hierarchyContent`](#obsah-hierarchie) sjednotí požadavky na těla nadřazených entit. Pokud hranici `stopAt` uvádí jen jeden požadavek, vynechá se. Druhý požadavek totiž načítá celý řetězec předků, a pokrývá tedy i omezený výběr.
+- [`referenceContent`](#obsah-referencí) a [`accompanyingPriceContent`](#načítání-doprovodných-cen) se mohou v jednom `entityFetch` objevit vícekrát, a proto se slučují **podle klíče**. Podrobnosti najdete v následujících dvou oddílech.
 
 <LS to="j">
 
@@ -154,10 +154,10 @@ Výše uvedený dotaz načte `code` **a** `name`, přesně jako by to udělal `a
 
 <NoteTitle toggles="true">
 
-##### Co dělá sloučení s `entityFetchAllContentAnd(...)`?
+##### Jak se slučují požadavky v `entityFetchAllContentAnd(...)`?
 </NoteTitle>
 
-Protože sloučení vždy upřednostňuje nadmnožinu, zkratka pro načtení všeho se spojí s čímkoli, co k ní přidáte, a nikdy se nezužuje. `entityFetchAllContentAnd(attributeContent("code"))` načte **všechny** atributy a `entityFetchAllContentAnd(hierarchyContent(stopAt(distance(1))))` načte **celý** řetězec rodičů místo jedné úrovně: `entityFetchAllContent()` už obsahuje `attributeContentAll()` a samotný `hierarchyContent()`, a oba jsou nadmnožinou. Pokud chcete užší tělo, použijte místo zkratky pro načtení všeho obyčejný `entityFetch`.
+Protože při sloučení má přednost nadmnožina, přidané požadavky nemohou omezit rozsah zkratky pro načtení všech dat. `entityFetchAllContentAnd(attributeContent("code"))` načte **všechny** atributy a `entityFetchAllContentAnd(hierarchyContent(stopAt(distance(1))))` načte **celý** řetězec předků. Zkratka `entityFetchAllContent()` už totiž obsahuje `attributeContentAll()` a `hierarchyContent()` bez omezení. Oba požadavky tedy tvoří nadmnožinu. Pokud chcete načíst jen část těla entity, použijte samotný `entityFetch`.
 
 </Note>
 
@@ -165,21 +165,21 @@ Protože sloučení vždy upřednostňuje nadmnožinu, zkratka pro načtení vš
 
 ### Slučování referenceContent podle reference
 
-Klíčem `referenceContent` je množina referencí, na které se vztahuje – jeden název reference, množina názvů, které uvádí, nebo, pokud je reference načítána pod svým vlastním logickým názvem instance, také tento název. Slučují se pouze požadavky se stejným klíčem a v rámci jednoho klíče:
+Klíč požadavku `referenceContent` tvoří název reference nebo množina názvů referencí. Pokud se reference načítá pod vlastním logickým názvem instance, patří do klíče i tento název. Požadavky se stejným klíčem se slučují podle těchto pravidel:
 
-- atributy reference a vnořená těla `entityFetch` / `entityGroupFetch` jsou sjednocena rekurzivně, takže se nic z požadavků neztratí
-- podmínka `filterBy` nebo stránkování (`page` / `strip`) musí být **stejná na obou stranách, nebo chybět na obou**. Oba požadavky sdílí jeden výstupní slot a omezení, které má pouze jedna strana, nemá nadmnožinu: jeho vypuštění by vrátilo reference, které omezující strana chtěla vyloučit, jeho zachování by skrylo ty, které chtěla nezúžená strana. Obě interpretace mění výsledek, proto evitaDB dvojici odmítne místo výběru jedné – napište omezení na obě strany, nebo na žádnou
-- `orderBy` přítomné **jen na jedné straně** je zachováno. To je jediná výjimka z výše uvedeného pravidla a je bezpečná z jednoho důvodu: pořadí určuje sekvenci referencí bez vynechání jakékoli z nich, takže zachování jediného pořadí nic neskrývá
-- neshoda v [chování spravovaných referencí](#chování-spravovaných-referencí) se zužuje na `EXISTING`, takže požadavek na potlačení referencí ukazujících na chybějící entity není sloučením nikdy ztracen
+- Atributy reference a požadavky vnořené v `entityFetch` / `entityGroupFetch` se sjednotí rekurzivně, takže se žádné požadované údaje neztratí.
+- Omezení `filterBy` nebo stránkování (`page` / `strip`) musí být **v obou požadavcích stejné, nebo v obou chybět**. Oba požadavky mají ve výsledku jedno společné místo. Pokud omezení uvedete jen v jednom, jeho vypuštění by vrátilo i reference, které první požadavek vylučuje. Jeho zachování by zase skrylo některé reference z druhého požadavku. Proto evitaDB dvojici odmítne. Uveďte omezení v obou požadavcích, nebo v žádném.
+- Pokud je `orderBy` **jen v jednom požadavku**, zůstane zachované. Tato výjimka je možná, protože řazení mění pořadí referencí a žádnou z nich nevynechává.
+- Pokud se požadavky liší v [chování spravovaných referencí](#chování-spravovaných-referencí), použije se `EXISTING`. Po sloučení se tak dál vynechávají reference na chybějící entity.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Co když dvě podmínky uvádějí překrývající se – ale ne totožné – názvy referencí?
+##### Co když se názvy referencí překrývají jen částečně?
 </NoteTitle>
 
-Slučují se podle názvu. `referenceContent("a", "b")` napsané vedle `referenceContent("b", "c")` promítne každý požadavek na každý název, který uvádí, a projekce sdílející název se sloučí podle výše uvedených pravidel – takže `b` je načteno se sjednoceným tělem obou, zatímco `a` a `c` si ponechávají svá těla.
+Požadavky se slučují pro každý název zvlášť. Pokud uvedete `referenceContent("a", "b")` vedle `referenceContent("b", "c")`, každý požadavek se použije pro všechny názvy, které uvádí. Pro `b` se oba požadavky sloučí podle výše uvedených pravidel. Pro `a` a `c` platí původní požadavky.
 
 </Note>
 
@@ -187,16 +187,16 @@ Slučují se podle názvu. `referenceContent("a", "b")` napsané vedle `referenc
 
 <NoteTitle toggles="true">
 
-##### Proč není můj filtrovaný `referenceContent` odmítnut, když dotaz také filtruje tuto referenci?
+##### Proč může dotaz filtrovat tutéž referenci jako `referenceContent`?
 </NoteTitle>
 
-Protože tato pravidla se vztahují na požadavky, které píšete **vy**, a ne na požadavky enginu. Interně může načíst *více* referencí, než váš dotaz projektuje – vyhodnocení filtru [`referenceHaving`](../filtering/references.md#reference-having) nebo řazení podle [vlastnosti reference](../ordering/reference.md) v paměti vyžaduje samotné záznamy referencí, takže plánovač dotazu přidá svůj vlastní požadavek na tuto referenci, bez vašeho filtru, řazení nebo stránkování.
+Pravidla slučování platí pro požadavky, které uvedete **vy**. Databázový stroj si interně může načíst *více* referencí, než kolik jich dotaz vrátí. Pro vyhodnocení filtru [`referenceHaving`](../filtering/references.md#reference-having) nebo řazení podle [vlastnosti reference](../ordering/reference.md) v paměti totiž potřebuje samotné záznamy referencí. Plánovač proto přidá vlastní požadavek na tuto referenci bez vašeho filtru, řazení nebo stránkování.
 
-Toto rozšíření je neviditelné: bez ohledu na to, co engine načetl, odpověď je sestavena z požadavků, které jste napsali vy, takže reference, které dostanete zpět – a jejich pořadí a stránka – jsou přesně ty, které váš dotaz požadoval. `referenceContent`, který filtruje nebo stránkuje právě tu referenci, kterou také filtruje `referenceHaving` nebo řazení, je tedy zcela běžný a nikdy není odmítnut jako neshoda s požadavkem, který přidal plánovač.
+Databázový stroj sestaví odpověď podle vašich požadavků bez ohledu na to, co si načetl interně. Vrátí přesně požadované reference, pořadí i stránku. V `referenceContent` tak můžete filtrovat nebo stránkovat tutéž referenci, kterou dotaz používá v omezení `referenceHaving` nebo při řazení. Požadavek přidaný plánovačem s ním nekoliduje.
 
 </Note>
 
-Požadavek [`referenceContentAll`](#všechen-referenční-obsah) a jmenný `referenceContent("brand")` mají různé klíče a proto se **nikdy** neslučují. Oba zůstávají v platnosti – jmenný požadavek určuje, jak se načítá `brand`, a zástupný požadavek zůstává záložní pro všechny ostatní reference:
+Požadavky [`referenceContentAll`](#všechny-reference) a `referenceContent("brand")` mají různé klíče, a proto se **nikdy** neslučují. Požadavek s názvem určuje, jak se načte `brand`. Požadavek na všechny reference se použije pro zbývající reference:
 
 ```evitaql
 entityFetch(
@@ -205,13 +205,13 @@ entityFetch(
 )
 ```
 
-Výše uvedený dotaz načte `brand` bez jeho referenčních atributů a všechny ostatní reference s nimi.
+Dotaz načte `brand` bez atributů reference a všechny ostatní reference včetně jejich atributů.
 
 ### Slučování accompanyingPriceContent podle názvu ceny
 
-Klíčem [`accompanyingPriceContent`](#doprovodný-obsah-ceny) je název ceny, pod kterým je cena ve výsledku označena, což je důvod, proč je běžné mít několik těchto požadavků v jednom `entityFetch` – dva požadavky s různými názvy cen vypočítají dvě nezávislé ceny a oba zůstanou zachovány. Dva požadavky se stejným názvem ceny se sloučí do jednoho, pokud uvádějí přesně stejné seznamy cen.
+Klíčem požadavku [`accompanyingPriceContent`](#načítání-doprovodných-cen) je název, pod kterým se cena objeví ve výsledku. V jednom `entityFetch` tedy běžně bývá více takových požadavků. Pro různé názvy se ceny spočítají nezávisle. Dva požadavky se stejným názvem ceny se sloučí, pokud uvádějí přesně stejné ceníky ve stejném pořadí.
 
-Požadavek bez **žádných** seznamů cen nepožaduje prázdnou sekvenci – odkazuje na výchozí seznamy cen na úrovni dotazu [`defaultAccompanyingPriceLists`](price.md#výchozí-doprovodné-ceníky). Požadovat jeden název ceny jednou tímto způsobem a jednou s vlastními seznamy cen je odmítnuto, a to i tehdy, když se výchozí aktuálně shoduje přesně se zadanými seznamy:
+Pokud v požadavku **neuvedete žádný** ceník, použijí se výchozí ceníky dotazu z [`defaultAccompanyingPriceLists`](price.md#výchozí-doprovodné-ceníky). EvitaDB odmítne požadavek, pokud pro stejný název ceny jednou použijete výchozí ceníky a podruhé zadáte ceníky výslovně. Platí to i tehdy, když se výchozí ceníky právě shodují se zadanými:
 
 ```evitaql
 require(
@@ -228,39 +228,39 @@ require(
 
 <NoteTitle toggles="true">
 
-##### Proč odmítnout dvojici, která se dnes shoduje?
+##### Proč evitaDB odmítne dvojici, i když se ceníky právě shodují?
 </NoteTitle>
 
-Dvojice se shoduje pouze náhodou, protože výchozí hodnota je aktuálně stejná. Přestanou se shodovat ve chvíli, kdy se změní buď výchozí hodnota, nebo explicitní sekvence – a seznamy cen jsou typicky sestavovány z proměnných, takže tato změna je běžnou úpravou někde jinde v kódu. Nic v dotazu by čtenáři neukázalo, že se požadavky rozešly, proto je dvojice odmítnuta, dokud je neshoda pouze hypotetická. Uveďte seznamy cen v obou požadavcích, nebo v žádném.
+Shoda je náhodná. Stačí změnit výchozí ceníky nebo výslovně zadané pořadí a požadavky se začnou lišit. Seznam ceníků se obvykle skládá z proměnných, takže taková změna může vzniknout při běžné úpravě jinde v kódu a na samotném dotazu ji nepoznáte. EvitaDB proto dvojici odmítne už ve chvíli, kdy neshoda teprve může nastat. Ceníky uveďte v obou požadavcích, nebo v obou použijte výchozí nastavení.
 
 </Note>
 
-Všimněte si, že první argument `accompanyingPriceContent` je **název**, pod kterým je cena ve výsledku označena, nikoli seznam cen: `accompanyingPriceContent("default", "reference")` vypočítá cenu s názvem `default` ze seznamu cen `reference`.
+První argument `accompanyingPriceContent` určuje **název** ceny ve výsledku. Například `accompanyingPriceContent("default", "reference")` vypočítá cenu s názvem `default` z jediného ceníku `reference`.
 
-### Požadavky, které nelze sladit
+### Požadavky, které nelze sloučit
 
-Některé dvojice nemají žádnou nadmnožinu a evitaDB je odmítne s výjimkou místo toho, aby nechala jeden z nich tiše zvítězit:
+Pokud pro dvojici požadavků neexistuje společná nadmnožina, evitaDB vyhodí výjimku. Jde o tyto případy:
 
-- dva požadavky `referenceContent` pro jednu referenci, které se liší v podmínce `filterBy` nebo stránkování – ať už oba nesou **různou** podmínku, nebo ji má pouze jeden z nich. Filtr a stránkování každý vybírají podmnožinu referencí a žádné sjednocení dvou různých výběrů – včetně "všeho" – nezachová oba záměry
-- dva požadavky `referenceContent` pro jednu referenci s **různými** podmínkami `orderBy`. Pořadí určuje sekvenci referencí, nikoli jejich výběr, takže pořadí přítomné pouze na jedné straně je zachováno; pouze dvě skutečně různé podmínky se vylučují
-- dva požadavky `hierarchyContent` omezující řetězec rodičů s **různými** podmínkami `stopAt`
-- požadavek `priceContent(NONE)` vedle požadavku, který ceny načítá. Zbylé dva režimy se liší v tom, kolik cen se vrací, a širší z nich pokrývá oba, ale `NONE` je opačný pokyn, nikoli třetí šířka – jeho rozšíření by odpovědělo na požadavek na žádné ceny tím, že ceny vrátí. Proto je `entityFetchAllContentAnd(priceContent(NONE))` chybou místo způsobu, jak napsat "všechno kromě cen": zkratka pro všechen obsah už obsahuje `priceContentAll()`, a v době sloučení už žádný z požadavků nenese informaci o tom, že pochází ze zkratky. Uveďte požadavky, které chcete
-- dva požadavky `accompanyingPriceContent` počítající jednu cenu z **různých** seznamů cen, včetně dvou seznamů, které se liší pouze pořadím – pořadí je prioritní a jakékoli sloučení by vytvořilo prioritu, kterou žádná strana nepožadovala – a stejně tak, když jeden z nich uvádí své seznamy cen a druhý je odvozuje z `defaultAccompanyingPriceLists`
+- Dva požadavky `referenceContent` pro jednu referenci s **různým** omezením `filterBy` či stránkováním nebo s omezením uvedeným jen v jednom z nich. Filtr i stránkování vybírají podmnožinu referencí. Žádné sjednocení různých výběrů, ani výběr všech referencí, nesplní oba požadavky.
+- Dva požadavky `referenceContent` pro jednu referenci s **různými** omezeními `orderBy`. Řazení mění pořadí a zachovává všechny reference, takže pokud ho uvedete jen v jednom požadavku, použije se. Vylučují se jen dvě různá řazení.
+- Dva požadavky `hierarchyContent`, které omezují řetězec předků **různými** omezeními `stopAt`.
+- Požadavek `priceContent(NONE)` vedle požadavku, který ceny načítá. Zbývající dva režimy se liší počtem vrácených cen a širší z nich pokryje oba. Režim `NONE` ale výslovně požaduje výsledek bez cen. Proto je `entityFetchAllContentAnd(priceContent(NONE))` chyba. Zkratka pro načtení všeho už obsahuje `priceContentAll()` a při slučování už požadavky nenesou informaci o tom, že pocházejí ze zkratky. Pokud chcete „všechno kromě cen“, vypište požadavky, které potřebujete.
+- Dva požadavky `accompanyingPriceContent`, které počítají stejnou cenu z **různých** ceníků. Stačí, aby se ceníky lišily pořadím. Pořadí určuje jejich prioritu a sloučením by vznikla jiná priorita, než uvádí kterýkoli z požadavků. Totéž platí, pokud jeden ceníky uvádí výslovně a druhý je přebírá z `defaultAccompanyingPriceLists`.
 
 </LS>
 
 <LS to="g,r">
 
-Ani GraphQL, ani REST API nemohou požadovat stejný typ obsahu dvakrát v jednom načtení entity. REST bere načtení entity jako objekt klíčovaný názvem požadavku, takže požadavek lze zapsat pouze jednou, a GraphQL alias na referenčním poli se stává samostatnou pojmenovanou instancí této reference místo druhého požadavku na stejnou. Dvojznačnost, kterou musí ostatní API řešit, zde tedy nemůže nastat.
+V API GraphQL ani REST při jednom načtení entity zpravidla nemůžete požádat o stejný typ obsahu dvakrát. V RESTu jsou názvy požadavků klíči objektu, takže každý požadavek můžete zapsat jen jednou. V GraphQL vytvoří alias pole se stejnou referencí samostatnou pojmenovanou instanci. Nejednoznačnost, kterou musí řešit ostatní API, tak u těchto požadavků nevzniká.
 
-Doprovodné ceny jsou jedinou výjimkou v GraphQL, protože jsou vybírány pod cenou pro prodej, nikoli zapsány jako požadavek. `priceForSale`, `priceForSaleMin`, `priceForSaleMax` a `allPricesForSale` jsou sourozenci a `accompanyingPrice` vybraný pod dvěma z nich bez aliasu nese stejné jméno v obou případech:
+Doprovodné ceny jsou v GraphQL jedinou výjimkou, protože je vybíráte jako pole prodejní ceny. Pole `priceForSale`, `priceForSaleMin`, `priceForSaleMax` a `allPricesForSale` jsou na stejné úrovni. Pokud uvedete `accompanyingPrice` bez aliasu pod dvěma z nich, má v obou případech stejný název:
 
 ```graphql
 priceForSale    { accompanyingPrice(priceLists: "reference") { priceWithTax } }
 priceForSaleMin { accompanyingPrice(priceLists: "vip") { priceWithTax } }
 ```
 
-Název doprovodné ceny je vypočítán jednou pro celý dotaz a poté použit pro každou cenu pro prodej, takže dvě výše uvedené volby požadují, aby byl jeden název vypočítán ze dvou různých sekvencí seznamů cen. To je odmítnuto s chybou. Dejte jednomu z nich GraphQL alias – `vipPrice: accompanyingPrice(priceLists: "vip")` – a stane se samostatnou doprovodnou cenou, vypočítanou vedle první místo místo ní.
+Každá pojmenovaná doprovodná cena se počítá jednou pro celý dotaz a pak se použije u všech prodejních cen. Příklad požaduje pod jedním názvem dvě ceny z různých ceníků, proto ho evitaDB odmítne. Pokud druhému poli v GraphQL přidáte alias `vipPrice: accompanyingPrice(priceLists: "vip")`, vypočítá se jako samostatná doprovodná cena vedle té první.
 
 </LS>
 
@@ -268,8 +268,8 @@ Název doprovodné ceny je vypočítán jednou pro celý dotaz a poté použit p
 
 ## Obsah entity
 
-Nejjednodušší data, která můžete s entitou načíst, jsou její primární klíč a typ. Tyto údaje vrací evitaDB s každým dotazem,
-bez ohledu na to, jak bohatě jste entitu požadovali.
+Základní údaje o entitě jsou její primární klíč a typ. EvitaDB je vrací s každým dotazem bez ohledu na to,
+která další data entity jste si vyžádali.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -289,7 +289,7 @@ Dotaz vrací následující základní data entity `Brand`:
 
 </Note>
 
-Kromě toho můžete s entitou načíst i další pole (což povede k načtení celého těla entity na pozadí):
+Můžete si vyžádat i další pole. V takovém případě evitaDB interně načte celé tělo entity:
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -300,7 +300,7 @@ Kromě toho můžete s entitou načíst i další pole (což povede k načtení 
 
 <NoteTitle toggles="true">
 
-##### Výsledek načtení entity s daty těla entity
+##### Výsledek načtení těla entity
 </NoteTitle>
 
 Dotaz vrací následující tělo entity `Brand`:
@@ -324,24 +324,24 @@ attributeContent(
 <dl>
     <dt>argument:string*</dt>
     <dd>
-        nula nebo více názvů atributů entity nebo reference, které mají být načteny spolu s entitou
+        nula nebo více názvů atributů entity nebo reference, které se mají načíst spolu s entitou
     </dd>
 </dl>
 
-Prázdný seznam ve výrobní metodě v Javě nebo navázaný EvitaQL seznam požaduje **všechny atributy**. Null Java pole má stejný význam. V EvitaQL navázejte prázdný seznam explicitně; osamocený parametr seznamu navázaný na null je syntaktická chyba. Použijte `attributeContentAll()`, pokud není potřeba výběr.
-Položky se jménem null jsou odmítnuty jak ve výrobní metodě v Javě, tak v EvitaQL.
+Prázdný seznam předaný tovární metodě v Javě nebo navázaný na parametr v evitaQL vybere **všechny atributy**. V Javě má stejný význam pole s hodnotou null. V evitaQL navažte na parametr výslovně prázdný seznam. Pokud na jediný parametr seznamu navážete null, vznikne syntaktická chyba. Pokud nepotřebujete vybírat konkrétní atributy, použijte `attributeContentAll()`.
+Tovární metoda v Javě i evitaQL odmítnou položky, jejichž název má hodnotu null.
 
 Požadavek `attributeContent` (<LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/AttributeContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/AttributeContent.cs</SourceClass></LS>)
-se používá k načtení jednoho nebo více [atributů](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované) entity nebo reference. [Lokalizované atributy](../../use/data-model.md#lokalizované-atributy)
-jsou načteny pouze tehdy, pokud je v dotazu *kontext jazyka*, buď použitím filtrační podmínky [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals)
-nebo požadavku [`dataInLocales`](#data-v-lokalizacích).
+načte jeden nebo více [atributů](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované) entity nebo reference. [Lokalizované atributy](../../use/data-model.md#lokalizované-atributy)
+načte, jen když má dotaz *kontext lokalizace*. Ten určuje filtrační omezení
+[`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals) nebo požadavek [`dataInLocales`](#data-v-lokalizacích).
 
-Pro pojmenovaný lokalizovaný atribut ve vnořeném `entityFetch` nebo `entityGroupFetch` patří kontext jazyka úrovni tohoto těla. Jazyk jeho vlastního `entityHaving` nebo `groupHaving` má přednost, pokud jej neobaluje žádné `or`, `not` nebo `inScope` referenčního filtru, následovaný jazykem referenčního filtru a poté jazykem obalujícího těla. Požadavek `dataInLocales` také poskytuje kontext jazyka: ten ve vlastním fetchi těla, nebo, pokud fetch žádný nejmenuje, ten z obalujícího fetchu. Těla entity a skupiny jsou samostatné úrovně: `entityHaving` neposkytuje jazyk skupiny. Pojmenované lokalizované atributy a přidružená data vyžadují vyřešený jazyk nebo `dataInLocales`, které dosáhne jejich úrovně fetchu. Jinak vyvolá načtení pojmenovaného lokalizovaného atributu nebo přidružených dat výjimku `EntityLocaleMissingException` (atributy unikátní v jakémkoli požadovaném rozsahu si zachovávají výjimku pro implicitní jazyk). Toto pravidlo platí také pro přímé volání `getEntity`, načítání mutací, referenční atributy na úrovni vlastníka a těla rodičů v hierarchii. Neznámé názvy atributů, přidružených dat a referencí jsou odmítnuty i tehdy, když neexistuje žádný řádek entity nebo reference. Hromadné `attributeContentAll()` a `associatedDataContentAll()` bez jazyka jsou přijaty a vrací pouze nelokalizovaná data. Pojmenovaný lokalizovaný list vedle hromadného obsahu stále vyžaduje jazyk; validace kontroluje požadavky tak, jak jsou napsány.
+Pro konkrétní lokalizovaný atribut ve vnořeném `entityFetch` nebo `entityGroupFetch` se kontext lokalizace určuje na úrovni příslušného těla entity nebo skupiny. Přednost má lokalizace z vlastního `entityHaving` nebo `groupHaving`, pokud toto omezení v rámci filtru reference není vnořené v `or`, `not` nebo `inScope`. Další v pořadí je lokalizace z filtru reference a pak lokalizace z nadřazeného těla. Kontext určuje i požadavek `dataInLocales` na stejné úrovni načítání. Pokud na ní chybí, použije se požadavek z nadřazené úrovně. Tělo entity a tělo skupiny mají samostatný kontext, takže `entityHaving` neurčuje lokalizaci skupiny. Pokud požadujete konkrétní lokalizovaný atribut nebo položku asociovaných dat, musí být pro danou úroveň určena lokalizace nebo na ni musí platit `dataInLocales`. Jinak načtení vyvolá výjimku `EntityLocaleMissingException`. Pro atributy unikátní v některém z požadovaných rozsahů dál platí výjimka pro implicitní lokalizaci. Stejné pravidlo platí při přímém volání `getEntity`, při načítání souvisejícím s mutacemi, pro atributy reference na úrovni vlastníka i pro těla předků v hierarchii. EvitaDB odmítne neznámé názvy atributů, asociovaných dat nebo referencí i v případě, že odpovídající záznam entity nebo reference neexistuje. Požadavky `attributeContentAll()` a `associatedDataContentAll()` lze použít i bez lokalizace. V takovém případě vrátí jen nelokalizovaná data. Pokud vedle požadavku na všechna data výslovně uvedete lokalizovanou položku, její lokalizaci musíte stále určit. Validace totiž kontroluje požadavky v podobě, v jaké jste je napsali.
 
 <Note type="info">
 
-Všechny atributy entity jsou z disku načítány hromadně, takže zadání pouze několika z nich v požadavku `attributeContent`
-pouze snižuje objem dat přenášených po síti. Není špatné načítat všechny atributy entity pomocí [`attributeContentAll`](#všechny-atributy).
+EvitaDB čte všechny atributy entity z disku najednou. Výběrem několika atributů v požadavku `attributeContent`
+snížíte jen objem dat přenášených po síti. Klidně tedy můžete načíst všechny atributy pomocí [`attributeContentAll`](#všechny-atributy).
 
 </Note>
 
@@ -372,7 +372,7 @@ Dotaz vrací následující atributy entity `Brand`:
 
 </LS>
 
-Jak vidíte, název je v anglické lokalizaci díky filtrační podmínce `entityLocaleEquals` v dotazu.
+Dotaz vrací název v angličtině, protože ji určuje filtrační omezení `entityLocaleEquals`.
 
 </Note>
 
@@ -382,14 +382,14 @@ Jak vidíte, název je v anglické lokalizaci díky filtrační podmínce `entit
 
 Chcete-li načíst [atributy](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované) entity nebo reference,
 použijte pole `attributes` v rámci objektu entity nebo reference a určete požadované názvy atributů jako podpole.
-[ Lokalizované atributy](../../use/data-model.md#lokalizované-atributy) vyžadují *kontext jazyka* v dotazu,
-buď použitím filtrační podmínky [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals) nebo
-explicitním zadáním argumentu `locale` pole `attributes`. Pomocí GraphQL aliasů můžete načíst stejné atributy ve více jazycích v jednom dotazu.
+[Lokalizované atributy](../../use/data-model.md#lokalizované-atributy) vyžadují v dotazu *kontext lokalizace*.
+Určete ho filtračním omezením [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals) nebo argumentem
+`locale` pole `attributes`. Pomocí aliasů v GraphQL můžete v jednom dotazu načíst stejné atributy ve více jazycích.
 
 <Note type="info">
 
-Všechny atributy entity jsou z disku načítány hromadně, takže zadání pouze několika z nich v poli `attributes`
-pouze snižuje objem dat přenášených po síti. Není špatné načítat všechny atributy entity.
+EvitaDB čte všechny atributy entity z disku najednou. Výběrem několika atributů v poli `attributes`
+snížíte jen objem dat přenášených po síti. Klidně tedy můžete načíst všechny atributy entity.
 
 </Note>
 
@@ -409,11 +409,11 @@ Chcete-li vybrat atributy `code` a lokalizovaný `name` pro entitu `Brand`, pou�
 
 <MDInclude sourceVariable="data.queryBrand.recordPage">[Výsledek načtení entity s pojmenovanými atributy](/documentation/user/en/query/requirements/examples/fetching/attributeContent.graphql.json.md)</MDInclude>
 
-Jak vidíte, název je v anglické lokalizaci díky filtrační podmínce `entityLocaleEquals` v dotazu.
+Dotaz vrací název v angličtině, protože ji určuje filtrační omezení `entityLocaleEquals`.
 
 </Note>
 
-Pokud v dotazu chybí filtr jazyka, ale přesto chcete přistupovat k lokalizovaným datům, můžete, jak bylo zmíněno výše, zadat argument `locale`
+Pokud dotaz nefiltruje podle lokalizace, můžete si lokalizovaná data vyžádat argumentem `locale`
 u pole `attributes`:
 
 <SourceCodeTabs langSpecificTabOnly>
@@ -426,19 +426,19 @@ u pole `attributes`:
 
 <NoteTitle toggles="true">
 
-##### Výsledek načtení entity s explicitním jazykem
+##### Výsledek načtení entity se zadanou lokalizací
 </NoteTitle>
 
 Dotaz vrací následující lokalizované atributy entity `Brand`:
 
 <MDInclude sourceVariable="data.queryBrand.recordPage">[Výsledek načtení entity s lokalizovanými atributy](/documentation/user/en/query/requirements/examples/fetching/localizedAttributes.graphql.json.md)</MDInclude>
 
-Pokud by argument `locale` nebyl v dotazu použit, přístup k atributu *name* by vrátil chybu.
-V příkladu výše je atribut *name* dostupný v české lokalizaci, i když filtrační podmínka `entityLocaleEquals` nebyla vůbec použita.
+Bez argumentu `locale` by přístup k atributu *name* skončil chybou.
+V příkladu dostanete atribut *name* v češtině i bez filtračního omezení `entityLocaleEquals`.
 
 </Note>
 
-Pro ukázku druhého scénáře, řekněme, že chcete filtrovat značku, která má českou lokalizaci, ale chcete získat hodnoty atributu *name* v češtině, němčině a angličtině. Následující dotaz to umožní:
+Následující dotaz vybere značku s českou lokalizací a požádá o atribut *name* v češtině, němčině a angličtině:
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -449,15 +449,15 @@ Pro ukázku druhého scénáře, řekněme, že chcete filtrovat značku, která
 
 <NoteTitle toggles="true">
 
-##### Výsledek načtení entity s více jazyky
+##### Výsledek načtení entity ve více lokalizacích
 </NoteTitle>
 
 Dotaz vrací následující lokalizované atributy entity `Brand`:
 
 <MDInclude sourceVariable="data.queryBrand.recordPage">[Výsledek načtení entity s lokalizovanými atributy ve více jazycích](/documentation/user/en/query/requirements/examples/fetching/localizedAttributesWithFilter.graphql.json.md)</MDInclude>
 
-Jak vidíte, lokalizované atributy jsou dostupné pro češtinu a angličtinu, ale ne pro němčinu.
-Entita je však ve výsledku přítomna, protože filtrační podmínka vyžaduje český jazykový kontext, který entita splňuje.
+Lokalizované atributy jsou dostupné v češtině a angličtině, v němčině chybějí.
+Entita ve výsledku zůstane, protože filtr vyžaduje českou lokalizaci a entita ji má.
 
 </Note>
 
@@ -471,7 +471,7 @@ Entita je však ve výsledku přítomna, protože filtrační podmínka vyžaduj
 attributeContentAll()
 ```
 
-Tato podmínka je zkratkou pro podmínku `attributeContent` se všemi atributy entity nebo reference definovanými ve schématu entity nebo reference. Tato varianta podmínky je alternativou k použití SQL zástupného znaku `*` v klauzuli `SELECT`.
+Toto omezení je zkratkou pro `attributeContent` se všemi atributy definovanými ve schématu entity nebo reference. Odpovídá zástupnému znaku `*` v klauzuli SQL `SELECT`.
 
 Chcete-li vybrat všechny nelokalizované atributy entity `Brand`, použijte následující dotaz:
 
@@ -500,7 +500,7 @@ Dotaz vrací následující atributy entity `Brand`:
 
 </LS>
 
-Všechny lokalizované atributy chybí, protože v dotazu není přítomen žádný jazykový kontext.
+Lokalizované atributy ve výsledku chybějí, protože dotaz neurčuje kontext lokalizace.
 
 </Note>
 
@@ -519,20 +519,20 @@ associatedDataContent(
 <dl>
     <dt>argument:string*</dt>
     <dd>
-        nula nebo více názvů asociovaných dat entity, která mají být načtena spolu s entitou
+        nula nebo více názvů položek asociovaných dat, které se mají načíst spolu s entitou
     </dd>
 </dl>
 
-Prázdný seznam ve výrobní metodě v Javě nebo svázaný seznam EvitaQL požaduje **všechna asociovaná data**. Null pole v Javě má stejný význam. V EvitaQL je třeba prázdný seznam explicitně svázat; samostatný parametr seznamu svázaný na null je syntaktická chyba. Použijte `associatedDataContentAll()`, pokud není třeba žádný výběr.
-Položky se jménem null jsou odmítnuty jak ve výrobní metodě v Javě, tak v EvitaQL.
+Prázdný seznam předaný tovární metodě v Javě nebo navázaný na parametr v evitaQL vybere **všechna asociovaná data**. V Javě má stejný význam pole s hodnotou null. V evitaQL navažte na parametr výslovně prázdný seznam. Pokud na jediný parametr seznamu navážete null, vznikne syntaktická chyba. Pokud nepotřebujete vybírat konkrétní položky, použijte `associatedDataContentAll()`.
+Tovární metoda v Javě i evitaQL odmítnou položky, jejichž název má hodnotu null.
 
 Požadavek `associatedDataContent` (<LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/AssociatedDataContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/AssociatedDataContent.cs</SourceClass></LS>)
-se používá k získání jednoho nebo více [asociovaných dat](../../use/data-model.md#asociovaná-data) entity.
-[ Lokalizovaná asociovaná data](../../use/data-model.md#lokalizovaná-asociovaná-data) jsou načtena pouze tehdy,
-pokud je v dotazu *kontext lokalizace*, buď pomocí filtrační podmínky [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals)
-nebo požadavkové podmínky [`dataInLocales`](#data-v-lokalizacích).
+načte jednu nebo více položek [asociovaných dat](../../use/data-model.md#asociovaná-data) entity.
+[Lokalizovaná asociovaná data](../../use/data-model.md#lokalizovaná-asociovaná-data) načte, jen když má dotaz
+*kontext lokalizace*. Ten určuje filtrační omezení [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals)
+nebo požadavek [`dataInLocales`](#data-v-lokalizacích).
 
-Pro výběr asociovaných dat *allActiveUrls* a lokalizovaných *localization* pro entitu `Brand` použijte následující dotaz:
+Chcete-li pro entitu `Brand` vybrat položku *allActiveUrls* a lokalizovanou položku *localization*, použijte následující dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -559,7 +559,7 @@ Dotaz vrací následující asociovaná data entity `Brand`:
 
 </LS>
 
-Jak můžete vidět, položka *localization* obsahuje texty v anglické lokalizaci díky filtrační podmínce `entityLocaleEquals` v dotazu. Položka *allActiveUrls* je nelokalizovaná a obsahuje aktivní URL adresy pro konkrétní značku v různých jazycích, které lze použít k vytvoření jazykového výběrového menu pro tento záznam značky.
+Položka *localization* obsahuje anglické texty, protože dotaz určuje angličtinu filtračním omezením `entityLocaleEquals`. Nelokalizovaná položka *allActiveUrls* obsahuje aktivní adresy URL značky pro jednotlivé jazyky. Z těchto adres můžete sestavit nabídku pro výběr jazyka na stránce značky.
 
 </Note>
 
@@ -567,14 +567,14 @@ Jak můžete vidět, položka *localization* obsahuje texty v anglické lokaliza
 
 <LS to="g">
 
-Pro získání [asociovaných dat](../../use/data-model.md#asociovaná-data) entity
-použijte pole `associatedData` v rámci objektu entity a určete požadovaná asociovaná data jako podpole.
-[ Lokalizovaná asociovaná data](../../use/data-model.md#lokalizovaná-asociovaná-data) vyžadují *kontext lokalizace* v dotazu,
-buď pomocí filtrační podmínky [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals) nebo
-explicitním zadáním argumentu `locale` pole `associatedData`. Pomocí GraphQL aliasů můžete získat stejná
-asociovaná data ve více lokalizacích v jednom dotazu.
+Chcete-li načíst [asociovaná data](../../use/data-model.md#asociovaná-data) entity, použijte pole
+`associatedData` v objektu entity a vyberte požadované položky jako podpole.
+[Lokalizovaná asociovaná data](../../use/data-model.md#lokalizovaná-asociovaná-data) vyžadují v dotazu
+*kontext lokalizace*. Určete ho filtračním omezením [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals)
+nebo argumentem `locale` pole `associatedData`. Pomocí aliasů v GraphQL můžete v jednom dotazu načíst
+stejná asociovaná data ve více lokalizacích.
 
-Pro získání asociovaných dat *allActiveUrls* a lokalizovaných *localization* pro entitu `Brand` použijte následující dotaz:
+Chcete-li pro entitu `Brand` vybrat položku *allActiveUrls* a lokalizovanou položku *localization*, použijte následující dotaz:
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -594,7 +594,7 @@ Dotaz vrací následující asociovaná data entity `Brand`:
 
 </Note>
 
-Pokud v dotazu chybí filtr lokalizace, ale přesto chcete přistupovat k lokalizovaným datům, můžete, jak je uvedeno výše, zadat argument `locale`
+Pokud dotaz nefiltruje podle lokalizace, můžete si lokalizovaná data vyžádat argumentem `locale`
 u pole `associatedData`:
 
 <SourceCodeTabs langSpecificTabOnly>
@@ -606,19 +606,19 @@ u pole `associatedData`:
 
 <NoteTitle toggles="true">
 
-##### Výsledek načtení entity s explicitní lokalizací
+##### Výsledek načtení entity se zadanou lokalizací
 </NoteTitle>
 
 Dotaz vrací následující lokalizovaná asociovaná data entity `Brand`:
 
-<MDInclude sourceVariable="data.queryBrand.recordPage">[Výsledek načtení entity s lokalizovanými atributy](/documentation/user/en/query/requirements/examples/fetching/localizedAssociatedData.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryBrand.recordPage">[Výsledek načtení entity s lokalizovanými asociovanými daty](/documentation/user/en/query/requirements/examples/fetching/localizedAssociatedData.graphql.json.md)</MDInclude>
 
-Pokud by argument `locale` nebyl v dotazu použit, přístup k *localization* asociovaným datům by vrátil chybu.
-V uvedeném příkladu jsou *localization* asociovaná data dostupná v české lokalizaci, i když filtrační podmínka `entityLocaleEquals` nebyla použita vůbec.
+Bez argumentu `locale` by přístup k položce *localization* skončil chybou.
+V příkladu dostanete položku *localization* v češtině i bez filtračního omezení `entityLocaleEquals`.
 
 </Note>
 
-Pro demonstraci druhého scénáře, řekněme, že chcete filtrovat značku, která má českou lokalizaci, ale chcete získat hodnoty *localization* asociovaných dat v češtině, němčině a angličtině. Následující dotaz to umožní:
+Následující dotaz vybere značku s českou lokalizací a požádá o položku asociovaných dat *localization* v češtině, němčině a angličtině:
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -629,15 +629,15 @@ Pro demonstraci druhého scénáře, řekněme, že chcete filtrovat značku, kt
 
 <NoteTitle toggles="true">
 
-##### Výsledek načtení entity s více lokalizacemi
+##### Výsledek načtení entity ve více lokalizacích
 </NoteTitle>
 
 Dotaz vrací následující lokalizovaná asociovaná data entity `Brand`:
 
-<MDInclude sourceVariable="data.queryBrand.recordPage">[Výsledek načtení entity s lokalizovanými atributy ve více lokalizacích](/documentation/user/en/query/requirements/examples/fetching/localizedAssociatedDataWithFilter.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryBrand.recordPage">[Výsledek načtení entity s asociovanými daty ve více lokalizacích](/documentation/user/en/query/requirements/examples/fetching/localizedAssociatedDataWithFilter.graphql.json.md)</MDInclude>
 
-Jak vidíte, lokalizovaná asociovaná data jsou dostupná pro českou a anglickou lokalizaci, ale ne pro německou.
-Entita je stále přítomna ve výsledku, protože filtrační podmínka vynucuje český kontext lokalizace, který je entitou splněn.
+Lokalizovaná asociovaná data jsou dostupná v češtině a angličtině, v němčině chybějí.
+Entita ve výsledku zůstane, protože filtr vyžaduje českou lokalizaci a entita ji má.
 
 </Note>
 
@@ -651,15 +651,15 @@ Entita je stále přítomna ve výsledku, protože filtrační podmínka vynucuj
 associatedDataContentAll()
 ```
 
-Tato podmínka je zkratkou pro podmínku `associatedDataContent` se všemi asociovanými daty definovanými ve schématu entity. Tato varianta podmínky je alternativou k použití SQL zástupného znaku `*` v klauzuli `SELECT`.
+Toto omezení je zkratkou pro `associatedDataContent` se všemi asociovanými daty definovanými ve schématu entity. Odpovídá zástupnému znaku `*` v klauzuli SQL `SELECT`.
 
 <Note type="warning">
 
-Protože se očekává, že asociovaná data budou ukládat velké množství nestrukturovaných dat, každé z těchto dat je uloženo jako samostatný záznam. Vždy byste měli načítat pouze ta asociovaná data, která potřebujete, protože načítání všech zpomalí zpracování požadavku. Požadavek [`associatedDataContentAll`](#všechna-asociovaná-data) by měl být používán pouze pro ladění nebo průzkumné účely a neměl by být zahrnut do produkčního kódu.
+Asociovaná data mohou obsahovat velké množství nestrukturovaných dat, proto evitaDB ukládá každou položku jako samostatný záznam. Načítejte jen položky, které potřebujete, protože načtení všech položek zpomaluje zpracování požadavku. Požadavek [`associatedDataContentAll`](#všechna-asociovaná-data) používejte jen při ladění nebo procházení dat, mimo produkční kód.
 
 </Note>
 
-Pro výběr všech nelokalizovaných asociovaných dat entity `Brand` použijte následující dotaz:
+Chcete-li načíst všechna nelokalizovaná asociovaná data entity `Brand`, použijte následující dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -691,7 +691,7 @@ Dotaz vrací následující asociovaná data entity `Brand`:
 
 </LS>
 
-Všechna lokalizovaná asociovaná data chybí, protože v dotazu není přítomen žádný kontext lokalizace.
+Lokalizovaná asociovaná data ve výsledku chybějí, protože dotaz neurčuje kontext lokalizace.
 
 </Note>
 
@@ -710,22 +710,22 @@ dataInLocales(
 <dl>
     <dt>argument:string*</dt>
     <dd>
-        nula nebo více [lokalizací](https://en.wikipedia.org/wiki/IETF_language_tag), ve kterých budou načteny
-        lokalizované atributy entity nebo referencované lokalizované atributy a asociovaná data; příklady
-        platných jazykových tagů jsou: `en-US` nebo `en-GB`, `cs` nebo `cs-CZ`, `de` nebo `de-AT`, `de-CH`, `fr` nebo `fr-CA` atd.
+        nula nebo více [lokalizací](https://en.wikipedia.org/wiki/IETF_language_tag), ve kterých se načtou
+        lokalizované atributy entity či reference a asociovaná data entity. Platné jazykové značky jsou například
+        `en-US` nebo `en-GB`, `cs` nebo `cs-CZ`, `de` nebo `de-AT`, `de-CH`, `fr` nebo `fr-CA`.
     </dd>
 </dl>
 
-Prázdný seznam ve výrobní metodě v Javě nebo svázaný seznam EvitaQL požaduje **všechny lokalizace**. Null pole v Javě má stejný význam. V EvitaQL je třeba prázdný seznam explicitně svázat; samostatný parametr seznamu svázaný na null je syntaktická chyba. Použijte `dataInLocalesAll()`, pokud není třeba žádný výběr.
-Položky s hodnotou null jsou ignorovány; seznam obsahující pouze hodnoty null požaduje všechny lokalizace.
+Prázdný seznam předaný tovární metodě v Javě nebo navázaný na parametr v evitaQL vybere **všechny lokalizace**. V Javě má stejný význam pole s hodnotou null. V evitaQL navažte na parametr výslovně prázdný seznam. Pokud na jediný parametr seznamu navážete null, vznikne syntaktická chyba. Pokud nepotřebujete vybírat konkrétní lokalizace, použijte `dataInLocalesAll()`.
+EvitaDB položky s hodnotou null přeskočí. Pokud seznam neobsahuje nic jiného, načte všechny lokalizace.
 
 Požadavek `dataInLocales` (<LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/DataInLocales.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/DataInLocales.cs</SourceClass></LS>)
-se používá ve dvou scénářích:
+se hodí v těchto dvou případech:
 
-1. v části filtru dotazu není *kontext lokalizace*, protože nechcete vyloučit entity bez požadované lokalizace z výsledku, ale chcete načíst lokalizovaná data v jednom nebo více jazycích, pokud jsou pro entitu nebo referenci dostupná
-2. v části filtru dotazu je *kontext lokalizace*, ale chcete načíst lokalizovaná data v jiných nebo dodatečných jazycích, než je ten, který je uveden v *kontextu lokalizace*
+1. Filtr dotazu neurčuje *kontext lokalizace*. Chcete zachovat i entity, které požadovanou lokalizaci nemají, a načíst dostupná lokalizovaná data entity nebo reference v jednom či více jazycích.
+2. Filtr dotazu určuje *kontext lokalizace* a chcete načíst data v jiných nebo dalších jazycích, než určuje filtr.
 
-Pokud v dotazu chybí filtr lokalizace, ale přesto chcete přistupovat k lokalizovaným datům, můžete použít následující dotaz:
+Následující dotaz načte lokalizovaná data bez filtru lokalizace:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -736,7 +736,7 @@ Pokud v dotazu chybí filtr lokalizace, ale přesto chcete přistupovat k lokali
 
 <NoteTitle toggles="true">
 
-##### Výsledek načtení entity s explicitní lokalizací
+##### Výsledek načtení entity se zadanou lokalizací
 </NoteTitle>
 
 Dotaz vrací následující lokalizované atributy entity `Brand`:
@@ -752,12 +752,12 @@ Dotaz vrací následující lokalizované atributy entity `Brand`:
 
 </LS>
 
-Pokud by požadavek `dataInLocales` nebyl v dotazu použit, přístup k atributu *name* by vyvolal výjimku.
-V uvedeném příkladu je atribut *name* dostupný v české lokalizaci, i když filtrační podmínka `entityLocaleEquals` nebyla použita vůbec.
+Bez požadavku `dataInLocales` by přístup k atributu *name* vyvolal výjimku.
+V příkladu dostanete atribut *name* v češtině i bez filtračního omezení `entityLocaleEquals`.
 
 </Note>
 
-Pro demonstraci druhého scénáře, řekněme, že chcete filtrovat značku, která má českou lokalizaci, ale chcete získat hodnoty atributu *name* v češtině a angličtině. Následující dotaz to umožní:
+Následující dotaz vybere značku s českou lokalizací a požádá o atribut *name* v češtině a angličtině:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -768,7 +768,7 @@ Pro demonstraci druhého scénáře, řekněme, že chcete filtrovat značku, kt
 
 <NoteTitle toggles="true">
 
-##### Výsledek načtení entity s více lokalizacemi
+##### Výsledek načtení entity ve více lokalizacích
 </NoteTitle>
 
 Dotaz vrací následující lokalizované atributy entity `Brand`:
@@ -784,8 +784,8 @@ Dotaz vrací následující lokalizované atributy entity `Brand`:
 
 </LS>
 
-Jak můžete vidět, lokalizované atributy jsou dostupné jak pro českou, tak pro anglickou lokalizaci.
-Entita je stále přítomna ve výsledku, protože filtrační podmínka vynucuje český kontext lokalizace, který je entitou splněn.
+Lokalizované atributy jsou dostupné v češtině i angličtině.
+Entita ve výsledku zůstane, protože filtr vyžaduje českou lokalizaci a entita ji má.
 
 </Note>
 
@@ -799,7 +799,7 @@ Entita je stále přítomna ve výsledku, protože filtrační podmínka vynucuj
 dataInLocalesAll()
 ```
 
-`dataInLocalesAll` vám umožňuje získat atributy a asociovaná data ve všech dostupných lokalizacích. To je obvykle užitečné ve scénářích, kdy publikujete data z primárního datového zdroje a potřebujete vytvořit/aktualizovat všechna data najednou. Pokud k datům přistupujete jako klientská aplikace, pravděpodobně budete vždy chtít načítat data v konkrétní lokalizaci, což znamená, že použijete požadavek `dataInLocales` s jednou lokalizací nebo filtrační podmínku `entityLocaleEquals`.
+Požadavek `dataInLocalesAll` načte atributy a asociovaná data ve všech dostupných lokalizacích. Hodí se při publikování dat z primárního zdroje, když potřebujete vytvořit nebo aktualizovat všechna data najednou. V klientské aplikaci budete většinou načítat data v jedné konkrétní lokalizaci. Pak použijte požadavek `dataInLocales` s jednou lokalizací nebo filtrační omezení `entityLocaleEquals`.
 
 Pro načtení entity ve všech dostupných lokalizacích použijte následující dotaz:
 
@@ -833,7 +833,7 @@ Dotaz vrací následující lokalizované atributy entity `Brand`:
 
 </LS>
 
-Jak můžete vidět, entita je vrácena s českou a anglickou lokalizací, pro které jsou lokalizované atributy nebo asociovaná data dostupná.
+Dotaz vrátí entitu s českou a anglickou lokalizací. Pro tyto lokalizace má entita atributy nebo asociovaná data.
 
 </Note>
 
@@ -856,54 +856,54 @@ hierarchyContent(
         <p>**Výchozí:** `MATCHING`</p>
 
         <p>
-        volitelný argument, který určuje, co se stane s nadřazenou entitou, jejíž požadované tělo nelze načíst;
-        výchozí hodnota `MATCHING` přeruší řetězec těsně pod takovým rodičem, takže každý vrácený rodič nese
-        tělo, o které jste požádali, zatímco `COMPLETE` takového rodiče v řetězci ponechá jako ukazatel bez těla a pokračuje
-        v procházení nad ním (podrobnosti viz kapitola [chování rodičů v hierarchii](#chování-rodičů-v-hierarchii));
-        argument nemá žádný efekt, pokud není přítomna podmínka `entityFetch`, protože bez ní není požadováno žádné tělo rodiče
-        a nic nemůže selhat při načítání
+        volitelný argument určuje, co se stane s nadřazenou entitou, jejíž požadované tělo nelze načíst.
+        Výchozí režim `MATCHING` ukončí řetězec těsně pod touto entitou, takže každý vrácený předek
+        obsahuje požadované tělo. Režim `COMPLETE` ponechá tuto entitu v řetězci jako ukazatel bez těla
+        a pokračuje k jejím předkům (viz [chování rodičů v hierarchii](#chování-rodičů-v-hierarchii)).
+        Bez omezení `entityFetch` nemá argument žádný účinek. Dotaz totiž v takovém případě těla
+        nadřazených entit vůbec nepožaduje.
         </p>
     </dd>
     <dt>requireConstraint:(entityFetch|stopAt)*</dt>
     <dd>
-        volitelně jedna nebo více podmínek, které vám umožní definovat úplnost hierarchických entit a
-        rozsah procházeného stromu hierarchie;
-        může být přítomna kterákoliv nebo obě podmínky:
+        volitelná omezení určují, která data nadřazených entit se načtou a jaká část hierarchie
+        se projde.
+        Můžete uvést jedno nebo obě:
         <ul>
             <li>[entityFetch](fetching.md#entity-fetch)</li>
-            <li>[stopAt](hierarchy.md#stop-at)</li>
+            <li>[stopAt](hierarchy.md#zastavení-průchodu)</li>
         </ul>
     </dd>
 </dl>
 
 Požadavek `hierarchyContent` (<LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/HierarchyContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/HierarchyContent.cs</SourceClass></LS>)
-vám umožňuje přistupovat k informacím o hierarchickém umístění entity.
+načte informace o umístění entity v hierarchii.
 
-Pokud nejsou zadány žádné další podmínky, entita bude obsahovat celý řetězec primárních klíčů rodičů až ke kořeni
-stromu hierarchie. Velikost řetězce můžete omezit pomocí podmínky `stopAt` – například pokud vás zajímá pouze přímý rodič každé vrácené entity, můžete použít podmínku `stopAt(distance(1))`. Výsledek je
-podobný použití podmínky [`parents`](hierarchy.md#parents), ale je omezený tím, že neposkytuje informace
-o statistikách a možnost vypsat sourozence rodičů entity. Na druhou stranu je jednodušší na použití – protože
-hierarchické umístění je přímo dostupné v načteném objektu entity.
+Bez dalších omezení bude entita obsahovat celý řetězec primárních klíčů předků až ke kořeni hierarchie.
+Délku řetězce můžete omezit pomocí `stopAt`. Například `stopAt(distance(1))` načte jen přímého rodiče
+každé vrácené entity. Výsledek se podobá výsledku omezení [`parents`](hierarchy.md#předci). Neposkytuje
+však statistiky ani možnost vypsat sourozence předků entity. Použití je jednodušší, protože umístění
+v hierarchii najdete přímo v načteném objektu entity.
 
-Pokud zadáte vnořenou podmínku [`entityFetch`](#entity-fetch), informace o hierarchii budou obsahovat těla
-rodičovských entit v požadované šířce. Podmínka [`attributeContent`](#obsah-atributů) uvnitř `entityFetch` vám umožní
-přistupovat k atributům rodičovských entit atd. Není však zaručeno, že každý rodič bude schopen poskytnout tělo,
-o které žádáte – argument [chování rodičů v hierarchii](#chování-rodičů-v-hierarchii) rozhoduje, jak bude řetězec
-vypadat, když některý z nich nemůže.
+Pokud uvedete vnořené omezení [`entityFetch`](#entity-fetch), informace o hierarchii budou obsahovat těla
+nadřazených entit s požadovanými daty. Omezením [`attributeContent`](#obsah-atributů) uvnitř `entityFetch` můžete
+načíst například atributy předků. Tělo některého předka se ale nemusí podařit načíst.
+Argument popsaný v oddílu [chování rodičů v hierarchii](#chování-rodičů-v-hierarchii) určuje, jak v takovém
+případě bude řetězec vypadat.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Která hierarchie je procházená pro entity v různých scopech?
+##### Kterou hierarchii databáze prochází u entit v různých rozsazích?
 </NoteTitle>
 
-Přímý rodič je načten přímo z entity, rodiče nad ním z hierarchického indexu
-[scope](../filtering/constant.md#scope), ve kterém entita žije. Entita žijící ve scope, který neindexuje
-hierarchii, tedy hlásí pouze svého přímého rodiče. Dotaz, který zasahuje do více scope, načítá hierarchické
-umístění každé entity v jejím vlastním scope a nepotřebuje pro to kontejner `inScope` – pouze filtr podmínky `stopAt`
-`node` je vyhodnocen v každém procházeném scope, takže filtr na atribut, který je filtrovatelný jen v jednom scope, musí být
-zabalen do kontejneru [`inScope`](../filtering/behavioral.md#in-scope) právě tam.
+Přímého rodiče čte evitaDB ze samotné entity, jeho předky pak z hierarchického indexu
+[rozsahu](../filtering/constant.md#rozsah), do kterého entita patří. U entity v rozsahu bez hierarchického
+indexu tedy vrátí jen přímého rodiče. Dotaz přes několik rozsahů zjišťuje umístění jednotlivých entit
+v jejich vlastním rozsahu i bez kontejneru `inScope`. Pokud ale do `stopAt` vložíte omezení `node`,
+jeho filtr se vyhodnotí v každém procházeném rozsahu. Pokud je podle atributu možné filtrovat jen v jednom rozsahu,
+obalte příslušný filtr právě zde kontejnerem [`inScope`](../filtering/behavioral.md#v-rozsahu).
 
 </Note>
 
@@ -911,14 +911,14 @@ Chcete-li načíst entitu se základními informacemi o hierarchii, použijte n�
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získání lokalizovaného názvu značky](/documentation/user/en/query/requirements/examples/fetching/hierarchyContent.evitaql)
+[Načtení umístění kategorie v hierarchii](/documentation/user/en/query/requirements/examples/fetching/hierarchyContent.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s jejím hierarchickým umístěním
+##### Výsledek načtení entity s umístěním v hierarchii
 </NoteTitle>
 
 Dotaz vrací následující hierarchii entity `Category`:
@@ -934,26 +934,26 @@ Dotaz vrací následující hierarchii entity `Category`:
 
 </LS>
 
-Entita `Category` je vrácena s informacemi o hierarchii až ke kořeni stromu hierarchie.
+Dotaz vrátí entitu `Category` s informacemi o jejím umístění v hierarchii až ke kořeni.
 
 </Note>
 
-Pro ukázku složitějšího a užitečnějšího příkladu načtěme produkt s referencí na kategorii a pro tuto kategorii
-načtěme celou její hierarchii až ke kořeni stromu hierarchie s atributy `code` a `name` těchto kategorií. Dotaz vypadá takto:
+Následující příklad načte produkt s referencí na kategorii. U této kategorie načte celý řetězec předků
+až ke kořeni včetně atributů `code` a `name` jednotlivých kategorií:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získání lokalizovaného názvu značky](/documentation/user/en/query/requirements/examples/fetching/hierarchyContentViaReference.evitaql)
+[Načtení hierarchie kategorie přes referenci produktu](/documentation/user/en/query/requirements/examples/fetching/hierarchyContentViaReference.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s jejím hierarchickým umístěním
+##### Výsledek načtení entity s umístěním v hierarchii
 </NoteTitle>
 
-Dotaz vrací následující produkt s referencí na celou hierarchii entit `Category`:
+Dotaz vrací produkt s referencí na entitu `Category` včetně celého řetězce jejích předků:
 
 <LS to="e,j,c">
 
@@ -966,8 +966,7 @@ Dotaz vrací následující produkt s referencí na celou hierarchii entit `Cate
 
 </LS>
 
-Tento poměrně složitý příklad využívá požadavek [`referenceContent`](#referenční-obsah), který je popsán v následující
-kapitole.
+Příklad využívá požadavek [`referenceContent`](#obsah-referencí), který popisujeme v kapitole o referencích.
 
 </Note>
 
@@ -980,64 +979,62 @@ Pro přístup k informacím o hierarchickém umístění entity použijte pole `
 Pole `parentPrimaryKey` vrací pouze primární klíč přímého rodiče entity. Pokud entita nemá žádného rodiče
 (tj. je to kořenová entita), pole vrací `null`.
 
-Pole `parents` vám umožní přistupovat k celému řetězci rodičovských entit až ke kořeni stromu hierarchie. Uvnitř
-můžete použít standardní pole entity kromě pole `parents` pro načtené rodičovské entity. Pokud nejsou zadány žádné další argumenty,
-seznam bude obsahovat celý řetězec rodičovských entit až ke kořeni stromu hierarchie. Velikost řetězce můžete omezit
-pomocí argumentu `stopAt` – například pokud vás zajímá pouze přímý rodič každé vrácené entity,
-můžete použít argument `stopAt: { distance: 1 }`. Argumenty přijímají speciální požadavky pro určení,
-na kterém uzlu má být procházení hierarchie zastaveno.
-Výsledek je podobný použití požadavku [`parents`](hierarchy.md#parents), ale je omezený tím, že neposkytuje
-informace o statistikách a možnost vypsat sourozence rodičů entity. Na druhou stranu je jednodušší na použití –
-protože hierarchické umístění je přímo dostupné v načteném objektu entity.
+Pole `parents` zpřístupňuje řetězec nadřazených entit. Pro jednotlivé načtené předky můžete vybrat běžná pole
+entity kromě samotného pole `parents`. Pokud neuvedete další argumenty, seznam obsahuje všechny předky
+až ke kořeni hierarchie. Délku řetězce můžete omezit argumentem `stopAt`.
+Například `stopAt: { distance: 1 }` načte jen přímého rodiče každé vrácené entity.
+Argument přijímá omezení, která určují, u kterého uzlu má procházení hierarchie skončit.
+Výsledek se podobá výsledku požadavku [`parents`](hierarchy.md#předci). Neposkytuje ale statistiky ani možnost
+vypsat sourozence předků entity. Použití je jednodušší, protože umístění v hierarchii najdete přímo v načteném
+objektu entity.
 
-Není však zaručeno, že každý rodič bude schopen poskytnout tělo, které vyberete. Pole `parents` ukončí řetězec
-pod prvním rodičem, který to nedokáže, takže vše, co vrací, nese požadované tělo; sourozenecké pole `parentsComplete`
-vrací stejnou osu bez tohoto ořezu, přičemž takového rodiče hlásí jako ukazatel bez těla a pokračuje nad ním.
+Tělo některého předka se nemusí podařit načíst. Pole `parents` ukončí řetězec pod prvním takovým předkem,
+takže každá vrácená položka obsahuje požadované tělo. Pole `parentsComplete` vrátí celý řetězec
+a takového předka v něm ponechá jako ukazatel bez těla. Nad ním pokračuje k dalším předkům.
 Podrobnosti najdete v kapitole [chování rodičů v hierarchii](#chování-rodičů-v-hierarchii).
 
 Chcete-li načíst entitu se základními informacemi o hierarchii, použijte následující dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získání lokalizovaného názvu značky](/documentation/user/en/query/requirements/examples/fetching/hierarchyContent.evitaql)
+[Načtení umístění kategorie v hierarchii](/documentation/user/en/query/requirements/examples/fetching/hierarchyContent.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s jejím hierarchickým umístěním
+##### Výsledek načtení entity s umístěním v hierarchii
 </NoteTitle>
 
 Dotaz vrací následující hierarchii entity `Category`:
 
 <MDInclude sourceVariable="data.queryCategory.recordPage">[Výsledek načtení entity s hierarchickým umístěním](/documentation/user/en/query/requirements/examples/fetching/hierarchyContent.graphql.json.md)</MDInclude>
 
-Entita `Category` je vrácena s informacemi o hierarchii až ke kořeni stromu hierarchie.
+Dotaz vrátí entitu `Category` s informacemi o jejím umístění v hierarchii až ke kořeni.
 
 </Note>
 
-Pro ukázku složitějšího a užitečnějšího příkladu načtěme produkt s referencí na kategorii a pro tuto kategorii
-načtěme celou její hierarchii až ke kořeni stromu hierarchie s atributy `code` a `name` těchto kategorií. Dotaz vypadá takto:
+Následující příklad načte produkt s referencí na kategorii. U této kategorie načte celý řetězec předků
+až ke kořeni včetně atributů `code` a `name` jednotlivých kategorií:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získání lokalizovaného názvu značky](/documentation/user/en/query/requirements/examples/fetching/hierarchyContentViaReference.evitaql)
+[Načtení hierarchie kategorie přes referenci produktu](/documentation/user/en/query/requirements/examples/fetching/hierarchyContentViaReference.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s jejím hierarchickým umístěním
+##### Výsledek načtení entity s umístěním v hierarchii
 </NoteTitle>
 
-Dotaz vrací následující produkt s referencí na celou hierarchii entit `Category`:
+Dotaz vrací produkt s referencí na entitu `Category` včetně celého řetězce jejích předků:
 
 <MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek načtení entity s hierarchickým umístěním](/documentation/user/en/query/requirements/examples/fetching/hierarchyContentViaReference.graphql.json.md)</MDInclude>
 
-Tento poměrně složitý příklad využívá [referenční pole kategorie](#referenční-obsah), které je popsáno v následující
-kapitole.
+Příklad využívá [pole s referencí na kategorii](#obsah-referencí), které popisujeme v kapitole o referencích.
 
 </Note>
 
@@ -1050,105 +1047,105 @@ kapitole.
 ##### Chování rodičů v hierarchii
 </NoteTitle>
 
-Nadřazená entita může v hierarchickém stromu sedět, ale přesto nemusí být schopna poskytnout tělo, o které jste požádali. Existují tři
-způsoby, jak k tomu může dojít:
+I když má entita v hierarchii uvedeného předka, jeho požadované tělo se někdy nepodaří načíst. Může k tomu
+dojít ve třech případech:
 
-- rodič **nemá žádná data v lokalizaci, podle které dotaz filtruje** – požádali jste o anglickou variantu stromu s
-  podmínkou [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals) a jedna z rodičovských kategorií
-  existuje pouze v češtině;
-- rodič **byl smazán**, zatímco entita pod ním stále odkazuje na jeho primární klíč;
-- primární klíč rodiče **nikdy nepatřil žádné entitě** – evitaDB nevynucuje referenční integritu na primárním klíči rodiče,
-  takže entita může být legitimně vytvořena s rodičem, který bude indexován později.
+- Nadřazená entita **nemá data v lokalizaci, podle které dotaz filtruje**. Například pokud si omezením
+  [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals) vyžádáte strom v angličtině a jedna z nadřazených
+  kategorií existuje jen v češtině.
+- Nadřazenou entitu **někdo smazal**, ale entita pod ní stále odkazuje na její primární klíč.
+- Primární klíč rodiče **nikdy nepatřil žádné entitě**. EvitaDB u primárního klíče rodiče nevynucuje referenční
+  integritu, takže můžete vytvořit entitu s rodičem, kterého naindexujete až později.
 
-Osa rodičů je procházená od přímého rodiče směrem vzhůru a
+Databáze prochází řetězec od přímého rodiče směrem ke kořeni. Pokud tělo některého předka nelze načíst,
 <LS to="e,j,c">první volitelný argument požadavku `hierarchyContent`</LS><LS to="r">argument `parentsBehaviour`
-požadavku `hierarchyContent`</LS><LS to="g">pole, které vyberete</LS> určuje, co se stane, když
-takového rodiče dosáhne:
+požadavku `hierarchyContent`</LS><LS to="g">pole, které vyberete</LS> určuje,
+jak bude databáze pokračovat:
 
-- **MATCHING**: řetězec je přerušen těsně pod tímto rodičem – ani on, ani nic nad ním není vráceno. Každý rodič, kterého
-  obdržíte, tedy nese tělo, o které jste požádali, za cenu těch, které nikdy neuvidíte.
-- **COMPLETE**: každý rodič je vrácen. Ten, který nemůže poskytnout tělo, je hlášen jako ukazatel bez těla nesoucí
-  pouze svůj primární klíč a procházení pokračuje nad ním. Rodič **s** tělem se tedy může objevit nad rodičem bez těla,
-  a váš kód na to musí být připraven.
+- **MATCHING** ukončí řetězec těsně pod tímto předkem. Vynechá ho i se všemi jeho předky. Každá položka,
+  kterou dostanete, tak obsahuje požadované tělo.
+- **COMPLETE** vrátí každého předka. Pokud jeho tělo nelze načíst, vrátí ho jako ukazatel, který obsahuje jen
+  primární klíč, a pokračuje výš. Nad předkem bez těla se tak může objevit předek **s** tělem.
+  Váš kód s tím musí počítat.
 
-Poslední dva případy – smazaný rodič a primární klíč rodiče, který nikdy nepatřil žádné entitě – přeruší strom v tomto bodě,
-takže nad tímto přerušením už evitaDB nemá co načíst. `COMPLETE` pak řetězec ukončí na tomto ukazateli bez těla místo pokračování za něj,
-a `MATCHING` jej ukončí těsně pod ním. Ukazatel má stále svou hodnotu: říká vám, že původ entity sahá dál, než vám evitaDB může ukázat,
-což je přesně to, co `MATCHING` skrývá.
+Pokud někdo rodiče smazal nebo jeho primární klíč nikdy nepatřil žádné entitě, strom je v tomto místě
+přerušený a evitaDB nad ním nemá co načíst. Režim `COMPLETE` ukončí řetězec ukazatelem bez těla.
+Režim `MATCHING` ho ukončí těsně pod ním. Ukazatel ukazuje, že řetězec předků měl pokračovat za poslední
+načtenou entitou. Tuto informaci režim `MATCHING` neposkytne.
 
-`MATCHING` je výchozí, takže existující dotaz vrací přesně to, co vracel před existencí tohoto argumentu.
-Použijte `COMPLETE`, když potřebujete rodiče *nad* tím, který nelze načíst – typickým případem je breadcrumb, který musí sahat až ke kořeni,
-i když jeden z jeho uzlů není přeložen – a buďte připraveni zobrazit ukazatele bez těla, které s sebou přináší.
+Výchozí je režim `MATCHING`, takže stávající dotazy vracejí stejné výsledky jako před zavedením argumentu.
+Režim `COMPLETE` použijte, když potřebujete i předky *nad* entitou, kterou nelze načíst. Například když
+drobečková navigace musí sahat až ke kořeni, i když některý uzel nemá překlad. Počítejte se zobrazením ukazatelů bez těla.
 
-Chování je definováno podle **požadovaného** těla, takže rozhoduje pouze tehdy, když je co požadovat.
-<LS to="e,j,c,r">`hierarchyContent()` bez vnořené podmínky `entityFetch`</LS><LS to="g">Výběr `parents` nebo
-`parentsComplete`, který nepožaduje nic kromě primárního klíče</LS> nepožaduje žádné tělo rodiče,
-nic nemůže selhat při načítání a celý řetězec primárních klíčů rodičů entity – až ke kořeni nebo k přerušení stromu –
-je vrácen v obou chováních.
+Volba režimu má vliv jen tehdy, když **požadujete** těla nadřazených entit.
+<LS to="e,j,c,r">`hierarchyContent()` bez vnořeného omezení `entityFetch`</LS><LS to="g">Výběr `parents` nebo
+`parentsComplete` pouze s primárním klíčem</LS> nepožaduje žádné tělo nadřazené entity. Načtení těla
+tedy nemůže selhat a oba režimy vrátí celý řetězec primárních klíčů předků, až ke kořeni nebo k místu,
+kde je strom přerušený.
 
 <LS to="e,j,c">
 
-**Pozor na kombinování dvou požadavků `hierarchyContent`.** Dva požadavky `hierarchyContent` v jednom
-`entityFetch` jsou zredukovány na jeden a redukce rozšiřuje, nikoli zužuje. Zkratka `entityFetchAllContent()` už obsahuje
-holý `hierarchyContent()`, takže zápis
-`entityFetchAllContentAnd(hierarchyContent(stopAt(distance(1))))` vytvoří právě takový pár – a protože chybějící
-omezení je širší z obou, **omezení `stopAt(distance(1))` je ignorováno** a je načten celý řetězec rodičů.
-Jde o stejné rozšíření, které způsobuje, že [`attributeContentAll`](#všechny-atributy) pohltí
-`attributeContent("code")` napsané vedle něj. Pokud potřebujete omezení, nežádejte o celý obsah entity vedle něj.
+**Kombinace dvou požadavků `hierarchyContent`.** Dva požadavky `hierarchyContent` v jednom
+`entityFetch` se sloučí do jednoho, který pokrývá oba původní požadavky. Zkratka `entityFetchAllContent()` už
+obsahuje `hierarchyContent()` bez omezení, takže zápis
+`entityFetchAllContentAnd(hierarchyContent(stopAt(distance(1))))` vytvoří právě takovou dvojici. Protože
+neomezený požadavek je širší, **omezení `stopAt(distance(1))` se vynechá** a načte se celý řetězec předků.
+Stejně tak požadavek [`attributeContentAll`](#všechny-atributy) pokryje vedle uvedený požadavek
+`attributeContent("code")`. Pokud potřebujete rozsah omezit, vynechte zkratku pro načtení celého obsahu entity.
 
-Chování rodičů však redukci přežije: požadavek, který nežádá žádné tělo rodiče, neudává žádnou preferenci,
-takže `entityFetchAllContentAnd(hierarchyContent(COMPLETE, entityFetch(attributeContentAll())))` opravdu načte
-celý řetězec. Pouze když **oba** požadavky žádají těla rodičů a uvádějí různá chování, dotaz selže – stejně jako když oba obsahují
-`stopAt` a dvě omezení se liší. Ani jedno chování není nadmnožinou druhého, takže evitaDB odmítne hádat, které jste mysleli,
-místo aby potichu vybrala jedno.
+Při sloučení se režim načítání nadřazených entit zachová. Požadavek, který nepotřebuje tělo žádné nadřazené entity,
+volbu režimu neovlivní. Výraz `entityFetchAllContentAnd(hierarchyContent(COMPLETE, entityFetch(attributeContentAll())))`
+tedy načte celý řetězec. Pokud **oba** požadavky chtějí načíst těla předků a uvádějí různý režim,
+dotaz selže. Totéž platí, pokud oba obsahují `stopAt` s různými omezeními. V těchto případech
+žádný požadavek nepokrývá oba, takže evitaDB dvojici odmítne.
 
 </LS>
 
 <LS to="g">
 
-Chování není v GraphQL uvedeno jako argument – každá z obou hodnot má na objektu hierarchické entity vlastní pole:
+V GraphQL má každý režim vlastní pole na objektu hierarchické entity:
 
-- **`parents`** hlásí osu podle `MATCHING`. Jeho název, typ a argumenty jsou stejné jako dříve a
-  vrácené prvky jsou objekty entity – ale nyní je v tom upřímný: kde rodič nemohl být materializován,
-  seznam tam končí, místo aby pokračoval prvky nesoucími pouze primární klíč.
-- **`parentsComplete`** hlásí stejnou osu podle `COMPLETE`. Protože jeho prvky jsou buď entita, nebo ukazatel bez těla,
-  pole vrací **unii** nehierarchického objektu entity a objektu ukazatele na rodiče pojmenovaného podle kolekce –
-  pro entitu `Category` jsou to `NonHierarchicalCategory` a `CategoryCompleteParentPointer` – takže
-  vybíráte z něj pomocí inline fragmentů a můžete je rozlišit podle `__typename`.
+- **`parents`** vrací řetězec podle režimu `MATCHING`. Název, typ i argumenty pole zůstávají stejné.
+  Výsledkem jsou objekty entit a seznam nově končí u prvního předka, jehož tělo nelze načíst.
+  Na tomto místě dříve mohl pokračovat položkami s pouhým primárním klíčem.
+- **`parentsComplete`** vrací stejný řetězec v režimu `COMPLETE`. Každá položka je entita nebo ukazatel bez těla,
+  takže pole vrací **sjednocení typů** nehierarchického objektu entity a ukazatele na rodiče s názvem odvozeným
+  od kolekce. Pro entitu `Category` jsou to `NonHierarchicalCategory` a `CategoryCompleteParentPointer`.
+  Pole z nich vybírejte pomocí inline fragmentů a typy rozlišujte podle `__typename`.
 
-Obě pole přijímají stejný argument `stopAt` jako dříve. Výběr obou najednou je povolen a stojí jeden fetch,
-ale oba argumenty `stopAt` musí být stejné – server sestaví jeden požadavek `hierarchyContent` z unie obou výběrových sad
-a odmítne hádat, které z dvou různých omezení jste mysleli.
+Obě pole přijímají argument `stopAt` ve stejné podobě jako dříve. Můžete vybrat obě pole najednou a server
+data načte jen jednou. Argument `stopAt` však musí být v obou polích stejný. Server sjednotí výběry polí do
+jednoho požadavku `hierarchyContent` a dvě různá omezení odmítne.
 
 </LS>
 
 <LS to="r">
 
-Chování je argumentem požadavku `hierarchyContent`, pojmenovaným `parentsBehaviour` v těle REST dotazu a
-přijímá hodnoty `COMPLETE` a `MATCHING` popsané výše. To, kterou z nich jste zadali, pak určuje, kterou
-vlastnost vrácené entity číst:
+V těle dotazu REST má požadavek `hierarchyContent` pro volbu režimu argument `parentsBehaviour`.
+Přijímá výše popsané hodnoty `COMPLETE` a `MATCHING`. Podle zvolené hodnoty pak čtěte příslušnou
+vlastnost vrácené entity:
 
-- **`parentEntity`** vždy hlásí osu podle `MATCHING` – řetězec rodičovských těl přerušený pod prvním rodičem,
-  který nemohl být materializován. Jeho název a význam jsou stejné jako dříve a nyní je upřímný ke svému typu:
-  kdykoli byla požadována těla rodičů, řetězec, který nese, už neobsahuje ukazatel bez těla, kde dříve mohl.
-  `hierarchyContent`, který nežádá **žádné** tělo rodiče, nemá co selhat a hlásí celý řetězec primárních klíčů zde,
-  takže vlastnost je typu `oneOf` objektu entity a ukazatele na rodiče bez těla pojmenovaného podle kolekce –
-  `Category` a `CategoryParentPointer` pro entitu `Category`. Tyto dva tvary se nikdy nemísí v jedné odpovědi:
-  ať už váš požadavek vytvoří jakýkoli, celý řetězec je z něj složen.
-- **`parentEntityComplete`** hlásí stejnou osu podle `COMPLETE` a její prvky jsou typu `oneOf`
-  objektu entity a ukazatele na rodiče bez těla – `Category` a `CategoryCompleteParentPointer`. Vlastnost je
-  zapsána pouze tehdy, když načtený řetězec opravdu obsahuje takový ukazatel; když každý rodič mohl být materializován,
-  oba pohledy jsou identické a je vrácen pouze `parentEntity`.
+- **`parentEntity`** vždy vrací řetězec v režimu `MATCHING`. Řetězec těl končí pod prvním předkem, jehož
+  tělo nelze načíst. Název a význam vlastnosti zůstávají stejné. Pokud dotaz žádá těla nadřazených entit,
+  řetězec nově obsahuje výhradně objekty s tělem. Pokud v `hierarchyContent` **žádné** tělo nepožadujete,
+  načtení nemůže selhat a vlastnost obsahuje celý řetězec primárních klíčů. Schéma této vlastnosti je proto
+  `oneOf` objektu entity a ukazatele bez těla pojmenovaného podle kolekce, tedy z objektů `Category`
+  a `CategoryParentPointer` u entity `Category`. V jedné odpovědi se tyto dva tvary nemísí. Celý řetězec se skládá
+  z položek stejného tvaru podle toho, co požadujete.
+- **`parentEntityComplete`** vrací stejný řetězec v režimu `COMPLETE`. Schéma jeho prvků je `oneOf` objektu
+  entity a ukazatele bez těla, tedy `Category` a `CategoryCompleteParentPointer`. Vlastnost je v odpovědi
+  pouze tehdy, když řetězec obsahuje alespoň jeden takový ukazatel. Pokud lze načíst těla všech předků,
+  oba řetězce jsou stejné a odpověď obsahuje pouze `parentEntity`.
 
-  Obě osy se vnořují přes vlastnost, ze které jsou čteny, takže nemohou sdílet jeden objekt ukazatele: 
-  `CategoryParentPointer` nese `parentEntity` a `CategoryCompleteParentPointer` nese `parentEntityComplete`.
-  Oba objekty ukazatelů jsou uzavřené (`additionalProperties: false`), což dělá každý `oneOf` jednoznačným –
-  materializovaný rodič nese `version`, kterou větev ukazatele odmítá, a rodič bez těla postrádá vlastnosti `version`, `scope`
-  a lokalizaci, které větev entity vyžaduje.
+  Každý řetězec se vnořuje přes vlastnost, ze které ho čtete, proto mají ukazatele různé typy.
+  `CategoryParentPointer` obsahuje `parentEntity` a `CategoryCompleteParentPointer` obsahuje `parentEntityComplete`.
+  Schémata obou ukazatelů jsou uzavřená (`additionalProperties: false`), takže každé `oneOf` je jednoznačné.
+  Načtená entita obsahuje `version`, kterou schéma ukazatele nepřipouští. Ukazatel bez těla nemá `version`,
+  `scope` ani údaje o lokalizaci, které schéma entity vyžaduje.
 
-Dejte pozor na tvar, který má ořez `MATCHING`, když **přímý rodič** nemůže poskytnout tělo: v takovém případě není vráceno vůbec nic
-a `parentEntity` **zcela chybí v odpovědi** – stejně jako u kořenové entity, která opravdu žádného rodiče nemá.
-Pokud potřebujete tyto dva případy rozlišit nebo potřebujete rodiče nad přímým, čtěte řetězec přes `parentEntityComplete`.
+Pokud v režimu `MATCHING` nelze načíst tělo **přímého rodiče**, řetězec neobsahuje žádné položky
+a vlastnost `parentEntity` **v odpovědi úplně chybí**. Stejně vypadá odpověď u kořenové entity bez rodiče.
+Pokud potřebujete tyto dva případy rozlišit nebo chcete načíst i předky přímého rodiče, čtěte řetězec přes `parentEntityComplete`.
 
 </LS>
 
@@ -1168,43 +1165,41 @@ priceContent(
 <dl>
     <dt>argument:enum(NONE|RESPECTING_FILTER|ALL)</dt>
     <dd>
-        volitelný argument typu <LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/PriceContentMode.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/PriceContentMode.cs</SourceClass></LS>
-        enum, který vám umožňuje určit, zda se mají pro entitu načíst všechny, vybrané nebo žádné cenové záznamy:
+        Volitelný argument typu <LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/PriceContentMode.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/PriceContentMode.cs</SourceClass></LS>
+        určuje, zda se načtou všechny ceny entity, jen vybrané ceny, nebo žádné:
 
-        - **NONE**: pro entitu nebudou načteny žádné ceny (ani pokud filtr obsahuje cenové omezení)
-        - **RESPECTING_FILTER**: budou načteny pouze ceny v cenových seznamech vybraných filtrem
-        - **ALL**: budou načteny všechny ceny entity (bez ohledu na cenové omezení ve filtru)
+        - **NONE**: nenačte žádné ceny entity, ani když filtr obsahuje cenové omezení
+        - **RESPECTING_FILTER**: načte jen ceny z ceníků vybraných filtrem
+        - **ALL**: načte všechny ceny entity bez ohledu na cenové omezení ve filtru
 
     </dd>
     <dt>argument:string*</dt>
     <dd>
-        volitelný jeden nebo více řetězcových argumentů představujících názvy cenových seznamů, které se přidají do seznamu cenových seznamů předaných v
-        cenovém omezení filtru, které dohromady tvoří množinu cenových seznamů, pro které se mají ceny entity načíst
+        jeden nebo více volitelných názvů ceníků. Společně s ceníky uvedenými v cenovém omezení filtru
+        určují, ze kterých ceníků se načtou ceny entity.
     </dd>
 </dl>
 
 Požadavek `priceContent` (<LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/PriceContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/PriceContent.cs</SourceClass></LS>)
-vám umožňuje přistupovat k informacím o cenách entity.
+načte informace o cenách entity.
 
-Pokud je použit režim `RESPECTING_FILTER`, požadavek `priceContent` načte pouze ceny vybrané
-omezením [`priceInPriceLists`](../filtering/price.md#cena-v-cenových-seznamech). Pokud je zadán enum `NONE`, nejsou vráceny žádné
-ceny, pokud je zadán enum `ALL`, jsou vráceny všechny ceny entity bez ohledu na
-omezení `priceInPriceLists` ve filtru (omezení stále určuje, zda je entita vůbec vrácena).
+V režimu `RESPECTING_FILTER` načte `priceContent` jen ceny vybrané omezením
+[`priceInPriceLists`](../filtering/price.md#cena-v-ceníku). V režimu `NONE` nevrátí žádné ceny.
+V režimu `ALL` vrátí všechny ceny entity bez ohledu na `priceInPriceLists` ve filtru. Toto omezení
+však nadále rozhoduje o tom, zda se entita vůbec dostane do výsledku.
 
-Do seznamu cenových seznamů předaných v omezení `priceInPriceLists` můžete také přidat další cenové seznamy tím, že
-uvedete názvy cenových seznamů jako řetězcové argumenty požadavku `priceContent`. To je užitečné, pokud chcete
-načíst neindexované ceny entity, které nelze (a ani nemají být) použity pro filtrování entit, ale přesto je chcete
-načíst pro zobrazení uživateli v UI.
+K ceníkům uvedeným v omezení `priceInPriceLists` můžete přidat další. Jejich názvy předejte jako řetězcové
+argumenty požadavku `priceContent`. Tak můžete například zobrazit v uživatelském rozhraní neindexované ceny,
+podle kterých se entity nedají filtrovat.
 
 <LS to="r">
 
-U entit, které mají vnitřní zpracování záznamů `LOWEST_PRICE` nebo `SUM`, je vrácena vlastnost `multiplePricesForSaleAvailable`,
-která indikuje, zda je k dispozici více _unikátních_ cen k prodeji (seskupených podle `innerRecordId`).
-Je důležité si uvědomit, že nevrací pouze počet všech cen k prodeji.
-Místo toho používá omezení [`priceType`](price.md#typ-ceny) k určení jedinečnosti každé
-cenové hodnoty. To znamená, že i když jsou například 3 ceny k prodeji, ale všechny mají stejnou hodnotu, tato vlastnost
-vrátí `false`. To je obzvláště užitečné pro
-UI k určení, zda zobrazit cenové rozpětí, nebo pouze jednu cenu, aniž by bylo nutné načítat všechny ceny k prodeji.
+U entit se strategií zpracování vnitřních záznamů `LOWEST_PRICE` nebo `SUM` vrací evitaDB vlastnost
+`multiplePricesForSaleAvailable`. Ta říká, zda mají prodejní ceny seskupené podle `innerRecordId` více
+_různých_ hodnot. Při porovnání hodnot se řídí omezením [`priceType`](price.md#typ-ceny).
+Pokud tedy existují například tři prodejní ceny se stejnou hodnotou, vlastnost vrátí `false`.
+Uživatelské rozhraní tak může rozhodnout, zda zobrazit cenové rozpětí, nebo jedinou cenu, aniž by muselo
+načítat všechny prodejní ceny.
 
 </LS>
 
@@ -1212,14 +1207,14 @@ Chcete-li získat entitu s cenami, podle kterých filtrujete, použijte následu
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získání entity s cenami a referenční cenou](/documentation/user/en/query/requirements/examples/fetching/priceContent.evitaql)
+[Načtení entity s cenami vybranými filtrem](/documentation/user/en/query/requirements/examples/fetching/priceContent.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s jejími vybranými cenami
+##### Výsledek načtení entity s vybranými cenami
 </NoteTitle>
 
 Dotaz vrací následující seznam cen entity `Product`:
@@ -1235,12 +1230,12 @@ Dotaz vrací následující seznam cen entity `Product`:
 
 </LS>
 
-Jak můžete vidět, jsou vráceny ceny pro filtrované cenové seznamy *employee-basic-price* a *basic*. Tento dotaz je
-ekvivalentní použití aliasu [`priceContentRespectingFilter`](#obsah-cen-respektující-filtr).
+Dotaz vrátí ceny z ceníků *employee-basic-price* a *basic* vybraných filtrem. Stejný výsledek dostanete
+pomocí zkratky [`priceContentRespectingFilter`](#ceny-podle-filtru).
 
 </Note>
 
-### Obsah cen respektující filtr
+### Ceny podle filtru
 
 ```evitaql-syntax
 priceContent(
@@ -1251,19 +1246,18 @@ priceContent(
 <dl>
     <dt>argument:string*</dt>
     <dd>
-        volitelný jeden nebo více řetězcových argumentů představujících názvy cenových seznamů, které se přidají do seznamu cenových seznamů předaných v
-        cenovém omezení filtru, které dohromady tvoří množinu cenových seznamů, pro které se mají ceny entity načíst
+        jeden nebo více volitelných názvů ceníků. Společně s ceníky uvedenými v cenovém omezení filtru
+        určují, ze kterých ceníků se načtou ceny entity.
     </dd>
 </dl>
 
 Požadavek `priceContentRespectingFilter` (<LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/PriceContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/PriceContent.cs</SourceClass></LS>)
-vám umožňuje přistupovat k informacím o cenách entity. Načítá pouze ceny vybrané
-omezením [`priceInPriceLists`](../filtering/price.md#cena-v-cenových-seznamech).
+načte informace o cenách entity. Ve výchozím nastavení načítá jen ceny vybrané
+omezením [`priceInPriceLists`](../filtering/price.md#cena-v-ceníku).
 
-Do seznamu cenových seznamů předaných v omezení `priceInPriceLists` můžete také přidat další cenové seznamy tím, že
-uvedete názvy cenových seznamů jako řetězcové argumenty požadavku `priceContent`. To je užitečné, pokud chcete
-načíst neindexované ceny entity, které nelze (a ani nemají být) použity pro filtrování entit, ale přesto je chcete
-načíst pro zobrazení uživateli v UI.
+K ceníkům uvedeným v omezení `priceInPriceLists` můžete přidat další. Jejich názvy předejte jako řetězcové
+argumenty požadavku `priceContent`. Tak můžete například zobrazit v uživatelském rozhraní neindexované ceny,
+podle kterých se entity nedají filtrovat.
 
 Tento požadavek je pouze variantou obecného požadavku [`priceContent`](#obsah-cen).
 
@@ -1278,7 +1272,7 @@ Chcete-li získat entitu s cenami, podle kterých filtrujete, a *referenční* c
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s jejími vybranými cenami a referenční cenou
+##### Výsledek načtení entity s vybranými cenami a referenční cenou
 </NoteTitle>
 
 Dotaz vrací následující seznam cen entity `Product`:
@@ -1294,20 +1288,19 @@ Dotaz vrací následující seznam cen entity `Product`:
 
 </LS>
 
-Jak můžete vidět, jsou vráceny ceny pro filtrované cenové seznamy *employee-basic-price* a *basic*, stejně jako
-cena v *reference* cenových seznamech požadovaných požadavkem `priceContent`.
+Dotaz vrátí ceny z ceníků *employee-basic-price* a *basic* vybraných filtrem a také cenu z ceníku *reference*,
+který je uvedený v požadavku `priceContent`.
 
 </Note>
 
-### Obsah všech cen
+### Všechny ceny
 
 ```evitaql-syntax
 priceContentAll()
 ```
 
 Požadavek `priceContentAll` (<LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/PriceContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/PriceContent.cs</SourceClass></LS>)
-vám umožňuje přistupovat ke všem informacím o cenách entity bez ohledu na omezení filtrování uvedená
-v dotazu.
+načte všechny informace o cenách entity bez ohledu na filtrovací omezení dotazu.
 
 Tento požadavek je pouze variantou obecného požadavku [`priceContent`](#obsah-cen).
 
@@ -1315,14 +1308,14 @@ Chcete-li získat entitu se všemi jejími cenami, použijte následující dota
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získání entity s cenami a referenční cenou](/documentation/user/en/query/requirements/examples/fetching/priceContentAll.evitaql)
+[Načtení entity se všemi cenami](/documentation/user/en/query/requirements/examples/fetching/priceContentAll.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené se všemi jejími cenami
+##### Výsledek načtení entity se všemi cenami
 </NoteTitle>
 
 Dotaz vrací následující seznam cen entity `Product`:
@@ -1338,147 +1331,143 @@ Dotaz vrací následující seznam cen entity `Product`:
 
 </LS>
 
-Jak můžete vidět, jsou vráceny všechny ceny entity ve všech dostupných měnách – nejen filtrované cenové seznamy
-*employee-basic-price* a *basic*. Díky `priceContentAll` máte přehled o všech cenách entity.
+Požadavek `priceContentAll` vrátí přehled všech cen entity ve všech dostupných měnách, včetně cen z ceníků
+*employee-basic-price* a *basic* vybraných filtrem.
 
 </Note>
 
 </LS>
 <LS to="g">
 
-Pro načtení informací o cenách entity je v rámci entity k dispozici několik různých polí: `priceForSale`,
+Informace o cenách entity najdete v polích `priceForSale`,
 `allPricesForSale`, `multiplePricesForSaleAvailable` a `prices`.
 Každé má jiný účel a vrací různé informace.
 
-Objekt ceny vrací různá data, která může server formátovat pro zobrazení uživateli. Konkrétně
-skutečné číselné hodnoty cen v objektu ceny lze získat naformátované podle zadané lokalizace a mohou dokonce
-obsahovat symbol měny. Toto je řízeno argumenty `formatted` a `withCurrency` u příslušných polí objektu ceny.
-Lokalizace je buď odvozena z kontextu dotazu
-(buď z lokalizovaného unikátního atributu ve filtru, nebo z omezení `entityLocaleEquals` ve filtru), nebo může být zadána
-přímo u nadřazeného pole ceny argumentem `locale`.
+Server může údaje v objektu ceny naformátovat pro zobrazení uživateli. Argumenty `formatted` a `withCurrency`
+u příslušných polí určují, zda server naformátuje číselnou hodnotu podle lokalizace a zda přidá symbol měny.
+Lokalizaci odvodí z kontextu dotazu, tedy z lokalizovaného unikátního atributu nebo z omezení
+`entityLocaleEquals` ve filtru. Můžete ji také určit argumentem `locale` přímo u nadřazeného pole ceny.
 
-### Ceny k prodeji
+### Prodejní ceny
 
-Pole `priceForSale` vrací jeden objekt ceny představující cenu k prodeji entity.
-Ve výchozím nastavení je tato cena [vypočítána na základě vstupních omezení filtru](../filtering/price.md), konkrétně:
-`priceInPriceLists`, `priceInCurrency` a `priceValidIn`. Toto je očekávaný nejběžnější případ použití, protože
-také filtruje vrácené entity podle těchto podmínek.
+Pole `priceForSale` vrací jeden objekt s prodejní cenou entity.
+EvitaDB tuto cenu standardně [počítá podle omezení ve filtru](../filtering/price.md), konkrétně podle
+`priceInPriceLists`, `priceInCurrency` a `priceValidIn`. To je obvyklý postup, protože stejná omezení
+zároveň určují, které entity dotaz vrátí.
 
 <SourceCodeTabs langSpecificTabOnly>
 
-[Získání entity s cenou k prodeji](/documentation/user/en/query/requirements/examples/fetching/priceForSaleField.graphql)
+[Načtení entity s prodejní cenou](/documentation/user/en/query/requirements/examples/fetching/priceForSaleField.graphql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s její cenou k prodeji na základě omezení filtru
+##### Výsledek načtení entity s prodejní cenou podle filtru
 </NoteTitle>
 
-Dotaz vrací následující cenu k prodeji entity `Product`:
+Dotaz vrací následující prodejní cenu entity `Product`:
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek entity načtené s její cenou k prodeji](/documentation/user/en/query/requirements/examples/fetching/priceForSaleField.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek načtení entity s prodejní cenou](/documentation/user/en/query/requirements/examples/fetching/priceForSaleField.graphql.json.md)</MDInclude>
 
-Jak můžete vidět, je vrácena cena k prodeji odpovídající omezením filtru.
+Prodejní cena odpovídá omezením ve filtru.
 
 </Note>
 
-Alternativně, pokud nechcete filtrovat entity podle cenových omezení filtru, ale přesto chcete vypočítat a načíst
-konkrétní cenu k prodeji, můžete určit, kterou cenu k prodeji chcete vypočítat, pomocí argumentů `priceLists`, `currency` a
-`validIn`/`validNow` přímo u pole `priceForSale`. Tyto dva přístupy můžete dokonce kombinovat,
-v takovém případě argumenty u polí `priceForSale` jednoduše přepíší odpovídající cenová omezení použitá ve filtru.
-Teoreticky tak můžete filtrovat entity podle jiných cenových podmínek, než které použijete pro výpočet vrácené ceny k prodeji.
+Chcete-li vypočítat prodejní cenu bez filtrování entit podle cen, zadejte argumenty `priceLists`, `currency` a
+`validIn`/`validNow` přímo u pole `priceForSale`. Oba způsoby můžete kombinovat.
+Argumenty pole `priceForSale` pak při výpočtu ceny mají přednost před odpovídajícími omezeními filtru.
+Entity tedy můžete filtrovat podle jiných cenových kritérií, než podle kterých se počítá vrácená prodejní cena.
 
 <SourceCodeTabs langSpecificTabOnly>
 
-[Získání entity s cenou k prodeji na základě vlastních argumentů](/documentation/user/en/query/requirements/examples/fetching/priceForSaleFieldWithArguments.graphql)
+[Načtení entity s prodejní cenou podle zadaných argumentů](/documentation/user/en/query/requirements/examples/fetching/priceForSaleFieldWithArguments.graphql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s její cenou k prodeji na základě vlastních argumentů
+##### Výsledek načtení entity s prodejní cenou podle zadaných argumentů
 </NoteTitle>
 
-Dotaz vrací následující cenu k prodeji entity `Product`:
+Dotaz vrací následující prodejní cenu entity `Product`:
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek entity načtené s její cenou k prodeji](/documentation/user/en/query/requirements/examples/fetching/priceForSaleFieldWithArguments.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek načtení entity s prodejní cenou](/documentation/user/en/query/requirements/examples/fetching/priceForSaleFieldWithArguments.graphql.json.md)</MDInclude>
 
-Jak můžete vidět, je vrácena cena k prodeji odpovídající vlastním argumentům.
+Prodejní cena odpovídá argumentům zadaným u pole.
 
 </Note>
 
-Podobně můžete použít `allPricesForSale`, což je téměř stejné jako `priceForSale`, ale vrací všechny ceny k prodeji
-entity seskupené podle `innerRecordId`. To má obvykle smysl pouze pro hlavní produkty s variantami
-(tj. zpracování vnitřních záznamů `LOWEST_PRICE`), kde má hlavní produkt ceny pro všechny své varianty a můžete tak
-získat (a zobrazit) ceny k prodeji pro každou variantu (nebo nějaký rozsah). Pro zpracování `NONE` toto pole vždy vrátí
-maximálně jednu skutečnou cenu k prodeji. Pro zpracování `SUM` vrátí ceny k prodeji pro každý `innerRecordId` stejným způsobem
-jako pro `FIRST_OCCURNCE`, ale použití je omezené.
+Pole `allPricesForSale` funguje podobně jako `priceForSale` a vrací všechny prodejní ceny entity seskupené
+podle `innerRecordId`. Obvykle se hodí u hlavních produktů s variantami, kde se používá strategie zpracování
+vnitřních záznamů `LOWEST_PRICE`. Hlavní produkt má ceny všech variant, takže můžete zobrazit prodejní cenu
+každé varianty nebo cenové rozpětí. V režimu `NONE` pole vrátí nejvýše jednu skutečnou prodejní cenu.
+Při zpracování `SUM` vrátí prodejní ceny pro každý `innerRecordId` stejně jako při `FIRST_OCCURNCE`,
+ale takové použití má omezený význam.
 
-Vrácený seznam cen je seřazen podle hodnoty ceny od nejnižší po nejvyšší v závislosti na použití omezení [`priceType`](price.md#typ-ceny).
+Seznam cen je seřazený od nejnižší po nejvyšší hodnotu podle zvoleného omezení [`priceType`](price.md#typ-ceny).
 
-Existuje také jednodušší pole `multiplePricesForSaleAvailable`, které vrací boolean určující, zda je k dispozici více
-_unikátních_ cen k prodeji. Je důležité si uvědomit, že nevrací pouze počet `allPricesForSale`.
-Místo toho používá omezení [`priceType`](price.md#typ-ceny) k určení jedinečnosti každé
-cenové hodnoty. To znamená, že i když jsou například 3 ceny k prodeji, ale všechny mají stejnou hodnotu, toto pole
-vrátí `false` (na rozdíl od `allPricesForSale`, které by vrátilo všechny ceny). To je obzvláště užitečné pro
-UI k určení, zda zobrazit cenové rozpětí, nebo pouze jednu cenu, aniž by bylo nutné načítat všechny ceny k prodeji.
+Jednodušší pole `multiplePricesForSaleAvailable` vrací logickou hodnotu podle toho, zda existuje více
+_různých_ prodejních cen. Počet položek z `allPricesForSale` sám o sobě nerozhoduje.
+Pole porovnává hodnoty podle omezení [`priceType`](price.md#typ-ceny). Pokud mají tři prodejní ceny stejnou hodnotu,
+vrátí `false`, ačkoli `allPricesForSale` vrátí všechny tři. Rozhraní tak může zobrazit cenové rozpětí nebo jedinou cenu,
+aniž by muselo načítat všechny prodejní ceny.
 
 <SourceCodeTabs langSpecificTabOnly>
 
-[Získání entity se všemi cenami k prodeji](/documentation/user/en/query/requirements/examples/fetching/allPricesForSaleField.graphql)
+[Načtení entity se všemi prodejními cenami](/documentation/user/en/query/requirements/examples/fetching/allPricesForSaleField.graphql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené se všemi jejími cenami k prodeji na základě omezení filtru
+##### Výsledek načtení entity se všemi prodejními cenami podle filtru
 </NoteTitle>
 
-Dotaz vrací následující ceny k prodeji entity `Product`:
+Dotaz vrací následující prodejní ceny entity `Product`:
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek entity načtené se všemi jejími cenami k prodeji](/documentation/user/en/query/requirements/examples/fetching/allPricesForSaleField.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek načtení entity se všemi prodejními cenami](/documentation/user/en/query/requirements/examples/fetching/allPricesForSaleField.graphql.json.md)</MDInclude>
 
-Jak můžete vidět, je vrácena cena k prodeji odpovídající omezením filtru, stejně jako všechny ostatní ceny k prodeji a
-příznak, že je k dispozici více cen k prodeji.
+Dotaz vrátí prodejní cenu odpovídající filtru, všechny ostatní prodejní ceny a příznak, že je k dispozici
+více prodejních cen.
 
 </Note>
 
 </LS>
 <LS to="g,r">
 
-### Rozsah cen k prodeji
+### Rozpětí prodejních cen
 
-Při vykreslování výpisů kategorií nebo karet hlavních produktů chce typický e-shop zobrazit kanonickou prodejní
-cenu spolu s rozsahem "od / do" napříč variantami (např. _"iPad 10 — od €479 do €528"_) bez stránkování
-přes `allPricesForSale` a skládání na straně klienta. Dvě sourozenecká pole, `priceForSaleMin` a `priceForSaleMax`,
-vrací přesně tuto dvojici mezí – obě jsou vypočítána ze stejných filtrů měny / platnosti / cenového seznamu jako
-`priceForSale`, takže všechny tři hodnoty jsou přímo porovnatelné.
+Při výpisu kategorií nebo zobrazení karet hlavních produktů se vedle prodejní ceny často hodí ukázat rozpětí
+cen variant, například _„iPad 10 – od 479 do 528 €“_. Klient kvůli tomu nemusí procházet stránky výsledků
+`allPricesForSale` a určovat si hranice sám. Pole `priceForSaleMin` a `priceForSaleMax` vracejí obě hranice přímo.
+Pro výpočet obou mezí platí stejná omezení měny, platnosti a ceníku jako pro `priceForSale`, takže všechny
+tři hodnoty lze přímo porovnat.
 
-Sémantika závisí na strategii [zpracování vnitřních záznamů](../filtering/price.md#výběr-prodejní-ceny-v-kostce)
+Význam hodnot závisí na strategii [zpracování vnitřních záznamů](../filtering/price.md#výběr-prodejní-ceny-v-kostce)
 entity:
 
-- **`NONE`** — `priceForSaleMin == priceForSaleMax == priceForSale` (jeden kandidát na prodejní cenu).
-- **`LOWEST_PRICE`** — `priceForSaleMin == priceForSale` (nejlevnější prodejní cena na vnitřní záznam),
-  `priceForSaleMax` je nejdražší prodejní cena na vnitřní záznam.
-- **`SUM`** — `priceForSaleMin` a `priceForSaleMax` jsou nejlevnější a nejdražší složky na vnitřní záznam;
-  `priceForSale` je součtová (sečtená) cena napříč všemi složkami.
+- **`NONE`** – `priceForSaleMin == priceForSaleMax == priceForSale` (jedna možná prodejní cena).
+- **`LOWEST_PRICE`** – `priceForSaleMin == priceForSale` (nejnižší z prodejních cen jednotlivých vnitřních
+  záznamů). Pole `priceForSaleMax` obsahuje nejvyšší z nich.
+- **`SUM`** – `priceForSaleMin` a `priceForSaleMax` jsou nejnižší a nejvyšší dílčí ceny jednotlivých
+  vnitřních záznamů. Hodnota `priceForSale` je součtem všech dílčích cen.
 
-Meze využívají stejný interní výpočet jako `priceForSale`, takže požadavek na všechny tři sourozence na stejné entitě
-stojí stejně jako požadavek pouze na `priceForSale`.
+Meze využívají stejný výpočet jako `priceForSale`. Načíst u jedné entity všechna tři pole tedy stojí
+stejně jako načíst jen `priceForSale`.
 
 </LS>
 <LS to="g">
 
-Obě pole přijímají stejné argumenty (`priceLists`, `currency`, `validIn`, `validNow`, `locale`) jako `priceForSale`;
-pokud nejsou zadány, použijí cenová omezení okolního dotazu.
+Obě pole přijímají stejné argumenty (`priceLists`, `currency`, `validIn`, `validNow`, `locale`) jako `priceForSale`.
+Pokud argumenty neuvedete, použijí se cenová omezení dotazu.
 
 <SourceCodeTabs langSpecificTabOnly>
 
-[Získání entity s cenou k prodeji a jejím rozsahem variant](/documentation/user/en/query/requirements/examples/fetching/priceForSaleRangeField.graphql)
+[Načtení entity s prodejní cenou a cenovým rozpětím variant](/documentation/user/en/query/requirements/examples/fetching/priceForSaleRangeField.graphql)
 
 </SourceCodeTabs>
 
@@ -1486,28 +1475,28 @@ pokud nejsou zadány, použijí cenová omezení okolního dotazu.
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s rozsahem cen k prodeji
+##### Výsledek načtení entity s rozpětím prodejních cen
 
 </NoteTitle>
 
-Dotaz vrací kanonickou prodejní cenu spolu s nejnižší a nejvyšší cenou variant:
+Dotaz vrací prodejní cenu spolu s nejnižší a nejvyšší cenou variant:
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek entity načtené s rozsahem cen k prodeji](/documentation/user/en/query/requirements/examples/fetching/priceForSaleRangeField.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek načtení entity s rozpětím prodejních cen](/documentation/user/en/query/requirements/examples/fetching/priceForSaleRangeField.graphql.json.md)</MDInclude>
 
-Meze odrážejí nejlevnější a nejdražší cenu za variantu, zatímco `priceForSale` je vypočtená prodejní
-cena samotné hlavní entity.
+Meze odpovídají nejnižší a nejvyšší ceně mezi variantami. Pole `priceForSale` obsahuje vypočtenou
+prodejní cenu hlavní entity.
 
 </Note>
 
 </LS>
 <LS to="r">
 
-Obě pole jsou emitována spolu s `priceForSale` vždy, když je v požadavku na načtení entity přítomen požadavek `priceContent`
-(např. `priceContentRespectingFilter`); meze odrážejí cenová omezení v okolní klauzuli `filterBy`.
+EvitaDB vrátí obě pole spolu s `priceForSale`, pokud načtení entity zahrnuje požadavek `priceContent`
+(například `priceContentRespectingFilter`). Meze se počítají podle cenových omezení v klauzuli `filterBy`.
 
 <SourceCodeTabs langSpecificTabOnly>
 
-[Získání entity s cenou k prodeji a jejím rozsahem variant](/documentation/user/en/query/requirements/examples/fetching/priceForSaleRangeField.rest)
+[Načtení entity s prodejní cenou a cenovým rozpětím variant](/documentation/user/en/query/requirements/examples/fetching/priceForSaleRangeField.rest)
 
 </SourceCodeTabs>
 
@@ -1515,17 +1504,17 @@ Obě pole jsou emitována spolu s `priceForSale` vždy, když je v požadavku na
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s rozsahem cen k prodeji
+##### Výsledek načtení entity s rozpětím prodejních cen
 
 </NoteTitle>
 
-Odpověď obsahuje kanonickou prodejní cenu spolu s nejnižší a nejvyšší cenou variant jako sourozence
-`priceForSale`:
+Odpověď obsahuje nejnižší a nejvyšší cenu variant na stejné úrovni jako vlastní prodejní cenu
+v poli `priceForSale`:
 
-<MDInclude sourceVariable="recordPage">[Výsledek entity načtené s rozsahem cen k prodeji](/documentation/user/en/query/requirements/examples/fetching/priceForSaleRangeField.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Výsledek načtení entity s rozpětím prodejních cen](/documentation/user/en/query/requirements/examples/fetching/priceForSaleRangeField.rest.json.md)</MDInclude>
 
-Meze odrážejí nejlevnější a nejdražší cenu za variantu, zatímco `priceForSale` je vypočtená prodejní
-cena samotné hlavní entity.
+Meze odpovídají nejnižší a nejvyšší ceně mezi variantami. Pole `priceForSale` obsahuje vypočtenou
+prodejní cenu hlavní entity.
 
 </Note>
 
@@ -1534,26 +1523,25 @@ cena samotné hlavní entity.
 
 ### Doprovodné ceny
 
-Někdy můžete potřebovat nejen konkrétní [cenu k prodeji](#ceny-k-prodeji), ale také její doprovodné ceny, např.
-referenční cenu (používanou pouze pro porovnání, protože je obvykle vyšší než cena k prodeji).
-Tento výpočet se stává poměrně složitým, když musíme pracovat s cenami s různým zpracováním vnitřních záznamů
+Vedle konkrétní [prodejní ceny](#prodejní-ceny) můžete potřebovat i doprovodné ceny. Například referenční cena
+slouží jen k porovnání a obvykle je vyšší než prodejní cena.
+Výpočet je složitější při různých strategiích zpracování vnitřních záznamů
 ([LOWEST_PRICE, SUM](https://evitadb.io/documentation/query/filtering/price#price-for-sale-selection-in-a-nutshell)).
-V takových případech musí doprovodné ceny správně odrážet ceny k prodeji pro každý vnitřní záznam. Ceny lze
-vypočítat jak z indexovaných, tak neindexovaných cenových seznamů. Řídí se stejnými [pravidly výpočtu](/documentation/user/en/deep-dive/price-for-sale-calculation.md) jako cena k prodeji,
-ale počítají se pouze z entit, které jsou zahrnuty do výpočtu ceny k prodeji.
+V takových případech musí doprovodné ceny odpovídat prodejním cenám jednotlivých vnitřních záznamů. Mohou
+vycházet z indexovaných i neindexovaných ceníků a řídí se stejnými [pravidly výpočtu](/documentation/user/en/deep-dive/price-for-sale-calculation.md)
+jako prodejní cena. Do výpočtu vstupují jen entity, které se podílejí na výpočtu prodejní ceny.
 
-Tyto ceny můžete snadno vypočítat pomocí pole `accompanyingPrice` v rámci polí `priceForSale` nebo `allPricesForSale`.
-Tímto způsobem bude požadovaná doprovodná cena vždy odkazovat na nadřazenou cenu k prodeji (i na vlastní). Jediným
-možným argumentem je `priceLists`, který určuje, pro které cenové seznamy má být doprovodná cena vypočítána
-(pořadí cenových seznamů určuje prioritu stejně jako u polí `priceForSale` a `allPricesForSale`).
-Ostatní parametry budou zděděny z požadavku na nadřazenou cenu k prodeji.
+Pro výpočet doprovodných cen použijte pole `accompanyingPrice` uvnitř `priceForSale` nebo `allPricesForSale`.
+Doprovodná cena se tak vždy vztahuje k nadřazené prodejní ceně, i když pro ni zadáte vlastní argumenty.
+Jediný argument `priceLists` určuje, ze kterých ceníků se doprovodná cena vypočítá. Jejich prioritu
+určuje pořadí stejně jako u polí `priceForSale` a `allPricesForSale`.
+Ostatní parametry se přebírají z požadavku na nadřazenou prodejní cenu.
 
-Můžete vypočítat více doprovodných cen najednou, ale musíte zadat název každé doprovodné ceny, abyste je mohli
-od sebe odlišit.
+Pokud počítáte více doprovodných cen najednou, rozlište je názvem.
 
-Následující dotaz požaduje výpočet ceny k prodeji i referenční ceny pro vypočítanou cenu k prodeji:
+Následující dotaz počítá prodejní cenu i odpovídající referenční cenu.
 
-Předveďme si tento princip na složitějším příkladu:
+V příkladu vypočítáme dvě různé doprovodné ceny:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -1569,53 +1557,51 @@ Předveďme si tento princip na složitějším příkladu:
 
 </NoteTitle>
 
-V našem příkladu jsme vybrali produkt se strategií zpracování vnitřních záznamů `LOWEST_PRICE` pro výpočet ceny k prodeji.
+V příkladu má produkt pro výpočet prodejní ceny nastavenou strategii zpracování vnitřních záznamů `LOWEST_PRICE`.
 Zároveň jsme požadovali dvě doprovodné ceny.
 
-1. první nemá název ani zadané cenové seznamy, bude vypočítána jako `default` doprovodná cena podle pořadí cenových seznamů definovaného v požadavku `defaultAccompanyingPriceLists`;
-2. druhá má název `special` a pro výpočet ceny používá cenové seznamy `employee-basic-price` a `b2b-basic-price`;
+1. U první jsme neuvedli název ani ceníky, takže se vypočítá pod názvem `default` podle ceníků v pořadí z požadavku `defaultAccompanyingPriceLists`.
+2. Druhá má název `special` a vychází z ceníků `employee-basic-price` a `b2b-basic-price`.
 
-Výsledky dotazu, který tyto ceny vypočítává, jsou uvedeny níže:
+Dotaz vrátí tyto ceny:
 
 <MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledky výpočtu různých doprovodných cen](/documentation/user/en/query/requirements/examples/fetching/accompanying-price-content.graphql.json.md)</MDInclude>
 
-Protože byla použita strategie `LOWEST_PRICE`, cena k prodeji se počítá zvlášť pro každý vnitřní záznam produktu
-a poté je vybrána nejnižší cena. Následně jsou vypočítány doprovodné ceny, ale pouze z cen, které sdílí
-stejný vnitřní záznam jako cena k prodeji.
+Při strategii `LOWEST_PRICE` evitaDB spočítá prodejní cenu zvlášť pro každý vnitřní záznam produktu
+a vybere nejnižší. Doprovodné ceny potom vypočítá jen z cen stejného vnitřního záznamu, ze kterého
+pochází vybraná prodejní cena.
 
-Pokud by byla použita strategie `SUM`, doprovodné ceny by byly vypočítány pouze pro ceny vztahující se k vnitřním záznamům,
-které jsou součástí výpočtu ceny k prodeji. Proto i když existují ceny pro cenové seznamy použité v
-`default` nebo `special` doprovodných cenách, nebyly by součástí součtové ceny `default` nebo `special`, protože jejich
-prodejní protějšek neexistuje.
+Při strategii `SUM` by evitaDB počítala doprovodné ceny jen z cen vnitřních záznamů, které vstoupily do
+výpočtu prodejní ceny. Pokud by tedy některý záznam měl cenu v ceníku použitém pro `default` nebo `special`,
+ale neměl odpovídající prodejní cenu, jeho cena by se do součtu `default` ani `special` nezapočítala.
 
 </Note>
 
-Další dotaz je téměř totožný s předchozím, pouze navíc počítá všechny ceny k prodeji a jejich referenční ceny pro
-vnitřní záznamy:
+Další dotaz navíc počítá všechny prodejní ceny vnitřních záznamů a jejich referenční ceny:
 
 <SourceCodeTabs langSpecificTabOnly>
 
-[Získání entity se všemi cenami k prodeji a referenčními cenami](/documentation/user/en/query/requirements/examples/fetching/allPricesForSaleFieldWithReferencePrices.graphql)
+[Načtení entity se všemi prodejními a referenčními cenami](/documentation/user/en/query/requirements/examples/fetching/allPricesForSaleFieldWithReferencePrices.graphql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s jejími cenami k prodeji a referenčními cenami
+##### Výsledek načtení entity s prodejními a referenčními cenami
 </NoteTitle>
 
-Dotaz vrací následující všechny ceny k prodeji a referenční ceny entity `Product`:
+Dotaz vrací všechny prodejní a referenční ceny entity `Product`:
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek entity načtené s jejími cenami k prodeji a referenčními cenami](/documentation/user/en/query/requirements/examples/fetching/allPricesForSaleFieldWithReferencePrices.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek načtení entity s prodejními a referenčními cenami](/documentation/user/en/query/requirements/examples/fetching/allPricesForSaleFieldWithReferencePrices.graphql.json.md)</MDInclude>
 
-Jak můžete vidět, jsou vráceny ceny k prodeji i vlastní referenční ceny.
+Výsledek zahrnuje prodejní ceny i referenční ceny vypočtené podle zadaných argumentů.
 
 </Note>
 
 ### Ceny
 
-Pole `prices` vrací všechny ceny entity. Jak indexované, tak neindexované.
+Pole `prices` vrací všechny ceny entity, indexované i neindexované.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -1626,44 +1612,43 @@ Pole `prices` vrací všechny ceny entity. Jak indexované, tak neindexované.
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené se všemi jejími cenami
+##### Výsledek načtení entity se všemi cenami
 </NoteTitle>
 
 Dotaz vrací následující seznam všech cen entity `Product`:
 
 <MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek entity načtené se všemi jejími cenami](/documentation/user/en/query/requirements/examples/fetching/pricesField.graphql.json.md)</MDInclude>
 
-Jak můžete vidět, je vrácen seznam cen.
+Výsledkem je seznam cen.
 
 </Note>
 
-Pokud však potřebujete pouze konkrétní seznam cen, můžete vrácené ceny filtrovat pomocí argumentů `priceLists` a `currency`.
-Na rozdíl od ostatních cenových polí toto pole nepřebírá data z omezení filtru, protože by to ztížilo
-vrácení všech cen.
+Pokud potřebujete jen některé ceny, můžete výsledek omezit argumenty `priceLists` a `currency`.
+Pole nepřebírá hodnoty z omezení filtru dotazu, abyste mohli i u filtrovaného dotazu načíst úplný seznam cen.
 
 <SourceCodeTabs langSpecificTabOnly>
 
-[Získání entity s filtrovanými všemi cenami](/documentation/user/en/query/requirements/examples/fetching/pricesFieldFiltered.graphql)
+[Načtení entity s filtrovaným seznamem cen](/documentation/user/en/query/requirements/examples/fetching/pricesFieldFiltered.graphql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s filtrovanými všemi jejími cenami
+##### Výsledek načtení entity s filtrovaným seznamem cen
 </NoteTitle>
 
-Dotaz vrací následující seznam všech cen entity `Product`:
+Dotaz vrací následující ceny entity `Product` vybrané podle argumentů:
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek entity načtené se všemi jejími cenami](/documentation/user/en/query/requirements/examples/fetching/pricesFieldFiltered.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek načtení entity s filtrovaným seznamem cen](/documentation/user/en/query/requirements/examples/fetching/pricesFieldFiltered.graphql.json.md)</MDInclude>
 
-Jak můžete vidět, je vrácen filtrovaný seznam cen.
+Ve výsledku jsou pouze ceny odpovídající zadanému ceníku a měně.
 
 </Note>
 
 </LS>
 
-## Referenční obsah
+## Obsah referencí
 
 <LS to="e,j,c,r">
 
@@ -1685,93 +1670,88 @@ referenceContent(
         <p>**Výchozí:** `ANY`</p>
 
         <p>
-        nepovinný argument, pokud je nastaven na `EXISTING`, vrací se pouze existující reference na spravované entity;
-        výchozí chování je nastaveno na `ANY`, což vrací všechny reference nastavené na entitě, bez ohledu na to,
-        zda ukazují na existující nebo neexistující entity (pro více detailů viz kapitolu [chování spravovaných referencí](#chování-spravovaných-referencí))
+        volitelný argument. V režimu `EXISTING` se ze spravovaných referencí vrátí jen ty, které odkazují na
+        existující entity. Výchozí režim `ANY` vrací všechny reference entity bez ohledu na to, zda odkazují
+        na existující entity (viz [chování spravovaných referencí](#chování-spravovaných-referencí)).
         </p>
     </dd>
     <dt>argument:string+</dt>
     <dd>
-        jeden nebo více řetězcových argumentů představujících názvy referencí, které se mají pro entitu načíst;
-        pokud je v argumentu zadáno více názvů, jakékoli odpovídající omezení ve stejném kontejneru `referenceContent`
-        se vztahuje na všechny z nich;
-        pokud nejsou zadány žádné, načtou se všechny reference a jakákoli odpovídající omezení ve stejném kontejneru
-        `referenceContent` se vztahují na všechny z nich
+        jeden nebo více názvů referencí, které se mají pro entitu načíst. Pokud uvedete více názvů,
+        příslušná omezení v témže kontejneru `referenceContent` platí pro všechny uvedené reference.
+        Pokud názvy nevyberete, načtou se všechny reference a příslušná omezení ve stejném kontejneru
+        `referenceContent` pro ně budou platit také.
     </dd>
     <dt>filterConstraint:filterBy?</dt>
     <dd>
         <p>
-        nepovinné filtrační omezení, které umožňuje filtrovat reference, které se mají pro entitu načíst;
-        filtrační omezení je cíleno na atributy reference, takže pokud chcete filtrovat podle vlastností referencované
-        entity, musíte použít omezení [`entityHaving`](../filtering/references.md#entity-having)
+        volitelné omezení filtruje načítané reference podle jejich atributů. Pokud chcete filtrovat
+        podle vlastností referencované entity, použijte omezení
+        [`entityHaving`](../filtering/references.md#entity-having).
         </p>
         <p>
-        filtr je vyhodnocován na každé referenci každé vrácené entity samostatně a nepotřebuje index, viz
-        [filtrování referencí](#filtrování-referencí)
+        Databáze vyhodnocuje filtr pro každou referenci každé vrácené entity zvlášť a nepotřebuje k tomu index.
+        Podrobnosti najdete v oddílu [filtrování referencí](#filtrování-referencí).
         </p>
         <p>
-        samotné [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals) v tomto filtru je vyhodnocováno
-        vůči jazykovým verzím entity, která reference vlastní. Entita bez dat v dané jazykové verzi nezíská žádné reference,
-        zatímco entita s daty v ní si ponechá i reference na entity, které žádná data nemají. Pro filtrování referencí
-        podle jazykové verze referencované entity zabalte omezení do `entityHaving`.
+        Samostatné [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals) v tomto filtru testuje lokalizaci
+        entity, která reference vlastní. Pokud vlastník v dané lokalizaci nemá data, nevrátí se žádné jeho reference.
+        Pokud data má, zůstanou i reference na entity, které data v této lokalizaci nemají. Chcete-li filtrovat
+        podle lokalizace referencované entity, vnořte omezení do `entityHaving`.
         </p>
         <p>
-        těla referencovaných entit a jejich řazení používají jazykovou verzi pojmenovanou `entityHaving` tohoto filtru,
-        kterou neuzavírá žádné `or`, `not` ani `inScope`; těla skupin a jejich řazení používají jazykovou verzi pojmenovanou
-        takovým `groupHaving`. Úroveň bez vlastního určení přebírá jazykovou verzi filtru reference, poté jazykovou verzi
-        vlastníka. Každé načtení těla může také použít [`dataInLocales`](#data-v-lokalizacích) pro určení, která lokalizovaná
-        data se mají načíst
+        Pro těla referencovaných entit i jejich řazení platí lokalizace určená v `entityHaving` tohoto filtru,
+        pokud toto omezení není vnořené v `or`, `not` nebo `inScope`. Pro těla skupin a jejich řazení obdobně
+        platí lokalizace z `groupHaving`. Pokud úroveň vlastní lokalizaci neurčuje, přebírá lokalizaci z filtru
+        reference, a pokud chybí i tam, z entity vlastníka. Při načítání každého těla můžete také
+        požadavkem [`dataInLocales`](#data-v-lokalizacích) určit, která lokalizovaná data se načtou.
         </p>
     </dd>
     <dt>orderConstraint:orderBy?</dt>
     <dd>
-        nepovinné řadicí omezení, které umožňuje seřadit načtené reference; řadicí omezení je cíleno
-        na atributy reference, takže pokud chcete řadit podle vlastností referencované entity, musíte použít
-        omezení [`entityProperty`](../ordering/references.md#entity-property)
+        volitelné omezení řadí načtené reference podle jejich atributů. Pokud chcete řadit podle vlastností
+        referencované entity, použijte omezení [`entityProperty`](../ordering/references.md#entity-property).
     </dd>
     <dt>requireConstraint:entityFetch?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje načíst tělo referencované entity; omezení `entityFetch`
-        může obsahovat vnořený `referenceContent` s dalším omezením `entityFetch` / `entityGroupFetch`,
-        což umožňuje načítat entity grafově do "nekonečné" hloubky
+        volitelné omezení načte tělo referencované entity. Omezení `entityFetch` může obsahovat vnořený
+        `referenceContent` s dalším omezením `entityFetch` / `entityGroupFetch` a načítat tak graf entit
+        do libovolné hloubky.
     </dd>
     <dt>requireConstraint:entityGroupFetch?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje načíst tělo skupiny referencované entity; omezení `entityGroupFetch`
-        může obsahovat vnořený `referenceContent` s dalším omezením `entityFetch` / `entityGroupFetch`,
-        což umožňuje načítat entity grafově do "nekonečné" hloubky
+        volitelné omezení načte tělo entity představující skupinu referencí. Omezení `entityGroupFetch` může obsahovat
+        vnořený `referenceContent` s dalším omezením `entityFetch` / `entityGroupFetch` a načítat tak graf entit
+        do libovolné hloubky.
     </dd>
     <dt>requireConstraint:(page|strip)?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje omezit počet vrácených referencí, pokud jich je
-        velké množství; omezení `page` umožňuje stránkovat reference, zatímco omezení `strip`
-        umožňuje určit offset a limit pro vrácené reference
+        volitelné omezení počtu vrácených referencí. Pomocí `page` můžete reference stránkovat, pomocí `strip`
+        můžete zadat posun od začátku seznamu a maximální počet vrácených referencí.
     </dd>
 </dl>
 
-Prázdný seznam ve výrobní metodě Javy nebo navázaný seznam EvitaQL požaduje **všechny reference**. Null pole v Javě má
-stejný význam. V EvitaQL navazujte prázdný seznam explicitně; osamocený seznamový parametr navázaný na null je
-syntaktická chyba. Použijte `referenceContentAll()`, pokud není potřeba žádný výběr.
-Položky se jménem null jsou odmítnuty jak výrobní metodou Javy, tak EvitaQL.
-Také skalární název reference null je odmítnut. Literál `referenceContent()` se neparsuje.
+Prázdný seznam předaný tovární metodě v Javě nebo navázaný na parametr v evitaQL vybere **všechny reference**.
+V Javě má stejný význam pole s hodnotou null. V evitaQL navažte na parametr výslovně prázdný seznam.
+Pokud na jediný parametr seznamu navážete null, vznikne syntaktická chyba. Pokud nepotřebujete vybírat konkrétní
+reference, použijte `referenceContentAll()`. Tovární metoda v Javě i evitaQL odmítnou položky s názvem null.
+Odmítnou i hodnotu null zadanou jako samostatný název reference. Zápis `referenceContent()` je syntakticky neplatný.
 
 Požadavek `referenceContent` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/ReferenceContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/ReferenceContent.cs</SourceClass></LS>)
-umožňuje přistupovat k informacím o referencích, které entita má vůči jiným entitám (ať už
-spravovaným samotnou evitaDB nebo jakýmkoli jiným externím systémem). Tato varianta `referenceContent` nevrací
-atributy nastavené přímo na referenci – pokud tyto atributy potřebujete, použijte variantu [`referenceContentWithAttributes`](#referenční-obsah-s-atributy).
+načte informace o referencích entity na jiné entity, ať už je spravuje evitaDB, nebo externí systém.
+Varianta `referenceContent` vynechává atributy nastavené přímo na referenci. Pokud je potřebujete,
+použijte [`referenceContentWithAttributes`](#reference-s-atributy).
 
 </LS>
 <LS to="g">
 
-Referenční pole umožňují přistupovat k informacím o referencích, které entita má vůči jiným entitám (ať už
-spravovaným samotnou evitaDB nebo jakýmkoli jiným externím systémem). Referenční pole jsou však trochu odlišná od ostatních
-poli entity. Jsou dynamicky generována na základě referenčních schémat, takže k nim můžete přistupovat přímo z
-objektu entity podle názvu definovaného ve schématu, a také každé referenční pole má mírně odlišnou strukturu podle
-konkrétního referenčního schématu.
+V polích pro reference najdete informace o odkazech na jiné entity, ať už je spravuje evitaDB, nebo externí
+systém. EvitaDB tato pole vytváří dynamicky podle schémat referencí. Z objektu entity k nim přistupujete
+pod názvy uvedenými ve schématu. Struktura každého objektu reference se může podle schématu mírně lišit.
 
 </LS>
 
-Pro získání entity s referencí na kategorie a značku použijte následující dotaz:
+Chcete-li načíst entitu s referencemi na kategorie a značku, použijte následující dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -1783,7 +1763,7 @@ Pro získání entity s referencí na kategorie a značku použijte následujíc
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s referencemi na kategorii a značku
+##### Výsledek načtení entity s referencemi na kategorie a značku
 </NoteTitle>
 
 Vrácená entita `Product` bude obsahovat primární klíče všech kategorií a značky, na které odkazuje:
@@ -1806,10 +1786,10 @@ Vrácená entita `Product` bude obsahovat primární klíče všech kategorií a
 
 </Note>
 
-#### Načítání referencovaných entit (skupin)
+#### Načítání referencovaných entit a jejich skupin
 
-V mnoha scénářích budete potřebovat načíst nejen primární klíče referencovaných entit, ale také jejich těla a
-těla skupin, na které reference odkazují. Jedním z běžných scénářů je načítání parametrů produktu:
+Vedle primárních klíčů můžete načíst i těla referencovaných entit a skupin, na které reference odkazují.
+To se hodí například u parametrů produktu:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -1821,7 +1801,7 @@ těla skupin, na které reference odkazují. Jedním z běžných scénářů je
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s těly referencovaných parametrů a skupin
+##### Výsledek načtení entity s těly referencovaných parametrů a skupin
 </NoteTitle>
 
 Vrácená entita `Product` bude obsahovat seznam všech kódů parametrů, na které odkazuje, a kód skupiny,
@@ -1843,18 +1823,17 @@ do které každý parametr patří:
 
 </LS>
 
-Příklad pro stručnost uvádí pouze atribut *code* pro každou referencovanou entitu a skupinu, ale můžete získat libovolný
-jejich obsah – asociovaná data, ceny, hierarchie nebo také vnořené reference.
+V příkladu načítáme jen atribut *code* každé referencované entity a skupiny. Můžete si vyžádat i další data,
+například asociovaná data, ceny, hierarchii nebo vnořené reference.
 
 </Note>
 
-Pro demonstraci grafového načítání více úrovní referencí načtěme produkt s jeho přiřazením ke skupině a
-pro každou skupinu načtěme její tagy a pro každý tag název kategorie tagu. Dotaz obsahuje 4 úrovně
-souvisejících entit: produkt → skupina → tag → kategorie tagu. Dotaz vypadá takto:
+Následující příklad načte produkt s jeho skupinami, u každé skupiny její štítky a u každého štítku jeho kategorii.
+Dotaz tak prochází čtyři úrovně souvisejících entit, od produktu přes skupinu a štítek až po kategorii štítku:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získání skupin entity a jejich tagů](/documentation/user/en/query/requirements/examples/fetching/referenceContentNested.evitaql)
+[Načtení skupin entity a jejich štítků](/documentation/user/en/query/requirements/examples/fetching/referenceContentNested.evitaql)
 
 </SourceCodeTabs>
 
@@ -1862,29 +1841,29 @@ souvisejících entit: produkt → skupina → tag → kategorie tagu. Dotaz vyp
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s referencovanými skupinami, jejich tagy a kategoriemi tagů
+##### Výsledek načtení entity se skupinami, štítky a kategoriemi štítků
 </NoteTitle>
 
-Vrácená entita `Product` bude obsahovat seznam všech skupin, na které odkazuje, pro každou skupinu seznam všech jejích tagů a
-pro každý tag jeho přiřazení ke kategorii:
+Entita `Product` bude obsahovat seznam všech skupin, na které odkazuje, u každé skupiny seznam jejích štítků
+a u každého štítku jeho přiřazení ke kategorii:
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="recordPage">[Výsledek entity načtené s těly referencovaných parametrů a skupin](/documentation/user/en/query/requirements/examples/fetching/referenceContentNested.evitaql.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Výsledek načtení entity se skupinami, štítky a kategoriemi štítků](/documentation/user/en/query/requirements/examples/fetching/referenceContentNested.evitaql.json.md)</MDInclude>
 
 </LS>
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek entity načtené s těly referencovaných parametrů a skupin](/documentation/user/en/query/requirements/examples/fetching/referenceContentNested.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek načtení entity se skupinami, štítky a kategoriemi štítků](/documentation/user/en/query/requirements/examples/fetching/referenceContentNested.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="recordPage">[Výsledek entity načtené s těly referencovaných parametrů a skupin](/documentation/user/en/query/requirements/examples/fetching/referenceContentNested.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Výsledek načtení entity se skupinami, štítky a kategoriemi štítků](/documentation/user/en/query/requirements/examples/fetching/referenceContentNested.rest.json.md)</MDInclude>
 
 </LS>
 
-Kategorie tagu není entitou spravovanou evitaDB, a proto získáváme pouze její primární klíč.
+Kategorii štítku evitaDB nespravuje, proto vrátí jen její primární klíč.
 
 </Note>
 
@@ -1892,12 +1871,11 @@ Kategorie tagu není entitou spravovanou evitaDB, a proto získáváme pouze jej
 
 #### Načítání atributů referencí
 
-Kromě načítání těl referencovaných entit můžete také načítat atributy nastavené přímo na referenci. Atributy
-každé reference lze načíst pomocí pole `attributes`, kde jsou dostupné všechny možné atributy konkrétní reference,
-podobně jako atributy entity.
+Kromě těl referencovaných entit můžete načíst atributy nastavené přímo na referenci. Všechny atributy
+dané reference najdete v poli `attributes`, podobně jako u entity.
 
-Pro získání entity s referencí na hodnotu parametru, která odhaluje, která asociace definuje unikátní kombinaci
-produkt-varianta a které hodnoty parametrů jsou pouze informativní, použijte následující dotaz:
+Následující dotaz načte produkt s referencemi na hodnoty parametrů a ukáže, které vazby určují konkrétní variantu
+produktu a které hodnoty jsou jen informativní:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -1908,11 +1886,11 @@ produkt-varianta a které hodnoty parametrů jsou pouze informativní, použijte
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s referencemi na parametry a jejich atributy
+##### Výsledek načtení entity s referencemi na parametry a atributy referencí
 </NoteTitle>
 
-Vrácená entita `Product` bude obsahovat reference na hodnoty parametrů a u každé z nich bude uveden typ
-vztahu mezi produktem a hodnotou parametru:
+Dotaz vrátí entitu `Product` s referencemi na hodnoty parametrů. Každá reference obsahuje typ vztahu mezi
+produktem a danou hodnotou:
 
 <LS to="g">
 
@@ -1920,8 +1898,8 @@ vztahu mezi produktem a hodnotou parametru:
 
 </LS>
 
-Jak vidíte, hodnoty parametrů *cellular-true*, *display-size-10-2*, *ram-memory-4*, *rom-memory-256* a *color-yellow*
-definují variantu produktu, zatímco ostatní parametry pouze popisují další vlastnosti produktu.
+Hodnoty parametrů *cellular-true*, *display-size-10-2*, *ram-memory-4*, *rom-memory-256* a *color-yellow*
+určují variantu produktu. Ostatní parametry popisují další vlastnosti produktu.
 
 </Note>
 
@@ -1931,36 +1909,33 @@ definují variantu produktu, zatímco ostatní parametry pouze popisují další
 
 #### Chování spravovaných referencí
 
-evitaDB je určena jako sekundární databáze pro rychlý přístup ke čtení, proto nevynucuje cizí klíče na
-referencích. To znamená, že můžete mít reference na entity, které v evitaDB neexistují – možná proto, že budou
-indexovány později. V určitých situacích a klientech může být obtížné pracovat s referencemi ukazujícími na neexistující
-entity, a proto můžete instruovat evitaDB, aby to řešila za vás. Pokud nastavíte první nepovinný argument
-omezení `referenceContent` na hodnotu `EXISTING`, evitaDB zajistí, že budou vráceny pouze reference na existující entity.
+EvitaDB slouží jako sekundární databáze pro rychlé čtení, a proto u referencí nevynucuje omezení cizích klíčů.
+Reference mohou odkazovat na entity, které v evitaDB zatím nejsou, například proto, že je naindexujete až
+později. Pokud klient s takovými odkazy obtížně pracuje, můžete je při načítání vynechat. Nastavíte-li první
+volitelný argument omezení `referenceContent` na `EXISTING`, evitaDB vrátí jen reference na existující entity.
 
-Dodatečné filtrování těchto referencí není zdarma, proto to není výchozí chování. I když entitu načítáte
-za účelem provedení změn, můžete chtít vidět všechny reference, včetně těch, které ukazují na neexistující entity.
-Jinak byste mohli posílat zbytečné upsert mutace na server.
+Dodatečné filtrování stojí čas, proto ho evitaDB ve výchozím nastavení neprovádí. Pokud entitu načítáte
+kvůli úpravě, může se hodit vidět všechny reference, včetně těch na neexistující entity. Vyhnete se tak
+zbytečným mutacím typu upsert.
 
 </LS>
 
 #### Filtrování referencí
 
-Někdy mají vaše entity mnoho referencí a v určitých scénářích je nepotřebujete všechny. V tomto případě můžete
-použít filtrační omezení k odfiltrování nepotřebných referencí.
+Pokud má entita mnoho referencí a potřebujete jen některé, vyberte je filtračním omezením.
 
 <Note type="info">
 
-Filtr <LS to="e,j,r,c">`referenceContent`</LS>
+Filtr <LS to="e,j,r,c">v `referenceContent`</LS>
 <LS to="g">na referenčních polích</LS>
-implicitně cílí na atributy na stejné referenci, na kterou ukazuje, takže nemusíte
-specifikovat omezení [`referenceHaving`](../filtering/references.md#reference-having). Pokud však potřebujete deklarovat
-omezení na atributech referencované entity, musíte je zabalit do kontejneru [`entityHaving`](../filtering/references.md#entity-having).
+se přímo vztahuje na atributy dané reference, takže omezení
+[`referenceHaving`](../filtering/references.md#reference-having) nepotřebujete. Omezení pro atributy referencované
+entity vložte do kontejneru [`entityHaving`](../filtering/references.md#entity-having).
 
 </Note>
 
-Například váš produkt má mnoho parametrů, ale na detailu produktu potřebujete načíst pouze ty, které jsou
-součástí skupiny, která obsahuje atribut *isVisibleInDetail* nastavený na *TRUE*. Pro načtení pouze těchto parametrů
-použijte následující dotaz:
+Pokud má produkt mnoho parametrů, na stránce s detailem možná potřebujete jen ty ze skupin, které mají
+atribut *isVisibleInDetail* nastavený na *TRUE*. Načtete je následujícím dotazem:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -1972,7 +1947,7 @@ použijte následující dotaz:
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s těly referencovaných parametrů patřících do skupiny viditelné na detailu
+##### Výsledek načtení entity s parametry ze skupin viditelných v detailu
 </NoteTitle>
 
 Vrácená entita `Product` bude obsahovat seznam všech kódů parametrů, na které odkazuje, a kód skupiny,
@@ -1994,20 +1969,20 @@ do které každý parametr patří:
 
 </LS>
 
-Jak vidíte, jsou vráceny pouze parametry skupin, které mají *isVisibleInDetail* nastaveno na *TRUE*.
+Dotaz vrátí jen parametry ze skupin, které mají *isVisibleInDetail* nastavené na *TRUE*.
 
 </Note>
 
 <LS to="e,j,c">
 
-Filtr je vyhodnocován referenci po referenci na entitách, které dotaz vrací: každá reference každé vrácené entity
-je posuzována samostatně, podle dat této reference a podle rozsahu a jazykových verzí entity, která ji vlastní. Nic
-se nehledá v indexu, takže filtr funguje stejně bez ohledu na to, co schéma umožňuje hlavnímu dotazu:
+U každé vrácené entity vyhodnocuje evitaDB filtr pro každou referenci zvlášť, podle dat reference a podle rozsahu
+a lokalizací entity, která ji vlastní. Databáze přitom nepoužívá index, takže filtr pracuje stejně bez ohledu
+na možnosti hlavního dotazu dané schématem:
 
-- atribut reference použitý ve filtru nemusí být [filtrovatelný nebo unikátní](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované),
-- reference nemusí být indexována v rozsahu, ve kterém entita žije (nebo v žádném rozsahu),
-- reference nemusí indexovat komponenty `REFERENCED_ENTITY` a `REFERENCED_GROUP_ENTITY` pro to, aby
-  omezení `entityHaving` a `groupHaving` fungovala.
+- Atribut reference použitý ve filtru nemusí být [filtrovatelný ani unikátní](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované).
+- Reference nepotřebuje index v rozsahu vlastníka ani v žádném jiném rozsahu.
+- Komponenty `REFERENCED_ENTITY` a `REFERENCED_GROUP_ENTITY` nemusí být indexované, aby omezení
+  `entityHaving` a `groupHaving` fungovala.
 
 <Note type="info">
 
@@ -2017,39 +1992,39 @@ se nehledá v indexu, takže filtr funguje stejně bez ohledu na to, co schéma 
 </NoteTitle>
 
 Filtr může kombinovat kontejnery [`and`](../filtering/logical.md#and), [`or`](../filtering/logical.md#or) a
-[`not`](../filtering/logical.md#not), kontejner `inScope`, atributová omezení,
-[`entityPrimaryKeyInSet`](../filtering/constant.md#entity-primary-key-in-set),
+[`not`](../filtering/logical.md#not), kontejner `inScope`, omezení podle atributů,
+[`entityPrimaryKeyInSet`](../filtering/constant.md#primární-klíč-entity-v-množině),
 [`entityLocaleEquals`](../filtering/locale.md#entity-locale-equals), [`entityHaving`](../filtering/references.md#entity-having),
-`groupHaving` a jedno omezení [`scope`](../filtering/constant.md#scope) na kořeni kontejneru `filterBy` nebo
-v `and` tamtéž. Jakékoli jiné omezení nemá na jednu referenci význam a dotaz je odmítnut s
-`EvitaInvalidUsageException` pojmenovávající omezení a referenci – stejně tak je odmítnuto omezení `scope` vnořené
-v jiném kontejneru, druhé omezení `scope`, atribut, který reference nedefinuje, a rozsah, kde dolní mez
-`attributeBetween` je větší než horní mez. Vše je odmítnuto bez ohledu na to, zda vrácené entity nějakou referenci
-k filtrování mají.
+`groupHaving` a jedno omezení [`scope`](../filtering/constant.md#rozsah) přímo v kontejneru `filterBy` nebo
+v jeho kořenovém `and`. Jiná omezení nemají pro jednotlivou referenci význam. EvitaDB takový dotaz odmítne
+s výjimkou `EvitaInvalidUsageException`, která uvede omezení a referenci. Odmítne i `scope` vnořené v jiném
+kontejneru, druhé omezení `scope`, atribut, který reference nedefinuje, nebo interval `attributeBetween`, jehož
+dolní mez je větší než horní. Všechny tyto případy odmítne i tehdy, když vrácené entity žádné reference
+k filtrování nemají.
 
-Omezení `entityHaving` a `groupHaving` načítají referencovanou entitu a skupinovou entitu, takže typy entit
-musí být spravovány evitaDB, jinak je dotaz odmítnut. Filtr mimo jakýkoli kontejner `inScope` se aplikuje na
-reference entit ve všech dotazovaných rozsazích; jeho část zabalte do [`inScope`](../filtering/behavioral.md#in-scope)
-pro aplikaci pouze na reference entit žijících v jednom rozsahu. Takový filtr je vyhodnocován přímo na
-načtených referencích a nevyžaduje, aby reference nebo jejich atributy byly indexovány v rozsahu
-jejich vlastníka – ale referencované entity, podle kterých `entityHaving` filtruje, jsou hledány ve všech rozsazích,
-ve kterých jsou vlastníci dotazováni. Omezení `entityHaving` podle atributu filtrovatelného pouze v jednom rozsahu
-je proto odmítnuto, pokud ve svém vlastním omezení `scope` nepojmenuje tento rozsah, což hledá referencované entity
-v tomto rozsahu pro vlastníky všech rozsahů, nebo pokud není zabaleno v `inScope`, což jej aplikuje pouze na reference
-vlastníků v tomto rozsahu. Řazení referencí, které nejsou indexovány ve všech dotazovaných rozsazích, je přijato pouze
-uvnitř kontejneru [`inScope`](../ordering/behavioral.md#in-scope) řazení.
+Omezení `entityHaving` a `groupHaving` načítají referencovanou entitu a entitu skupiny. EvitaDB proto musí
+spravovat jejich typy, jinak dotaz odmítne. Filtr mimo kontejner `inScope` platí pro reference entit ve všech
+rozsazích dotazu. Část filtru můžete vložit do [`inScope`](../filtering/behavioral.md#v-rozsahu), aby platila
+jen pro reference entit v daném rozsahu. Filtr se vyhodnocuje přímo nad načtenými referencemi a nepotřebuje
+index referencí ani jejich atributů v rozsahu vlastníka. Omezení `entityHaving` ale hledá referencované entity
+ve všech rozsazích, ve kterých dotaz hledá vlastníky referencí. Pokud je podle atributu možné filtrovat jen
+v jednom rozsahu, evitaDB omezení `entityHaving` odmítne, ledaže tento rozsah uvedete uvnitř v omezení
+`scope` nebo celé omezení vložíte do `inScope`. V prvním případě se referencované entity hledají v zadaném
+rozsahu pro vlastníky ze všech rozsahů. Ve druhém se filtr použije jen na reference vlastníků ze zadaného
+rozsahu. Reference, které nejsou indexované ve všech dotazovaných rozsazích, můžete řadit jen uvnitř
+řadicího kontejneru [`inScope`](../ordering/behavioral.md#in-scope).
 
-Referencované entity načtené pomocí `entityFetch` jsou načítány v [`scope`](../filtering/constant.md#scope)
-pojmenovaném `entityHaving` filtru, který neuzavírá žádné `or`, `not` ani `inScope`, a skupiny načtené pomocí
-`entityGroupFetch` ve `scope` pojmenovaném takovým `groupHaving`. Jinak jsou načítány ve všech rozsazích, ve kterých
-může reference projít filtrem: rozsah každého vnořeného `entityHaving` (nebo `groupHaving`) a rozsahy, ve kterých jsou
-entity vlastnící reference načítány pro každou cestu, která žádný nepojmenuje. Takže
-`or(entityHaving(and(scope(ARCHIVED), …)), attributeEquals("rank", 1))` načítá referencované entity v
-archivovaném rozsahu i v rozsazích jejich vlastníků a filtr, který pro úroveň nepojmenuje žádný rozsah, je načítá
-v rozsazích jejich vlastníků. Vnořený `referenceContent` v tomto `entityFetch` nebo `entityGroupFetch` filtruje
-reference načtených entit, takže `inScope` v jeho filtru může pojmenovat rozsahy, ve kterých jsou načítány – dokonce i
-rozsah, který dotaz sám nevyžaduje – a rozsah, který pojmenuje jeho vlastní filtr, na kořeni nebo v jeho vlastním
-`entityHaving`. Jakýkoli jiný rozsah je odmítnut, bez ohledu na to, zda nějaká reference filtr dosáhne.
+Omezení `entityFetch` načítá referencované entity v rozsahu určeném omezením [`scope`](../filtering/constant.md#rozsah)
+v `entityHaving`, které není vnořené v `or`, `not` ani `inScope`. Omezení `entityGroupFetch` obdobně načítá
+skupiny v rozsahu `scope` určeném takovým `groupHaving`. Jinak se entity načítají ve všech rozsazích,
+v nichž může reference projít filtrem. Patří sem rozsahy uvedené ve vnořených omezeních `entityHaving`
+nebo `groupHaving`. Pro větve bez uvedeného rozsahu platí rozsahy, ve kterých se načítají vlastníci referencí.
+Výraz `or(entityHaving(and(scope(ARCHIVED), …)), attributeEquals("rank", 1))` proto načte referencované entity
+jak z rozsahu archivovaných entit, tak z rozsahů jejich vlastníků. Pokud filtr na dané úrovni neuvádí žádný
+rozsah, použijí se rozsahy vlastníků. Vnořený `referenceContent` v `entityFetch` nebo `entityGroupFetch` filtruje
+reference načtených entit. Jeho `inScope` proto může uvést rozsahy, ze kterých se tyto entity načítají, i když
+je hlavní dotaz nevyžaduje, a rozsah, který vlastní filtr uvádí přímo na nejvyšší úrovni nebo uvnitř svého
+`entityHaving`. EvitaDB odmítne jakýkoli jiný rozsah, i když se k filtru nakonec nedostane žádná reference.
 
 </Note>
 
@@ -2057,20 +2032,20 @@ rozsah, který dotaz sám nevyžaduje – a rozsah, který pojmenuje jeho vlastn
 
 <NoteTitle toggles="true">
 
-##### Jak se porovnávají atributy referencí a v jaké jazykové verzi?
+##### Jak se porovnávají atributy referencí a jak se určuje lokalizace?
 </NoteTitle>
 
-Atributy referencí se porovnávají přesně tak, jak by je porovnával index: desetinná čísla na počet desetinných míst
-podle schématu atributu, řetězce a data v jejich normalizované podobě, lokalizované řetězce podle kolace jazykové verze,
-pole atributu odpovídá, pokud odpovídá některý z jeho prvků, a rozsahový atribut podle překryvu s požadovaným rozsahem.
+EvitaDB porovnává atributy referencí stejně jako index. U desetinných čísel vychází z počtu desetinných míst
+ve schématu atributu, řetězce a datumy porovnává v normalizované podobě a lokalizované řetězce podle kolace
+dané lokalizace. U pole stačí, aby odpovídal některý prvek. U rozsahového atributu rozhoduje překryv s hledaným rozsahem.
 
-Lokalizovaný atribut reference se čte v jazykové verzi filtru reference. Tato úroveň vylučuje určení uvnitř
-`entityHaving` a `groupHaving`, která patří referencované entitě a skupině. Stejné určení `entityLocaleEquals`
-se může v rámci jedné úrovně opakovat; různá určení na této úrovni jsou odmítnuta.
+Lokalizovaný atribut reference se čte v lokalizaci určené filtrem reference. Lokalizace uvnitř `entityHaving`
+a `groupHaving` patří referencované entitě, respektive skupině. Na jedné úrovni můžete stejné omezení
+`entityLocaleEquals` zopakovat, ale různá omezení tohoto typu evitaDB odmítne.
 
-Bez vlastního určení filtr reference přebírá vyřešenou jazykovou verzi svého bezprostředně obklopujícího těla vlastníka.
-Vnořené určení entity nebo skupiny neurčuje jazykovou verzi atributů reference. Pokud není jazyková verze určena,
-dotaz je odmítnut, pokud atribut není unikátní napříč všemi jazykovými verzemi.
+Pokud filtr reference lokalizaci neurčuje, přebírá ji z bezprostředně nadřazeného těla vlastníka.
+Lokalizace vnořené entity nebo skupiny neurčuje lokalizaci atributů samotné reference. Pokud lokalizaci nelze
+určit, evitaDB dotaz odmítne, ledaže je atribut unikátní napříč všemi lokalizacemi.
 
 </Note>
 
@@ -2081,10 +2056,10 @@ dotaz je odmítnut, pokud atribut není unikátní napříč všemi jazykovými 
 ##### Co se stane s referencemi na chybějící entity nebo skupiny?
 </NoteTitle>
 
-Pokud má `referenceContent` filtr, mohou být vráceny pouze reference na entity, které existují v dotazovaných
-rozsazích nebo v rozsahu, který filtr pojmenuje (a v požadované jazykové verzi, pokud má typ entity lokalizovaná data);
-reference na chybějící entitu není vrácena.
-Reference na skupinu, která neexistuje nebo byla odstraněna, nemá skupinu a `groupHaving` na ni neodpovídá.
+Pokud má `referenceContent` filtr, vrátí jen reference na entity, které existují v rozsazích dotazu nebo
+v rozsahu uvedeném ve filtru. Pokud má typ entity lokalizovaná data, musí entita existovat i v požadované
+lokalizaci. Reference na chybějící entitu se nevrátí.
+Pokud skupina neexistuje nebo ji někdo odstranil, reference nemá skupinu a omezení `groupHaving` nesplní.
 
 </Note>
 
@@ -2092,31 +2067,31 @@ Reference na skupinu, která neexistuje nebo byla odstraněna, nemá skupinu a `
 
 #### Řazení referencí
 
-Ve výchozím nastavení jsou reference řazeny podle primárního klíče referencované entity. Pokud chcete reference
-seřadit podle jiného údaje – buď podle atributu nastaveného na referenci samotné, nebo podle vlastnosti referencované
-entity – můžete použít řadicí omezení uvnitř požadavku `referenceContent`.
+Ve výchozím nastavení řadí evitaDB reference podle primárního klíče referencované entity. Pokud je chcete
+seřadit podle atributu samotné reference nebo podle vlastnosti referencované entity, použijte omezení řazení
+uvnitř požadavku `referenceContent`.
 
-Každé řazení v `orderBy` řadí reference, které mají pro něj hodnotu. Reference bez hodnoty – atribut na ní není nastaven,
-referencovaná entita nebo její skupina postrádá řazenou vlastnost, nebo atribut `Predecessor` /
-`ReferencedEntityPredecessor` jí neurčuje místo v řetězci – přechází k dalšímu řazení, a reference, které žádné
-řazení neřadí, jsou nakonec, v rostoucím pořadí primárních klíčů referencovaných entit.
+Každé omezení v `orderBy` seřadí reference, pro které má hodnotu. Pokud atribut reference chybí,
+referencovaná entita či skupina nemá příslušnou vlastnost nebo atribut `Predecessor` /
+`ReferencedEntityPredecessor` neurčuje pozici v řetězci, použije se další omezení řazení.
+Zbývající reference budou na konci ve vzestupném pořadí podle primárních klíčů referencovaných entit.
 
-Řazení [`inScope`](../ordering/behavioral.md#in-scope) se vztahuje na reference vlastníků v pojmenovaném rozsahu.
-Reference ostatních vlastníků přecházejí k dalšímu řazení ve stejném `orderBy`, s rostoucím primárním klíčem
-referencované entity jako poslední možností. Při kombinaci `entityGroupProperty` a `entityProperty` dejte
-`entityGroupProperty` jako první a oba vložte do stejného kontejneru `inScope` nebo oba ponechte nezabalené.
+Řazení [`inScope`](../ordering/behavioral.md#in-scope) platí pro reference vlastníků v uvedeném rozsahu.
+U ostatních se použije další omezení ve stejném `orderBy`, případně výchozí vzestupné řazení podle
+primárního klíče referencované entity. Pokud kombinujete `entityGroupProperty` a `entityProperty`, uveďte
+`entityGroupProperty` první a obě omezení vložte do stejného kontejneru `inScope`, nebo je obě ponechte mimo něj.
 
 <Note type="info">
 
-Řazení <LS to="e,j,r,c">`referenceContent`</LS>
-<LS to="g">na referenčních polích</LS> implicitně cílí na atributy na stejné referenci,
-na kterou ukazuje, takže nemusíte specifikovat omezení [`referenceProperty`](../ordering/reference.md#reference-property).
-Pokud však potřebujete deklarovat
-omezení na atributech referencované entity, musíte je zabalit do kontejneru [`entityProperty`](../ordering/reference.md#entity-property).
+Řazení <LS to="e,j,r,c">v `referenceContent`</LS>
+<LS to="g">v poli reference</LS> přímo používá atributy dané reference, takže nemusíte uvádět omezení
+[`referenceProperty`](../ordering/reference.md#reference-property). Pokud chcete řadit podle atributů
+referencované entity, vložte omezení do kontejneru
+[`entityProperty`](../ordering/reference.md#entity-property).
 
 </Note>
 
-Řekněme, že chcete, aby vaše parametry byly seřazeny podle anglického názvu parametru. K tomu použijte následující dotaz:
+Následující dotaz seřadí parametry podle názvu v angličtině:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -2128,7 +2103,7 @@ omezení na atributech referencované entity, musíte je zabalit do kontejneru [
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s referencovaným parametrem seřazeným podle názvu
+##### Výsledek načtení entity s referencovanými parametry seřazenými podle názvu
 </NoteTitle>
 
 Vrácená entita `Product` bude obsahovat seznam všech parametrů v očekávaném pořadí:
@@ -2151,23 +2126,22 @@ Vrácená entita `Product` bude obsahovat seznam všech parametrů v očekávan�
 
 </Note>
 
-#### Stránkování / omezení počtu načtených referencí
+#### Stránkování a omezení počtu referencí
 
-Ve výchozím nastavení jsou s entitou vráceny všechny reference s požadovaným názvem reference. Pokud je možné
-mít velké množství referencí, můžete počet vrácených referencí omezit použitím [`page`](paging.md#page) nebo
-[`strip`](paging.md#strip) jako posledního omezení v kontejneru `referenceContent` a přistupovat k nim stránkovaně.
-Stránkování můžete kombinovat s omezeními `filterBy` a `orderBy` dle potřeby.
+Ve výchozím nastavení vrací evitaDB s entitou všechny reference požadovaného názvu. Pokud jich může být hodně,
+můžete omezit jejich počet přidáním [`page`](paging.md#stránka) nebo [`strip`](paging.md#výřez) jako posledního
+omezení v kontejneru `referenceContent`. Získáte tak jen požadovanou stránku nebo výřez.
+Stránkování můžete podle potřeby kombinovat s omezeními `filterBy` a `orderBy`.
 
 <Note type="info">
 
-Vyhněte se načítání příliš velkého množství dat, pokud je nepotřebujete; vaše dotazy budou rychlejší, pokud načtete
-jen data, která opravdu potřebujete. Při komunikaci server/klient přes síť záleží na každém bajtu. Pokud tedy
-potřebujete pouze zjistit, zda existují reference určitého typu, použijte `strip` s `limit: 0` nebo `page` s `size: 0`
-a načtěte pouze počet referencí bez načítání skutečných dat.
+Dotazy budou rychlejší, když načtete jen potřebná data. Při komunikaci klienta se serverem přes síť se počítá
+každý bajt. Pokud tedy potřebujete zjistit jen to, zda existují reference určitého typu, použijte
+`strip` s `limit: 0` nebo `page` s `size: 0`. Načtete jen počet referencí bez jejich dat.
 
 </Note>
 
-Řekněme, že potřebujete pouze zjistit, zda existuje nějaký parametr pro produkt. K tomu použijte následující dotaz:
+Následující dotaz zjistí, zda má produkt nějaký parametr:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -2179,10 +2153,10 @@ a načtěte pouze počet referencí bez načítání skutečných dat.
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené pouze s počtem parametrů
+##### Výsledek načtení entity pouze s počtem parametrů
 </NoteTitle>
 
-Vrácená entita `Product` bude obsahovat pouze celkový počet hodnot parametrů a žádná skutečná data:
+U entity `Product` dotaz vrátí jen celkový počet hodnot parametrů bez jejich dat:
 
 <LS to="e,j,c">
 
@@ -2202,13 +2176,12 @@ Vrácená entita `Product` bude obsahovat pouze celkový počet hodnot parametr�
 
 </Note>
 
-Pokud je možný počet hodnot parametrů velký, je lepší omezit vrácený počet na velikost, kterou klient skutečně
-může zpracovat/zobrazit. V této situaci pravděpodobně budete chtít zobrazit nejdůležitější jako první, takže
-se vám bude hodit omezení `orderBy`:
+Pokud může mít produkt hodně hodnot parametrů, omezte jejich počet na tolik, kolik klient zvládne zpracovat
+nebo zobrazit. Pomocí omezení `orderBy` můžete nejdůležitější hodnoty zobrazit jako první:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získání počtu hodnot parametrů entity bez jejich načtení](/documentation/user/en/query/requirements/examples/fetching/referenceContentPage.evitaql)
+[Načtení prvních tří parametrů entity a jejich celkového počtu](/documentation/user/en/query/requirements/examples/fetching/referenceContentPage.evitaql)
 
 </SourceCodeTabs>
 
@@ -2216,24 +2189,24 @@ se vám bude hodit omezení `orderBy`:
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené pouze s top 3 parametry
+##### Výsledek načtení entity s prvními třemi parametry
 </NoteTitle>
 
-Vrácená entita `Product` bude obsahovat maximálně 3 parametry a poskytne přístup k celkovému počtu hodnot parametrů:
+U entity `Product` dotaz vrátí nejvýše tři parametry a celkový počet hodnot parametrů:
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="recordPage">[Výsledek entity načtené pouze s top 3 parametry](/documentation/user/en/query/requirements/examples/fetching/referenceContentPage.evitaql.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Výsledek načtení entity s prvními třemi parametry](/documentation/user/en/query/requirements/examples/fetching/referenceContentPage.evitaql.json.md)</MDInclude>
 
 </LS>
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek entity načtené pouze s top 3 parametry](/documentation/user/en/query/requirements/examples/fetching/referenceContentPage.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Výsledek načtení entity s prvními třemi parametry](/documentation/user/en/query/requirements/examples/fetching/referenceContentPage.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="recordPage">[Výsledek entity načtené pouze s top 3 parametry](/documentation/user/en/query/requirements/examples/fetching/referenceContentPage.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Výsledek načtení entity s prvními třemi parametry](/documentation/user/en/query/requirements/examples/fetching/referenceContentPage.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -2241,7 +2214,7 @@ Vrácená entita `Product` bude obsahovat maximálně 3 parametry a poskytne př
 
 <LS to="e,j,c">
 
-### Všechen referenční obsah
+### Všechny reference
 
 ```evitaql-syntax
 referenceContentAll(
@@ -2256,43 +2229,39 @@ referenceContentAll(
 <dl>
     <dt>filterConstraint:filterBy?</dt>
     <dd>
-        nepovinné filtrační omezení, které umožňuje filtrovat reference, které se mají pro entitu načíst;
-        filtrační omezení je zaměřeno na atributy reference, takže pokud chcete filtrovat podle vlastností referencované
-        entity, musíte použít omezení [`entityHaving`](../filtering/references.md#entity-having)
+        volitelné omezení filtruje načítané reference podle jejich atributů. Pokud chcete filtrovat podle
+        vlastností referencované entity, použijte omezení [`entityHaving`](../filtering/references.md#entity-having).
     </dd>
     <dt>orderConstraint:orderBy?</dt>
     <dd>
-        nepovinné omezení řazení, které umožňuje seřadit načtené reference; omezení řazení je zaměřeno
-        na atributy reference, takže pokud chcete řadit podle vlastností referencované entity, musíte použít
-        omezení [`entityProperty`](../ordering/references.md#entity-property)
+        volitelné omezení řadí načtené reference podle jejich atributů. Pokud chcete řadit podle vlastností
+        referencované entity, použijte omezení [`entityProperty`](../ordering/references.md#entity-property).
     </dd>
     <dt>requireConstraint:entityFetch?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje načíst tělo referencované entity; omezení `entityFetch`
-        může obsahovat vnořené `referenceContent` s dalšími omezeními `entityFetch` / `entityGroupFetch`,
-        což umožňuje načítat entity grafovým způsobem do "nekonečné" hloubky
+        volitelné omezení načte tělo referencované entity. Omezení `entityFetch` může obsahovat vnořený
+        `referenceContent` s dalším omezením `entityFetch` / `entityGroupFetch` a načítat tak graf entit
+        do libovolné hloubky.
     </dd>
     <dt>requireConstraint:entityGroupFetch?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje načíst tělo skupiny referencované entity; omezení `entityGroupFetch`
-        může obsahovat vnořené `referenceContent` s dalšími omezeními `entityFetch` / `entityGroupFetch`,
-        což umožňuje načítat entity grafovým způsobem do "nekonečné" hloubky
+        volitelné omezení načte tělo entity představující skupinu referencí. Omezení `entityGroupFetch` může obsahovat
+        vnořený `referenceContent` s dalším omezením `entityFetch` / `entityGroupFetch` a načítat tak graf entit
+        do libovolné hloubky.
     </dd>
     <dt>requireConstraint:(page|strip)?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje omezit počet vrácených referencí, pokud je jich
-        velké množství; omezení `page` umožňuje stránkování referencí, zatímco omezení `strip`
-        umožňuje specifikovat offset a limit pro vrácené reference
+        volitelné omezení počtu vrácených referencí. Pomocí `page` můžete reference stránkovat, pomocí `strip`
+        můžete zadat posun od začátku seznamu a maximální počet vrácených referencí.
     </dd>
 </dl>
 
 `referenceContentAll` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/ReferenceContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/ReferenceContent.cs</SourceClass></LS>)
-je varianta požadavku [`referenceContent`](#referenční-obsah), která umožňuje přístup k informacím
-o referencích, které entita má vůči jiným entitám (ať už spravovaným samotnou evitaDB nebo jakýmkoli jiným externím
-systémem). `referenceContentAll` je zkratka, která jednoduše cílí na všechny reference definované pro entitu. Lze ji
-použít pro rychlé zjištění všech možných referencí entity.
+je varianta požadavku [`referenceContent`](#obsah-referencí). Načítá informace o odkazech na jiné entity,
+ať už je spravuje evitaDB, nebo externí systém. Zkratka `referenceContentAll` vybírá všechny reference
+definované pro entitu. Hodí se, když chcete rychle zjistit, jaké reference entita má.
 
-Podrobné informace naleznete v kapitole požadavku [`referenceContent`](#referenční-obsah).
+Podrobnosti najdete v oddílu o požadavku [`referenceContent`](#obsah-referencí).
 
 Chcete-li získat entitu se všemi dostupnými referencemi, použijte následující dotaz:
 
@@ -2305,7 +2274,7 @@ Chcete-li získat entitu se všemi dostupnými referencemi, použijte následuj�
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené se všemi referencemi
+##### Výsledek načtení entity se všemi referencemi
 </NoteTitle>
 
 Vrácená entita `Product` bude obsahovat primární klíče a kódy všech svých referencí:
@@ -2322,7 +2291,7 @@ Vrácená entita `Product` bude obsahovat primární klíče a kódy všech svý
 
 <LS to="e,j,c,r">
 
-### Referenční obsah s atributy
+### Reference s atributy
 
 ```evitaql-syntax
 referenceContentWithAttributes(
@@ -2339,59 +2308,54 @@ referenceContentWithAttributes(
 <dl>
     <dt>argument:string*</dt>
     <dd>
-        nepovinné nula nebo více řetězcových argumentů představujících názvy referencí, které se mají pro entitu načíst;
-        pokud je v argumentu zadáno více názvů, jakékoli odpovídající omezení ve stejném kontejneru `referenceContent`
-        se vztahuje na všechny z nich;
-        pokud nejsou zadány žádné, načtou se všechny reference a jakékoli odpovídající omezení ve stejném kontejneru
-        `referenceContent` se vztahuje na všechny z nich
+        nula nebo více názvů referencí, které se mají pro entitu načíst. Pokud uvedete více názvů,
+        příslušná omezení v témže kontejneru `referenceContent` platí pro všechny uvedené reference.
+        Pokud názvy nevyberete, načtou se všechny reference a příslušná omezení ve stejném kontejneru
+        `referenceContent` pro ně budou platit také.
     </dd>
     <dt>filterConstraint:filterBy?</dt>
     <dd>
-        nepovinné filtrační omezení, které umožňuje filtrovat reference, které se mají pro entitu načíst;
-        filtrační omezení je zaměřeno na atributy reference, takže pokud chcete filtrovat podle vlastností referencované
-        entity, musíte použít omezení [`entityHaving`](../filtering/references.md#entity-having)
+        volitelné omezení filtruje načítané reference podle jejich atributů. Pokud chcete filtrovat podle
+        vlastností referencované entity, použijte omezení [`entityHaving`](../filtering/references.md#entity-having).
     </dd>
     <dt>orderConstraint:filterBy?</dt>
     <dd>
-        nepovinné omezení řazení, které umožňuje seřadit načtené reference; omezení řazení je zaměřeno
-        na atributy reference, takže pokud chcete řadit podle vlastností referencované entity, musíte použít
-        omezení [`entityProperty`](../ordering/references.md#entity-property)
+        volitelné omezení řadí načtené reference podle jejich atributů. Pokud chcete řadit podle vlastností
+        referencované entity, použijte omezení [`entityProperty`](../ordering/references.md#entity-property).
     </dd>
     <dt>requireConstraint:attributeContent?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje omezit sadu atributů reference, které se mají načíst;
-        pokud není specifikováno omezení `attributeContent`, načtou se všechny atributy reference
+        volitelné omezení vybírá, které atributy reference se mají načíst. Pokud omezení `attributeContent`
+        neuvedete, načtou se všechny atributy reference.
     </dd>
     <dt>requireConstraint:entityFetch?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje načíst tělo referencované entity; omezení `entityFetch`
-        může obsahovat vnořené `referenceContent` s dalšími omezeními `entityFetch` / `entityGroupFetch`,
-        což umožňuje načítat entity grafovým způsobem do "nekonečné" hloubky
+        volitelné omezení načte tělo referencované entity. Omezení `entityFetch` může obsahovat vnořený
+        `referenceContent` s dalším omezením `entityFetch` / `entityGroupFetch` a načítat tak graf entit
+        do libovolné hloubky.
     </dd>
     <dt>requireConstraint:entityGroupFetch?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje načíst tělo skupiny referencované entity; omezení `entityGroupFetch`
-        může obsahovat vnořené `referenceContent` s dalšími omezeními `entityFetch` / `entityGroupFetch`,
-        což umožňuje načítat entity grafovým způsobem do "nekonečné" hloubky
+        volitelné omezení načte tělo entity představující skupinu referencí. Omezení `entityGroupFetch` může obsahovat
+        vnořený `referenceContent` s dalším omezením `entityFetch` / `entityGroupFetch` a načítat tak graf entit
+        do libovolné hloubky.
     </dd>
     <dt>requireConstraint:(page|strip)?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje omezit počet vrácených referencí, pokud je jich
-        velké množství; omezení `page` umožňuje stránkování referencí, zatímco omezení `strip`
-        umožňuje specifikovat offset a limit pro vrácené reference
+        volitelné omezení počtu vrácených referencí. Pomocí `page` můžete reference stránkovat, pomocí `strip`
+        můžete zadat posun od začátku seznamu a maximální počet vrácených referencí.
     </dd>
 </dl>
 
 `referenceContentWithAttributes` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/ReferenceContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/ReferenceContent.cs</SourceClass></LS>)
-je varianta požadavku [`referenceContent`](#referenční-obsah), která umožňuje přístup k informacím
-o referencích, které entita má vůči jiným entitám (ať už spravovaným samotnou evitaDB nebo jakýmkoli jiným externím
-systémem) a atributům nastaveným na těchto referencích. `referenceContentWithAttributes` umožňuje specifikovat seznam
-atributů, které se mají načíst, ale ve výchozím nastavení načítá všechny atributy na referenci.
+je varianta požadavku [`referenceContent`](#obsah-referencí). Načítá informace o referencích entity na jiné entity
+(spravované v evitaDB nebo v externím systému) a o atributech samotných referencí. U `referenceContentWithAttributes`
+můžete určit, které atributy chcete načíst. Pokud je neuvedete, načtou se všechny atributy reference.
 
-Podrobné informace naleznete v kapitole požadavku [`referenceContent`](#referenční-obsah).
+Podrobnosti najdete v oddílu o požadavku [`referenceContent`](#obsah-referencí).
 
-Chcete-li získat entitu s referencí na hodnotu parametru, která ukazuje, která asociace definuje unikátní kombinaci
-produkt-varianta a které hodnoty parametrů jsou pouze informativní, použijte následující dotaz:
+Následující dotaz načte produkt s referencemi na hodnoty parametrů a ukáže, které vazby určují konkrétní variantu
+produktu a které hodnoty jsou jen informativní:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -2402,11 +2366,11 @@ produkt-varianta a které hodnoty parametrů jsou pouze informativní, použijte
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené s referencemi na parametry a jejich atributy
+##### Výsledek načtení entity s referencemi na parametry a atributy referencí
 </NoteTitle>
 
-Vrácená entita `Product` bude obsahovat reference na hodnoty parametrů a pro každou z nich určuje typ
-vztahu mezi produktem a hodnotou parametru:
+Dotaz vrátí entitu `Product` s referencemi na hodnoty parametrů. Každá reference obsahuje typ vztahu mezi
+produktem a danou hodnotou:
 
 <LS to="e,j,c">
 
@@ -2419,8 +2383,8 @@ vztahu mezi produktem a hodnotou parametru:
 
 </LS>
 
-Jak vidíte, hodnoty parametrů *cellular-true*, *display-size-10-2*, *ram-memory-4*, *rom-memory-256* a *color-yellow*
-definují variantu produktu, zatímco ostatní parametry pouze popisují dodatečné vlastnosti produktu.
+Hodnoty parametrů *cellular-true*, *display-size-10-2*, *ram-memory-4*, *rom-memory-256* a *color-yellow*
+určují variantu produktu. Ostatní parametry popisují další vlastnosti produktu.
 
 </Note>
 
@@ -2428,7 +2392,7 @@ definují variantu produktu, zatímco ostatní parametry pouze popisují dodate�
 
 <LS to="e,j,c">
 
-### Všechen referenční obsah s atributy
+### Všechny reference s atributy
 
 ```evitaql-syntax
 referenceContentAllWithAttributes(
@@ -2444,52 +2408,48 @@ referenceContentAllWithAttributes(
 <dl>
     <dt>filterConstraint:filterBy?</dt>
     <dd>
-        nepovinné filtrační omezení, které umožňuje filtrovat reference, které se mají pro entitu načíst;
-        filtrační omezení je zaměřeno na atributy reference, takže pokud chcete filtrovat podle vlastností referencované
-        entity, musíte použít omezení [`entityHaving`](../filtering/references.md#entity-having)
+        volitelné omezení filtruje načítané reference podle jejich atributů. Pokud chcete filtrovat podle
+        vlastností referencované entity, použijte omezení [`entityHaving`](../filtering/references.md#entity-having).
     </dd>
     <dt>orderConstraint:orderBy?</dt>
     <dd>
-        nepovinné omezení řazení, které umožňuje seřadit načtené reference; omezení řazení je zaměřeno
-        na atributy reference, takže pokud chcete řadit podle vlastností referencované entity, musíte použít
-        omezení [`entityProperty`](../ordering/references.md#entity-property)
+        volitelné omezení řadí načtené reference podle jejich atributů. Pokud chcete řadit podle vlastností
+        referencované entity, použijte omezení [`entityProperty`](../ordering/references.md#entity-property).
     </dd>
     <dt>requireConstraint:attributeContent?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje omezit sadu atributů reference, které se mají načíst;
-        pokud není specifikováno omezení `attributeContent`, načtou se všechny atributy reference
+        volitelné omezení vybírá, které atributy reference se mají načíst. Pokud omezení `attributeContent`
+        neuvedete, načtou se všechny atributy reference.
     </dd>
     <dt>requireConstraint:entityFetch?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje načíst tělo referencované entity; omezení `entityFetch`
-        může obsahovat vnořené `referenceContent` s dalšími omezeními `entityFetch` / `entityGroupFetch`,
-        což umožňuje načítat entity grafovým způsobem do "nekonečné" hloubky
+        volitelné omezení načte tělo referencované entity. Omezení `entityFetch` může obsahovat vnořený
+        `referenceContent` s dalším omezením `entityFetch` / `entityGroupFetch` a načítat tak graf entit
+        do libovolné hloubky.
     </dd>
     <dt>requireConstraint:entityGroupFetch?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje načíst tělo skupiny referencované entity; omezení `entityGroupFetch`
-        může obsahovat vnořené `referenceContent` s dalšími omezeními `entityFetch` / `entityGroupFetch`,
-        což umožňuje načítat entity grafovým způsobem do "nekonečné" hloubky
+        volitelné omezení načte tělo entity představující skupinu referencí. Omezení `entityGroupFetch` může obsahovat
+        vnořený `referenceContent` s dalším omezením `entityFetch` / `entityGroupFetch` a načítat tak graf entit
+        do libovolné hloubky.
     </dd>
     <dt>requireConstraint:(page|strip)?</dt>
     <dd>
-        nepovinné požadavkové omezení, které umožňuje omezit počet vrácených referencí, pokud je jich
-        velké množství; omezení `page` umožňuje stránkování referencí, zatímco omezení `strip`
-        umožňuje specifikovat offset a limit pro vrácené reference
+        volitelné omezení počtu vrácených referencí. Pomocí `page` můžete reference stránkovat, pomocí `strip`
+        můžete zadat posun od začátku seznamu a maximální počet vrácených referencí.
     </dd>
 </dl>
 
 `referenceContentAllWithAttributes` (<LS to="e,j,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/ReferenceContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/ReferenceContent.cs</SourceClass></LS>)
-je varianta požadavku [`referenceContent`](#referenční-obsah), která umožňuje přístup k informacím
-o referencích, které entita má vůči jiným entitám (ať už spravovaným samotnou evitaDB nebo jakýmkoli jiným externím
-systémem) a atributům nastaveným na těchto referencích. `referenceContentAllWithAttributes` umožňuje specifikovat seznam
-atributů, které se mají načíst, ale ve výchozím nastavení načítá všechny atributy na referenci. Neumožňuje
-specifikovat názvy referencí – protože cílí na všechny z nich, a tak můžete specifikovat pouze omezení a atributy,
-které jsou společné pro všechny reference. Toto omezení je užitečné pouze v průzkumných scénářích.
+je varianta požadavku [`referenceContent`](#obsah-referencí). Načítá informace o odkazech na jiné entity (spravované
+v evitaDB nebo v externím systému) a o atributech samotných referencí. U `referenceContentAllWithAttributes`
+můžete určit, které atributy chcete načíst. Pokud je neuvedete, načtou se všechny atributy každé reference.
+Požadavek se vztahuje na všechny reference entity, a proto nepřijímá jejich názvy. Zadávat můžete jen omezení
+a atributy společné všem referencím. Toto omezení se hodí jen při průzkumu dat.
 
 </LS>
 
-Podrobné informace naleznete v kapitole požadavku [`referenceContent`](#referenční-obsah).
+Podrobnosti najdete v oddílu o požadavku [`referenceContent`](#obsah-referencí).
 
 <LS to="g">
 
@@ -2500,11 +2460,11 @@ Podrobné informace naleznete v kapitole požadavku [`referenceContent`](#refere
 ##### Potřebujete různé konfigurace stejné reference?
 </NoteTitle>
 
-Pokud potřebujete různé konfigurace stejné reference, můžete využít [GraphQL aliasy](https://graphql.org/learn/queries/#aliases)
-k definici více referenčních polí s různými parametry.
+Pomocí [aliasů GraphQL](https://graphql.org/learn/queries/#aliases) můžete stejnou referenci vybrat ve více
+polích s různými parametry.
 
-Chcete-li rozlišit mediální soubory podle galerie jako samostatné kolekce, můžete definovat více referenčních polí s
-unikátními aliasy a vlastním filtrováním: 
+Pokud chcete mediální soubory z jednotlivých galerií získat jako samostatné kolekce, použijte pro každou
+galerii vlastní alias pole reference a vlastní filtr:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -2512,7 +2472,7 @@ unikátními aliasy a vlastním filtrováním:
 
 </SourceCodeTabs>
 
-To povede k následujícímu výsledku:
+Dotaz vrátí následující výsledek:
 
 <MDInclude sourceVariable="data.listProduct">[Výsledek entity načtené s různými konfiguracemi stejné reference](/documentation/user/en/query/requirements/examples/fetching/namedReferenceContent.graphql.json.md)</MDInclude>
 
@@ -2534,10 +2494,10 @@ Chcete-li získat entitu se všemi referencemi a jejich atributy, použijte nás
 
 <NoteTitle toggles="true">
 
-##### Výsledek entity načtené se všemi referencemi a jejich atributy
+##### Výsledek načtení entity se všemi referencemi a jejich atributy
 </NoteTitle>
 
-Vrácená entita `Product` bude obsahovat všechny reference a atributy nastavené na tomto vztahu:
+Dotaz vrátí entitu `Product` se všemi referencemi a s atributy nastavenými na jednotlivých referencích:
 
 <LS to="e,j,c">
 
@@ -2556,7 +2516,7 @@ Vrácená entita `Product` bude obsahovat všechny reference a atributy nastaven
 
 <LS to="e,j,c,r">
 
-## Doprovodný obsah ceny
+## Načítání doprovodných cen
 
 ```evitaql-syntax
 accompanyingPriceContent(
@@ -2568,30 +2528,32 @@ accompanyingPriceContent(
 <dl>
     <dt>argument:string?</dt>
     <dd>
-        Volitelná specifikace názvu doprovodné ceny, která by měla být použita k odlišení této doprovodné ceny
-        od ostatních. Pokud není zadáno, použije se název doprovodné ceny `default`.
+        Volitelný název, který odlišuje tuto doprovodnou cenu od ostatních. Pokud ho neuvedete, použije se
+        název `default`.
     </dd>
     <dt>argument:string*</dt>
     <dd>
-        Volitelný prioritizovaný seznam názvů ceníků, které by měly být použity pro výpočet doprovodné ceny.
-        Pokud není zadáno, použije se požadavek [`defaultAccompanyingPriceLists`](price.md#výchozí-doprovodné-ceníky) 
-        pro určení tohoto prioritizovaného seznamu ceníků. V opačném případě dojde k chybě.
+        Volitelný seznam názvů ceníků pro výpočet doprovodné ceny, seřazený podle priority.
+        Pokud ho neuvedete, použijí se ceníky z požadavku [`defaultAccompanyingPriceLists`](price.md#výchozí-doprovodné-ceníky)
+        v tam uvedeném pořadí. Pokud neurčíte ani výchozí ceníky, dotaz skončí chybou.
     </dd>
 </dl>
 
 Požadavek <LS to="j,e,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/AccompanyingPriceContent.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/AccompanyingPriceContent.cs</SourceClass></LS>
-určuje, které další ceny mají být vypočítány vedle prodejní ceny. Tyto ceny jsou úzce svázány s prodejní cenou a nelze je počítat nezávisle. Ceny lze počítat jak z indexovaných, tak neindexovaných ceníků. Řídí se stejnými [pravidly výpočtu](/documentation/user/en/deep-dive/price-for-sale-calculation.md) jako prodejní cena,
-ale počítají se pouze z entit, které jsou zahrnuty do výpočtu prodejní ceny.
+určuje, které další ceny má evitaDB vypočítat vedle prodejní ceny. Tyto ceny vycházejí z prodejní ceny a nelze
+je vypočítat samostatně. Mohou vycházet z indexovaných i neindexovaných ceníků. Řídí se stejnými
+[pravidly výpočtu](/documentation/user/en/deep-dive/price-for-sale-calculation.md) jako prodejní cena. Do výpočtu však vstupují
+jen entity, které se podílejí na výpočtu prodejní ceny.
 
-Můžete vypočítat více doprovodných cen najednou, ale musíte zadat název každé doprovodné ceny, abyste je od sebe odlišili.
+Pokud počítáte více doprovodných cen najednou, rozlište je názvem.
 
 <LS to="r">
 
 <Note type="warning">
 
-V současné době v REST API je současně podporována pouze jedna výchozí doprovodná cena a jedna vlastní pojmenovaná doprovodná cena
-kvůli omezením JSON dotazů.
-Podrobnosti si můžete ověřit v [tomto issue](https://github.com/FgForrest/evitaDB/issues/895#issuecomment-2958723100).
+Kvůli omezením dotazů v JSON můžete přes API REST momentálně vyžádat zároveň nejvýše jednu výchozí a jednu
+vlastní pojmenovanou doprovodnou cenu.
+Podrobnosti najdete v [diskusi k požadavku](https://github.com/FgForrest/evitaDB/issues/895#issuecomment-2958723100).
 
 </Note>
 
@@ -2613,13 +2575,13 @@ Tento princip si ukážeme na složitějším příkladu:
 
 </NoteTitle>
 
-Pro náš příklad jsme vybrali produkt s použitím strategie zpracování vnitřních záznamů `LOWEST_PRICE` pro výpočet prodejní ceny.
+V příkladu má produkt pro výpočet prodejní ceny nastavenou strategii zpracování vnitřních záznamů `LOWEST_PRICE`.
 Zároveň jsme požadovali dvě doprovodné ceny.
 
-1. první nemá název ani zadané ceníky, bude vypočítána jako `default` doprovodná cena s použitím pořadí ceníků definovaného v požadavku `defaultAccompanyingPriceLists`;
-2. druhá má název `special` a pro výpočet ceny používá ceníky `employee-basic-price` a `b2b-basic-price`;
+1. U první jsme neuvedli název ani ceníky, takže se vypočítá pod názvem `default` podle ceníků v pořadí z požadavku `defaultAccompanyingPriceLists`.
+2. Druhá má název `special` a vychází z ceníků `employee-basic-price` a `b2b-basic-price`.
 
-Výsledky dotazu, který tyto ceny vypočítává, jsou uvedeny níže:
+Dotaz vrátí tyto ceny:
 
 <LS to="e,j,c">
 
@@ -2632,14 +2594,13 @@ Výsledky dotazu, který tyto ceny vypočítává, jsou uvedeny níže:
 
 </LS>
 
-Protože byla použita strategie `LOWEST_PRICE`, prodejní cena se počítá zvlášť pro každý vnitřní záznam produktu
-a poté se vybere nejnižší cena. Následně se vypočítají doprovodné ceny, ale pouze z cen, které sdílejí
-stejný vnitřní záznam jako prodejní cena.
+Při strategii `LOWEST_PRICE` evitaDB spočítá prodejní cenu zvlášť pro každý vnitřní záznam produktu
+a vybere nejnižší. Doprovodné ceny potom vypočítá jen z cen stejného vnitřního záznamu, ze kterého
+pochází vybraná prodejní cena.
 
-Pokud by byla použita strategie `SUM`, doprovodné ceny by se počítaly pouze pro ceny vztahující se k vnitřním záznamům,
-které jsou součástí výpočtu prodejní ceny. Proto i když existují ceny pro ceníky použité ve
-`default` nebo `special` doprovodných cenách, nebyly by součástí součtové ceny `default` nebo `special`, protože jejich
-prodejní protějšek neexistuje.
+Při strategii `SUM` by evitaDB počítala doprovodné ceny jen z cen vnitřních záznamů, které vstoupily do
+výpočtu prodejní ceny. Pokud by tedy některý záznam měl cenu v ceníku použitém pro `default` nebo `special`,
+ale neměl odpovídající prodejní cenu, jeho cena by se do součtu `default` ani `special` nezapočítala.
 
 </Note>
 

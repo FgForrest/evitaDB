@@ -8,18 +8,31 @@ preferredLang: java
 translated: 'true'
 commit: fab5d5cfdcc3b6a3fa978a8340669b93c290e0d4
 ---
-evitaDB interně udržuje schéma pro každou [entitní kolekci](data-model.md#kolekce) / [katalog](data-model.md#katalog), ačkoliv podporuje [uvolněný přístup](#evoluce), kdy je schéma automaticky vytvářeno na základě dat vložených do databáze.
+evitaDB si interně udržuje schéma každé [kolekce entit](data-model.md#kolekce) i každého [katalogu](data-model.md#katalog).
+Podporuje také [volnější režim](#evoluce), ve kterém schéma vytváří automaticky podle dat vkládaných do databáze.
 
-Schéma není důležité pouze pro udržení konzistence dat, ale je také klíčovým zdrojem pro generování schémat webových API. Umožňuje nám vytvářet schémata [Open API](connectors/rest.md) a [GraphQL](connectors/graphql.md). Pokud věnujete pozornost definici schématu, budete odměněni pěknými, srozumitelnými a samodokumentujícími se API. Každý jednotlivý údaj ve schématu ovlivňuje vzhled webových API. Například kardinalita relace (nula nebo jedna, právě jedna, nula nebo více, jedna nebo více) ovlivňuje, zda API označí relaci jako volitelnou, vrací jednu hodnotu/objekt, nebo pole těchto hodnot. Filtrovatelné atributy jsou propagovány do dokumentovaných bloků dotazovacího jazyka, zatímco nefiltrovatelné atributy nikoliv. Datové typy atributů ovlivňují, jaké dotazovací podmínky lze v souvislosti s tímto atributem použít, a tak dále. Dokumentace, kterou napíšete ve schématu evitaDB, je propagována do všech vašich API. Více o této projekci si můžete přečíst ve specializovaných kapitolách dokumentace o Web API.
+Schéma udržuje data konzistentní a slouží jako zdroj pro generování schémat webových API
+([OpenAPI](connectors/rest.md) a [GraphQL](connectors/graphql.md)). Pečlivě definované schéma se promítne do
+srozumitelného API s vlastní dokumentací. Podobu webových API ovlivňuje každý údaj ve schématu. Podle kardinality
+vztahu (nula nebo jeden, právě jeden, nula nebo více, jeden nebo více) například API určí, zda je vztah volitelný
+a zda má vracet jednu hodnotu či objekt, nebo celé pole. V dokumentovaných blocích dotazovacího jazyka se objeví
+jen atributy, podle kterých lze filtrovat. Datový typ atributu pak určuje, která omezení dotazu lze pro atribut
+použít. Dokumentace, kterou napíšete do schématu evitaDB, se promítne do všech vašich API. Podrobnosti najdete
+v kapitolách o jednotlivých webových API.
 
 ## Mutace a verzování
 
-Schéma lze měnit pouze pomocí tzv. *mutací*. Ačkoliv je tento přístup poněkud zdlouhavý, má pro systém několik velkých výhod:
+Schéma lze měnit jen pomocí *mutací*. Psaní mutací je sice pracné, pro systém má ale několik výhod:
 
-- **mutace představuje izolovanou změnu schématu** – to znamená, že klient provádějící změnu schématu posílá na server pouze rozdíly, což šetří síťový provoz a také umožňuje serverové logice, že nemusí interně řešit rozdíly
-- **mutace je přímo použita jako položka [WAL](../deep-dive/transactions.md#2-zápis-do-write-ahead-logu)** – mutace představuje atomickou operaci v transakčním logu, který je distribuován napříč clusterem, a také místo, kde dochází k řešení konfliktů (pokud server obdrží podobné mutace ze dvou paralelních sezení, snadno rozhodne, zda vyhodit výjimku souběžné změny – pokud jsou mutace stejné, není konflikt; pokud jsou různé, první mutace je přijata a druhá odmítnuta s výjimkou)
+- **Mutace představuje samostatnou změnu schématu.** Klient posílá na server jen změny. Tím šetří síťový provoz
+  a server nemusí rozdíly zjišťovat sám.
+- **Mutace se přímo zapisuje do [WAL](../deep-dive/transactions.md#2-zápis-do-write-ahead-logu).** Představuje atomickou
+  operaci v transakčním logu, který se distribuuje po clusteru. Na úrovni mutací se také řeší konflikty. Pokud server
+  dostane podobné mutace ze dvou souběžných relací, porovná je. Shodné mutace nejsou v konfliktu. Pokud se liší,
+  první server přijme a druhou odmítne s výjimkou pro souběžnou změnu.
 
-Schéma je verzované – pokaždé, když je provedena mutace schématu, jeho číslo verze se zvýší o jedna. Pokud máte na straně klienta dvě instance schématu, snadno zjistíte, zda jsou stejné porovnáním jejich čísla verze, a pokud ne, která z nich je novější.
+Každá provedená mutace schématu zvýší číslo jeho verze o jedna. Pokud máte u klienta dvě instance schématu, podle
+čísel verzí snadno poznáte, zda jsou stejné, případně která z nich je novější.
 
 <Note type="question">
 
@@ -28,9 +41,11 @@ Schéma je verzované – pokaždé, když je provedena mutace schématu, jeho �
 ##### Opravdu musím všechny mutace psát ručně?
 </NoteTitle>
 
-Doufejme, že ne. Uvědomujeme si, že psaní mutací je zdlouhavé, a proto poskytujeme lepší podporu v našich driverech. Klientské drivery obalují neměnná schémata do builder objektů, takže můžete jednoduše volat metody pro úpravu a builder na konci vygeneruje seznam mutací. Viz [příklad](api/schema-api.md#deklarativní-definice-schématu).
+Naše klientské ovladače zpřístupňují neměnná schémata přes buildery, které za vás sestaví seznam mutací. Stačí volat
+jejich metody pro úpravu schématu. Postup ukazuje [příklad](api/schema-api.md#deklarativní-definice-schématu).
 
-Pokud však chcete používat evitaDB na platformě, která ještě není podporována konkrétním klientským driverem, musíte pracovat přímo s našimi webovými API, které přijímají pouze mutace, a nezbývá vám nic jiného než psát mutace přímo nebo si napsat vlastní klientský driver. Ale můžete jej dát jako open source a pomoci komunitě. Dejte nám o tom vědět!
+Pokud pro vaši platformu zatím nemáme klientský ovladač, můžete psát mutace přímo pro naše webová API nebo si napsat
+vlastní ovladač. Pokud ho zveřejníte jako open source, může posloužit i ostatním. Dejte nám o něm vědět!
 
 </Note>
 
@@ -38,19 +53,19 @@ Všechny mutace schématu implementují rozhraní <LS to="j"><SourceClass>evita_
 
 ## Struktura
 
-Existují následující typy schémat:
+evitaDB používá tyto typy schémat:
 
 - [schéma katalogu](#katalog)
 - [schéma entity](#entita)
 - [schéma atributu](#atributy)
-- [schéma složeného atributu pro řazení](#složené-řaditelné-atributy)
+- [schéma složeného atributu pro řazení](#složené-atributy-pro-řazení)
 - [schéma asociovaných dat](#asociovaná-data)
 - [schéma reference](#reference)
 
 ### Katalog
 
-Schéma katalogu obsahuje seznam [schémat entit](#entita), `name` a `description` katalogu. Také uchovává
-slovník [globálních schémat atributů](#globální-schéma-atributu), která mohou být sdílena mezi více
+Schéma katalogu obsahuje seznam [schémat entit](#entita), název (`name`) a popis (`description`) katalogu.
+Uchovává také slovník [schémat globálních atributů](#schéma-globálního-atributu), která lze sdílet mezi více
 [schématy entit](#entita).
 
 <Note type="info">
@@ -60,14 +75,13 @@ slovník [globálních schémat atributů](#globální-schéma-atributu), která
 ##### Požadavky na názvy a varianty názvů
 </NoteTitle>
 
-Každý pojmenovaný datový objekt – [katalog](#katalog), [entita](#entita), [atribut](#atributy),
-[asociovaná data](#asociovaná-data) a [reference](#reference) musí být v rámci svého nadřazeného rozsahu
-jednoznačně identifikovatelný svým názvem.
+Každý pojmenovaný datový objekt ([katalog](#katalog), [entita](#entita), [atribut](#atributy),
+[asociovaná data](#asociovaná-data) nebo [reference](#reference)) musí mít v nadřazeném rozsahu jedinečný název.
 
-Logika validace názvů a rezervovaná slova jsou obsaženy ve třídě <LS to="j,e,r,g"><SourceClass>evita_common/src/main/java/io/evitadb/utils/ClassifierUtils.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Utils/ClassifierUtils.cs</SourceClass></LS>.
+Kontrolu názvů a vyhrazená slova najdete ve třídě <LS to="j,e,r,g"><SourceClass>evita_common/src/main/java/io/evitadb/utils/ClassifierUtils.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Utils/ClassifierUtils.cs</SourceClass></LS>.
 
-V každém schématu pojmenovaného objektu existuje také speciální vlastnost `nameVariants`. Obsahuje varianty
-názvu objektu v různých "vývojářských" notacích jako *camelCase*, *PascalCase*, *snake_case* a podobně. Kompletní
+Schéma každého pojmenovaného objektu má také vlastnost `nameVariants`. Obsahuje varianty názvu v různých
+konvencích zápisu, například *camelCase*, *PascalCase* a *snake_case*. Úplný
 výčet naleznete v
 <LS to="j,e,r,g"><SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/api/catalog/schemaApi/model/NameVariantsDescriptor.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Utils/NamingConvention.cs</SourceClass></LS>.
 
@@ -87,24 +101,24 @@ Mutace na nejvyšší úrovni:
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/engine/ModifyCatalogSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/ModifyCatalogSchemaMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/engine/ModifyCatalogSchemaNameMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/ModifyCatalogSchemaNameMutation.cs</SourceClass></LS>**
 
-V rámci `ModifyCatalogSchemaMutation` můžete použít mutace:
+V rámci `ModifyCatalogSchemaMutation` můžete použít tuto mutaci:
 
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/catalog/ModifyCatalogSchemaDescriptionMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/ModifyCatalogSchemaDescriptionMutation.cs</SourceClass></LS>**
 
-A [mutace entit na nejvyšší úrovni](#entita).
+Použít můžete i [mutace entit na nejvyšší úrovni](#entita).
 
 <LS to="j,c">
-Schéma katalogu je popsáno ve:
+Schéma katalogu popisuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/CatalogSchemaContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/ICatalogSchema.cs</SourceClass></LS>
 </LS>
 
 </Note>
 
-#### Globální schéma atributu
+#### Schéma globálního atributu
 
-Globální schéma atributu má stejnou strukturu jako [schéma atributu](#atributy) s jednou další
-charakteristikou. Globální atribut může být nastaven jako `uniqueGlobally`, což znamená, že hodnoty takového atributu musí být
-jedinečné napříč všemi entitami a typy entit v celém katalogu.
+Schéma globálního atributu má stejnou strukturu jako [schéma běžného atributu](#atributy). U globálního atributu
+navíc můžete nastavit `uniqueGlobally`. Jeho hodnoty pak musejí být jedinečné napříč všemi entitami všech typů
+v celém katalogu.
 
 <Note type="question">
 
@@ -113,15 +127,14 @@ jedinečné napříč všemi entitami a typy entit v celém katalogu.
 ##### K čemu je dobrá globální jedinečnost?
 </NoteTitle>
 
-Je užitečná například pro URL entity, které chceme mít přirozeně jedinečné mezi všemi entitami v katalogu. Globálně
-jedinečný atribut nám umožňuje požádat evitaDB o entitu s konkrétní hodnotou, aniž bychom předem znali její typ.
-To řeší případ, kdy do vaší aplikace dorazí nový požadavek a vy potřebujete zjistit, zda existuje entita,
-která mu odpovídá (bez ohledu na to, zda jde o produkt, kategorii, značku, skupinu nebo jakékoliv jiné typy ve vašem projektu).
+Hodí se například pro URL entit, které mají být jedinečné v celém katalogu. Podle globálně jedinečného atributu
+můžete vyhledat entitu s konkrétní hodnotou, aniž byste předem znali její typ. Když do aplikace dorazí požadavek,
+zjistíte tak, zda mu odpovídá nějaká entita, ať už jde o produkt, kategorii, značku, skupinu nebo jiný typ.
 </Note>
 
-Globální atribut může být také použit jako "definice slovníku" pro atribut, který je využíván ve více kolekcích entit,
-a chceme zajistit, že bude ve všech pojmenován a popsán stejně. Kolekce entit nemůže definovat atribut se stejným názvem
-jako globální atribut. Může pouze "použít" globální atribut s tímto názvem a tím sdílet jeho kompletní definici.
+Globální atribut může sloužit i jako společná definice atributu pro více kolekcí entit. Ve všech kolekcích pak
+má stejný název a popis. Kolekce nemůže definovat vlastní atribut se stejným názvem jako globální atribut.
+Může však použít globální atribut a převzít jeho úplnou definici.
 
 <Note type="info">
 
@@ -134,10 +147,10 @@ jako globální atribut. Může pouze "použít" globální atribut s tímto ná
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/attribute/UseGlobalAttributeSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Attributes/UseGlobalAttributeSchemaMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/attribute/SetAttributeSchemaGloballyUniqueMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Attributes/SetAttributeSchemaGloballyUniqueMutation.cs</SourceClass></LS>**
 
-A samozřejmě všechny [standardní mutace atributů](#atributy).
+Použít můžete i všechny [standardní mutace atributů](#atributy).
 
 <LS to="j,c">
-Globální schéma atributu je popsáno ve:
+Schéma globálního atributu popisuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/GlobalAttributeSchemaContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/IGlobalAttributeSchema.cs</SourceClass></LS>
 </LS>
@@ -146,19 +159,19 @@ Globální schéma atributu je popsáno ve:
 
 ### Entita
 
-Schéma entity obsahuje informace o `name`, `description` a:
+Schéma entity obsahuje název (`name`), popis (`description`) a následující údaje:
 
 - [povolení generování primárního klíče](#generování-primárního-klíče)
-- [limity evoluce](#evoluce)
+- [povolené automatické změny schématu](#evoluce)
 - [povolené jazyky a měny](#jazyky-a-měny)
 - [povolení hierarchické struktury](#umístění-v-hierarchii)
-- [povolení cenových informací](#ceny)
+- [povolení cen](#ceny)
 - [atributy](#atributy)
-- [složené atributy pro řazení](#složené-řaditelné-atributy)
+- [složené atributy pro řazení](#složené-atributy-pro-řazení)
 - [asociovaná data](#asociovaná-data)
 - [reference](#reference)
 
-Schéma entity může být označeno jako *zastaralé*, což se promítne do generované dokumentace webového API.
+Schéma entity můžete označit jako *zastaralé*. Označení se promítne do generované dokumentace webového API.
 
 <Note type="info">
 
@@ -184,7 +197,7 @@ V rámci `ModifyEntitySchemaMutation` můžete použít mutace:
 </LS>
 
 <LS to="j,c">
-Schéma entity je popsáno ve:
+Schéma entity popisuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/EntitySchemaContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/IEntitySchema.cs</SourceClass></LS>
 </LS>
@@ -193,9 +206,9 @@ Schéma entity je popsáno ve:
 
 #### Generování primárního klíče
 
-Pokud je povoleno generování primárního klíče, evitaDB přiřadí unikátní
+Pokud povolíte generování primárního klíče, evitaDB přiřadí každé nově vložené entitě jedinečné číslo typu
 <LS to="j,e,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS>
-<LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS> číslo nově vložené entitě.
+<LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>.
 Primární klíč vždy začíná hodnotou `1` a zvyšuje se o `1`. evitaDB zaručuje jeho jedinečnost v rámci stejného
 typu entity. Takto generované primární klíče jsou optimální pro binární operace ve využívaných datových strukturách.
 
@@ -214,30 +227,29 @@ V rámci `ModifyEntitySchemaMutation` můžete použít mutaci:
 
 #### Evoluce
 
-Doporučujeme přístup "schema-first", ale existují případy, kdy se nechcete zabývat schématem a chcete pouze
-vkládat a dotazovat data (například při rychlém prototypování). Když je vytvořen nový [katalog](data-model.md#katalog), je nastaven
-do režimu "automatické evoluce", kdy se schéma přizpůsobuje datům při prvním vložení. Pokud chcete mít nad schématem
-přísnou kontrolu, musíte evoluci omezit změnou výchozího schématu. V přísném režimu evitaDB vyhodí výjimku,
-pokud vstupní data porušují schéma.
+Doporučujeme nejprve definovat schéma. Někdy, například při rychlém prototypování, ale chcete jen vkládat data
+a dotazovat se na ně. Nový [katalog](data-model.md#katalog) používá režim automatické evoluce, ve kterém se schéma
+při prvním vložení přizpůsobí datům. Pokud chcete mít schéma plně pod kontrolou, omezte evoluci ve výchozím
+schématu. V přísném režimu evitaDB vyvolá výjimku, pokud vstupní data neodpovídají schématu.
 
-Stále musíte ručně vytvořit [kolekce entit](data-model.md#kolekce), ale poté můžete ihned vkládat
-svá data a schéma se podle toho vytvoří. Existující schémata budou při každém vkládání/aktualizaci entity stále validována –
-nebude vám dovoleno uložit stejný atribut jednou jako číslo a podruhé jako řetězec. První použití nastaví schéma,
-které musí být od té chvíle respektováno.
+[Kolekce entit](data-model.md#kolekce) i v tomto režimu vytvořte ručně. Poté můžete hned vkládat data a evitaDB
+podle nich vytvoří schéma. Při každém dalším vložení či aktualizaci entity ověří data vůči existujícímu schématu.
+Stejný atribut tedy nemůžete jednou uložit jako číslo a podruhé jako řetězec. První použití určí schéma,
+které musejí další zápisy dodržet.
 
 <Note type="info">
-Pokud má první entita svůj primární klíč, evitaDB očekává, že všechny entity budou mít při vkládání nastavený primární klíč.
-Pokud má první entita primární klíč nastaven na `NULL`, evitaDB pro vás vygeneruje primární klíče a odmítne
-externí primární klíče. Nová schémata atributů jsou implicitně vytvořena jako `nullable`, `filterable` a datové typy,
-které nejsou polem, jako `sortable`. To znamená, že klient může ihned filtrovat/řadit téměř podle čehokoliv, ale samotná databáze
-bude spotřebovávat mnoho prostředků. Reference budou vytvořeny jako `indexed`, ale ne `faceted`.
+Pokud při vložení první entity zadáte primární klíč, evitaDB ho bude vyžadovat i při vkládání všech dalších entit.
+Pokud u první entity nastavíte primární klíč na `NULL`, evitaDB bude klíče generovat a ručně zadané odmítne.
+Nová schémata atributů dostanou automaticky příznaky `nullable` a `filterable`. Atributy, jejichž typ není pole,
+dostanou i příznak `sortable`. Klient tak může hned filtrovat a řadit podle téměř libovolného atributu, databáze
+ale spotřebuje hodně prostředků. Reference se vytvářejí jako `indexed` bez příznaku `faceted`.
 </Note>
 
-Existuje několik dílčích uvolněných režimů mezi přísným a plně automatickým režimem evoluce – podrobnosti viz
+Mezi přísným a plně automatickým režimem evoluce existuje několik mezistupňů. Podrobnosti najdete v
 <LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/EvolutionMode.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/EvolutionMode.cs</SourceClass></LS>.
-Například – můžete přísně kontrolovat celé schéma, kromě nových definic jazyků nebo měn, které je
-povoleno přidávat automaticky při prvním použití.
+Můžete například nastavit přísnou kontrolu celého schématu a povolit automatické přidávání nových jazykových
+nastavení nebo měn při prvním použití.
 
 <Note type="info">
 
@@ -255,11 +267,11 @@ V rámci `ModifyEntitySchemaMutation` můžete použít mutace:
 
 #### Jazyky a měny
 
-Schéma určuje seznam povolených měn a jazyků. Předpokládáme, že seznam povolených měn/jazyků bude poměrně krátký
-(jednotky, maximálně nižší desítky) a pokud je systém zná předem, může generovat výčty pro každou z nich ve webových API.
-To pomáhá vývojářům psát dotazy s automatickým doplňováním. Dalším pozitivním efektem je, že e-commerce systémy
-často nerozšiřují seznam používaných měn nebo jazyků (protože je s tím spojeno mnoho manuálních operací) a mít povolenou
-množinu hlídanou systémem eliminuje možnost vložení neplatných cen nebo lokalizací omylem.
+Schéma určuje seznam povolených měn a jazykových nastavení. Předpokládáme, že obě skupiny mají jen několik, nejvýše
+nižší desítky položek. Pokud je systém zná předem, může pro každou skupinu vygenerovat ve webových API výčtový typ.
+Při psaní dotazů pak vývojářům pomáhá automatické doplňování. E-shopy obvykle seznam měn ani jazykových nastavení
+nerozšiřují často, protože každá změna vyžaduje hodně ruční práce. Kontrola povolených hodnot brání tomu, abyste
+omylem uložili cenu v nepovolené měně nebo nepovolenou lokalizaci.
 
 <Note type="question">
 
@@ -268,16 +280,16 @@ množinu hlídanou systémem eliminuje možnost vložení neplatných cen nebo l
 ##### Proč nejsou v schématu uvedeny ceníky, když měny ano?
 </NoteTitle>
 
-Ceníky jsou blíže "datům" než jazyky nebo měny. Sada ceníků se očekává, že se bude měnit velmi často
-a jejich počet může dosáhnout vysoké kardinality (tisíce, desetitisíce). Nebylo by praktické generovat
-výčtové hodnoty pro každý z nich a měnit schémata Web API pokaždé, když je ceník přidán nebo odebrán.
+Ceníky mají oproti jazykovým nastavením a měnám spíš povahu dat. Jejich seznam se může měnit velmi často a může
+obsahovat tisíce až desetitisíce položek. Generovat pro ceníky výčtové hodnoty a měnit schémata webových API
+pokaždé, když ceník přibude nebo zmizí, by nebylo praktické.
 </Note>
 
 <Note type="info">
 
 <NoteTitle toggles="false">
 
-##### Seznam mutací souvisejících s jazyky & měnami
+##### Seznam mutací souvisejících s jazyky a měnami
 </NoteTitle>
 
 V rámci `ModifyEntitySchemaMutation` můžete použít mutace:
@@ -291,36 +303,34 @@ V rámci `ModifyEntitySchemaMutation` můžete použít mutace:
 
 #### Umístění v hierarchii
 
-Pokud je povoleno umístění v hierarchii, mohou entity tohoto typu tvořit stromovou strukturu. Každá entita může mít maximálně
-jednoho rodiče a nula nebo více potomků. Ani hloubka stromu, ani počet sourozenců na každé úrovni není omezen.
+Pokud povolíte umístění v hierarchii, mohou entity daného typu tvořit strom. Každá entita může mít nejvýše jednoho
+rodiče a libovolný počet potomků. Hloubka stromu ani počet sourozenců na jedné úrovni nejsou omezené.
 
-Povolení umístění v hierarchii znamená vytvoření nového
-<SourceClass>evita_engine/src/main/java/io/evitadb/index/hierarchy/HierarchyIndex.java</SourceClass> pro daný
-typ entity. Pokud jiná entita odkazuje na hierarchickou entitu a reference je označena jako *indexed*, entity
-odkazující na každou hierarchickou entitu jsou indexovány zvlášť, což umožňuje rychlé vyhodnocení
-[filtračních podmínek `withinHierarchy`](../query/filtering/hierarchy.md). S úrovní indexace `FOR_FILTERING_AND_PARTITIONING`
-[indexing level](#indexování-referencí) dostane každá odkazovaná hierarchická entita svůj vlastní
-<SourceClass>evita_engine/src/main/java/io/evitadb/index/ReducedEntityIndex.java</SourceClass>, který také obsahuje
-redukované indexy atributů a cen odkazujících entit. S úrovní `FOR_FILTERING` dostane hierarchická entita
-odkazovaná více entitami také svůj vlastní
-<SourceClass>evita_engine/src/main/java/io/evitadb/index/ReducedEntityIndex.java</SourceClass>, zatímco entita
-odkazovaná pouze jednou entitou je uchována jako řádek v
+Po povolení hierarchie vytvoří evitaDB pro daný typ entity nový
+<SourceClass>evita_engine/src/main/java/io/evitadb/index/hierarchy/HierarchyIndex.java</SourceClass>.
+Pokud je reference na entitu v hierarchii označená jako *indexed*, evitaDB pro každý uzel indexuje odkazující
+entity zvlášť. Díky tomu rychle vyhodnotí [filtrovací omezení `withinHierarchy`](../query/filtering/hierarchy.md).
+Při [úrovni indexování](#indexování-referencí) `FOR_FILTERING_AND_PARTITIONING` má každá referencovaná entita
+v hierarchii vlastní <SourceClass>evita_engine/src/main/java/io/evitadb/index/ReducedEntityIndex.java</SourceClass>
+s redukovanými indexy atributů a cen odkazujících entit. Na úrovni `FOR_FILTERING` má entita v hierarchii,
+na kterou odkazuje více entit, také vlastní
+<SourceClass>evita_engine/src/main/java/io/evitadb/index/ReducedEntityIndex.java</SourceClass>. Pokud na ni odkazuje
+jen jedna entita, její oddíl se uloží jako řádek v
 <SourceClass>evita_engine/src/main/java/io/evitadb/index/VirtualReferencePartitionIndex.java</SourceClass> reference.
 
 ##### Osiřelé uzly hierarchie
 
-Typickým problémem při vytváření stromové struktury je pořadí, ve kterém jsou uzly do stromu připojovány. Aby byl strom
-konzistentní, mělo by se začít od kořenových uzlů a postupně sestupovat po ose jejich potomků. To však není vždy snadné,
-například při kopírování existujícího stromu do externího systému (pro skriptování je mnohem jednodušší a výkonnější
-indexovat dávkově podle přirozeného pořadí záznamů). Podobná situace nastává, když je potřeba odstranit mezilehlý uzel stromu,
-ale jeho potomky nikoliv. Můžeme vývojáře nutit, aby před odstraněním rodiče převedli potomky k jiným rodičům, ale často
-nemají přímou kontrolu nad pořadím operací a nemohou to snadno udělat.
+Při vytváření stromu záleží na pořadí, ve kterém do něj připojujete uzly. Aby byl strom konzistentní, měli byste
+začít od kořenových uzlů a postupovat k jejich potomkům. To může být obtížné při kopírování existujícího stromu
+do externího systému. Ve skriptu je mnohem jednodušší a rychlejší indexovat záznamy po dávkách v jejich přirozeném
+pořadí. Podobný problém nastává při odstranění vnitřního uzlu, jehož potomci mají ve stromu zůstat. Vývojáři by
+je mohli nejdřív připojit k jiným rodičům, často však nemohou přímo ovlivnit pořadí operací.
 
-Proto evitaDB rozpoznává tzv. **osiřelé uzly hierarchie**. Osiřelý uzel je uzel, který se deklaruje jako potomek
-rodičovského uzlu s určitým primárním klíčem, který evitaDB zatím nezná (nebo samotný osiřelý uzel). Osiřelé uzly se
-neúčastní vyhodnocování [dotazů na hierarchické struktury](../query/filtering/hierarchy.md),
-ale jsou přítomny v indexu. Pokud je uzel s odkazovaným primárním klíčem připojen do hlavního stromu hierarchie,
-osiřelé uzly (podstromy) jsou také připojeny. Tímto způsobem se strom hierarchie nakonec stane konzistentním.
+Proto evitaDB rozpoznává **osiřelé uzly hierarchie**. Osiřelý uzel odkazuje na rodiče s primárním klíčem, který
+evitaDB ještě nezná, nebo jeho rodič sám nemá místo v hlavním stromu. Osiřelé uzly jsou v indexu, ale
+[dotazy na hierarchii](../query/filtering/hierarchy.md) s nimi nepočítají. Jakmile se uzel s referencovaným
+primárním klíčem připojí k hlavnímu stromu, připojí se i jeho osiřelé uzly nebo celé podstromy. Strom se tak
+postupně dostane do konzistentního stavu.
 
 <Note type="info">
 
@@ -337,9 +347,9 @@ V rámci `ModifyEntitySchemaMutation` můžete použít mutaci:
 
 ### Ceny
 
-Pokud jsou ceny povoleny, mohou mít entity tohoto typu sadu cen přiřazených a mohou být
-[vyfiltrovány](../query/filtering/price.md) a [seřazeny](../query/ordering/price.md) podle cenových omezení. Jedna entita
-může mít nula nebo více cen (systém je navržen pro situace, kdy má entita desítky nebo stovky cen přiřazených).
+Pokud u daného typu entity povolíte ceny, můžete k entitám ukládat ceny a podle cenových omezení je
+[filtrovat](../query/filtering/price.md) i [řadit](../query/ordering/price.md). Entita může být bez ceny nebo mít
+libovolný počet cen. Systém počítá i s desítkami až stovkami cen u jedné entity.
 Pro každou kombinaci `priceList` a `currency` existuje speciální
 <SourceClass>evita_engine/src/main/java/io/evitadb/index/price/PriceListAndCurrencyPriceSuperIndex.java</SourceClass>.
 
@@ -347,7 +357,7 @@ Pro každou kombinaci `priceList` a `currency` existuje speciální
 
 <NoteTitle toggles="false">
 
-##### Seznam mutací souvisejících s umístěním v hierarchii
+##### Mutace pro nastavení cen
 </NoteTitle>
 
 V rámci `ModifyEntitySchemaMutation` můžete použít mutaci:
@@ -358,20 +368,25 @@ V rámci `ModifyEntitySchemaMutation` můžete použít mutaci:
 
 ### Atributy
 
-Typ entity může mít nula nebo více atributů. Systém je navržen pro situace, kdy má entita desítky atributů. Měli byste věnovat pozornost počtu atributů `filterable` / `sortable` / `unique`. Pro každý filterovatelný atribut existuje samostatná instance
-<SourceClass>evita_engine/src/main/java/io/evitadb/index/attribute/FilterIndex.java</SourceClass>, pro každý řaditelný atribut <SourceClass>evita_engine/src/main/java/io/evitadb/index/attribute/SortIndex.java</SourceClass> a pro každý unikátní atribut <SourceClass>evita_engine/src/main/java/io/evitadb/index/attribute/UniqueIndex.java</SourceClass>
-nebo <SourceClass>evita_engine/src/main/java/io/evitadb/index/attribute/GlobalUniqueIndex.java</SourceClass>. Atributy, které nejsou `filterable` / `sortable` / `unique`, nespotřebovávají operační paměť.
+Typ entity může mít libovolný počet atributů, včetně žádného. Systém počítá s desítkami atributů na entitu.
+Hlídejte si počet atributů s příznaky `filterable`, `sortable` a `unique`. Každý filtrovatelný atribut má
+vlastní index <SourceClass>evita_engine/src/main/java/io/evitadb/index/attribute/FilterIndex.java</SourceClass>,
+každý řaditelný atribut <SourceClass>evita_engine/src/main/java/io/evitadb/index/attribute/SortIndex.java</SourceClass>
+a každý jedinečný atribut <SourceClass>evita_engine/src/main/java/io/evitadb/index/attribute/UniqueIndex.java</SourceClass>
+nebo <SourceClass>evita_engine/src/main/java/io/evitadb/index/attribute/GlobalUniqueIndex.java</SourceClass>.
+Atributy bez příznaků `filterable`, `sortable` a `unique` nezabírají operační paměť.
 
-Atribut, který nese filtr index, může navíc využít [akcelerátor filtru](#akcelerátory-filtru), což přináší rychlejší odpovědi na určité podmínky za cenu větší paměti a vyšší zátěže při zápisu.
+Pro atribut s indexem pro filtrování můžete zapnout [akcelerátor filtrování](#akcelerátory-filtrování). Zrychlí
+vyhodnocení některých omezení, ale zabere víc paměti a přidá práci při zápisu.
 
 <LS to="j,e,r,g">
 
-Schéma atributu může být označeno jako `localized`, což znamená, že má smysl pouze v konkrétním
+Příznak `localized` ve schématu říká, že se atribut vztahuje ke konkrétnímu jazykovému a regionálnímu nastavení
 <LS to="j,e,r,g">[locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html)</LS>
 <LS to="c">[locale](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.cultureinfo)</LS>.
 </LS>
 
-Schéma atributu může být označeno jako *deprecated* (zastaralé), což se projeví i v generované dokumentaci webového API.
+Schéma atributu můžete označit jako *zastaralé*. Označení se promítne do generované dokumentace webového API.
 
 <Note type="info">
 
@@ -398,7 +413,7 @@ V rámci `ModifyEntitySchemaMutation` můžete použít mutace:
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/attribute/SetAttributeSchemaUniqueMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Attributes/SetAttributeSchemaUniqueMutation.cs</SourceClass></LS>**
 
 <LS to="j,c">
-Schéma atributu je popsáno zde:
+Schéma atributu popisuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/AttributeSchemaContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/IAttributeSchema.cs</SourceClass></LS>
 </LS>
@@ -412,43 +427,83 @@ Schéma atributu je popsáno zde:
 ##### Přejmenování atributu nepřenáší již uložená data
 </NoteTitle>
 
-`ModifyAttributeSchemaNameMutation` přesune atribut na nové jméno ve schématu – katalogu, entity nebo reference – a globální atribut je přejmenován ve všech entitách, které jej používají. Hodnoty entit, které jsou již uloženy, a indexy z nich vytvořené, zůstávají pod starým jménem; jejich přesun spolu se schématem je sledován v [issue #409](https://github.com/FgForrest/evitaDB/issues/409). Pokud kolekce obsahuje entity, přejmenování je přijato a server zapíše varování, ale filtrování a řazení podle nového jména najde jen entity zapsané po přejmenování. Atribut, který deklaruje [akcelerátor filtru](#akcelerátory-filtru), nelze přejmenovat v kolekci, která již obsahuje entity: index akcelerátoru lze spustit pouze pro jméno, pod kterým ještě nejsou žádné hodnoty, a protože přejmenování data nepřesouvá, může nové jméno stále obsahovat hodnoty atributu, který byl přejmenován nebo odstraněn. Spuštění indexu nad nimi by způsobilo selhání každého zápisu atributu i další načtení katalogu, proto je takové přejmenování odmítnuto, dokud issue #409 nepřenese uložená data spolu s ním.
+`ModifyAttributeSchemaNameMutation` přejmenuje atribut ve schématu katalogu, entity nebo reference. Globální
+atribut přejmenuje ve všech entitách, které ho používají. Už uložené hodnoty atributu a jejich indexy zůstanou
+pod starým názvem. Jejich přesun spolu se změnou schématu řeší [úloha č. 409](https://github.com/FgForrest/evitaDB/issues/409).
+Pokud kolekce obsahuje entity, server přejmenování povolí a zapíše varování. Při filtrování a řazení podle nového
+názvu pak najde jen entity zapsané po přejmenování. Pokud má atribut
+[akcelerátor filtrování](#akcelerátory-filtrování), v neprázdné kolekci ho nelze přejmenovat vůbec. Index akcelerátoru
+lze založit jen pro název, pod kterým zatím žádné hodnoty nejsou indexované. Přejmenování data nepřesouvá, takže
+pod novým názvem mohou zůstat hodnoty jiného, dříve přejmenovaného či odstraněného atributu. Založení indexu pro
+takový název by způsobilo chybu při každém zápisu atributu i při příštím načtení katalogu. Server proto takové
+přejmenování odmítá, dokud úloha č. 409 nevyřeší přesun uložených dat.
 
-Přejmenujte atribut před vložením první entity. Pro katalog, který již obsahuje data, je postup stejný jako pro [akcelerátory filtru](#tento-akcelerátor-nelze-zapnout-pro-již-existující-data): vytvořte nový katalog s přejmenovaným atributem, nahrajte do něj data a nahraďte jím původní katalog. Verze před 2026.3 ponechávaly atribut pod starým jménem vedle přejmenovaného; takový zbytek lze odstranit pomocí `RemoveAttributeSchemaMutation`.
+Přejmenujte atribut před vložením první entity. U katalogu, který už obsahuje data, postupujte stejně jako u
+[akcelerátorů filtrování](#tento-akcelerátor-nelze-zapnout-pro-již-existující-data). Vytvořte nový katalog s
+přejmenovaným atributem, nahrajte do něj data a nahraďte jím původní katalog. Verze před 2026.3 ponechávaly vedle
+přejmenovaného atributu také atribut pod původním názvem. Ten můžete odstranit pomocí `RemoveAttributeSchemaMutation`.
 
 </Note>
 
 #### Výchozí hodnota
 
-Atribut může mít definovanou výchozí hodnotu. Tato hodnota se použije při vytvoření nové entity, pokud není konkrétnímu atributu přiřazena žádná hodnota. V žádné jiné situaci na výchozí hodnotě nezáleží.
+Atributu můžete nastavit výchozí hodnotu. Použije se jen tehdy, když vytváříte novou entitu a hodnotu atributu neuvedete.
 
 #### Povolený počet desetinných míst
 
-Nastavení povolených desetinných míst (`indexedDecimalPlaces` ve schématu atributu) je optimalizace, která umožňuje převod bohatých číselných typů (například
-<LS to="j,e,r,g">[BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html)</LS><LS to="c">[decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decimal)</LS> pro přesné
-zobrazení čísel) na primitivní typ <LS to="j,e,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>, který je mnohem kompaktnější a lze jej využít pro rychlé binární vyhledávání v poli/bitsetu. Původní bohatý formát je stále přítomen v kontejneru atributu, ale interně databáze používá primitivní formu, pokud je atribut součástí podmínek filtru nebo řazení.
+Nastavení počtu desetinných míst (`indexedDecimalPlaces` ve schématu atributu) umožňuje při indexování převést
+přesné číselné typy jako
+<LS to="j,e,r,g">[BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html)</LS><LS to="c">[decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decimal)</LS>
+na primitivní typ
+<LS to="j,e,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>,
+který zabere výrazně méně místa a umožňuje rychlé binární vyhledávání v poli nebo bitsetu. V kontejneru atributu
+zůstává původní přesná hodnota. Pro filtrování a řazení databáze interně používá primitivní reprezentaci.
 
-Pro získání primitivní formy je číslo vynásobeno deseti na hodnotu povolených desetinných míst a zaokrouhleno na nejbližší celé číslo, v případě rovnosti směrem od nuly: při dvou povolených desetinných místech je `1.234` indexováno jako `123` a `1.235` jako `124`. Číslice za povolenými desetinnými místy nejsou odmítnuty – entita uchovává číslo přesně tak, jak bylo zapsáno, a vrací jej nezměněné, pouze indexy tyto číslice nevidí. Dvě čísla, která se zaokrouhlí na stejné celé číslo – při dvou povolených desetinných místech `1.2251` a `1.2349` jsou obě indexovány jako `123` – jsou tedy pro filtrování, řazení a unikátnost jedna hodnota: odpovídají stejným filtračním podmínkám, unikátní atribut přijme pouze jedno z nich a řazení podle atributu je považuje za stejná a řadí je podle primárního klíče. Číslo v podmínce filtru se zaokrouhluje stejným způsobem před porovnáním. Výjimkou je [compound řaditelný atribut](#složené-řaditelné-atributy) – ten řadí podle přesného čísla.
+Databáze číslo vynásobí deseti umocněnou na nastavený počet desetinných míst a výsledek zaokrouhlí na nejbližší
+celé číslo. Pokud leží přesně uprostřed, zaokrouhlí ho směrem od nuly. Při dvou desetinných místech tedy
+indexuje `1.234` jako `123` a `1.235` jako `124`. Entita přijímá i další desetinná místa a vrací číslo tak,
+jak bylo zapsané. Index tato místa nerozlišuje. Dvě čísla, která po převodu dávají stejné celé číslo, například
+`1.2251` a `1.2349`, která při dvou místech dávají `123`, mají pro filtrování, řazení a kontrolu jedinečnosti
+stejnou hodnotu. Splňují stejná filtrovací omezení, atribut s požadavkem na jedinečnost přijme jen jedno z nich
+a při řazení rozhodne primární klíč. Číslo ve filtrovacím omezení databáze před porovnáním zaokrouhlí stejně.
+[Složený atribut pro řazení](#složené-atributy-pro-řazení) je výjimka a řadí podle přesné hodnoty.
 
-Výchozí hodnota je nula povolených desetinných míst, takže atribut, který je nenastaví, je filtrován a řazen podle celých čísel. Průměrné hodnocení potřebuje alespoň jedno: při nule jsou `4.5` a `4.8` obě indexovány jako `5` a řazení podle hodnocení je nerozliší.
+Výchozí počet desetinných míst je nula. Bez vlastního nastavení tedy databáze filtruje a řadí podle celých čísel.
+Pro průměrné hodnocení potřebujete aspoň jedno desetinné místo. Bez něj se `4.5` i `4.8` indexují jako `5`
+a řazení podle hodnocení je nerozliší.
 
-Zaokrouhlování udržuje index malý: atribut může obsahovat velká celá čísla v některých entitách a mnoho desetinných míst v jiných a každé z nich se musí vejít do primitivní formy. Zvolte povolený počet desetinných míst tak, aby každé číslo vynásobené deseti na jejich hodnotu se stále vešlo do rozsahu int. Číslo, které se nevejde, nelze indexovat – zápis do filterovatelného, řaditelného nebo unikátního atributu selže s výjimkou a dotaz, který filtruje entity podle takového čísla, je odmítnut.
+Zaokrouhlování šetří místo v indexu. Tentýž atribut může v některých entitách obsahovat velká celá čísla a v
+jiných čísla s mnoha desetinnými místy. Všechny hodnoty se po převodu musejí vejít do primitivního typu. Zvolte
+proto počet desetinných míst tak, aby se každá hodnota po vynásobení deseti umocněnou na tento počet vešla do
+rozsahu typu int. Číslo mimo tento rozsah nelze indexovat. Zápis do filtrovatelného, řaditelného nebo jedinečného
+atributu vyvolá výjimku a dotaz s takovým číslem ve filtrovacím omezení databáze odmítne.
 
-Nastavte povolený počet desetinných míst před vložením první entity. evitaDB nepřekóduje hodnoty, které jsou již indexovány, když se nastavení změní. Pro katalog, který již obsahuje data, vytvořte nový katalog se změněným nastavením, nahrajte do něj data a nahraďte jím původní katalog. Přeindexování uložených dat při změně schématu je sledováno v [issue #409](https://github.com/FgForrest/evitaDB/issues/409).
+Počet desetinných míst nastavte před vložením první entity. Po změně nastavení evitaDB už indexované hodnoty
+nepřevede. Pokud katalog už obsahuje data, vytvořte nový katalog se změněným nastavením, nahrajte do něj data
+a nahraďte jím původní katalog. Přeindexování uložených dat při změně schématu řeší
+[úloha č. 409](https://github.com/FgForrest/evitaDB/issues/409).
 
-#### Akcelerátory filtru
+#### Akcelerátory filtrování
 
-Označení atributu jako `filterable` nebo `unique` vytvoří index, který najde entity podle přesné hodnoty nebo podle rozsahu hodnot, aniž by procházel ostatní. Ne každý dotaz však může takový index použít. *Podřetězcový* dotaz – „dej mi produkty, jejichž kód obsahuje někde `epix`“ – nemůže, protože index seřazený podle celých hodnot nic neříká o tom, co je uprostřed nich. evitaDB proto odpovídá tak, že zkoumá každou odlišnou hodnotu tohoto atributu jednu po druhé. Na kolekci s několika tisíci odlišnými hodnotami je to zcela rychlé; na kolekci se stovkami tisíc je to nejpomalejší část dotazu.
+Když atribut označíte jako `filterable` nebo `unique`, vznikne index, který najde entity podle přesné hodnoty
+nebo rozsahu hodnot a ostatní hodnoty nemusí procházet. Pro vyhledávání podřetězců, například pro dotaz
+„najděte produkty, jejichž kód obsahuje `epix`“, se index seřazený podle celých hodnot použít nedá. Z pořadí
+hodnot totiž nepoznáte, co obsahují uvnitř. evitaDB proto prochází jednotlivé různé hodnoty atributu. U kolekce
+s několika tisíci různých hodnot je to stále rychlé, u stovek tisíc hodnot jde o nejpomalejší část dotazu.
 
-**Akcelerátor filtru** je dodatečný index, který evitaDB udržuje vedle běžného indexu, aby na takový dotaz mohla odpovědět přímo. Akcelerátory nejsou nikdy zapínány automaticky: každý zabírá paměť po celou dobu, kdy jsou data načtena, a každý zápis nebo aktualizace tohoto atributu je kvůli tomu o něco dražší. Deklarujete pouze ty, které vaše dotazy skutečně potřebují, na atributech, které je skutečně potřebují, a za ostatní nic neplatíte.
+**Akcelerátor filtrování** je doplňkový index, který evitaDB udržuje vedle běžného indexu, aby mohla takový dotaz
+vyhodnotit přímo. Akcelerátory musíte zapnout výslovně. Každý zabírá paměť po celou dobu, kdy jsou data načtená,
+a přidává práci při každém zápisu či změně atributu. Zapínáte je tedy jen pro atributy, u kterých je vaše dotazy
+potřebují. Ostatní atributy tuto režii nemají.
 
 Dostupné akcelerátory jsou konstanty v
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/AttributeFilterAccelerator.java</SourceClass>.
-Každá konstanta označuje *schopnost, kterou index získává*, nikdy ne datovou strukturu, která ji poskytuje – struktura je interní detail a může se mezi verzemi měnit.
+Každá konstanta pojmenovává *funkci, kterou index získá*. Použitá datová struktura je interní detail a může se
+mezi verzemi měnit.
 
 ##### Deklarace akcelerátoru
 
-Akcelerátor se deklaruje na atributu, vedle `filterable` / `unique` / `sortable`, ale nezávisle na nich.
+Akcelerátor nastavíte u atributu vedle příznaků `filterable`, `unique` a `sortable` jako samostatnou volbu.
 
 <LS to="j">
 
@@ -464,51 +519,65 @@ entitySchemaBuilder
 
 </LS>
 
-Na builderu schématu atributu jsou dostupné čtyři metody:
+Builder schématu atributu nabízí čtyři metody:
 
 <dl>
     <dt>`acceleratedFor(accelerators...)`</dt>
-    <dd>deklaruje uvedené akcelerátory ve výchozím rozsahu – tedy pro entity, které jsou aktivní, nikoli archivované</dd>
+    <dd>nastaví uvedené akcelerátory ve výchozím rozsahu, tedy pro nearchivované entity</dd>
     <dt>`acceleratedForInScope(scope, accelerators...)`</dt>
-    <dd>deklaruje je pro jeden konkrétní [scope](#scopy), takže můžete akcelerovat živá data bez placení za stejný index nad archivovanými daty</dd>
+    <dd>nastaví je pro jeden konkrétní [rozsah](#rozsahy), takže můžete zrychlit dotazy nad živými daty bez režie
+    stejného indexu nad archivovanými daty</dd>
     <dt>`nonAcceleratedFor(accelerators...)`</dt>
     <dd>odebere uvedené akcelerátory ze všech rozsahů</dd>
     <dt>`nonAcceleratedForInScope(scope, accelerators...)`</dt>
     <dd>odebere je pouze z jednoho rozsahu</dd>
 </dl>
 
-Akcelerátor zrychluje **existující** index, takže musí existovat index, který akceleruje: rozsah, ve kterém jej deklarujete, musí být také `filterable` nebo `unique`, jinak je deklarace odmítnuta. Stačí jeden z těchto příznaků – `unique` atribut je indexován ve stejné struktuře jako `filterable` – není tedy nutné deklarovat oba jen kvůli akcelerátoru.
+Akcelerátor zrychluje **existující** index. Atribut proto musí mít v daném rozsahu příznak `filterable` nebo
+`unique`, jinak evitaDB nastavení odmítne. Jeden příznak stačí, protože atribut `unique` se indexuje ve stejné
+struktuře jako atribut `filterable`.
 
-##### Vyhledávání podřetězce
+##### Vyhledávání podřetězců
 
 `SUBSTRING_SEARCH` je aktuálně jediný akcelerátor. Zrychluje
-[`attributeContains`](../query/filtering/string.md#attribut-obsahuje) a
-[`attributeEndsWith`](../query/filtering/string.md#attribut-končí-na). Nikdy nemění *které* entity tyto podmínky vrátí – výsledky jsou identické s akcelerátorem i bez něj – pouze rychlost jejich nalezení.
+[`attributeContains`](../query/filtering/string.md#atribut-obsahuje) a
+[`attributeEndsWith`](../query/filtering/string.md#atribut-končí-řetězcem). Obě omezení vracejí stejné entity s akcelerátorem
+i bez něj. Liší se jen rychlost vyhledání.
 
-**Jak to funguje.** Každý další kompromis vychází přímo z tohoto principu, proto stojí za to jej popsat. Když je akcelerátor zapnutý, evitaDB rozdělí každou hodnotu atributu na překrývající se tříznakové sekvence: `garmin` se stane `gar`, `arm`, `rmi`, `min`. Pro každou takovou sekvenci si pamatuje, které hodnoty ji obsahují. Vyhledávací vzor se rozdělí stejným způsobem a pouze hodnota obsahující *všechny* sekvence vzoru může potenciálně odpovídat – evitaDB tedy protne tyto seznamy a pak přesně ověří hrst přeživších kandidátů. Místo zkoumání každé odlišné hodnoty zkoumá pouze ty, které už vypadají slibně.
+Při zapnutém akcelerátoru rozdělí evitaDB každou hodnotu atributu na překrývající se tříznakové sekvence. Z hodnoty
+`garmin` tak vzniknou `gar`, `arm`, `rmi` a `min`. U každé sekvence si databáze pamatuje, které hodnoty ji
+obsahují. Stejně rozdělí i hledaný vzor. Vyhovět mohou pouze hodnoty, které obsahují *všechny* jeho sekvence.
+evitaDB proto spočítá průnik příslušných seznamů a přesnou shodu ověří jen u zbývajících kandidátů. Nemusí tak
+kontrolovat každou hodnotu atributu.
 
 <Note type="question">
 
 <NoteTitle toggles="true">
 
-##### Proč není akcelerováno i `attributeStartsWith`?
+##### Proč akcelerátor nezrychluje i `attributeStartsWith`?
 
 </NoteTitle>
 
-Protože už je rychlé a akcelerátor by jej zpomalil. Hodnoty jsou drženy v seřazeném pořadí, takže vše začínající stejným prefixem je pohromadě: evitaDB skočí přímo na první takovou hodnotu a čte dál, dokud prefix odpovídá, aniž by se dotkla zbytku. Směrování přes akcelerátor by znamenalo protínání seznamů sekvencí a pak ověřování kandidátů – více práce pro stejný výsledek.
+Omezení je už teď rychlé a akcelerátor by ho zpomalil. Hodnoty jsou seřazené, takže ty se stejnou předponou leží
+vedle sebe. evitaDB najde první z nich a čte dál, dokud předpona odpovídá. Zbytek hodnot nemusí procházet.
+Použití akcelerátoru by vyžadovalo spočítat průnik seznamů sekvencí a ověřit kandidáty, což by pro stejný
+výsledek přidalo práci.
 
 </Note>
 
-**Kde jej lze deklarovat.** Při změně schématu se kontroluje každé z následujících pravidel a změna je odmítnuta, pokud není splněno:
+Při změně schématu evitaDB ověří všechny následující podmínky. Pokud některá neplatí, změnu odmítne.
 
 <dl>
     <dt>typ atributu je `String` nebo `String[]`</dt>
-    <dd>pouze text lze rozdělit na podřetězce; žádný jiný datový typ nelze</dd>
+    <dd>na podřetězce lze dělit pouze text</dd>
     <dt>jde o atribut entity, ne reference</dt>
-    <dd>atributy sdílené napříč celým katalogem také vyhovují, ale atributy připojené k
-    [reference](#reference) nikoli. Index je veden na úrovni kolekce entit a nikdy nevidí hodnoty uložené na referencích. Plán je tuto restrikci v budoucí verzi odstranit</dd>
+    <dd>vyhovují i atributy sdílené v celém katalogu. Index vzniká pro každou kolekci entit zvlášť a nezahrnuje
+    hodnoty atributů [referencí](#reference). Toto omezení plánujeme v některé z budoucích verzí odstranit</dd>
     <dt>kolekce entit ještě neobsahuje žádné entity</dt>
-    <dd>index se plní při vkládání entit a evitaDB nemá způsob, jak jej zpětně vytvořit pro již uložená data – akcelerátor tedy musí být deklarován před vložením první entity. Přijetí později by nezahrnulo pouze uložené entity: index čísluje odlišné hodnoty atributu od úplně první a hodnoty již uložené nelze očíslovat zpětně, takže další zápis atributu i další načtení katalogu by selhaly</dd>
+    <dd>index se plní při vkládání entit a evitaDB ho pro už uložená data neumí zpětně sestavit. Akcelerátor proto
+    nastavte před vložením první entity. Index čísluje různé hodnoty atributu od první vložené hodnoty a dříve uložené
+    hodnoty už zpětně očíslovat nelze. Pozdější zapnutí by způsobilo chybu při dalším zápisu atributu i při příštím
+    načtení katalogu</dd>
 </dl>
 
 <Note type="warning">
@@ -518,42 +587,73 @@ Protože už je rychlé a akcelerátor by jej zpomalil. Hodnoty jsou drženy v s
 ##### Tento akcelerátor nelze zapnout pro již existující data
 </NoteTitle>
 
-Protože deklarace je odmítnuta v kolekci, která již obsahuje entity, není možné akcelerátor zapnout v existujícím, naplněném katalogu přímo.
+V kolekci, která už obsahuje entity, evitaDB nastavení akcelerátoru odmítne. V naplněném katalogu ho tedy nelze
+zapnout přímo.
 
-Dnešní cesta je vytvořit nový katalog, deklarovat v něm akcelerátor před vložením jakýchkoli dat, nahrát do něj data a pak původní katalog nahradit novým. Počítejte s tím při plánování migrace – jde o plný reimport, nikoli jen úpravu schématu. Změny schématu, které přeindexují již uložená data, jsou sledovány v [issue #409](https://github.com/FgForrest/evitaDB/issues/409).
+Vytvořte nový katalog, nastavte v něm akcelerátor před vložením prvních dat, nahrajte do něj data a původní katalog
+jím nahraďte. Při plánování migrace počítejte s úplným opětovným importem. Změny schématu, při kterých se přeindexují
+uložená data, řeší [úloha č. 409](https://github.com/FgForrest/evitaDB/issues/409).
 
 </Note>
 
-**Rozhodování, které atributy akcelerovat.** Náklady na paměť se platí za každý atribut a jsou značné, proto toto rozhodnutí zasluhuje více pozornosti než prosté příznaky `filterable` / `sortable` / `unique`:
+Akcelerátor může u každého atributu zabrat hodně paměti. Jeho zapnutí proto zvažujte pečlivěji než běžné nastavení
+příznaků `filterable`, `sortable` a `unique`:
 
-- **Nejvíce profitují krátké hodnoty složené z mnoha různých znaků** – kódy produktů, katalogová čísla, názvy.
+- **Nejvíc získáte u krátkých hodnot s rozmanitými znaky**, například u kódů produktů, katalogových čísel a názvů.
   Čím rozmanitější znaky, tím vzácnější je každá tříznaková sekvence a tím méně kandidátů je třeba ověřit.
-- **Nejméně profitují dlouhé hodnoty složené z mála různých znaků.** Nejhorší případ je dlouhý čistě číselný identifikátor: s pouhými deseti číslicemi se některé tříciferné sekvence vyskytují ve třetině všech hodnot, takže průnik téměř nic nezúží a ověřovací krok stejně udělá většinu práce.
-- **Hodnoty kratší než tři znaky nelze indexovat vůbec** a stejně tak vzory pro hledání kratší než tři znaky – tyto dotazy tiše přepnou na zkoumání každé hodnoty. Atribut, který je dotazován pouze jedno- nebo dvouznakovými vzory, z akcelerátoru nic nezíská, ale stále za něj platí plnou cenu.
-- **Dvakrát zvažte hash, URL a dlouhý volný text.** Tyto atributy jsou nejdražší na akceleraci, protože téměř každá hodnota je odlišná a dlouhá. Na katalogu obsahu s přibližně milionem článků stál jeden dlouhý textový atribut sám asi 159 MB heapu, zatímco atribut, jehož hodnoty se často opakovaly, asi 21 MB. Akcelerace hrstky atributů, které byly skutečně hledány podřetězcem, stála asi 184 MB celkem; akcelerace všech textových atributů v tomtéž katalogu by stála 743 MB, většinu z toho by zabraly hash, identifikátory a URL, ve kterých nikdo nikdy nehledal.
+- **Nejméně získáte u dlouhých hodnot s malým počtem různých znaků.** Nejhůř v měření dopadl dlouhý identifikátor
+  složený jen z číslic. Při deseti různých znacích se některé trojice objevují ve třetině hodnot. Průnik tedy
+  výběr příliš nezúží a většina práce zůstane na ověření kandidátů.
+- **Akcelerátor nedokáže indexovat hodnoty kratší než tři znaky.** Ani při hledání vzoru kratšího než tři znaky
+  ho nelze použít a databáze automaticky projde všechny hodnoty. Pokud v atributu hledáte jen jednoznakové nebo
+  dvouznakové vzory, akcelerátor spotřebovává paměť a vyžaduje práci při zápisu, dotazy ale nezrychlí.
+- **Pečlivě zvažte použití u hashů, URL a dlouhého volného textu.** Tyto atributy zabírají v akcelerátoru nejvíc
+  místa, protože téměř každá hodnota je jiná a dlouhá. V obsahovém katalogu s přibližně milionem článků zabral
+  akcelerátor jediného atributu s dlouhými texty asi 159 MB heapu, zatímco u atributu s často se opakujícími
+  hodnotami asi 21 MB. Akcelerátory několika atributů, ve kterých se skutečně hledaly podřetězce, zabraly
+  dohromady asi 184 MB. Pro všechny textové atributy v témže katalogu by zabraly 743 MB, z větší části kvůli
+  hashům, identifikátorům a URL, ve kterých se podřetězce nikdy nehledaly.
 
-**evitaDB akcelerátor nemusí vždy použít, záměrně.** Před použitím odhadne engine, kolik hodnot lze vzorem vyloučit. Pokud je vzor tak častý, že by odpovídal velké části hodnot stejně, je průchod akcelerátorem pomalejší než prostý průchod a použije se místo toho prostý průchod. Tento odhad je záměrně opatrný, takže občas je dotaz prohledán, i když by akcelerátor odpověděl rychleji. Výsledky jsou v obou případech stejné.
+**evitaDB využívá akcelerátor podle odhadované náročnosti.** Nejprve odhadne, kolik hodnot může podle vzoru
+vyloučit. Pokud je vzor běžný a vyhověla by mu velká část hodnot, bývá rychlejší projít hodnoty přímo. Odhad
+je záměrně opatrný, takže evitaDB někdy projde hodnoty i tehdy, kdy by akcelerátor odpověděl rychleji. Výsledky
+jsou v obou případech stejné.
 
-**Dotazy zapsané z vnitřku read-write session jsou vždy prohledány.** Akcelerátor odpovídá z poslední publikované verze dat, takže nemůže vidět změny, které otevřená transakce provedla, ale ještě neuložila. Místo toho, aby vrátila odpověď, která je ignoruje, evitaDB přepne na průchod pro celý takový dotaz. To je důležité pro import nebo synchronizační úlohu, která čte s `attributeContains` ze stejné session, do které zapisuje: výsledky jsou správné, ale dorazí rychlostí průchodu. Pro akcelerovanou cestu čtěte ze samostatné read-only session (`evita.queryCatalog(...)`).
+**U dotazů v relaci pro čtení a zápis evitaDB vždy prochází hodnoty přímo.** Akcelerátor pracuje s poslední
+zveřejněnou verzí dat, takže nevidí změny, které běžící transakce ještě nepotvrdila. Aby se tyto změny promítly
+do výsledku, evitaDB pro celý dotaz použije přímý průchod. To je důležité například u importu nebo synchronizace,
+kdy čtete pomocí `attributeContains` ve stejné relaci, ve které zapisujete. Výsledky jsou správné, ale dotaz
+trvá stejně jako přímý průchod. Pokud chcete využít akcelerátor, čtěte v samostatné relaci pouze pro čtení
+(`evita.queryCatalog(...)`).
 
-### Složené řaditelné atributy
+### Složené atributy pro řazení
 
-Složený řaditelný atribut je virtuální atribut složený z hodnot několika jiných atributů, který lze použít pouze pro řazení. evitaDB vyžaduje předem připravený index řazení, aby mohla entity řadit. Tato skutečnost činí řazení mnohem rychlejším než ad-hoc řazení podle hodnoty atributu. Mechanismus řazení v evitaDB je také poněkud odlišný od toho, na co můžete být zvyklí. Pokud řadíte entity podle dvou atributů v klauzuli `orderBy` dotazu, evitaDB je nejprve seřadí podle prvního atributu (pokud je přítomen) a pak podle druhého (ale pouze ty, kde první atribut chybí). Když první řazení porovnává hodnoty řaditelného atributu nebo n-tice složeného atributu, primární klíče rozbíjejí remízy ve směru tohoto řazení. Atributy `Predecessor` a `ReferencedEntityPredecessor` následují své řetězcové pořadí. Pokud chceme použít rychlé „předřazené“ indexy, není jiná cesta,
-protože sekundární pořadí by nebylo známo až do času dotazu.
+Složený atribut pro řazení je virtuální atribut tvořený hodnotami několika jiných atributů. Slouží výhradně k
+řazení. evitaDB používá předem sestavený řadicí index, díky kterému řadí entity mnohem rychleji, než kdyby
+porovnávala hodnoty atributu až při dotazu. Pokud v `orderBy` uvedete dva samostatné atributy, evitaDB nejprve
+seřadí entity s prvním atributem. Podle druhého atributu pak řadí jen entity, kterým první chybí. Při shodě hodnot
+prvního jednoduchého či složeného atributu rozhoduje primární klíč ve stejném směru řazení. Atributy
+`Predecessor` a `ReferencedEntityPredecessor` se řadí podle pořadí v řetězci. Předem sestavené řadicí indexy
+jiný postup neumožňují, protože druhé kritérium je známé až při dotazu.
 
-Toto výchozí chování řazení podle více atributů není vždy žádoucí, proto evitaDB umožňuje definovat složený řaditelný atribut, což je virtuální atribut složený z hodnot několika jiných atributů. evitaDB také umožňuje určit pořadí „předřazeného“ chování (vzestupně/sestupně) pro každý z těchto atributů a také chování pro hodnoty NULL (první/poslední), pokud atribut v entitě zcela chybí. Složený řaditelný atribut se pak použije v klauzuli `orderBy` dotazu místo zadávání více jednotlivých atributů, aby bylo dosaženo očekávaného chování řazení při zachování rychlosti „předřazených“ indexů.
-Atributy typu `Predecessor` nebo `ReferencedEntityPredecessor` nemohou být složenými prvky.
+Pokud potřebujete řadit podle kombinace hodnot více atributů, můžete z nich vytvořit složený atribut pro řazení.
+U každé jeho složky zvolíte vzestupné či sestupné řazení a také to, zda se entity, kterým daná složka chybí,
+zařadí na začátek, nebo na konec. V `orderBy` pak uvedete jediný složený atribut. Získáte požadované pořadí
+a zachováte rychlost řazení podle předem sestaveného indexu.
+Atributy typu `Predecessor` ani `ReferencedEntityPredecessor` nemohou být složkami takového atributu.
 
-Složený řaditelný atribut je vytvořen pouze tehdy, pokud je v entitě přítomen alespoň jeden z jeho atributů. Tato skutečnost je
-zásadní pro standardní mechanismus řazení v evitaDB, kde jsou takové entity předány dalšímu řadiči definovanému v dotazu (nebo jsou řazeny podle primárního klíče vzestupně, pokud není definován žádný jiný řadič).
+Složený atribut pro řazení vznikne, jen pokud entita obsahuje alespoň jednu z jeho složek. Entity, kterým chybějí
+všechny tyto složky, se řadí podle dalšího kritéria v dotazu. Pokud žádné další kritérium není, řadí se vzestupně
+podle primárního klíče.
 
-Schéma složeného řaditelného atributu může být označeno jako *deprecated* (zastaralé), což se projeví i v generované dokumentaci webového API.
+Schéma složeného atributu pro řazení můžete označit jako *zastaralé*. Označení se promítne do generované
+dokumentace webového API.
 
 <Note type="info">
 
 <NoteTitle toggles="false">
 
-##### Seznam mutací souvisejících se složeným řaditelným atributem
+##### Mutace schématu složeného atributu pro řazení
 </NoteTitle>
 
 V rámci `ModifyEntitySchemaMutation` můžete použít mutace:
@@ -565,20 +665,20 @@ V rámci `ModifyEntitySchemaMutation` můžete použít mutace:
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/sortableAttributeCompound/ModifySortableAttributeCompoundSchemaDeprecationNoticeMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/SortableAttributeCompounds/ModifySortableAttributeCompoundSchemaDeprecationNoticeMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/sortableAttributeCompound/SetSortableAttributeCompoundSchemaIndexedMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/SortableAttributeCompounds/SetSortableAttributeCompoundIndexedMutation.cs</SourceClass></LS>**
 
-Schéma složeného řaditelného atributu je popsáno zde:
+Schéma složeného atributu pro řazení popisuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/SortableAttributeCompoundSchemaContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/ISortableAttributeCompoundSchema.cs</SourceClass></LS>
 
 </Note>
 
 ### Asociovaná data
 
-Typ entity může mít nula nebo více asociovaných dat. Systém je navržen pro situace, kdy má entita desítky asociovaných datových položek.
+Typ entity může mít libovolný počet položek asociovaných dat. Systém počítá s desítkami položek na entitu.
 
-Schéma asociovaných dat může být označeno jako `localized`, což znamená, že má smysl pouze v konkrétním
+Příznak `localized` ve schématu říká, že se asociovaná data vztahují ke konkrétnímu jazykovému a regionálnímu nastavení
 <LS to="j,e,r,g">[locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html)</LS>
 <LS to="c">[locale](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.cultureinfo)</LS>.
 
-Schéma asociovaných dat může být označeno jako *deprecated* (zastaralé), což se projeví i v generované dokumentaci webového API.
+Schéma asociovaných dat můžete označit jako *zastaralé*. Označení se promítne do generované dokumentace webového API.
 
 <Note type="info">
 
@@ -599,16 +699,21 @@ V rámci `ModifyEntitySchemaMutation` můžete použít mutace:
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/associatedData/SetAssociatedDataSchemaNullableMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/AssociatedData/SetAssociatedDataSchemaNullableMutation.cs</SourceClass></LS>**
 
 <LS to="j,c">
-Schéma asociovaných dat je popsáno zde: <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/AssociatedDataSchemaContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/IAssociatedDataSchema.cs</SourceClass></LS>
+Schéma asociovaných dat popisuje rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/AssociatedDataSchemaContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/IAssociatedDataSchema.cs</SourceClass></LS>.
 </LS>
 
 </Note>
 
 ### Reference
 
-Typ entity může mít žádné nebo více referencí. Reference mohou být spravované nebo nespravované. Spravované reference odkazují na entity ve stejném katalogu a evitaDB může kontrolovat jejich konzistenci. Nespravované reference odkazují na entity, které jsou spravovány externími systémy mimo rozsah evitaDB. Entita může mít samoreferenci, která odkazuje na stejný typ entity. Typ entity může mít několik referencí na stejný typ entity.
+Typ entity může mít libovolný počet referencí. Spravované reference odkazují na entity ve stejném katalogu
+a evitaDB může kontrolovat jejich konzistenci. Nespravované reference odkazují na entity, které spravují externí
+systémy. Reference může odkazovat i na stejný typ entity, ze kterého vychází. Jeden typ entity může mít několik
+referencí na tentýž cílový typ.
 
-Reference mohou mít žádné nebo více atributů, které platí pouze pro konkrétní „spojení“ mezi těmito dvěma instancemi entity. [Globální atribut](#globální-schéma-atributu) nemůže být použit jako atribut reference. Jinak platí pro atributy referencí stejná pravidla jako pro běžné atributy entity.
+Reference může mít libovolný počet atributů, které se vztahují pouze ke konkrétní vazbě mezi dvěma entitami.
+[Globální atribut](#schéma-globálního-atributu) nelze použít jako atribut reference. Jinak pro atributy referencí
+platí stejná pravidla jako pro běžné atributy entity.
 
 <Note type="info">
 
@@ -617,7 +722,7 @@ Reference mohou mít žádné nebo více atributů, které platí pouze pro konk
 ##### Seznam mutací souvisejících s referencí
 </NoteTitle>
 
-V rámci `ModifyEntitySchemaMutation` můžete použít mutaci:
+V rámci `ModifyEntitySchemaMutation` můžete použít tyto mutace:
 
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/CreateReferenceSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/CreateReferenceSchemaMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/CreateReflectedReferenceSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/CreateReflectedReferenceSchemaMutation.cs</SourceClass></LS>**
@@ -639,7 +744,7 @@ V rámci `ModifyEntitySchemaMutation` můžete použít mutaci:
 `ModifyReferenceAttributeSchemaMutation` očekává vnořené [mutace atributů](#atributy).
 
 <LS to="j,c">
-Schéma reference je popsáno zde:
+Schéma reference popisují rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReferenceSchemaContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/IReferenceSchema.cs</SourceClass></LS> a
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReflectedReferenceSchemaContract.java</SourceClass></LS>
@@ -648,9 +753,12 @@ Schéma reference je popsáno zde:
 
 </Note>
 
-#### Směrovost reference
+#### Směr reference
 
-Reference jsou svou povahou jednosměrné, což znamená, že pokud reference směřuje z entity A na entitu B, neznamená to, že entita B automaticky odkazuje na entitu A. Je možné nastavit obousměrnou referenci vytvořením tzv. „odrážené reference“ na druhém typu entity a identifikací původní reference, která má být odrážena. Odrážená reference může, ale nemusí dědit atributy z původní reference, a může si také definovat své vlastní samostatné atributy. Toto lze popsat následujícím ERD diagramem:
+Reference jsou jednosměrné. Pokud entita A odkazuje na entitu B, entita B automaticky neodkazuje zpět na entitu A.
+Obousměrnou vazbu vytvoříte tak, že u druhého typu entity definujete reflektovanou referenci a určíte, ke které
+původní referenci patří. Reflektovaná reference může dědit atributy původní reference a může mít i vlastní atributy.
+Vztah ukazuje následující diagram entit a vztahů:
 
 ```mermaid
 erDiagram
@@ -668,183 +776,321 @@ erDiagram
     }
 ```
 
-Odrážená reference musí zdědit každý atribut použitý v děděných složených a řaditelných atributech; jinak
-validace schématu odmítne schéma při uzavření session nebo při aktivaci katalogu.
-Dědte i chybějící atributy, nebo složený atribut vylučte podle jména ve stejném filtru dědičnosti, například
-`withAttributesInheritedExcept("label", "validityLabel")`. Odrážená reference, která dědí pouze vyjmenované atributy
-(`withAttributesInherited(...)`), vynechá složený atribut, pokud není v tomto seznamu.
-Složený atribut deklarovaný přímo na odrážené referenci je odmítnut stejným způsobem, pokud používá atribut, který odrážená reference již nedědí, a protože žádný filtr dědičnosti jej neodstraňuje, znovu jeho atributy zdědte, nebo jej odstraňte pomocí `withoutSortableAttributeCompound(...)`.
+Reflektovaná reference musí zdědit každý atribut, který používá některý ze zděděných složených atributů pro řazení.
+Jinak evitaDB schéma odmítne při uzavření relace nebo při aktivaci katalogu. Zahrňte proto do dědění i chybějící
+atributy, nebo ve stejném filtru dědičnosti vylučte složený atribut podle názvu, například pomocí
+`withAttributesInheritedExcept("label", "validityLabel")`. Pokud pomocí `withAttributesInherited(...)` dědíte jen
+vyjmenované atributy, složený atribut do seznamu nezařazujte. Stejné pravidlo platí pro složený atribut definovaný
+přímo u reflektované reference, pokud používá atribut, který už reference nedědí. Filtr dědičnosti takový složený
+atribut neodstraní. Buď znovu povolte dědění jeho složek, nebo ho odstraňte pomocí `withoutSortableAttributeCompound(...)`.
 
-Odrážené reference jsou automaticky vytvářeny, aktualizovány a odstraňovány při manipulaci s původní referencí. Funguje to i opačně – při manipulaci s odráženou referencí je aktualizována i původní reference.
+Při vytvoření, změně nebo odstranění původní reference evitaDB automaticky vytvoří, změní nebo odstraní i
+reflektovanou referenci. Změny fungují i opačným směrem. Změníte-li reflektovanou referenci, aktualizuje se původní.
 
 <Note type="warning">
 
-Existuje jemný rozdíl mezi původní referencí a odráženou referencí. Původní reference může existovat, i když odkazovaná entita (zatím) neexistuje (reference je osiřelá). Na druhou stranu, když vytvoříte odráženou referenci, odkazovaná entita musí existovat. Je to proto, že odrážená reference okamžitě vytvoří původní referenci a ta musí mít platný cíl. Toto chování je potřeba pro udržení
-konzistence při přesouvání entit mezi různými [scopami](#scopy), které zacházejí s původními a odráženými referencemi odlišně.
+Původní reference může existovat i v době, kdy referencovaná entita ještě neexistuje. V takovém případě je
+reference osiřelá. Při vytvoření reflektované reference už referencovaná entita existovat musí. Současně totiž
+vzniká i původní reference a ta musí mít platný cíl. Toto pravidlo udržuje data konzistentní při přesunu entit
+mezi [rozsahy](#rozsahy), které s původními a reflektovanými referencemi zacházejí různě.
 
 </Note>
 
-Pokud reference obsahuje atribut, který není definován na druhé straně, a reference je vytvořena – chybějící atribut na druhé straně je vytvořen s jeho výchozí hodnotou (pokud taková výchozí hodnota není definována, je vyhozena výjimka).
+Pokud při vytvoření reference některý atribut na druhé straně chybí, evitaDB ho tam doplní s výchozí hodnotou.
+Pokud atribut výchozí hodnotu nemá, evitaDB vyvolá výjimku.
 
 #### Indexování referencí
 
-Pro každou z referencí definovaných ve schématu entity musíte zvolit úroveň indexování. K dispozici jsou tři úrovně <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReferenceIndexType.java</SourceClass>:
+Pro každou referenci ve schématu entity zvolte jednu ze tří úrovní indexování
+<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReferenceIndexType.java</SourceClass>:
 
 <dl>
     <dt>NONE</dt>
-    <dd>Reference nemá žádný dostupný index. To znamená, že reference nemůže být použita v žádném dotazu pro filtrování nebo řazení. Tento typ použijte, pokud nepotřebujete filtrovat ani řadit podle existence reference nebo jakéhokoliv atributu reference a chcete minimalizovat využití paměti a disku.</dd>
+    <dd>Reference nemá vlastní index. Tuto úroveň použijte, pokud podle existence reference ani podle jejích
+    atributů nepotřebujete filtrovat nebo řadit a chcete šetřit paměť i místo na disku.</dd>
     <dt>FOR_FILTERING</dt>
-    <dd>Reference má pouze základní index, který je nezbytný pro interpretaci podmínek filtru [`referencedEntityHaving`](../query/filtering/references.md) a omezení řazení [`referenceProperty`](../query/ordering/reference.md). Toto je minimální úroveň indexování, která umožňuje filtrování podle existence reference a atributů reference. Tento typ použijte, pokud potřebujete základní možnosti filtrování referencí, ale chcete minimalizovat využití paměti a disku. Je vhodný pro reference, které nejsou často používány ve složitých dotazech nebo když je optimalizace úložiště důležitější než výkon dotazů. Toto je doporučený výchozí typ indexování pro reference a je dostačující pro většinu případů použití.</dd>
+    <dd>Reference má základní index pro filtrovací omezení [`referencedEntityHaving`](../query/filtering/references.md)
+    a omezení řazení [`referenceProperty`](../query/ordering/reference.md). Jde o nejnižší úroveň indexování,
+    která umožňuje filtrovat podle existence reference a jejích atributů. Hodí se pro základní filtrování
+    referencí při nízké spotřebě paměti a místa na disku, zejména pokud reference zřídka používáte ve složitých
+    dotazech nebo pokud má úspora místa přednost před výkonem dotazů. Tuto úroveň doporučujeme jako výchozí.
+    Ve většině případů stačí.</dd>
     <dt>FOR_FILTERING_AND_PARTITIONING</dt>
-    <dd>Reference má základní index, který je nezbytný pro podmínky filtru [`referencedEntityHaving`](../query/filtering/references.md) a interpretaci omezení řazení [`referenceProperty`](../query/ordering/reference.md), a také partitioningové indexy pro hlavní typ entity (tj. typ entity, který obsahuje schéma reference), což může výrazně urychlit vykonání dotazu, pokud je reference součástí filtrování dotazu. Toto pokročilé indexování vytváří další datové struktury, které umožňují efektivnější vykonání dotazu rozdělením dat podle vztahů referencí. To může významně zlepšit výkon u složitých dotazů, které zahrnují filtrování referencí, zejména při práci s velkými datovými sadami. Tento typ použijte, pokud je filtrování referencí často používáno v dotazech a výkon dotazů je kritický. Uvědomte si, že tato možnost vyžaduje více paměti a diskového prostoru ve srovnání s úrovní `FOR_FILTERING`.</dd>
+    <dd>Reference má základní index pro filtrovací omezení [`referencedEntityHaving`](../query/filtering/references.md)
+    a omezení řazení [`referenceProperty`](../query/ordering/reference.md) a navíc indexové oddíly pro zdrojový
+    typ entity, který obsahuje schéma reference. Tato úroveň vytváří další datové struktury rozdělené podle
+    referencí. Mohou výrazně zrychlit složité dotazy, které filtrují podle reference, zejména nad velkými datovými
+    sadami. Tuto úroveň použijte, pokud podle referencí filtrujete často a záleží vám na výkonu dotazů. Spotřebuje
+    více paměti a místa na disku než úroveň `FOR_FILTERING`.</dd>
 </dl>
 
-Partitioningové indexy jsou reprezentovány <SourceClass>evita_engine/src/main/java/io/evitadb/index/ReducedEntityIndex.java</SourceClass> a takový index je vytvořen pro každou referenci použitou v jakékoliv entitě ve schématu a bude obsahovat podmnožinu atributových, cenových a dalších indexů redukovaných pouze na entity s danou referencí. Popišme si to na příkladu – řekněme, že máme typ entity `Product`, která má referenci `categories` na entitu typu `Category`, která je indexována jako `FOR_FILTERING_AND_PARTITIONING`. Představme si, že potřebujeme najít všechny produkty zařazené do konkrétní kategorie, které zároveň splňují dalších deset podmínek (jsou publikované, aktuálně platné, mají dostupnou cenu v uživatelském ceníku a v EUR atd.). Takový dotaz můžeme vyhodnotit nad jedním velkým indexem, kde jsou tyto informace dostupné pro všechny známé produkty v databázi, nebo (pokud použijeme partitioning) můžeme využít mnohem menší index, ve kterém najdeme všechny potřebné informace pouze pro produkty, které mají platnou vazbu na kategorii, pro kterou tento dotaz vyhodnocujeme. Logicky bude odpověď na dotaz výrazně rychlejší, protože množství prohledávaných dat je výrazně menší. Nevýhodou tohoto přístupu je, že vyžaduje poměrně velké množství paměťového prostoru.
+Indexové oddíly mají podobu <SourceClass>evita_engine/src/main/java/io/evitadb/index/ReducedEntityIndex.java</SourceClass>.
+Pro každou referencovanou entitu vznikne oddíl, který obsahuje atributové, cenové a další indexy omezené na entity,
+které na ni odkazují. Představte si typ entity `Product` s referencí `categories` na typ entity `Category`.
+Reference má úroveň indexování `FOR_FILTERING_AND_PARTITIONING`. Chcete najít všechny produkty v určité kategorii,
+které zároveň splňují deset dalších omezení. Mají být například zveřejněné, aktuálně platné a mít dostupnou cenu
+v eurech v ceníku uživatele. Dotaz lze vyhodnotit nad jediným velkým indexem s údaji o všech produktech v databázi.
+S indexovými oddíly postačí mnohem menší index s údaji o produktech, které mají vazbu na požadovanou kategorii.
+Databáze tak prohledá mnohem méně dat a odpoví rychleji. Oddíly ovšem zabírají poměrně hodně paměti.
 
 ##### Indexované komponenty
 
-Úroveň indexování rozhoduje, kolik toho je pro referenci indexováno, indexované komponenty určují, které rodiny indexů se vůbec vytvářejí. Každý rozsah, ve kterém je reference indexována, nese sadu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReferenceIndexedComponents.java</SourceClass>:
+Úroveň indexování určuje, kolik se toho pro referenci indexuje. Indexované komponenty určují, které druhy indexů
+se vůbec vytvoří. Pro každý rozsah, kde je reference indexovaná, platí sada komponent
+<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReferenceIndexedComponents.java</SourceClass>:
 
 <dl>
     <dt>REFERENCED_ENTITY</dt>
-    <dd>Vytváří indexy klíčované referencovanou entitou. Každý dotaz nad referencí je čte:
+    <dd>Vytváří indexy, ve kterých je klíčem referencovaná entita. Tyto indexy čte každý dotaz nad referencí:
     [`referenceHaving`](../query/filtering/references.md#reference-having) se všemi vnitřními omezeními,
     [`hierarchyWithin`](../query/filtering/hierarchy.md) nad referencí, [`facetHaving`](../query/filtering/references.md#facet-having),
     řazení podle [`referenceProperty`](../query/ordering/reference.md), filtrování a řazení uvnitř
-    [`referenceContent`](../query/requirements/fetching.md#referenční-obsah), hierarchie a histogramy reference v extra výsledcích. Je to výchozí nastavení a **každý rozsah, ve kterém je reference indexována, jej musí obsahovat** –
-    schéma, které jej v indexovaném rozsahu vynechá, je odmítnuto při uzavření session, která schéma změnila.</dd>
+    [`referenceContent`](../query/requirements/fetching.md#obsah-referencí) i hierarchie a histogramy reference
+    v doplňkových výsledcích. Jde o výchozí nastavení a **každý rozsah, kde je reference indexovaná, musí tuto
+    komponentu obsahovat**. Pokud v takovém rozsahu chybí, evitaDB při uzavření relace, která schéma změnila,
+    schéma odmítne.</dd>
     <dt>REFERENCED_GROUP_ENTITY</dt>
-    <dd>Navíc vytváří indexy klíčované skupinovou entitou reference, které čte [`groupHaving`](../query/filtering/references.md#group-having). Platí pro reference se skupinovým typem a seskupená reference s [histogramy](#histogramy-referencí) jej potřebuje v každém rozsahu, ve kterém je rozdělována do skupin.</dd>
+    <dd>Navíc vytváří indexy, ve kterých je klíčem skupinová entita reference. Tyto indexy čte
+    [`groupHaving`](../query/filtering/references.md#group-having). Komponenta platí pro reference s typem skupiny.
+    Seskupená reference s [histogramy](#histogramy-referencí) ji potřebuje v každém rozsahu, ve kterém má zapnuté
+    indexování histogramů.</dd>
 </dl>
 
-Skupinové indexy nemohou nahradit indexy entit: reference bez skupiny není v žádném skupinovém indexu a skupinový index slučuje všechny reference jedné entity sdílející skupinu, takže podmínky na jednu konkrétní referenci v něm nelze rozlišit.
+Skupinové indexy nemohou nahradit indexy podle referencovaných entit. Referenci bez skupiny neobsahuje žádný
+skupinový index a všechny reference jedné entity ve stejné skupině v něm splývají. Nelze v něm tedy vyhodnotit
+omezení pro jednu konkrétní referenci.
 
-[Reflektovaná reference](#směrovost-reference) dědí indexované komponenty reference, kterou reflektuje, pokud si nedefinuje vlastní. Pokud je definuje, každý rozsah, ve kterém je indexována a který není v deklaraci jmenován, dostane `REFERENCED_ENTITY`.
+[Reflektovaná reference](#směr-reference) dědí indexované komponenty původní reference, pokud nemá vlastní
+nastavení. Má-li vlastní nastavení, použije se `REFERENCED_ENTITY` v každém rozsahu, ve kterém je reference
+indexovaná a který v nastavení není výslovně uvedený.
 
-##### Facety referencí
+##### Fasety referencí
 
-Pokud je reference označena jako *faceted*, je pro typ entity vytvořen speciální <SourceClass>evita_engine/src/main/java/io/evitadb/index/facet/FacetReferenceIndex.java</SourceClass>. Tento index obsahuje optimalizované datové struktury pro výpočet [souhrnu referencí](../query/requirements/reference.md#souhrn-referencí) — počty a statistiky, které pohánějí filtrování ve stylu zaškrtávacích políček v e-commerce UI (např. "Značka: Nike (42), Adidas (31), Puma (18)").
+Když u reference zapnete *faceted*, evitaDB pro daný typ entity vytvoří index
+<SourceClass>evita_engine/src/main/java/io/evitadb/index/facet/FacetReferenceIndex.java</SourceClass>. Obsahuje struktury
+optimalizované pro výpočet [souhrnu referencí](../query/requirements/reference.md#souhrn-referencí). Počty a statistiky
+ze souhrnu se používají například ve filtrech e-shopů se zaškrtávacími políčky („Značka: Nike (42), Adidas (31),
+Puma (18)“).
 
-Když je reference označena jako faceted, všechny její instance jsou vloženy do facetového indexu referencí. Reference mohou (ale nemusí) být organizovány do skupin facet, které odkazují na *řízený* nebo *neřízený* typ entity. Facetový index je budován při **indexování** — při vytváření nebo aktualizaci entit — takže výpočet [souhrnu referencí](../query/requirements/reference.md#souhrn-referencí) při dotazu čte přímo předem připravený index a běží na plnou rychlost.
+Po zapnutí faset pro referenci se všechny její instance zařazují do indexu faset. Reference můžete volitelně
+seskupit do skupin faset, které odkazují na *spravovaný* nebo *nespravovaný* typ entity. Index faset vzniká už
+při **indexování**, tedy při vytvoření nebo změně entity. Při výpočtu
+[souhrnu referencí](../query/requirements/reference.md#souhrn-referencí) tak dotaz čte přímo připravený index.
 
-Ve výchozím nastavení se **každá** instance faceted reference účastní facetového indexu. Možnost [podmíněného indexování](#podmíněné-indexování-pomocí-výrazů) popsaná níže vám umožňuje toto zúžit pomocí výrazu.
+Ve výchozím nastavení se do indexu faset zahrne **každá** instance reference s fasetami. Pomocí
+[podmíněného indexování](#podmíněné-indexování-pomocí-výrazů) můžete výrazem určit, které instance se mají zahrnout.
 
 <Note type="warning">
 
 <NoteTitle toggles="false">
 
-##### Označení reference jako indexované nebo faceted zpětně neindexuje již existující data
+##### Indexování referencí a faset se nevztahuje na dříve uložená data
 </NoteTitle>
 
-Reference a facetové indexy jsou plněny při vkládání a aktualizaci entit a evitaDB nemá způsob, jak je sestavit pro entity, které jsou již uložené. Když se uložená reference stane indexovanou nebo faceted v určitém rozsahu, nebo získá [indexovanou komponentu](#indexované-komponenty) tamtéž, zatímco kolekce obsahuje entity, změna schématu je přijata a server zapíše varování, ale filtrování podle reference –
+Indexy referencí a faset evitaDB plní při vkládání nebo aktualizaci entit. Pro už uložené entity je zpětně
+sestavit neumí. Pokud v neprázdné kolekci pro referenci v některém rozsahu zapnete indexování či fasety nebo
+přidáte [indexovanou komponentu](#indexované-komponenty), server změnu přijme a zapíše varování. Při filtrování
+podle reference přes
 [`referenceHaving`](../query/filtering/references.md#reference-having),
 [`groupHaving`](../query/filtering/references.md#group-having),
-[`facetHaving`](../query/filtering/references.md#facet-having) – najde pouze entity zapsané po změně, a [souhrn referencí](../query/requirements/reference.md#souhrn-referencí) počítá pouze je.
+nebo [`facetHaving`](../query/filtering/references.md#facet-having) pak najde jen entity zapsané po změně. Jen ty
+započítá i do [souhrnu referencí](../query/requirements/reference.md#souhrn-referencí).
 
-Deklarujte indexování a faceting reference před vložením první entity. Pro katalog, který již data obsahuje, je postup stejný jako u [akcelerátorů filtru](#tento-akcelerátor-nelze-zapnout-pro-již-existující-data): vytvořte nový katalog, který deklaruje nastavení, nahrajte do něj data a nahraďte jím původní katalog.
+Indexování a fasety reference nastavte před vložením první entity. Pokud katalog už obsahuje data, postupujte
+stejně jako u [akcelerátorů filtrování](#tento-akcelerátor-nelze-zapnout-pro-již-existující-data). Vytvořte nový katalog
+s požadovaným nastavením, nahrajte do něj data a nahraďte jím původní katalog.
 
 </Note>
 
 ##### Histogramy referencí
 
-evitaDB dokáže spočítat [histogramy](../query/requirements/histogram.md) pro jakýkoli číselný filtrovatelný atribut entity pomocí požadavku `attributeHistogram`. Tento přístup však vyžaduje, aby klient explicitně pojmenoval každý atribut, pro který chce histogramy. Pokud se sada relevantních atributů dynamicky mění — například když různé skupiny parametrů produktu potřebují různé prezentace filtrů (některé jako zaškrtávací políčka, jiné jako posuvníky rozsahu) — musí si klient udržovat vlastní mapovací logiku, která rozhoduje, pro které atributy histogramy požadovat. To vytváří složitou middleware a logiku cachování na straně klienta.
+Pomocí požadavku `attributeHistogram` umí evitaDB spočítat [histogram](../query/requirements/histogram.md) pro
+jakýkoli číselný filtrovatelný atribut entity. Klient ale musí výslovně uvést všechny atributy, pro které
+histogram potřebuje. Pokud se jejich sada mění, například když se některé skupiny parametrů produktu zobrazují
+jako zaškrtávací políčka a jiné jako posuvníky, musí klient sám určit, pro které atributy si o histogram říct.
+To komplikuje mezivrstvu i ukládání výsledků do cache na straně klienta.
 
-**Indexování histogramů po skupinách (bucketed histogram indexing)** na referencích toto řeší tím, že histogramy jsou plnohodnotnou součástí schématu reference. Když je reference označena jako *bucketed*, evitaDB vytváří a udržuje index histogramu vedle facetového indexu. Tyto histogramy na úrovni reference jsou pak **automaticky zahrnuty do [souhrnu referencí](../query/requirements/reference.md#souhrn-referencí)** — stejně jako facety. Klient jednoduše požádá o souhrn a obdrží jak počty pro facety ve stylu zaškrtávacích políček, tak intervalové histogramy v jedné odpovědi, bez nutnosti pojmenovávat jednotlivé atributy.
+**Indexování histogramů referencí** umožňuje definovat histogram přímo ve schématu reference. Pokud u reference
+zapnete *bucketed*, evitaDB vedle indexu faset vytváří a udržuje index histogramu. Histogramy referencí se stejně
+jako fasety **automaticky zahrnují do [souhrnu referencí](../query/requirements/reference.md#souhrn-referencí)**.
+Klient si vyžádá souhrn a v jediné odpovědi dostane počty pro zaškrtávací fasety i histogramy pro posuvníky.
+Jednotlivé atributy vyjmenovávat nemusí.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Facetové zaškrtávací políčka a bucketed posuvníky na jedné referenci
+##### Fasety a posuvníky rozsahu v jedné referenci
 
 </NoteTitle>
 
-Představte si entitu Product s referencí `parameterValues` na ParameterValue, seskupenou podle Parameter. Každá skupina parametrů má atribut `inputWidgetType`, který určuje, jak má být prezentována uživateli:
+Představte si entitu Product s referencí `parameterValues` na entitu ParameterValue a skupinami typu Parameter.
+Každá skupina parametrů má atribut `inputWidgetType`, který určuje způsob zobrazení uživateli:
 
-- Parametry s `inputWidgetType == 'CHECKBOX'` → reference je **faceted** (uživatelé vybírají pomocí zaškrtávacích políček)
-- Parametry s `inputWidgetType == 'INTERVAL'` → reference je **bucketed** pro histogram (uživatelé posouvají rozsah)
+- Parametry s `inputWidgetType == 'CHECKBOX'` mají **fasety** (uživatelé vybírají pomocí zaškrtávacích políček).
+- Parametry s `inputWidgetType == 'INTERVAL'` mají **histogramy** (uživatelé vybírají rozsah posuvníkem).
 
-Obě úpravy koexistují v jedné definici reference. [Podmíněné výrazy](#podmíněné-indexování-pomocí-výrazů) (`facetedPartially` a `bucketedPartially`) nasměrují každou skupinu do příslušného typu indexu při indexování.
+Oba způsoby zobrazení můžete použít v jedné definici reference. Při indexování
+[podmíněné výrazy](#podmíněné-indexování-pomocí-výrazů) (`facetedPartially` a `bucketedPartially`) zařadí každou
+skupinu do příslušného typu indexu.
 
 </Note>
 
-Při definici histogramu zadáváte **výraz pro hodnotu** — [EvitaEL výraz](../query/expression-language.md), který určuje, jakou hodnotu atributu uložit jako hodnotu bucketu histogramu pro každou instanci reference. Například `$reference.referencedEntity.attributes['basicUnitValue']` získá atribut `basicUnitValue` z referencované entity. Každá reference může v každém rozsahu definovat více **pojmenovaných indexů histogramů** — název histogramu identifikuje slot indexu a různé rozsahy mohou pro stejný název použít různé výrazy pro hodnotu.
+Při definici histogramu zadáte **výraz pro hodnotu**. Jde o [výraz v EvitaEL](../query/expression-language.md),
+který určuje hodnotu atributu pro zařazení každé instance reference do bucketu histogramu. Například
+`$reference.referencedEntity.attributes['basicUnitValue']` načte atribut `basicUnitValue` z referencované entity.
+Pro jednu referenci můžete v každém rozsahu definovat více **pojmenovaných indexů histogramů**. Název histogramu
+určuje index a v různých rozsazích může mít histogram stejného názvu různé výrazy pro hodnotu.
 
-Výraz pro hodnotu je jeden čtený atribut v jednom ze čtyř tvarů — `$reference.attributes['x']`, `$reference.localizedAttributes['x']`, `$reference.referencedEntity.attributes['x']` nebo `$reference.referencedEntity.localizedAttributes['x']` (`?.` lze použít pro bezpečnou navigaci při hodnotě null) — volitelně následovaný číselnou výchozí hodnotou, např. `$reference.attributes['x'] ?? 0`. Cokoliv jiného — operátor, funkce, závorky kolem výrazu, index za atributem, druhý atribut nebo výchozí hodnota, která není číslo — je při definici schématu odmítnuto.
+Výraz pro hodnotu čte jediný atribut v jednom ze čtyř tvarů: `$reference.attributes['x']`,
+`$reference.localizedAttributes['x']`, `$reference.referencedEntity.attributes['x']` nebo
+`$reference.referencedEntity.localizedAttributes['x']`. Pomocí `?.` můžete bezpečně přistupovat k hodnotě, i když
+část cesty chybí. Volitelně můžete přidat číselnou výchozí hodnotu, například `$reference.attributes['x'] ?? 0`.
+Při definici schématu evitaDB odmítne jiné operátory, funkce, závorky kolem výrazu, index za atributem, druhý
+atribut nebo nečíselnou výchozí hodnotu.
 
-Výraz pro hodnotu může vyhodnotit buď na **skalární číselný** atribut (`Byte`, `Short`, `Integer`, `Long`, `BigDecimal`), nebo na **číselný rozsah** atribut (`ByteNumberRange`, `ShortNumberRange`, `IntegerNumberRange`, `LongNumberRange`, `BigDecimalNumberRange`). Jakýkoli jiný typ — včetně `DateTimeRange` a nečíselných skalárů — je při definici schématu odmítnut. Stejně jako facety jsou všechna data histogramu budována při **indexování** — výraz pro hodnotu je vyhodnocen při vytváření nebo aktualizaci entit a dotazovací engine čte přímo předem připravený index bez jakéhokoliv vyhodnocování výrazu.
+Výraz pro hodnotu může vrátit buď **skalární číselnou hodnotu** (`Byte`, `Short`, `Integer`, `Long`, `BigDecimal`),
+nebo **číselný interval** (`ByteNumberRange`, `ShortNumberRange`, `IntegerNumberRange`, `LongNumberRange`,
+`BigDecimalNumberRange`). Všechny ostatní typy včetně `DateTimeRange` a nečíselných skalárních typů evitaDB
+při definici schématu odmítne. Stejně jako u faset vznikají všechna data histogramu už při **indexování**.
+evitaDB vyhodnotí výraz při vytvoření nebo aktualizaci entity a při dotazu čte připravený index.
 
-###### Zdroje histogramu typu rozsah
+###### Histogramy z číselných intervalů
 
-Pokud výraz pro hodnotu vyhodnotí na atribut typu `NumberRange`, instance reference nepřispívá jediným bodem — přispívá celým intervalem `[from, to]`. evitaDB indexuje krajní body rozsahu a při dotazu je každá instance reference započítána do **každého bucketu histogramu, se kterým se její interval překrývá**, s uzavřenou intervalovou sémantikou (rozsah je započítán jak na dolní, tak na horní hranici). Jediná instance reference, jejíž rozsah pokrývá několik bucketů, tedy zvýší počet výskytů *každého* z těchto bucketů. Hodnoty `min` / `max` histogramu jsou převzaty z nejnižšího `from` a nejvyššího `to` napříč přispívajícími rozsahy a otevřené rozsahy (neomezené `from` nebo `to`) se účastní od / do příslušného konce rozsahu. Skalární a rozsahové histogramy mohou koexistovat na stejné referenci pod různými názvy histogramů.
+Pokud výraz pro hodnotu čte atribut typu `NumberRange`, instance reference přispívá celým intervalem
+`[from, to]`. evitaDB indexuje jeho krajní body a při dotazu instanci započítá do **každého bucketu histogramu,
+se kterým se interval překrývá**. Interval je uzavřený, takže se počítá i dolní a horní mez. Jedna instance
+reference s intervalem přes několik bucketů tak zvýší počet výskytů v každém z nich. Hodnoty `min` a `max`
+histogramu odpovídají nejnižšímu `from` a nejvyššímu `to` ze započtených intervalů. Interval bez dolní nebo
+horní meze (neomezené `from` nebo `to`) přispívá od odpovídajícího okraje rozpětí nebo až k němu. Na jedné
+referenci můžete pod různými názvy používat histogramy skalárních hodnot i intervalů.
 
 <Note type="info">
 
-Protože jeden prvek může spadat do více bucketů najednou, `overallCount` rozsahového histogramu (a součet výskytů bucketů) počítá **(instance × překrytý bucket)**, nikoli jedinečné instance referencí — obvykle je větší než počet přispívajících instancí. Toto je záměrné: interval dostupnosti nebo platnosti by měl "vyplnit" každou pozici posuvníku, kterou pokrývá.
+Protože jedna instance reference může přispět do několika bucketů, `overallCount` histogramu intervalů sečte
+**všechny dvojice instance a překrytý bucket**. Totéž platí pro součet počtů výskytů ve všech bucketech. Výsledek
+bývá vyšší než počet jednotlivých instancí. Interval dostupnosti nebo platnosti tak pokryje každou polohu
+posuvníku, která do něj spadá.
 
-Na rozdíl od skalárních zdrojů nesmí rozsahový zdroj deklarovat výchozí hodnotu `?? value`. Chybějící rozsah jednoduše nepřispívá ničím místo toho, aby se zhroutil na bodovou hodnotu, takže zadání výchozí hodnoty je při definici schématu odmítnuto.
+Výchozí hodnotu `?? value` lze zadat jen pro skalární zdroj. Chybějící interval do histogramu ničím nepřispívá.
+Výchozí hodnotu pro intervalový zdroj proto evitaDB při definici schématu odmítne.
 
 </Note>
 
-Data histogramu jsou udržována ve stejných redukovaných indexech entit, které obsahují data facety — `ReducedGroupEntityIndex` pro seskupené reference a `ReferencedTypeEntityIndex` pro neseskupené reference. Díky tomu je výpočet histogramu při dotazu stejně rychlý jako výpočet souhrnu facety: data jsou již rozdělená a připravená.
+evitaDB udržuje data histogramů ve stejných redukovaných indexech entit jako data faset. Pro seskupené reference
+používá `ReducedGroupEntityIndex`, pro neseskupené `ReferencedTypeEntityIndex`. Data jsou předem rozdělená
+a připravená, takže výpočet histogramu při dotazu je stejně rychlý jako výpočet souhrnu faset.
 
 ##### Podmíněné indexování pomocí výrazů
 
-Jak [indexování facety](#facety-referencí), tak [histogramy referencí](#histogramy-referencí) podporují podmíněnou účast pomocí `facetedPartially` a `bucketedPartially`. Výraz `facetedPartially` určuje, které instance referencí jsou zahrnuty do facetového indexu; výraz `bucketedPartially` určuje, které se účastní histogramového indexu. Pokud reference obsahuje jak facety, tak histogramy, podmíněné výrazy mohou rozdělit instance referencí do různých typů indexů — například nasměrovat parametry zaškrtávacích políček do facetového indexu a intervalové parametry do histogramového indexu, vše v jedné definici reference.
+[Indexování faset](#fasety-referencí) i [histogramy referencí](#histogramy-referencí) umožňují zařazovat instance
+reference podle podmínek `facetedPartially` a `bucketedPartially`. Výraz `facetedPartially` vybírá instance
+do indexu faset a výraz `bucketedPartially`
+do indexu histogramů. Pokud reference používá fasety i histogramy, můžete podmíněnými výrazy rozdělit instance
+mezi oba typy indexů. Například parametry pro zaškrtávací políčka přidáte do indexu faset a parametry pro
+posuvníky do indexu histogramů. Obě podmínky patří do jedné definice reference.
 
-Oba výrazy používají stejný jazyk [EvitaEL výrazů](../query/expression-language.md) a jsou **vyhodnocovány při indexování** — tedy při vytváření nebo aktualizaci entit. Výsledek výrazu určuje, zda je každá jednotlivá instance reference přidána do nebo odebrána z příslušného indexu. Výrazy nehrají žádnou roli při dotazu; v té době již indexy obsahují pouze instance referencí, které prošly jejich podmínkami, a výpočet souhrnu běží na plnou rychlost.
+Oba výrazy používají jazyk [EvitaEL](../query/expression-language.md) a evitaDB je **vyhodnocuje při indexování**,
+tedy při vytvoření nebo změně entity. Podle výsledku přidá instanci reference do příslušného indexu nebo ji z něj
+odebere. Při dotazu už indexy obsahují pouze instance, které splnily podmínky. Při výpočtu souhrnu tedy není
+třeba výrazy znovu vyhodnocovat.
 
-**Přiřazení podle histogramu (`assignedWhen`).** `bucketedPartially` je *brána na úrovni reference* — rozhoduje, které instance referencí jsou vůbec způsobilé pro bucketed indexování. Pojmenovaný histogram může navíc deklarovat selektor `assignedWhen`, který se aplikuje **nad touto branou**: mezi již způsobilými instancemi rozhoduje, které přispívají *tomuto konkrétnímu* histogramu. Obě podmínky jsou kombinovány pomocí AND (`bucketedPartially && assignedWhen`). Protože každý pojmenovaný histogram nese svůj vlastní `assignedWhen`, několik histogramů na jedné referenci může vybírat překrývající se nebo disjunktní množiny instancí — instance přispívá do *každého* histogramu, jehož `assignedWhen` se vyhodnotí jako `true`, plus do každého histogramu, který `assignedWhen` vůbec nedefinuje. Stejně jako ostatní podmíněné výrazy je `assignedWhen` vyhodnocován při indexování a používá stejné datové cesty `$entity` / `$reference` popsané níže.
+**Přiřazení ke konkrétnímu histogramu (`assignedWhen`).** Výraz `bucketedPartially` určuje, které instance
+reference se mohou vůbec zařadit do histogramů. Pojmenovaný histogram může přidat vlastní podmínku `assignedWhen`
+a z vyhovujících instancí vybrat ty, které mají přispět právě do něj. Platit musí obě podmínky
+(`bucketedPartially && assignedWhen`). Více histogramů jedné reference tak může vybírat překrývající se i disjunktní
+množiny instancí. Každý histogram má vlastní `assignedWhen`. Každá instance, která projde podmínkou reference,
+přispívá do všech histogramů, jejichž `assignedWhen` se vyhodnotí jako `true`, i do všech histogramů, které
+`assignedWhen` nemají. Stejně jako jiné podmíněné výrazy se `assignedWhen` vyhodnocuje při indexování.
+Používá stejné datové cesty přes `$entity`
+a `$reference`, které jsou popsané níže.
 
 **Dostupné datové cesty ve výrazu:**
 
-Výraz dostává dvě kontextové proměnné — `$entity` (vlastnická entita) a `$reference` (konkrétní reference, která je vyhodnocována). Prostřednictvím nich můžete přistupovat k datům na vlastnické entitě, samotné referenci a — maximálně o jeden skok — na referencované entitě, skupinové entitě nebo nadřazené entitě.
+Výraz má k dispozici dvě kontextové proměnné, `$entity` (entita, které reference patří) a `$reference` (právě
+vyhodnocovaná reference). Můžete přes ně číst data vlastníka a samotné reference. Dál smíte přejít nejvýše
+o jednu vazbu, tedy k referencované entitě, skupinové entitě nebo rodiči vlastníka.
 
-Podmínky histogramu a facety se liší v tom, co mohou číst. evitaDB udržuje histogram aktuální tím, že odebere příspěvek reference před změnou čehokoliv, co její výrazy čtou, a přidá jej znovu po změně, takže podmínka histogramu může číst pouze data, jejichž změny evitaDB sleduje. Podmínka facety tímto omezením vázána není.
+Podmínky histogramu a fasety mohou číst různé údaje. Před změnou dat, která výraz histogramu čte, evitaDB příspěvek
+reference z histogramu odebere a po změně ho znovu přidá. Podmínka histogramu proto může číst jen data, jejichž
+změny evitaDB sleduje. Podmínka fasety toto omezení nemá.
 
 **Podmínka histogramu** (`bucketedPartially` a `assignedWhen`) může číst:
 
-- `$reference.referencedEntity.attributes['x']` — atributy referencované entity (např. kontrola `status` referencované kategorie)
-- `$reference.groupEntity?.attributes['x']` — atributy skupinové entity (použijte `?.` pro bezpečnou navigaci, protože skupina může chybět)
-- `$reference.attributes['x']` — atributy na úrovni reference (atributy na samotném odkazu)
-- `$reference.referencedPrimaryKey` — primární klíč referencované entity (integer)
-- `$entity.attributes['x']` — atributy vlastnické entity
-- `$entity.associatedData['x']` — asociovaná data vlastnické entity
-- `$entity.primaryKey` — primární klíč vlastnické entity (integer)
-- `$entity.parentEntity.attributes['x']` — atributy hierarchického rodiče vlastnické entity (rodič je stejný typ entity — toto je cesta napříč entitami)
-- `$entity.parentEntity != null` — kontrola, zda má vlastnická entita vůbec rodiče
+- `$reference.referencedEntity.attributes['x']` – atributy referencované entity (například `status` referencované kategorie)
+- `$reference.groupEntity?.attributes['x']` – atributy skupinové entity (skupina může chybět, proto použijte `?.`)
+- `$reference.attributes['x']` – atributy samotné reference
+- `$reference.referencedPrimaryKey` – primární klíč referencované entity (celé číslo)
+- `$entity.attributes['x']` – atributy vlastníka reference
+- `$entity.associatedData['x']` – asociovaná data vlastníka reference
+- `$entity.primaryKey` – primární klíč vlastníka reference (celé číslo)
+- `$entity.parentEntity.attributes['x']` – atributy rodiče vlastníka v hierarchii (přechod k jiné entitě stejného typu)
+- `$entity.parentEntity != null` – kontrola, zda má vlastník reference rodiče
 
-Lokalizovaný atribut nebo asociovaná data se čtou pro jeden jazyk: `$entity.localizedAttributes['x']['en']`, `$entity.localizedAssociatedData['x']['en']` nebo `$reference.referencedEntity.localizedAttributes['x']['en']`. Výraz může s těmito hodnotami počítat — porovnání, booleovské a aritmetické operátory, `??`, `?.`, matematické funkce a u hodnoty typu seznam `size()`, `any(...)`, `all(...)`, `none(...)` nebo spread, jehož predikát nebo mapování čte prvek jako `$`. Název atributu nebo asociovaných dat musí být řetězcový literál. Jazyk nebo index pole může být vypočítán, ale nesmí číst `$entity` nebo `$reference`; uvnitř predikátu nebo spread mapování může číst prvek `$`, např. `$entity.associatedData['rows'].any($[$.size() - 1] > 0)`.
+Lokalizovaný atribut nebo asociovaná data se čtou pro jedno jazykové nastavení, například
+`$entity.localizedAttributes['x']['en']`, `$entity.localizedAssociatedData['x']['en']` nebo
+`$reference.referencedEntity.localizedAttributes['x']['en']`. Výraz může hodnoty porovnávat a používat logické
+i aritmetické operátory, `??`, `?.` a matematické funkce. U seznamů může použít `size()`, `any(...)`,
+`all(...)`, `none(...)` nebo spread. Predikát či mapování přistupuje k prvku přes `$`. Název atributu nebo
+asociovaných dat musí být řetězcový literál. Jazykové nastavení nebo index pole lze vypočítat, výraz pro tento
+výpočet však nesmí číst `$entity` ani `$reference`. Uvnitř predikátu nebo mapování ve spreadu může číst prvek
+`$`, například `$entity.associatedData['rows'].any($[$.size() - 1] > 0)`.
 
 Podmínka histogramu **nesmí** číst:
 
-- jiné reference vlastníka (`$entity.references['x']`), ani reference, asociovaná data, jazyky nebo rodiče referencované, skupinové nebo nadřazené entity
-- cokoliv, co závisí na tom, jaké jazyky entita má: `$entity.locales`, `$entity.allLocales` nebo lokalizovanou hodnotu jako celek (bez jazyka, např. `$entity.localizedAttributes['x'].size()`)
+- jiné reference vlastníka (`$entity.references['x']`) ani reference, asociovaná data, jazyková nastavení
+  nebo hierarchického rodiče kterékoli z entit, ke kterým lze přejít
+- nic, co závisí na tom, jaká jazyková nastavení entita má. Patří sem `$entity.locales`, `$entity.allLocales`
+  nebo celá lokalizovaná hodnota bez výběru jazyka, například `$entity.localizedAttributes['x'].size()`
 - `$entity.scope`
-- `$reference.localizedAttributes` — hodnota histogramu ji může číst, podmínka nikoliv
-- samotnou referencovanou, skupinovou nebo nadřazenou entitu, její primární klíč nebo scope — lze číst pouze její atributy; výjimkou je `$entity.parentEntity != null`
-- data `$entity` nebo `$reference` uvnitř predikátu, spread mapování nebo klíče — například `$entity.attributes['tags'].any($ == $entity.attributes['code'])`
-- vlastnost nebo prvek na pevném indexu nebo klíči výsledku `??` nebo `*?` mimo predikát, spread mapování nebo klíč — například `($entity.attributes['tags'] ?? $entity.attributes['fallbackTags'])[0]`; aplikujte krok na každý operand `??` zvlášť
+- `$reference.localizedAttributes` (číst je smí výraz pro hodnotu histogramu)
+- samotnou referencovanou nebo skupinovou entitu ani rodiče vlastníka, jejich primární klíče nebo rozsahy. Číst
+  lze jejich atributy a výjimkou je kontrola `$entity.parentEntity != null`
+- data `$entity` nebo `$reference` uvnitř predikátu, mapování ve spreadu nebo výrazu pro klíč, například
+  `$entity.attributes['tags'].any($ == $entity.attributes['code'])`
+- vlastnost nebo prvek na pevném indexu či klíči z výsledku `??` nebo `*?`, pokud čtení probíhá mimo predikát,
+  mapování ve spreadu nebo výraz pro klíč. Například u `($entity.attributes['tags'] ?? $entity.attributes['fallbackTags'])[0]`
+  přesuňte čtení prvku ke každému operandu `??` zvlášť
 
-**Podmínka facety** (`facetedPartially`) může číst vše výše uvedené a navíc i další, včetně ostatních referencí vlastníka a referencí a jejich atributů referencované, skupinové nebo nadřazené entity. Například `$reference.referencedEntity.references['tag'].any(($.attributes['weight'] ?? 0) > 5)` ověřuje, zda má některá reference `tag` na referencované entitě atribut `weight` větší než 5.
+**Podmínka fasety** (`facetedPartially`) může číst i údaje, které podmínka histogramu číst nesmí. Patří sem další
+reference vlastníka i reference a jejich atributy u referencované či skupinové entity nebo u rodiče vlastníka.
+Například `$reference.referencedEntity.references['tag'].any(($.attributes['weight'] ?? 0) > 5)` ověří,
+zda některá reference `tag` referencované entity má hodnotu atributu `weight` větší než 5.
 
 Žádný indexovací výraz nesmí číst:
 
-- `version` nebo `dropped` — evitaDB tyto hodnoty spravuje sama, ne prostřednictvím vašich mutací
+- `version` ani `dropped`, protože tyto hodnoty spravuje sama evitaDB
 - ceny nebo vlastnosti, které neexistují (například `$entity.parent` nebo `$reference.group`)
-- data pojmenovaná čímkoliv jiným než řetězcovým literálem přímo v hranatých závorkách, například `$entity.attributes['a' + 'b']` nebo `$entity.attributes[('status')]`
-- atribut, asociovaná data nebo referenci pojmenovanou na výsledku `??` nebo `*?`, i když řetězcovým literálem, například `($entity.attributes ?? null)['status']` — pojmenujte ji na samotném kontejneru, např. `$entity.attributes['status']`
-- výsledek `random()` nebo proměnnou jinou než `$entity`, `$reference` a `$` v predikátu nebo spread mapování
-- referencovanou nebo skupinovou entitu reference dosaženou přes `$entity.references[...]` nebo přes reference jiné entity — při indexování je vždy `null`
-- jazyky entity podle jejich pozice: jejich pořadí není stabilní, takže `$entity.locales[0]`, `.entries[0]` lokalizované hodnoty nebo porovnání seznamu jazyků s čímkoliv kromě `null` jsou odmítnuty — použijte `size()`, `any(...)`, `all(...)` nebo `none(...)` místo toho
+- údaje, jejichž název není v hranatých závorkách zapsaný přímo jako řetězcový literál. Nepřípustné jsou například
+  `$entity.attributes['a' + 'b']` nebo `$entity.attributes[('status')]`
+- atribut, asociovaná data nebo referenci pojmenovanou na výsledku `??` nebo `*?`, a to ani řetězcovým literálem.
+  Například v zápisu `($entity.attributes ?? null)['status']` přesuňte název přímo ke kontejneru jako
+  `$entity.attributes['status']`
+- výsledek `random()` ani jiné proměnné než `$entity`, `$reference` a `$` uvnitř predikátu nebo mapování ve spreadu
+- referencovanou nebo skupinovou entitu reference, ke které jste se dostali přes `$entity.references[...]` nebo
+  reference jiné entity. Při indexování je její hodnota vždy `null`
+- jazyková nastavení entity podle jejich pozice. Jejich pořadí není stabilní, proto evitaDB odmítne
+  `$entity.locales[0]`, přístup přes `.entries[0]` u lokalizované hodnoty i porovnání seznamu jazykových nastavení
+  s jinou hodnotou než `null`. Použijte `size()`, `any(...)`, `all(...)` nebo `none(...)`
 
-evitaDB tyto pravidla kontroluje při definici schématu a odmítne změnu, která je porušuje, s chybovou zprávou pojmenovávající výraz, data, která nesmí číst, a důvod. Kontroluje je znovu při načítání katalogu: katalog, jehož uložené schéma obsahuje výraz, který tato pravidla odmítají, nelze načíst.
+evitaDB tato pravidla kontroluje při definici schématu. Pokud je změna poruší, databáze ji odmítne a v chybové
+zprávě uvede výraz, údaje, které výraz nesmí číst, a důvod. Kontrolu zopakuje při načítání katalogu. Pokud
+uložené schéma obsahuje nepovolený výraz, katalog nelze načíst.
 
-Některé z těchto kontrol potřebují schéma jiného typu entity nebo zkompilovanou podobu výrazu a probíhají při kompilaci výrazu na konci změny schématu: zda má referencovaný typ entity atribut, který hodnota histogramu čte, zda číselná výchozí hodnota odpovídá typu atributu a zda lze podmínku, která čte referencovanou, skupinovou nebo nadřazenou entitu, přeložit. Protože ke kompilaci dochází na konci každé změny schématu, atribut, který hodnota histogramu čte, musí být definován ve stejné změně schématu jako histogram nebo v dřívější. Ve [fázi hromadného indexování](../deep-dive/bulk-vs-incremental-indexing.md#selhání-která-nelze-vrátit-zpět) takové odmítnutí nelze vrátit zpět: katalog je deaktivován a jeho opětovná aktivace načte poslední publikovaný stav.
+Některé kontroly potřebují schéma jiného typu entity nebo zkompilovaný výraz, proto probíhají při kompilaci výrazu
+na konci změny schématu. Ověřují, zda má typ referencované entity atribut, který výraz pro hodnotu histogramu čte,
+zda číselná výchozí hodnota odpovídá typu atributu a zda lze přeložit podmínku, která čte referencovanou či
+skupinovou entitu nebo rodiče. Protože kompilace běží na konci každé změny schématu, atribut čtený výrazem pro
+hodnotu histogramu musíte definovat nejpozději ve stejné změně jako histogram. Pokud kontrola změnu odmítne ve
+[fázi hromadného indexování](../deep-dive/bulk-vs-incremental-indexing.md#selhání-která-vyžadují-obnovu-katalogu), nelze
+ji vrátit zpět. evitaDB katalog deaktivuje. Při opětovné aktivaci načte jeho poslední zveřejněný stav.
 
 <Note type="info">
 
-Výrazy mohou jít maximálně **o jednu entitu do hloubky** od vlastnické entity. Můžete přejít na referencovanou entitu, skupinovou entitu nebo nadřazenou entitu a číst její atributy — a v podmínce facety i její vlastní reference a jejich atributy — ale nemůžete pokračovat dále přes tyto reference k třetí entitě. Toto omezení udržuje graf závislostí mezi entitami předvídatelný a zajišťuje, že změny lze efektivně sledovat a přehodnocovat.
+Výraz může od vlastníka reference přejít **nejvýše o jednu entitu dál**. U referencované entity, skupinové entity
+nebo rodiče můžete číst atributy a v podmínce fasety i reference této entity a jejich atributy. Přes tyto
+reference už nelze přejít ke třetí entitě. Díky tomu zůstává graf závislostí předvídatelný a evitaDB může změny
+účinně sledovat a podle potřeby výrazy znovu vyhodnocovat.
 
 </Note>
 
@@ -855,7 +1101,10 @@ Výrazy mohou jít maximálně **o jednu entitu do hloubky** od vlastnické enti
 ###### Automatické přeindexování při změně dat
 </NoteTitle>
 
-evitaDB analyzuje každý výraz při definici schématu, aby zjistila, na kterých datech závisí. Od té chvíle, kdykoliv je příslušný atribut nebo reference změněna — i na *jiné* entitě (např. referencované nebo skupinové entitě) — evitaDB automaticky znovu vyhodnotí výraz pro všechny ovlivněné instance referencí a aktualizuje facetový nebo histogramový index podle potřeby. Toto probíhá transparentně během zápisu, takže indexy jsou vždy konzistentní s aktuálními daty a není potřeba žádné ruční přeindexování.
+Při definici schématu evitaDB zjistí, na kterých datech každý výraz závisí. Kdykoli se příslušný atribut či
+reference změní, evitaDB automaticky přepočítá výraz pro všechny dotčené instance reference a podle výsledku
+aktualizuje index faset nebo histogramů. Platí to i pro změny na jiné entitě, například referencované nebo
+skupinové. Aktualizace probíhá při zápisu, takže indexy odpovídají aktuálním datům bez ručního přeindexování.
 
 </Note>
 
@@ -866,7 +1115,12 @@ evitaDB analyzuje každý výraz při definici schématu, aby zjistila, na kter�
 ###### Nepřeložitelné výrazy
 </NoteTitle>
 
-Podmínka, která čte referencovanou, skupinovou nebo nadřazenou entitu, musí kromě výše uvedených pravidel být přeložitelná do evitaDB `FilterBy` omezení při definici schématu, protože evitaDB toto omezení používá k nalezení vlastníků, které má při změně této entity znovu vyhodnotit. Taková podmínka porovnává datové cesty s literály a kombinuje porovnání pomocí booleovských operátorů; volání funkcí, aritmetika a čtení této entity jinak než jejích atributů (kromě `$entity.parentEntity != null`) nelze přeložit a jsou odmítnuty. Podmínka, která čte pouze vlastnickou entitu a samotnou referenci, se nepřekládá, takže může používat i aritmetiku a matematické funkce.
+Podmínka, která čte referencovanou či skupinovou entitu nebo rodiče, musí navíc jít při definici schématu přeložit
+na omezení `FilterBy` v evitaDB. Přes toto omezení evitaDB při změně dané entity dohledá vlastníky, u kterých
+má podmínku znovu vyhodnotit. Taková podmínka porovnává hodnoty na datových cestách s literály a porovnání spojuje
+logickými operátory. Volání funkcí, aritmetiku a čtení jiných údajů této entity než jejích atributů evitaDB
+nepřeloží a odmítne. Výjimkou je `$entity.parentEntity != null`. Podmínka, která čte jen vlastníka a samotnou
+referenci, se nepřekládá, takže může používat i aritmetiku a matematické funkce.
 
 </Note>
 
@@ -874,21 +1128,41 @@ Podmínka, která čte referencovanou, skupinovou nebo nadřazenou entitu, musí
 
 ###### Reflektované reference a podmíněné indexování
 
-[Reflektované reference](#směrovost-reference) **nemohou** dědit podmíněné indexovací výrazy ze zdrojové reference. Jak výrazy `facetedPartially`, tak `bucketedPartially` (stejně jako výrazy pro hodnotu histogramu) obsahují směrově specifické cesty — zejména `$reference.referencedEntity` — které se vyhodnocují na různé typy entit v závislosti na tom, ze které strany reference jsou vyhodnocovány. Dědění takového výrazu doslova na reflektované straně by způsobilo, že by hledal atributy na nesprávném typu entity.
+[Reflektované reference](#směr-reference) **nemohou** dědit podmíněné výrazy pro indexování z původní reference.
+Výrazy `facetedPartially` a `bucketedPartially` i výrazy pro hodnotu histogramu mohou obsahovat cesty závislé
+na směru reference, zejména `$reference.referencedEntity`. Ty z každé strany vedou k jinému typu entity.
+Převzatý výraz by proto mohl na reflektované straně hledat atributy u nesprávného typu entity.
 
-Pokud zdrojová reference definuje `facetedPartially`, musí reflektovaná reference explicitně definovat svá vlastní faceted nastavení (pomocí `facetedInScope` s vlastním výrazem `facetedPartially` napsaným pro reflektovaný směr, nebo jednoduše `faceted` bez částečného výrazu). Pokus o použití `withFacetedInherited()` pokud má zdroj `facetedPartially`, vyústí v `InvalidSchemaMutationException`. Stejná výjimka je vyhozena, pokud je `facetedPartially` přidáno ke zdroji, který již má reflektovanou referenci dědící jeho faceted nastavení.
+Pokud původní reference definuje `facetedPartially`, musíte u reflektované reference nastavit fasety výslovně.
+Použijte `facetedInScope` s vlastním výrazem `facetedPartially` napsaným pro opačný směr nebo použijte samotné
+`faceted` bez podmínky. Pokud při nastaveném `facetedPartially` na původní referenci zavoláte
+`withFacetedInherited()`, evitaDB vyvolá `InvalidSchemaMutationException`. Stejnou výjimku vyvolá, když
+`facetedPartially` přidáte k původní referenci, od které už reflektovaná reference nastavení faset dědí.
 
-Definice histogramu (`bucketedInScope`, `bucketedPartiallyInScope`, včetně výrazu pro hodnotu a `assignedWhen` každého histogramu) nejsou nikdy reflektovanými referencemi děděny. Pokud reflektovaná reference potřebuje indexování histogramu, musí si explicitně definovat vlastní konfiguraci.
+Reflektované reference nedědí definice histogramů (`bucketedInScope`, `bucketedPartiallyInScope` ani výrazy
+pro hodnotu a `assignedWhen` jednotlivých histogramů). Pokud potřebujete indexovat histogramy pro reflektovanou
+referenci, definujte jí vlastní nastavení.
 
 </Note>
 
 #### Kardinalita referencí
 
-Každé schéma reference má určitou kardinalitu. Kardinalita popisuje očekávaný počet vztahů tohoto typu. V evitaDB definujeme pouze jednosměrné vztahy z pohledu entity. Řídíme se [standardy](https://www.gleek.io/blog/crows-foot-notation.html) ERD modelování. Kardinalita ovlivňuje návrh schémat Web API (vracení pouze jedné reference nebo pole) a také nám pomáhá chránit konzistenci dat tak, aby odpovídala mentálnímu modelu tvůrce. Povinná reference musí být přítomna po každém zápisu, který vytvoří entitu nebo změní její reference. Zápis, který přidává referenci, je odmítnut, pokud výsledek překročí příslušný limit.
+Schéma každé reference určuje její kardinalitu, tedy očekávaný počet vztahů tohoto typu. Z pohledu entity
+definujeme v evitaDB pouze jednosměrné vztahy podle [konvencí modelování entit a vztahů](https://www.gleek.io/blog/crows-foot-notation.html).
+Kardinalita určuje, zda webové API vrací jednu referenci nebo pole, a pomáhá udržet data v souladu se schématem.
+Po každém zápisu, který vytvoří entitu nebo změní její reference, musí povinné reference existovat. Pokud by
+přidáním reference počet překročil příslušný limit, evitaDB zápis odmítne.
 
-Pokud povolíte definici *duplicitních* referencí pomocí jednoho z typů kardinality: `ZERO_OR_MORE_WITH_DUPLICATES` nebo `ONE_OR_MORE_WITH_DUPLICATES`, budete moci definovat dvě reference na stejnou cílovou entitu v rámci jedné instance entity. V takovém případě musíte vybrat alespoň jeden atribut reference, který by obě reference rozlišil, a nastavit jej jako `representative`. Reprezentativní atribut pak bude použit k identifikaci konkrétní reference při dotazování nebo manipulaci s entitou. Pokud není definován žádný reprezentativní atribut, je při pokusu o vytvoření duplicitních referencí vyhozena výjimka. Dvě reference na stejnou cílovou entitu se tedy musí lišit alespoň v hodnotě jednoho ze svých reprezentativních atributů.
+Kardinality `ZERO_OR_MORE_WITH_DUPLICATES` a `ONE_OR_MORE_WITH_DUPLICATES` povolují *duplicitní* reference,
+tedy více referencí z jedné entity na stejnou cílovou entitu. Vyberte nejméně jeden atribut, podle kterého se
+dají jednotlivé reference rozlišit, a nastavte mu příznak `representative`. Při dotazování a úpravách entit
+evitaDB podle reprezentativních atributů určí konkrétní referenci. Pokud žádný atribut takto nenastavíte a pokusíte
+se vytvořit duplicitní reference, evitaDB vyvolá výjimku. Dvě reference na stejnou cílovou entitu se musejí lišit
+hodnotou alespoň jednoho reprezentativního atributu.
 
-Existují situace, kdy se duplicitní reference hodí. Představte si, že máte typ entity `Product`, která má referenci `medias` na entitu typu `Media`. Chcete mít možnost propojit více mediálních položek s jedním produktem a zároveň je rozlišit podle jejich role (např. "náhled", "galerie", "video" atd.). V takovém případě můžete definovat atribut reference `role` jako `representative` a pak budete moci vytvořit více referencí na stejnou entitu `Media` s různými hodnotami `role`.
+Představte si typ entity `Product` s referencí `medias` na typ entity `Media`. K jednomu produktu chcete připojit
+více položek a rozlišit je podle role, například „náhled“, „galerie“ nebo „video“. Pokud u atributu reference
+`role` nastavíte `representative`, můžete vytvořit více referencí na stejnou entitu `Media` s různými hodnotami `role`.
 
 <Note type="info">
 
@@ -897,29 +1171,51 @@ Existují situace, kdy se duplicitní reference hodí. Představte si, že máte
 ##### Reprezentativní atributy by měly mít nízkou kardinalitu
 </NoteTitle>
 
-Očekává se, že reprezentativní atributy budou mít malou, uzavřenou množinu hodnot, která obvykle odráží enumeraci ve vaší aplikaci, například roli média nebo typ vztahu mezi dvěma produkty. evitaDB udržuje odlišné kombinace reprezentativních hodnot reference ve sdíleném slovníku, který zůstává malý a levný na údržbu, pokud se hodnoty opakují napříč mnoha referencemi. Nepoužívejte hodnotu, která je jedinečná pro každou referenci (identifikátor, časové razítko nebo volný text) jako reprezentativní atribut: slovník by pak rostl s každou vytvořenou referencí a každá nová hodnota by zpomalovala zápisy.
+Reprezentativní atributy mají mít malou, uzavřenou množinu hodnot. Obvykle odpovídá výčtovému typu ve vaší
+aplikaci, například roli média nebo typu vztahu mezi dvěma produkty. Různé kombinace hodnot reprezentativních
+atributů si evitaDB uchovává ve sdíleném slovníku. Pokud se hodnoty v mnoha referencích opakují, slovník zůstává
+malý a jeho údržba je levná. Volte proto opakující se hodnoty. U hodnot jedinečných pro každou referenci, například
+identifikátorů, časových razítek nebo volného textu, by slovník rostl s každou referencí a nové hodnoty by
+prodražovaly zápisy.
 
 </Note>
 
-[Reflektovaná reference](#směrovost-reference) umožňuje duplicity přesně tehdy, když je umožňuje původní reference, kterou reflektuje. Ve výchozím nastavení dědí původní kardinalitu. Zápisy vynucují horní limit na reflektované straně pouze tehdy, když je tam deklarován. GraphQL a REST používají reflektovanou kardinalitu k volbě jednoho objektu nebo seznamu, včetně případů, kdy je tato kardinalita děděná. Pokud je děděná kardinalita jedné hodnoty a entitu může reflektovat více než jeden zdrojový subjekt, deklarujte na reflektované straně kardinalitu s více hodnotami. Obě kardinality se musí shodnout na tom, zda jsou duplicity povoleny, a reflektovaná reference umožňující duplicity musí také dědit všechny reprezentativní atributy původní reference. Schéma, jehož dvě reference se neshodují – ať už je nesoulad deklarován přímo, nebo vznikne pozdější změnou kardinality kterékoliv reference – je odmítnuto s `InvalidSchemaMutationException` při uzavření session, která schéma změnila.
+[Reflektovaná reference](#směr-reference) povoluje duplicity právě tehdy, když je povoluje původní reference.
+Ve výchozím nastavení dědí její kardinalitu. Při zápisu evitaDB kontroluje horní limit na reflektované straně,
+jen pokud je tam výslovně nastavený. GraphQL i REST podle kardinality reflektované reference, včetně zděděné,
+rozhodují, zda vrátí jeden objekt, nebo seznam. Pokud zděděná kardinalita připouští nejvýše jednu referenci,
+ale na entitu může odkazovat více zdrojových entit, nastavte u reflektované reference kardinalitu umožňující
+více hodnot. Obě kardinality se musejí shodovat v tom, zda povolují duplicity. Pokud je povolují, musí reflektovaná
+reference zdědit všechny reprezentativní atributy původní reference. Pokud se nastavení rozcházejí už při definici
+nebo po pozdější změně kterékoli kardinality, evitaDB při uzavření relace, která schéma změnila, odmítne schéma
+s výjimkou `InvalidSchemaMutationException`.
 
-## Scopy
+## Rozsahy
 
-Scopy jsou oddělené oblasti paměti, kde jsou uloženy indexy entit. Scopy se používají k oddělení živých dat od archivovaných dat. Scopy slouží k obsluze tzv. "soft delete" – aplikace si může vybrat mezi tvrdým smazáním a archivací entity, což jednoduše přesune entitu do archivačního scope. Důvody této funkce jsou vysvětleny v [dedikovaném blogovém příspěvku](https://evitadb.io/blog/15-soft-delete).
+Rozsahy jsou oddělené oblasti paměti pro ukládání indexů entit. Oddělují živá a archivovaná data a umožňují
+tzv. měkké mazání. Aplikace může entitu buď trvale smazat, nebo ji archivovat, čímž ji přesune do archivního
+rozsahu. Důvody pro zavedení této funkce popisuje [článek o měkkém mazání](https://evitadb.io/blog/15-soft-delete).
 
-Ve výchozím nastavení mají archivované entity pouze index primárního klíče. Je to proto, že archivované entity nejsou běžně dotazovány a jsou vyhledávány pouze podle primárního klíče. Tím, že neudržujeme indexy archivovaných entit, šetříme paměť a CPU. Mohou nastat případy, kdy chcete dotazovat archivované entity, a proto máte plnou kontrolu nad tím, které indexy jsou v archivačním scope udržovány při definici schématu entity. Uvědomte si, že čím více indexů udržujete, tím více paměti a CPU bude spotřebováno, jak bude seznam archivovaných entit růst.
+Ve výchozím nastavení mají archivované entity pouze index primárního klíče. Obvykle se totiž vyhledávají jen
+podle něj. Vynecháním ostatních indexů evitaDB šetří paměť a procesorový čas. Pokud se chcete dotazovat i na
+archivované entity, můžete ve schématu entity sami určit, které indexy má archivní rozsah udržovat. S rostoucím
+počtem archivovaných entit budou další indexy zabírat víc paměti a vyžadovat víc procesorového času.
 
 ### Změny v chování referencí
 
-Když přesunete entitu z jednoho scope do druhého, původní reference jsou zachovány, zatímco reflektované reference jsou odstraněny, pokud není splněna některá z následujících podmínek:
+Při přesunu entity do jiného rozsahu evitaDB zachová původní reference. Reflektované reference odstraní,
+pokud platí alespoň jedna z těchto podmínek:
 
-- schéma reflektované reference není v cílovém scope označeno jako *indexed*
-- schéma primární reference (tj. původní reference, která je reflektována) není v cílovém scope označeno jako *indexed*
+- schéma reflektované reference není v cílovém rozsahu označené jako *indexed*
+- schéma původní reference není v cílovém rozsahu označené jako *indexed*
 
-Reflektované reference jsou něco, co udržuje engine evitaDB, a vyžaduje, aby v cílovém scope byly přítomny příslušné indexy, aby mohly fungovat. Ve výchozím nastavení archivační scope neudržuje žádné indexy kromě primárního klíče a několika dalších, které výslovně určíte ve schématu entity.
+Reflektované reference udržuje databázový stroj a potřebuje k tomu příslušné indexy v cílovém rozsahu. V archivním
+rozsahu je standardně jen index primárního klíče. Další indexy můžete výslovně nastavit ve schématu entity.
 
-Proto jsou reflektované reference obvykle odstraněny, když je entita přesunuta do archivačního scope. Engine je může znovu vytvořit, pokud je entita přesunuta zpět do živého scope, kde příslušné indexy existují.
+Při archivaci entity proto evitaDB reflektované reference obvykle odstraní. Může je znovu vytvořit, pokud se
+entita vrátí do živého rozsahu, ve kterém jsou příslušné indexy k dispozici.
 
 ## Co dál?
 
-Dalším logickým krokem je naučit se [jak definovat schéma](api/schema-api.md) pomocí API evitaDB. Můžete se ale také zajímat o [zápis](api/write-data.md) nebo [dotazování](api/query-data.md) dat.
+Přečtěte si, [jak definovat schéma](api/schema-api.md) pomocí API evitaDB nebo jak data
+[zapisovat](api/write-data.md) a [dotazovat se na ně](api/query-data.md).

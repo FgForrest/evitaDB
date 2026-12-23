@@ -1,64 +1,64 @@
 ---
 title: Mezipaměť
-perex: Mezipaměť výsledků vzorců opětovně využívá vhodné mezivýpočty mezi dotazy, s rozpočtováním paměti a ověřováním na základě vzorkování.
+perex: Mezipaměť výsledků vzorců umožňuje opakovaně využít vhodné mezivýsledky v dalších dotazech. Má stanovený paměťový rozpočet a uložené výsledky ověřuje na vzorku.
 date: '14.11.2026'
 author: Ing. Jan Novotný
 translated: 'true'
 commit: fc76bda5cefe5473b07716bdf354487484e4d093
 ---
-Mezipaměť výsledků vzorců uchovává v paměti mezivýsledky dotazů pro opětovné použití v pozdějších dotazech. Je **ve výchozím nastavení vypnuta** a lze ji povolit prostřednictvím [konfigurace cache](../operate/configure.md#konfigurace-cache). Pokud je povolena, každá instance engine vlastní jednu mezipaměť výsledků vzorců sdílenou svými katalogy.
+Mezipaměť výsledků vzorců uchovává mezivýsledky, které lze využít v dalších dotazech. Ve výchozím nastavení je **vypnutá**. Zapnout ji můžete v [konfiguraci mezipaměti](../operate/configure.md#konfigurace-cache). V každé instanci databázového stroje pak všechny její katalogy sdílejí jednu mezipaměť výsledků vzorců.
 
 ## Co se ukládá do mezipaměti
 
-Dotazy jsou vyhodnocovány jako grafy vzorců. Vzorec vypočítá sadu identifikátorů záznamů, které jsou interně reprezentovány jako bitmapa. Oprávněné vzorce mohou tuto bitmapu ukládat do mezipaměti. Výpočty cen také uchovávají vyřešené cenové záznamy, které jejich spotřebitelé potřebují, včetně cen pro jednotlivé vnitřní záznamy, pokud jsou požadovány pro histogram. Výpočty atributových a cenových histogramů mohou uchovávat své výsledky histogramu.
+Databázový stroj vyhodnocuje dotazy jako grafy vzorců. Vzorec vypočítá množinu identifikátorů záznamů, kterou interně reprezentuje bitmapa. Vzorce, které splní podmínky, mohou bitmapu uložit do mezipaměti. Výpočty cen uchovávají i vybrané cenové záznamy, které potřebují navazující operace, včetně cen jednotlivých vnitřních záznamů, pokud je vyžaduje histogram. Výpočty atributových a cenových histogramů mohou uložit i výsledný histogram.
 
-Mezipaměť neuchovává těla entit, kompletní odpovědi na dotazy ani plány dotazů. Zásah do mezipaměti naplní existující výstupy výsledků a cen daného vzorce; vzorec a jeho potomci zůstávají v plánu.
+Mezipaměť neuchovává těla entit, kompletní odpovědi na dotazy ani plány dotazů. Když databázový stroj najde položku v mezipaměti, doplní z ní výsledek a cenové výstupy existujícího vzorce. Vzorec i jeho potomci zůstávají v plánu.
 
-Každý výpočet deklaruje svou **identitu**: svou operaci, relevantní parametry, datové zdroje a seřazené podřízené výpočty. Datové zdroje jsou identifikovány verzovanými identifikátory producentů nebo omezenými kopiemi jejich obsahu. Například režim ceny a požadovaný rozsah mohou být důležité i tehdy, když dva výpočty vybírají stejné záznamy, protože jejich výstupy cen nebo anotace histogramu se mohou lišit. Opětovné použití vyžaduje rovnost celé identity; samotný shodný hash nestačí.
+Každý výpočet deklaruje svou **identitu**, kterou tvoří operace, relevantní parametry, datové zdroje a podřízené výpočty v daném pořadí. Datové zdroje určují verzované identifikátory jejich producentů nebo kopie jejich obsahu s omezenou velikostí. Například režim ceny a požadovaný rozsah mohou být důležité, i když dva výpočty vybírají stejné záznamy. Mohou se totiž lišit vrácené ceny nebo anotace histogramu. K opětovnému použití se musí shodovat celá identita. Samotná shoda hashe nestačí.
 
-Potvrzená změna operandu mění jeho identitu. Položky pro nezměněné operandy lze stále znovu použít mezi verzemi katalogu, včetně relace čtoucí starší verzi. Při každém potvrzení nedochází k plošnému vyprázdnění mezipaměti. Klíče a výsledky zůstávají v běžícím procesu a nikdy nejsou perzistentní ani sdílené mezi servery.
+Potvrzená změna operandu mění jeho identitu. Položky pro nezměněné operandy lze dál používat napříč verzemi katalogu, i v relaci, která čte starší verzi. Commit nevyprázdní celou mezipaměť. Klíče a výsledky zůstávají v běžícím procesu. Databázový stroj je neukládá trvale ani nesdílí mezi servery.
 
-V rámci plánu může deduplikace sloučit vzorce se stejnými identitami do jedné instance. Každá instance si pamatuje svůj vlastní výsledek. Neexistuje samostatná tabulka v rozsahu dotazu, která by sdílela vypočtené výsledky mezi nezávisle sestavenými odvozenými stromy. Mezipaměť napříč dotazy a memoizace na úrovni instance jsou odlišné mechanismy.
+V rámci plánu může deduplikace sloučit vzorce se stejnou identitou do jedné instance. Každá instance si pamatuje vlastní výsledek. Dotaz nemá samostatnou tabulku, přes kterou by nezávisle sestavené odvozené stromy sdílely výsledky. Mezipaměť napříč dotazy a memoizace na úrovni instance jsou odlišné mechanismy.
 
 ## Kdy může dotaz použít mezipaměť
 
-Kořen plánování může použít mezipaměť pouze tehdy, když jsou splněny všechny tyto podmínky:
+Kořenový kontext plánování může použít mezipaměť, jen pokud platí všechny následující podmínky:
 
-- mezipaměť je povolena a mezipaměť tohoto engine je aktivní;
+- konfigurace povoluje mezipaměť a v této instanci databázového stroje je aktivní;
 - relace je pouze pro čtení;
-- katalog připnutý touto relací je aktivní (`ALIVE`);
+- katalog, ke kterému je relace připnutá, je v provozu (`ALIVE`);
 - požadavek cílí na typ entity;
-- k prováděcímu vláknu není vázána žádná transakce, včetně transakce patřící k obalujícímu volání relace.
+- k vláknu, které dotaz provádí, není vázaná žádná transakce, ani transakce vnějšího volání relace.
 
-Vnořené kontexty plánování dědí rozhodnutí svého rodiče. Načítání těla entity může vytvořit nezávislý kořen plánování, který kontroluje oprávněnost pro svůj vlastní požadavek. Samotná relace pouze pro čtení tedy nestačí k tomu, aby byl dotaz oprávněný, pokud je volán uvnitř transakce jiné relace.
+Vnořené kontexty plánování přebírají rozhodnutí nadřazeného kontextu. Při načítání těla entity může vzniknout samostatný kořenový kontext plánování, který podmínky ověřuje pro svůj požadavek. Dotaz uvnitř transakce jiné relace tedy nemůže využít mezipaměť, ani když běží v relaci pouze pro čtení.
 
-Dychtivé vyhodnocení vzorce při sestavování plánu obchází jak vyhledávání v mezipaměti, tak její přijetí. Provádění nad přednačtenými entitami také obchází obojí: jejich sada dostupných entit se může lišit od úplného indexového vesmíru. Ověřovací testovací běhy plánů v kontextu vlastního dotazu jsou provedení a mohou použít mezipaměť podle stejných pravidel.
+Při okamžitém vyhodnocení vzorce už během sestavování plánu databázový stroj z mezipaměti nečte ani do ní nezapisuje. Totéž platí pro výpočty nad předem načtenými entitami, protože jejich množina se může lišit od úplné množiny entit v indexu. Zkušební provedení plánu v kontextu dotazu může mezipaměť využít podle stejných pravidel jako běžné provedení.
 
-Oprávněnost nezaručuje zásah do mezipaměti. Pouze podporované výpočty vzorců a histogramů, které splňují nastavenou minimální odhadovanou složitost, jsou kandidáty. Identita s nepodporovanými vstupy, jako je libovolná funkce, je vázána na svou instanci a nelze ji znovu použít mezi dotazy. Příliš velké identity a jejich předci na nich závislí také zůstávají mimo mezipaměť napříč dotazy.
+Splnění podmínek ještě nezaručuje, že se položka v mezipaměti najde. V úvahu připadají jen podporované výpočty vzorců a histogramů, jejichž odhadovaná náročnost dosáhne nastaveného minima. Identita s nepodporovaným vstupem, například s libovolnou funkcí, zůstává vázaná na svou instanci a nelze ji využít v jiném dotazu. Totéž platí pro příliš velké identity a pro identity nadřazených výpočtů, které na nich závisejí.
 
-## Paměťový rozpočet a přijetí
+## Paměťový rozpočet a ukládání položek
 
-`cacheSizeInBytes` nastavuje cílovou hodnotu pro odhadovanou velikost uchovávaných položek. Rozpočet `0` mezipaměť vypíná. Poplatek zahrnuje výsledek, klíč a režii položky. Cenové payloady zahrnují jak pole, tak případné komponentní mapy; payloady histogramu zahrnují své koše a hodnoty. Nepodporované reprezentace pro uchování jsou odmítnuty, místo aby jim byla přiřazena odhadovaná malá velikost.
+`cacheSizeInBytes` určuje cílovou hodnotu pro odhadovanou velikost uložených položek. Rozpočet `0` mezipaměť vypíná. Do velikosti položky se počítá výsledek, klíč a režie. U cenových dat se počítají pole i případné mapy cenových složek, u histogramů jejich buckety a hodnoty. Pokud mezipaměť danou reprezentaci výsledku nepodporuje, odmítne ji, místo aby jí přiřadila odhadem malou velikost.
 
-Položka je odmítnuta, pokud její poplatek přesáhne jedno procento nastaveného rozpočtu nebo podporovaný rozsah celočíselné váhy. Klíče nad 4 096 váhových jednotek nejsou způsobilé. Tyto limity jsou implementační limity, nezávislé na `minimalComplexityThreshold`, která je vyjádřena v jednotkách odhadované výpočetní náročnosti.
+Mezipaměť odmítne položku, jejíž započítaná velikost přesahuje jedno procento nastaveného rozpočtu nebo podporovaný rozsah celočíselné váhy. Odmítne i klíče nad 4 096 váhových jednotek. Tyto limity jsou nezávislé na `minimalComplexityThreshold`, jehož jednotkou je odhadovaná výpočetní náročnost.
 
-Současná mezipaměť spravuje přijetí a vyřazování v rámci tohoto váženého rozpočtu. Rozpočet je konečný cíl: současná přijetí jej mohou dočasně překročit. Neomezuje paměť dotazů, které právě probíhají. Současné chybějící zásahy pro jeden klíč mohou vypočítat stejný výsledek nezávisle; pouze jeden výsledek je publikován a duplicitní práce je započítána.
+Mezipaměť při souběžném provozu ukládá a vyřazuje položky podle jejich váhy a nastaveného rozpočtu. Rozpočet je cílová hodnota a při souběžném ukládání ji lze dočasně překročit. Neomezuje paměť právě běžících dotazů. Pokud několik dotazů současně nenajde stejný klíč, mohou výsledek vypočítat nezávisle. Mezipaměť zpřístupní jen jeden výsledek a duplicitní práci započítá.
 
-`dropEntriesAfterSecondsOfInactivity` řídí expiraci po posledním přístupu a periodický interval údržby. Uvolňování je provedeno podle možností, včetně případů, kdy je mezipaměť nečinná. Hodnota `0` vypíná expirační dobu nečinnosti a její časovač; vyřazování na základě rozpočtu stále platí. Položky, které po změně dat již žádný dotaz nemůže použít, zůstávají do vyřazení, expirace nebo do ukončení engine.
+`dropEntriesAfterSecondsOfInactivity` určuje dobu do expirace od posledního přístupu a interval pravidelné údržby. Mezipaměť uvolňuje položky podle možností, i když je nečinná. Hodnota `0` vypíná expiraci při nečinnosti a její časovač. Vyřazování podle rozpočtu funguje dál. Položky, které po změně dat už žádný dotaz nemůže použít, zůstávají v mezipaměti, dokud je neodstraní vyřazení, expirace nebo vypnutí databázového stroje.
 
 ## Ověření a zpracování neshod
 
-`verifyOneHitIn` dává každému zásahu náhodnou šanci na přepočet. Výchozí je jeden z 1 000 zásahů; `1` ověřuje každý zásah a `0` vypíná vzorkování. Během přepočtu jsou vyhledávání v mezipaměti a její přijetí pozastaveny ve všech dosažených kontextech provádění dotazu, včetně nezávislých kořenů načítání. Vzorec si uchová svůj přepočítaný výsledek.
+`verifyOneHitIn` určuje pravděpodobnost přepočtu při každém zásahu do mezipaměti. Standardně se přepočítá v průměru jeden zásah z 1 000. Hodnota `1` ověřuje každý zásah a `0` vypíná vzorkování. Během přepočtu se z mezipaměti nečte ani do ní nezapisuje v žádném z kontextů, které dotaz při provádění použije, včetně samostatných kořenových kontextů načítání. Vzorec si přepočítaný výsledek uchová.
 
-Ověření porovnává kompletní n-tice výsledků: velikost a členství bitmapy, celé cenové záznamy a komponentní mapy a obsah histogramu. Pořadí záznamů pro prodejní cenu je kontrolováno tam, kde na něm spotřebitelé závisí; pouze výstup histogramu pro jednotlivé vnitřní záznamy umožňuje rozdíly v pořadí v rámci entity.
+Ověření porovnává celé n-tice výsledků: velikost bitmapy a záznamy, které obsahuje, úplné cenové záznamy s mapami cenových složek a obsah histogramu. Pořadí záznamů pro prodejní cenu se kontroluje tam, kde na něm závisejí navazující operace. Rozdíly v pořadí uvnitř entity připouští jen histogramový výstup s cenami jednotlivých vnitřních záznamů.
 
-Potvrzená neshoda způsobí selhání detekujícího dotazu s interní chybou. Engine zaznamená omezenou diagnostiku, zaloguje první neshodu, vygeneruje událost neshody pro každou potvrzenou detekci a vypne mezipaměť výsledků vzorců po zbytek životnosti této instance engine. Uchovávané položky jsou zahozeny. Opakovaný požadavek běží s touto mezipamětí vypnutou; ostatní instance engine nejsou ovlivněny. V rámci jedné instance nedochází k automatickému opětovnému zapnutí.
+Při potvrzené neshodě dotaz, který ji odhalil, skončí interní chybou. Databázový stroj pořídí diagnostický záznam omezeného rozsahu, první neshodu zapíše do logu, pro každou potvrzenou neshodu vydá událost a vypne mezipaměť výsledků vzorců až do ukončení instance. Uložené položky zahodí. Opakovaný požadavek poběží s vypnutou mezipamětí. Ostatních instancí se změna nedotkne. V téže instanci se mezipaměť automaticky znovu nezapne.
 
-Vzorkování je detektor, nikoli důkaz, že každý podaný výsledek je správný. Přepočet může znovu použít výsledky již uložené v této relaci. Výsledky vložené do jiných právě probíhajících dotazů nejsou po vypnutí mezipaměti staženy zpět.
+Vzorkování pomáhá odhalit neshody, správnost každého vráceného výsledku ale nezaručuje. Přepočet může využít výsledky, které si vzorce už zapamatovaly v rámci téhož dotazu. Výsledky, které už převzaly jiné běžící dotazy, v nich zůstanou i po vypnutí mezipaměti.
 
 ## Povolení a sledování
 
-Následující serverový YAML povoluje mezipaměť s výchozí minimální složitostí, rozpočtem, expirací a mírou ověřování:
+Následující konfigurace serveru v YAML zapíná mezipaměť s výchozím prahem náročnosti, rozpočtem, expirací a četností ověření:
 
 ```yaml
 cache:
@@ -70,12 +70,12 @@ cache:
   verifyOneHitIn: 1000
 ```
 
-Viz [konfigurace cache](../operate/configure.md#konfigurace-cache) pro všechny možnosti, jejich jednotky a chování při nulové hodnotě. Ukládání metadat pro reflection je řízeno nezávisle pomocí `reflection`.
+V [konfiguraci mezipaměti](../operate/configure.md#konfigurace-cache) najdete všechny volby, jejich jednotky a chování při nulové hodnotě. Ukládání metadat reflexe do mezipaměti řídí samostatná volba `reflection`.
 
-[Referenční dokumentace JFR událostí](../operate/reference/jfr-events.md#formula-cache) uvádí `FormulaCacheStatisticsEvent` a `FormulaCacheMismatchEvent` pod **Formula cache**. Jejich záznamová skupina je `io.evitadb.cache`; viz [pozorovatelnost](../operate/observe.md#výpis-skupin-událostí-pro-záznam) pro nastavení záznamu. Událost se statistikami má výchozí periodu jednu minutu. Její čítače jsou delty od předchozího vysílání; první vysílání zahrnuje práci od vytvoření mezipaměti. Gauge ukazují aktuální pozorování. Pokud je mezipaměť vypnuta, engine neregistruje žádný háček statistik mezipaměti a nevysílá žádnou událost mezipaměti.
+[Referenční dokumentace událostí JFR](../operate/reference/jfr-events.md#cache-výsledků-vzorců) uvádí `FormulaCacheStatisticsEvent` a `FormulaCacheMismatchEvent` v sekci **Cache výsledků vzorců**. Obě patří do skupiny záznamu `io.evitadb.cache`. Nastavení záznamu popisuje kapitola o [pozorovatelnosti](../operate/observe.md#výpis-skupin-událostí-pro-záznam). Událost se statistikami standardně vychází jednou za minutu a čítače v ní uvádějí přírůstky od předchozí události. První událost zahrnuje práci od vytvoření mezipaměti. Metriky typu gauge ukazují aktuální hodnoty. Pokud konfigurace mezipaměť vypíná, databázový stroj nezaregistruje mechanismus sběru jejích statistik ani nevydá žádnou z obou událostí.
 
-[Referenční dokumentace metrik](../operate/reference/metrics.md#externalapi--rest--request) popisuje odpovídající čítače a gauge. Sledujte zásahy a chyby, unikátní a duplicitní přijetí, odmítnutí kvůli velikosti, obcházení při přednačtení a transakcích, vyřazení, ověřovací práci a neshody, spolu s uchovávanými položkami, uchovávanou váhou, rozpočtem a aktivní vlajkou. Statistiky jsou při souběžné práci slabě konzistentní. Události neshody exportují název katalogu, typ entity a třídu vzorce jako štítky. `EngineSettings.queryCacheEnabled` hlásí efektivní stav povolení a aktivity.
+[Referenční dokumentace metrik](../operate/reference/metrics.md#cache-vzorců) popisuje odpovídající čítače a metriky typu gauge. Sledujte zásahy a nenalezené položky, jedinečná i duplicitní vložení, odmítnutí kvůli velikosti, přeskočení mezipaměti při práci s předem načtenými entitami a v transakcích, vyřazování, práci při ověřování a neshody. Sledujte také počet uložených položek, jejich celkovou váhu, rozpočet a příznak aktivity mezipaměti. Statistiky jsou při souběžném provozu slabě konzistentní. Události neshody exportují název katalogu, typ entity a třídu vzorce jako štítky. `EngineSettings.queryCacheEnabled` udává, zda je mezipaměť skutečně povolená a aktivní.
 
-[Telemetrie dotazu](../query/requirements/telemetry.md#plán-vzorce) ukazuje existující graf vzorců. Nevzorkovaný zásah zaznamená nulové náklady na výpočet na obnoveném uzlu. Jeho potomci mohou být stále vyhodnoceni později, pokud jiný čtenář potřebuje jejich výstupy. Vzorkovaný zásah si ponechává běžné náklady na výpočet. Ani jeden z těchto nákladů není měřením latence vyhledávání v mezipaměti.
+[Telemetrie dotazu](../query/requirements/telemetry.md#plán-vzorců) ukazuje existující graf vzorců. Pokud zásah do mezipaměti nevybere vzorkování k ověření, telemetrie u uzlu obnoveného z mezipaměti vykáže nulovou výpočetní náročnost. Jeho potomky může databázový stroj vyhodnotit později, pokud jejich výstup potřebuje jiná část výpočtu. Při ověřovaném zásahu telemetrie vykáže běžnou výpočetní náročnost. Ani jedna z těchto hodnot neměří latenci vyhledávání v mezipaměti.
 
-Užitečnost mezipaměti závisí na zátěži, opakovaných výpočtech, zápisech a paměťovém rozpočtu. Pro tuto implementaci nejsou k dispozici žádná měření výkonu, takže její povolení nenese žádný příslib latence ani propustnosti.
+Přínos mezipaměti závisí na zátěži, opakování výpočtů, zápisech a paměťovém rozpočtu. Pro tuto implementaci zatím nemáme měření výkonu, takže po zapnutí nelze slíbit konkrétní latenci ani propustnost.

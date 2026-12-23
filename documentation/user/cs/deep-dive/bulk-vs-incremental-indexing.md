@@ -1,76 +1,76 @@
 ---
 title: Hromadné vs. inkrementální indexování
-perex: 'evitaDB je navržena jako rychlá, transakční databáze optimalizovaná pro čtení, která odlehčuje práci primárnímu datovému úložišti, jímž bývá obvykle nějaká relační databáze. Očekává se proto, že bude fungovat ve dvou odlišných fázích: počáteční indexace velkého datasetu a následná údržba indexu po celou dobu jeho životnosti. Tyto dvě fáze mají odlišné požadavky a proto jsou řešeny zvláštním způsobem.'
+perex: 'evitaDB je navržena jako rychlá, transakční databáze optimalizovaná pro čtení, která odlehčuje práci primárnímu datovému úložišti, jímž bývá obvykle nějaká relační databáze. Očekává se proto, že bude fungovat ve dvou odlišných fázích: počáteční indexace velké datové sady a následná údržba indexu po celou dobu její životnosti. Tyto dvě fáze mají odlišné požadavky, a proto jsou řešeny zvláštním způsobem.'
 date: '24.8.2025'
 author: Ing. Jan Novotný
 translated: 'true'
 commit: '696dfab673529394c2516e29dd8c9ad5d249e2cc'
 ---
-## Hromadné indexování (FÁZE WARM-UP)
+## Hromadné indexování (fáze WARM-UP)
 
-Hromadné indexování se používá pro rychlé indexování velkých objemů zdrojových dat z externího datového úložiště. V této počáteční fázi životního cyklu katalogu nepotřebujeme podporu transakcí ani souběžnost. Jediným cílem je indexovat co nejvíce dat v co nejkratším čase. Tato fáze má následující charakteristiky:
+Hromadné indexování slouží k rychlému zpracování velkého objemu zdrojových dat z externího úložiště. V této počáteční fázi katalog nepotřebuje podporu transakcí ani souběžný přístup. Jediným cílem je indexovat co nejvíce dat v co nejkratším čase. Pro tuto fázi platí:
 
-1. Najednou může být otevřen pouze jeden klient (jedna relace).
+1. Najednou může mít otevřenou relaci jen jeden klient.
 2. Neexistují žádné transakce – skupinu zápisů nelze potvrdit ani zahodit jako celek. *Jednotlivý* zápis entity je však stále atomický, takže v případě chyby v průběhu zápisu nezůstane nic nedokončeného (viz [Atomicita jednotlivých zápisů](#atomicita-jednotlivých-zápisů)).
-3. Všechny změny indexů jsou uchovávány v paměti a zapsány při uzavření relace; v případě havárie databáze se vše, co bylo zapsáno od posledního uzavření relace, ztratí.
-4. Selhání, které nelze vrátit zpět, vrátí katalog do posledního publikovaného stavu a učiní jej neaktivním (viz [Selhání, která nelze vrátit zpět](#selhání-která-nelze-vrátit-zpět)).
+3. Databáze drží změny indexů v paměti a na disk je zapíše při uzavření relace. Pokud havaruje, ztratí se všechny zápisy od posledního uzavření relace.
+4. Pokud změny po selhání nelze vrátit jednotlivě, databáze katalog deaktivuje. Při další aktivaci se katalog vrátí do posledního publikovaného stavu (viz [Selhání, která vyžadují obnovu katalogu](#selhání-která-vyžadují-obnovu-katalogu)).
 
 <Note type="info">
 
-Kolik dat zapíšete mezi jednotlivými uzavřeními relace, je vědomý kompromis. Uzavření relace je jediný okamžik, kdy se změny indexů dostanou na disk, takže časté uzavírání slouží jako kontrolní body – dosud dokončená práce je trvalá a havárie vás stojí maximálně blok, který je právě zpracováván. Za to ale platíte propustností: každé uzavření musí sesbírat a uložit změněné části každého indexu, kterého se blok dotkl, a čím více dat katalog již obsahuje, tím více to stojí – tuto cenu platíte opakovaně a roste s postupem importu. Zapsání celé datové sady v jediné relaci se téměř všem těmto nákladům vyhne a poskytne nejrychlejší možný import, ale drží celý výsledek v paměti: nic není trvalé až do konce, paměť zabraná čekajícími změnami indexů roste po celou dobu a jakákoli ztráta relace – havárie, nedostatek paměti – vás vrátí na začátek. Jediný odmítnutý zápis entity není takovým selháním: je vrácen zpět samostatně a import jednoduše pokračuje (viz [Atomicita jednotlivých zápisů](#atomicita-jednotlivých-zápisů)). Pro krátké importy, které lze snadno opakovat, preferujte jeden velký blok, pro dlouhé importy, kde by ztráta veškeré práce bolela, používejte periodická uzavření.
+Velikost bloku zapsaného v jedné relaci určuje kompromis mezi rychlostí importu a objemem dat, o která můžete přijít. Změny indexů se zapíšou na disk až při uzavření relace. Když relaci pravidelně uzavíráte, vytváříte kontrolní body: dokončené bloky zůstanou uložené a při havárii přijdete nanejvýš o rozpracovaný blok. Každé uzavření ale zpomaluje import, protože databáze musí shromáždit a uložit změněné části všech dotčených indexů. Čím víc dat už katalog obsahuje, tím víc práce tento krok stojí. Celou datovou sadu naimportujete nejrychleji v jediné relaci, protože většina této režie odpadne. Až do konce ale zůstávají všechny změny v paměti a postupně zabírají víc místa. Pokud kvůli havárii nebo nedostatku paměti o relaci přijdete, musíte začít znovu. Když databáze odmítne jen zápis jedné entity, vrátí zpět pouze tento zápis a import pokračuje (viz [Atomicita jednotlivých zápisů](#atomicita-jednotlivých-zápisů)). U krátkého importu, který snadno zopakujete, použijte jeden velký blok. U dlouhého importu relaci pravidelně uzavírejte, abyste při havárii nepřišli o všechnu práci.
 
 </Note>
 
-Jakmile je počáteční indexování dokončeno, očekává se, že klient ukončí fázi warm-up uzavřením relace a provedením mutace `MakeCatalogAlive`, která přepne katalog do fáze ALIVE (viz následující kapitola). <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass> poskytuje pro tento účel metodu `goLiveAndClose`. Tuto změnu můžete také provést pomocí metody `makeCatalogAlive` v <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass>.</LS>
+Po dokončení počátečního indexování klient ukončí fázi WARM-UP uzavřením relace a mutací `MakeCatalogAlive`, která přepne katalog do fáze ALIVE (viz následující kapitola). <LS to="j">Rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass> k tomu nabízí metodu `goLiveAndClose`. Do fáze ALIVE můžete přepnout i metodou `makeCatalogAlive` v rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass>.</LS>
 
-## Inkrementální indexování (FÁZE ALIVE)
+## Inkrementální indexování (fáze ALIVE)
 
-Inkrementální indexování je fáze, ve které průběžně synchronizujeme změny z primárního datového úložiště do evitaDB. Může být otevřeno více klientů (relací) současně, některé pouze čtou a jiné zapisují. Každá čtecí-zápisová relace definuje hranici transakce a změny lze atomicky potvrdit nebo vrátit zpět (podrobnosti o ACID viz [kapitola o transakcích](transactions.md)). Výkon zápisu je výrazně nižší než ve fázi hromadného indexování, protože je nutné udržovat transakční integritu, souběžnost a trvalost. Výkon čtení není ovlivněn a zůstává velmi vysoký.
+Ve fázi inkrementálního indexování průběžně promítáme změny z primárního datového úložiště do evitaDB. Více klientů může mít otevřené relace současně. Některé slouží jen ke čtení, jiné i k zápisu. Každá relace s povoleným zápisem vymezuje transakci, jejíž změny můžete atomicky potvrdit nebo vrátit zpět (podrobnosti o ACID viz [kapitola o transakcích](transactions.md)). Zápis je výrazně pomalejší než při hromadném indexování, protože databáze musí zajišťovat integritu transakcí, souběžný přístup a trvalost změn. Čtení zůstává stejně rychlé.
 
 ## Atomicita jednotlivých zápisů
 
-Jeden zápis — volání [`upsertEntity`](../use/api/write-data.md#upsert) nebo [`deleteEntity`](../use/api/write-data.md#odstraňování) spolu se všemi změnami indexů, které to znamená (atributy, reference, facety, ceny, umístění v hierarchii, odražené reference) — je považován za jednu jednotku práce. Tato jednotka je atomická a chová se stejně v **obou** fázích.
+Databáze zpracovává každý zápis jako jeden celek: volání [`upsertEntity`](../use/api/write-data.md#upsert) nebo [`deleteEntity`](../use/api/write-data.md#odstraňování) i všechny změny indexů, které z něj plynou (atributy, reference, fasety, ceny, umístění v hierarchii a reflektované reference). Zápis je atomický a chová se stejně v **obou** fázích.
 
-Pokud aplikace mutace entity selže v průběhu — například proto, že poruší unikátní omezení nebo jiná pravidla konzistence poté, co už některé její indexové záznamy byly zapsány — engine přesně tyto částečné změny entity vrátí zpět. Již zapsané indexové záznamy jsou odstraněny, jakákoli rezervovaná unikátní hodnota je opět k dispozici a uložené tělo entity se vrátí do stavu před voláním. Nezůstane nic napůl aplikovaného, například osiřelý facet nebo fiktivní cena.
+Pokud se mutace entity nepodaří dokončit, databázový stroj vrátí zpět právě ty změny, které při ní stihl provést. K tomu může dojít například při porušení omezení jedinečnosti nebo jiného pravidla konzistence, když už databáze zapsala některé položky indexu. Databáze tyto položky odstraní, uvolní rezervované unikátní hodnoty a obnoví uložené tělo entity do stavu před voláním. Po nedokončeném zápisu tak nezůstane třeba osiřelá faseta nebo neexistující cena v indexu.
 
-Chybové volání vyhodí výjimku a relace zůstává použitelná. Můžete ji zachytit, přeskočit nebo opakovat zápis problematické entity a pokračovat v zápisu zbytku dat. Kvůli jednomu odmítnutému zápisu entity není třeba kompenzovat na straně klienta ani znovu budovat katalog.
+Neúspěšné volání vyhodí výjimku a relace zůstane použitelná. Výjimku můžete zachytit, zápis problematické entity přeskočit nebo zopakovat a pokračovat v zápisu zbytku dat. Kvůli jednomu odmítnutému zápisu entity nemusíte změny napravovat na straně klienta ani znovu sestavovat katalog.
 
-Ve fázi ALIVE se okolní transakce selháním nedotkne: každá entita zapsaná před selháním zůstává platná a můžete ji následně potvrdit — commit zveřejní přesně ty entity, které uspěly. Vrácení zpět stále zahodí vše jako obvykle.
+Ve fázi ALIVE selhání neovlivní zbytek transakce. Dříve zapsané entity zůstanou platné a při potvrzení transakce se zveřejní právě ty entity, jejichž zápis uspěl. Pokud transakci vrátíte zpět, jako obvykle se zahodí všechny její změny.
 
-Jedna věc se záměrně nevrací zpět: primární klíč přidělený selhané entitě se nevrací do zásoby. Sekvence primárních klíčů zaručují jedinečnost, ne souvislost, takže vrácený zápis zanechá v číslování neškodnou mezeru.
+Primární klíč přidělený při neúspěšném zápisu databáze záměrně znovu nepoužije. Sekvence primárních klíčů zaručují jedinečnost a připouštějí mezery. Po vrácení zápisu proto zůstane v číslování neškodná mezera.
 
-## Selhání, která nelze vrátit zpět
+## Selhání, která vyžadují obnovu katalogu
 
-[Jednotlivý selhaný zápis](#atomicita-jednotlivých-zápisů) je vrácen zpět samostatně a nestojí vás nic kromě této jedné entity. Některá selhání zasáhnou více než jednu entitu a fáze hromadného indexování na ně odpovídá vždy stejně – vrácením katalogu do posledního publikovaného stavu.
+[Neúspěšný zápis jedné entity](#atomicita-jednotlivých-zápisů) vrátí databáze samostatně, takže přijdete jen o zápis této entity. Některá selhání mají širší dopad. Při hromadném indexování se po nich katalog vždy vrátí do posledního publikovaného stavu.
 
-Čtyři selhání se chovají tímto způsobem:
+K obnově katalogu vedou čtyři případy:
 
-- **Změna schématu odmítnutá validací.** Schéma katalogu je validováno jako celek při uzavření relace, protože schéma se běžně sestavuje v několika krocích, jejichž mezistavy nemusí být validní – například odražená reference může být deklarována dříve než reference, kterou odráží. V době, kdy je odmítnutí známo, byla změna již aplikována na všechny kolekce entit, kterých se týká.
-- **Indexační výraz, který nelze zkompilovat.** Na konci každé změny schématu evitaDB kompiluje výrazy `facetedPartially`, `bucketedPartially`, `assignedWhen` a hodnotové histogramy každého typu entity, kterého se změna týkala, do triggerů, které udržují indexy aktuální. Některé definice jsou odmítnuty až zde – například histogramová hodnota čte atribut, který referencovaný typ entity nemá, číselná výchozí hodnota se nevejde do typu atributu, nebo podmínka nelze přeložit do filtru. V té chvíli už byla změna aplikována na všechny kolekce entit, kterých se týká.
-- **Selhání při zápisu sesbíraných změn** při uzavření relace.
-- **Selhání při vracení zpět zápisu jedné entity**, kdy samotné vrácení vyhodí výjimku.
+- **Změna schématu neprojde validací.** Databáze ověřuje schéma katalogu jako celek při uzavření relace, protože se běžně sestavuje ve více krocích a průběžné stavy nemusí být platné. Například reflektovanou referenci můžete deklarovat ještě před referencí, kterou zrcadlí. Než databáze změnu odmítne, už ji promítla do všech dotčených kolekcí entit.
+- **Indexační výraz nelze zkompilovat.** Na konci každé změny schématu evitaDB pro každý dotčený typ entity zkompiluje výrazy `facetedPartially`, `bucketedPartially`, `assignedWhen` a výrazy pro hodnoty histogramu do triggerů, které udržují indexy aktuální. Některé definice odmítne až v tomto kroku. Například když výraz pro hodnotu histogramu čte atribut, který referencovaný typ entity nemá, číselná výchozí hodnota se nevejde do typu atributu nebo podmínku nelze převést na filtr. V té chvíli už databáze promítla změnu do všech dotčených kolekcí entit.
+- **Selhání při zápisu shromážděných změn** při uzavření relace.
+- **Selhání při vracení zápisu jedné entity**, kdy operace vrácení vyhodí výjimku.
 
-Ve všech těchto případech katalog přestane přijímat zápisy a přestane publikovat. Toto odmítnutí chrání data na disku a platí od okamžiku, kdy je selhání zjištěno. Engine pak přesune katalog do *neaktivního* stavu (viz [Control Engine](../use/api/control-engine.md)). <LS to="j">Opětovná aktivace pomocí metody `activateCatalog` v <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass> načte</LS><LS to="e,r,g,c">Opětovná aktivace načte</LS> poslední publikovaný stav z disku — nejnovější stav, který se dostal na disk, což zapisuje uzavření relace a operace na úrovni kolekce může zapsat znovu i během relace. Jeho schéma a indexy jsou navzájem konzistentní, protože nic není publikováno, dokud schéma neprojde validací. Vše, co bylo zapsáno po něm, je třeba znovu přehrát.
+Ve všech těchto případech katalog přestane přijímat zápisy a publikovat změny. Tím chrání data na disku od chvíle, kdy databáze selhání zjistí. Databázový stroj pak katalog přepne do *neaktivního* stavu (viz [Správa databázového stroje](../use/api/control-engine.md)). <LS to="j">Opětovná aktivace metodou `activateCatalog` v rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass> načte</LS><LS to="e,r,g,c">Opětovná aktivace načte</LS> poslední publikovaný stav z disku. Je to stav, který databáze naposledy uložila při uzavření relace nebo už v jejím průběhu při změně schématu na úrovni kolekce. Schéma a indexy v tomto stavu jsou navzájem konzistentní, protože databáze publikuje změny, až když schéma projde validací. Všechny pozdější zápisy musíte zopakovat.
 
-Přesun katalogu do neaktivního stavu je sám o sobě operací na úrovni engine a taková operace je odmítnuta, pokud už jiná pro stejný katalog probíhá. Pokud engine nemůže přesun dokončit, katalog zůstane odmítat všechny zápisy i publikace a po restartu engine se načte stejný publikovaný stav, jaký by načetla aktivace. Serverový log uvádí, která z těchto dvou situací nastala.
+Deaktivace katalogu je sama o sobě operací na úrovni databázového stroje. Ten ji odmítne, pokud už pro stejný katalog probíhá jiná taková operace. Když deaktivaci nemůže dokončit, katalog dál odmítá všechny zápisy i publikování změn. Po restartu databázový stroj načte stejný publikovaný stav, jaký by načetl při aktivaci. V logu serveru uvidíte, která z těchto dvou situací nastala.
 
-### Proč je obnova takto hrubá
+### Proč se obnovuje celý katalog
 
-Fáze hromadného indexování získává svou rychlost tím, že vynechává mechanismy, které by užší obnova vyžadovala.
+Hromadné indexování je rychlé právě proto, že vynechává mechanismy potřebné k tomu, aby šlo obnovit jen dotčenou část katalogu.
 
-Ve warm-upu není žádná transakce, kterou by bylo možné vrátit zpět. Aktualizace schématu entity dokončí své podřízené mutace, složené a
-jmenné kontroly, vazby referencí a kontroly kolekcí před jejich aplikací. Přejmenování nebo nahrazení kolekce
-také dokončí kontroly schématu a vazeb před aplikací změn. Triggery výrazů se kompilují později, na
-konci dávky katalogu. Odmítnutí zde zvedne bariéru publikace ve warm-upu a vrátí transakci zpět
-v živém katalogu. Když `ADDING_ENTITY_TYPES` implicitně vytvoří kolekci pro aktualizaci schématu entity,
-tato samostatná operace mohla již publikovat prázdnou kolekci před tím, než byla aktualizace schématu odmítnuta.
-Katalog je validován jako celek až po těchto aktualizacích a jejich strukturálních změnách. Odeslání
-nápravné změny schématu poté opakuje tuto práci nad tím, co již proběhlo, místo aby ji vracelo zpět, a nic
-nezaručuje, že výsledek odpovídá tomu, co by vzniklo čistou cestou. Načtení posledního publikovaného stavu je jediná
-obnova, která je konzistentní konstrukčně.
+Ve fázi WARM-UP není žádná transakce, kterou by šlo vrátit zpět. Při aktualizaci schématu entity databáze nejprve
+zpracuje podřízené mutace, ověří složené definice a jmenné prostory, naváže reference a zkontroluje kolekce.
+Při přejmenování nebo nahrazení kolekce také nejprve ověří schéma a vazby. Triggery výrazů kompiluje později,
+na konci dávky změn katalogu. Pokud v tomto kroku změnu odmítne, ve fázi WARM-UP zastaví publikování změn
+a ve fázi ALIVE vrátí transakci zpět. Když `ADDING_ENTITY_TYPES` při aktualizaci schématu entity implicitně
+vytvoří kolekci, může tato samostatná operace publikovat prázdnou kolekci ještě před odmítnutím aktualizace schématu.
+Katalog ověří databáze jako celek až poté, co aplikuje tyto aktualizace a související strukturální změny.
+Dodatečná oprava schématu by stejné kroky provedla znovu nad již změněným stavem. Předchozí změny by tím
+nevrátila a výsledek by nemusel odpovídat stavu po bezchybné aktualizaci. Konzistentní obnovu proto zaručuje
+pouze načtení posledního publikovaného stavu.
 
-Také to stojí méně, než by se mohlo zdát. Nic, co bylo zapsáno od posledního uzavření relace, nebylo trvalé, takže to, co se při načtení zahodí, je přesně práce, kterou jste ještě nezálohovali. Jak velká tato práce je, je kompromis popsaný na začátku této kapitoly: časté uzavírání relací dělá každé selhání levným a import pomalejším, zatímco jedna dlouhá relace dělá import co nejrychlejší a každé selhání drahým.
+Při obnově přijdete jen o změny zapsané od posledního uzavření relace, které se ještě trvale neuložily. Platí tedy kompromis popsaný na začátku kapitoly: časté uzavírání relací zpomaluje import, ale při selhání musíte zopakovat méně práce. Jedna dlouhá relace import zrychlí, při selhání však musíte začít od začátku.
 
-## Plné přeindexování živého katalogu
+## Úplná reindexace živého katalogu
 
-Existují situace, kdy je potřeba přeindexovat celý katalog z primárního datového úložiště a přitom stále obsluhovat živý provoz z aktuálních dat. Doporučeným postupem je vytvořit nový dočasný katalog a naplnit jej počáteční sadou dat pomocí hromadného indexování. Jakmile je nový katalog plně indexován, můžete svou aplikaci přepnout na nový katalog pomocí operace nahrazení katalogu. <LS to="j">Pro tento účel je v rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass> metoda `replaceCatalog`.</LS> Nahrazení katalogu je velmi rychlá operace, která nevyžaduje kopírování žádných dat – pouze aktualizuje název katalogu ve schématu a hlavičce. Přestože je operace rychlá, relace používající starý katalog budou během procesu uzavřeny a pokusy o otevření nových relací budou čekat, dokud operace neskončí. Operace také čeká na právě probíhající commity: pokud neskončí během několika sekund, operace je odmítnuta, oba katalogy si ponechají svá jména i data a můžete ji zopakovat. Přepnutí tedy není zcela bez dopadu, ale dopad je velmi krátkodobý. Starý katalog je během procesu smazán; pokud si jej chcete ponechat, zálohujte jej před provedením operace nahrazení.
+Někdy potřebujete znovu indexovat celý katalog z primárního datového úložiště a přitom dál obsluhovat provoz z aktuálních dat. Vytvořte nový dočasný katalog a naplňte ho počáteční datovou sadou pomocí hromadného indexování. Po dokončení indexování můžete aplikaci přepnout na nový katalog operací nahrazení katalogu. <LS to="j">K tomu slouží metoda `replaceCatalog` v rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass>.</LS> Nahrazení je rychlé, protože databáze mění jen název katalogu ve schématu a hlavičce. Data přitom nekopíruje. Během operace zavře relace pracující se starým katalogem a nové relace počkají, dokud operace neskončí. Databáze také čeká na probíhající commity. Pokud neskončí během několika sekund, nahrazení odmítne. Oba katalogy si ponechají názvy i data a operaci můžete zopakovat. Přepnutí tedy provoz ovlivní jen krátce. Při nahrazení databáze starý katalog smaže. Pokud si ho chcete ponechat, předem ho zálohujte.

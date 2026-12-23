@@ -6,16 +6,24 @@ proofreading: done
 translated: 'true'
 commit: '4f4bf94120e5667bded014a2e6e81839c94d4a17'
 ---
-evitaDB pomáhá vývojářům vytvářet rychlé aplikace produktových katalogů, které jsou srdcem každého e-commerce webu.
-Katalogy pracují s hierarchickými strukturami, fasetovým vyhledáváním, vyhledáváním podle ceny, rozsahem, lokalizací a fulltextem.
-Všechny tyto požadavky lze řešit pomocí databází pro obecné účely – ať už relačních jako [PosgreSQL](https://www.postgresql.org/),
-[MySQL](https://www.mysql.com/), nebo no-sql jako [Elasticsearch](https://www.elastic.co/), [MongoDB](https://www.mongodb.com/).
-Ve skutečnosti jsou však tyto úlohy pro všechny tyto databáze poměrně složité a vyžadují mnoho práce ze strany
-vývojáře aplikace. Problémy e-commerce lze v těchto databázích řešit různými způsoby, ale počáteční a často naivní implementace bývají velmi neefektivní, když dataset naroste, nebo se rychle stanou obtížně udržovatelnými a dále rozvíjenými.
+evitaDB pomáhá vývojářům vytvářet rychlé aplikace pro produktové katalogy. Ty jsou srdcem každého e-shopu.
+Katalogy pracují s hierarchiemi a lokalizací a potřebují fasetové a fulltextové vyhledávání i vyhledávání podle ceny
+či rozsahu. Všechny tyto požadavky lze řešit univerzálními databázemi, ať už relačními, jako jsou
+[PostgreSQL](https://www.postgresql.org/) a [MySQL](https://www.mysql.com/), nebo databázemi NoSQL, jako jsou
+[Elasticsearch](https://www.elastic.co/) a [MongoDB](https://www.mongodb.com/). V praxi jsou ale tyto úlohy ve všech
+těchto databázích poměrně složité a vývojářům aplikací dávají dost práce. Způsobů řešení je víc, ale první, často
+naivní implementace s rostoucím objemem dat ztrácejí výkon nebo se rychle začnou špatně udržovat a rozšiřovat.
 
-Vývojáři evitaDB několik let implementovali e-commerce obchody na různých databázových platformách. Máme zkušenosti s vícestránkovými SQL dotazy, timeouty při čekání na zámky, denormalizací dat a dalšími vedlejšími efekty tradičních relačních řešení. Ochutnali jsme také stinnou stránku distribuovaných no-SQL databází, které rovněž vyžadovaly vícestránkové dotazy a odhalily problémy s (ne)dostatečnou transakčností, eventual consistency a obtížně pochopitelnou definicí schématu a dotazováním. Vždy jsme cítili, že za přijatelnou latenci platíme velkou složitostí, a proto míříme k systému, který bude jednoduchý i výkonný pro většinu e-commerce případů užití. Plug and play zařízení, které prostě funguje.
+Jako vývojáři evitaDB jsme několik let stavěli e-shopy na různých databázových platformách. Máme zkušenosti
+s vícestránkovými SQL dotazy, timeouty při čekání na zámky, denormalizací dat a dalšími vedlejšími dopady tradičních
+relačních řešení. S distribuovanými databázemi NoSQL jsme také psali vícestránkové dotazy a narazili jsme na omezenou
+podporu transakcí, potíže s eventual consistency i složitou definici schématu a dotazování. Za přijatelnou latenci
+jsme vždy platili velkou složitostí. Chceme proto vytvořit systém, který bude u většiny běžných úloh v e-commerce
+jednoduchý a výkonný. Stačí ho zapojit a funguje.
 
-Proto jsme požádali o [grant EU na výzkum](https://evitadb.io/project-info), který nám umožnil věnovat potřebný čas pokusu vytvořit alternativu k databázím pro obecné účely, která by splnila naše potřeby. [Průběh a výsledky našeho výzkumu](https://evitadb.io/research/introduction) probíhajícího v letech 2019 až 2022 jsou zdokumentovány v samostatné části tohoto webu.
+Proto jsme požádali o [výzkumný grant EU](https://evitadb.io/project-info), který nám dal čas zkusit vytvořit
+alternativu k univerzálním databázím, jež by vyhovovala našim potřebám. [Průběh a výsledky výzkumu](https://evitadb.io/research/introduction)
+z let 2019 až 2022 popisujeme v samostatné části tohoto webu.
 
 <Note type="warning">
 
@@ -24,21 +32,26 @@ Proto jsme požádali o [grant EU na výzkum](https://evitadb.io/project-info), 
 ##### Používejte na vlastní riziko a odpovědnost
 </NoteTitle>
 
-V létě 2024 jsme začali pravidelně vydávat beta verze evitaDB a nasazovat je u našich vlastních zákazníků, abychom získali přímou zkušenost z vlastního používání. evitaDB je aktuálně provozována v produkci a funguje spolehlivě v souladu s našimi očekáváními ohledně výkonu a stability.
+V létě 2024 jsme začali pravidelně vydávat betaverze evitaDB a nasazovat je u svých zákazníků, abychom získali
+zkušenosti z provozu z první ruky. evitaDB už běží v produkci spolehlivě a její výkon i stabilita odpovídají našim
+očekáváním.
 
-Nicméně evitaDB je v současnosti ve verzi beta a stále probíhá intenzivní vývoj. Plánujeme dokončit plně vybavenou verzi v roce 2026. Do té doby se může kdykoli změnit formát úložiště, což může vyžadovat odstranění všech existujících dat a jejich opětovné indexování z primárního úložiště. Děláme maximum pro to, abychom poskytli automatické nástroje pro migraci dat, takže doufejme, že to nebude nutné, ale zatím to nemůžeme zaručit.
+evitaDB je ale stále v betaverzi a intenzivně ji vyvíjíme. Verzi se všemi plánovanými funkcemi chceme dokončit v roce
+2026. Do té doby se může kdykoli změnit formát úložiště a možná budete muset všechna existující data smazat a znovu
+je indexovat z primárního úložiště. Děláme vše pro to, abychom vám poskytli nástroje pro automatickou migraci dat.
+Snad se tak smazání a opětovnému indexování vyhnete, zatím to ale nemůžeme zaručit.
 
-**Z výše uvedených důvodů prosím nepoužívejte evitaDB pro ukládání vašich primárních dat.**
+**Z těchto důvodů prosím nepoužívejte evitaDB k ukládání primárních dat.**
 
 </Note>
 
 ## Začínáme
 
 1. [Spusťte evitaDB](get-started/run-evitadb.md)
-   1. [Spusťte embedded ve své aplikaci](use/connectors/java.md)
-   2. [Spusťte jako službu v Dockeru](operate/run.md)
+   1. [Spusťte evitaDB přímo v aplikaci](use/connectors/java.md)
+   2. [Spusťte evitaDB jako službu v Dockeru](operate/run.md)
 2. [Vytvořte svou první databázi](get-started/create-first-database.md)
-3. [Dotazujte se na náš dataset](get-started/query-our-dataset.md)
+3. [Vyzkoušejte dotazy nad ukázkovými daty](get-started/query-our-dataset.md)
 
 ## Použití
 
@@ -57,7 +70,7 @@ Nicméně evitaDB je v současnosti ve verzi beta a stále probíhá intenzivní
    3. [Dotazování na data](use/api/query-data.md)
    4. [Psaní testů](use/api/write-tests.md)
    5. [Řešení problémů](use/api/troubleshoot.md)
-   7. [Ovládání engine](use/api/control-engine.md)
+   7. [Ovládání databázového stroje](use/api/control-engine.md)
    6. [Zachycení změn](use/api/capture-changes.md)
 
 ## Dotazování
@@ -65,7 +78,7 @@ Nicméně evitaDB je v současnosti ve verzi beta a stále probíhá intenzivní
 1. [Základy](query/basics.md)
 2. **Filtrování**
    1. [Behaviorální](query/filtering/behavioral.md)
-   2. [Porovnatelné](query/filtering/comparable.md)
+   2. [Porovnávání hodnot](query/filtering/comparable.md)
    3. [Konstantní](query/filtering/constant.md)
    4. [Hierarchie](query/filtering/hierarchy.md)
    5. [Jazyková lokalizace](query/filtering/locale.md)
@@ -79,7 +92,7 @@ Nicméně evitaDB je v současnosti ve verzi beta a stále probíhá intenzivní
    2. [Porovnatelné](query/ordering/comparable.md)
    3. [Konstantní](query/ordering/constant.md)
    4. [Cena](query/ordering/price.md)
-   5. [Náhodné](query/ordering/random.md)
+   5. [Náhodné řazení](query/ordering/random.md)
    6. [Reference](query/ordering/reference.md)
    7. [Segmentace](query/ordering/segment.md)
 4. **Požadavky**
@@ -96,7 +109,7 @@ Nicméně evitaDB je v současnosti ve verzi beta a stále probíhá intenzivní
 1. [Konfigurace](operate/configure.md)
    1. [Nastavení TLS](operate/tls.md) 
 2. [Spuštění](operate/run.md)
-3. [Zálohování & Obnova](operate/backup-restore.md)
+3. [Zálohování a obnova](operate/backup-restore.md)
 4. [Monitoring](operate/observe.md)
 
 ## Do hloubky
@@ -110,18 +123,18 @@ Nicméně evitaDB je v současnosti ve verzi beta a stále probíhá intenzivní
 
 ## Řešení
 
-1. [Routování](solve/routing.md)
+1. [Směrování](solve/routing.md)
 2. [Vykreslení menu kategorií](solve/render-category-menu.md)
    1. [Mega-menu](solve/render-category-menu.md#mega-menu)
    2. [Dynamické rozbalovací menu](solve/render-category-menu.md#dynamické-rozbalovací-menu)
    3. [Výpis podkategorií](solve/render-category-menu.md#výpis-podkategorií)
    4. [Hybridní menu](solve/render-category-menu.md#hybridní-menu)
-   5. [Skrýt části menu kategorií](solve/render-category-menu.md#skrývání-částí-stromu-kategorií)
+   5. [Skrytí částí menu kategorií](solve/render-category-menu.md#skrývání-částí-stromu-kategorií)
 3. [Filtrování produktů v kategorii](solve/render-products-in-category.md)
-   1. [S fasetovým vyhledáváním](solve/render-products-in-category.md#filtrování-podle-facety)
+   1. [S fasetovým vyhledáváním](solve/render-products-in-category.md#fasetové-filtrování)
    2. [S cenovým filtrem](solve/render-products-in-category.md#cenový-filtr)
 4. [Vykreslení referencované značky](solve/render-products-in-brand.md)
    1. [S výpisem produktů](solve/render-products-in-brand.md#výpis-produktů)
-   2. [S výpisem zapojených kategorií](solve/render-products-in-brand.md#výpis-kategorií)
-5. [Práce s obrázky & binárními daty](solve/handling-images-binaries.md)
-6. [Modelování cenových politik](solve/model-price-policies.md)
+   2. [S výpisem souvisejících kategorií](solve/render-products-in-brand.md#výpis-kategorií)
+5. [Práce s obrázky a binárními soubory](solve/handling-images-binaries.md)
+6. [Modelování cenových pravidel](solve/model-price-policies.md)

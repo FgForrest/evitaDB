@@ -1,6 +1,6 @@
 ---
-title: Porovnatelné řazení
-perex: Přirozené řazení na porovnatelných datových typech je nejběžnějším typem řazení. Umožňuje řadit entity podle jejich atributů v jejich přirozeném pořadí (číselném, abecedním, časovém atd.).
+title: Řazení porovnatelných hodnot
+perex: Přirozené řazení hodnot porovnatelných datových typů je nejběžnějším typem řazení. Umožňuje řadit entity podle jejich atributů v jejich přirozeném pořadí (číselném, abecedním, časovém atd.).
 date: '25.6.2023'
 author: Ing. Jan Novotný
 proofreading: needed
@@ -8,7 +8,7 @@ preferredLang: evitaql
 translated: 'true'
 commit: '4a78cccf72bdb43fe67aa9c6fb88e62e332b39ee'
 ---
-## Atribut natural
+## Přirozené řazení podle atributu
 
 ```evitaql-syntax
 attributeNatural(
@@ -20,7 +20,7 @@ attributeNatural(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        povinný název atributu, podle kterého lze řadit
+        povinný název řaditelného atributu
     </dd>
     <dt>argument:enum(ASC|DESC)</dt>
     <dd>
@@ -28,11 +28,11 @@ attributeNatural(
     </dd>
 </dl>
 
-Tato podmínka umožňuje řadit výstupní entity podle jejich atributů v jejich přirozeném pořadí (číselném, abecedním,
-časovém). Vyžaduje zadání jednoho [atributu](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované)
-a směru řazení.
+Toto omezení řadí entity ve výsledku podle přirozeného pořadí hodnot atributu (číselného, abecedního nebo
+časového). Zadejte jeden [atribut](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované)
+a směr řazení.
 
-Pro seřazení produktů podle počtu jejich prodejů (nejprodávanější produkty jako první) lze použít následující dotaz:
+Následující dotaz řadí produkty podle počtu prodejů, od nejprodávanějších:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -66,16 +66,16 @@ Pro seřazení produktů podle počtu jejich prodejů (nejprodávanější produ
 
 </Note>
 
-Pokud chcete řadit produkty podle jejich názvu, což je lokalizovaný atribut, je potřeba ve filtrační části dotazu
-použít podmínku `entityLocaleEquals`:
+Pokud chcete řadit produkty podle názvu, tedy podle lokalizovaného atributu, použijte v části `filterBy` dotazu
+omezení `entityLocaleEquals`:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
 [Seznam produktů seřazených podle lokalizovaného atributu](/documentation/user/en/query/ordering/examples/comparable/attribute-natural-localized.evitaql)
 </SourceCodeTabs>
 
-Správný <LS to="e,j,r,g">[collator](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Collator.html)</LS><LS to="c">collator na straně databáze</LS> je použit
-pro řazení lokalizovaného řetězce atributu tak, aby pořadí odpovídalo národním zvyklostem daného jazyka.
+Databáze řadí lokalizované textové hodnoty pomocí <LS to="e,j,r,g">[kolátoru](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/text/Collator.html)</LS><LS to="c">kolátoru na straně databáze</LS>
+podle pravidel řazení pro příslušný jazyk.
 
 <Note type="info">
 
@@ -104,11 +104,11 @@ pro řazení lokalizovaného řetězce atributu tak, aby pořadí odpovídalo n�
 
 </Note>
 
-Mechanismus řazení v evitaDB je poněkud odlišný od toho, na co můžete být zvyklí. Pokud v dotazu řadíte entity podle dvou
-atributů v klauzuli `orderBy`, evitaDB je nejprve řadí podle prvního atributu (pokud je přítomen) a poté podle druhého
-(ale pouze ty, kde první atribut chybí). Pokud mají dvě entity stejnou hodnotu prvního atributu, nejsou dále řazeny
-podle druhého atributu, ale podle primárního klíče ve směru řazení
-(vzestupně pro vzestupné řazení, sestupně pro sestupné).
+Řazení v evitaDB může fungovat jinak, než jste zvyklí. Pokud v klauzuli `orderBy` uvedete dva atributy,
+evitaDB nejprve seřadí entity, které mají hodnotu prvního atributu, podle této hodnoty. Podle druhého atributu
+pak seřadí jen entity, u kterých první atribut chybí. Pokud mají dvě entity stejnou hodnotu prvního atributu,
+jejich pořadí určí primární klíč. Řadí se ve stejném směru jako první atribut,
+tedy vzestupně nebo sestupně.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -142,12 +142,11 @@ podle druhého atributu, ale podle primárního klíče ve směru řazení
 
 </Note>
 
-Pokud chceme využít rychlé "předřazené" indexy, není jiná možnost, protože sekundární pořadí by nebylo
-známé až do doby dotazu. Pokud chcete řadit podle více atributů konvenčním způsobem, je potřeba předem definovat
-[compound atribut pro řazení](../../use/schema.md#složené-řaditelné-atributy) a použít jeho název místo
-výchozího názvu atributu. Compound atribut pro řazení pokryje více atributů a připraví speciální
-index pro řazení pro tuto konkrétní kombinaci atributů, přičemž respektuje předdefinované pořadí a chování hodnot NULL.
-V dotazu pak můžete použít název compound atributu místo výchozího názvu atributu a dosáhnout očekávaných výsledků.
+Tento postup umožňuje použít rychlé indexy s předem seřazenými hodnotami. Pořadí podle druhého atributu by jinak
+bylo známé až při vyhodnocení dotazu. Pokud chcete při shodě řadit podle dalšího atributu, definujte předem
+[složený atribut pro řazení](../../use/schema.md#složené-atributy-pro-řazení). Zahrnuje několik atributů, pro jejichž
+kombinaci evitaDB vytvoří samostatný index. Ten respektuje předem dané pořadí a pravidla pro hodnoty NULL.
+V dotazu pak uveďte název složeného atributu místo názvu běžného atributu.
 
 ## Přirozené řazení podle primárního klíče
 
@@ -164,12 +163,12 @@ primaryKeyNatural(
     </dd>
 </dl>
 
-Pokud v dotazu není uvedena žádná podmínka řazení, entity jsou řazeny podle svého primárního klíče vzestupně.
-Pokud je chcete řadit sestupně, můžete použít podmínku `primaryKeyNatural` s argumentem `DESC`.
-Ačkoliv tato podmínka akceptuje také argument `ASC`, nemá smysl jej používat, protože toto je výchozí
-chování řazení.
+Pokud v dotazu neuvedete žádné omezení řazení, evitaDB seřadí entity vzestupně podle primárního klíče.
+Pokud je chcete řadit sestupně, použijte omezení `primaryKeyNatural` s argumentem `DESC`.
+Omezení přijímá i argument `ASC`. Ten můžete vynechat, protože vzestupné řazení
+je výchozí.
 
-Pro seřazení produktů podle jejich primárního klíče sestupně lze použít následující dotaz:
+Následující dotaz seřadí produkty sestupně podle primárního klíče:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 

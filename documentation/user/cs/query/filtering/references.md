@@ -20,44 +20,39 @@ referenceHaving(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        název [entity reference](../../use/schema.md#reference), která bude podrobena filtračním
-        podmínkám ve druhém a následujících argumentech
+        název [reference entity](../../use/schema.md#reference), na kterou se vztahují filtrační omezení ve druhém
+        a dalších argumentech
     </dd>
     <dt>filterConstraint:any+</dt>
     <dd>
-        jedna nebo více filtračních podmínek, které musí být splněny jednou z referencí s názvem
-        uvedeným v prvním argumentu
+        jedno nebo více filtračních omezení, která musí splnit tatáž reference s názvem uvedeným v prvním argumentu
     </dd>
 </dl>
 
 Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/ReferenceHaving.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/ReferenceHaving.cs</SourceClass></LS>
-vylučuje entity, které nemají žádnou referenci daného názvu splňující sadu filtračních podmínek. Můžete zkoumat
-buď atributy definované přímo na relaci, zabalit filtrační podmínku
-do omezení [`entityHaving`](#entity-having) pro zkoumání atributů referencované entity,
-nebo do omezení [`groupHaving`](#group-having) pro zkoumání atributů skupinové entity spojené
-s referencí. Toto omezení je podobné
-SQL operátoru [`EXISTS`](https://www.w3schools.com/sql/sql_exists.asp).
+vyloučí entity, u kterých žádná reference daného názvu nesplňuje všechna filtrační omezení. Můžete filtrovat přímo
+podle atributů reference. Pokud chcete filtrovat podle atributů referencované entity, vložte filtr do
+[`entityHaving`](#entity-having). Pro atributy skupinové entity spojené s referencí použijte
+[`groupHaving`](#group-having). Omezení se chová podobně jako operátor SQL
+[`EXISTS`](https://www.w3schools.com/sql/sql_exists.asp).
 
 ### Jak jsou vyhodnocovány vnořené podmínky
 
-Každá podmínka vnořená do `referenceHaving` popisuje **jednu referenci**. Entita odpovídá, pokud alespoň jedna její reference
-s daným názvem splňuje všechny tyto podmínky najednou. To je v praxi význam podobnosti se SQL operátorem `EXISTS`:
-dotaz se ptá, zda taková reference existuje, nikoliv zda entita jako celek má danou vlastnost.
+Každé omezení vnořené do `referenceHaving` popisuje **jednu referenci**. Entita vyhoví, pokud alespoň jedna její
+reference daného názvu splní všechna tato omezení současně. Podobně jako u operátoru SQL `EXISTS` dotaz zjišťuje,
+zda taková reference existuje.
 
 Tento rozdíl se projeví, jakmile entita obsahuje více než jednu referenci se stejným názvem.
 Představte si produkt se dvěma referencemi `relatedProducts` – jedna má `category` nastavenou na `alternativeProduct`
-a druhá na `sparePart`:
+a druhá má `category` nastavenou na `sparePart`:
 
-- podmínka vyžadující, aby `category` byla rovna `alternativeProduct`, odpovídá tomuto produktu, protože jeho první
-  reference ji splňuje,
-- podmínka vyžadující, aby `category` **nebyla** rovna `alternativeProduct`, ji také splňuje, protože jeho druhá
-  reference tuto podmínku splňuje.
+- Dotaz, v němž se `category` musí rovnat `alternativeProduct`, produkt vrátí, protože podmínku splní první reference.
+- Dotaz, v němž se `category` **nesmí** rovnat `alternativeProduct`, produkt také vrátí. Podmínku splní druhá reference.
 
-Obě odpovědi jsou správné. Tyto dva dotazy se ptají na různé reference téhož produktu, takže není v rozporu, že produkt
-odpovídá oběma.
+Oba dotazy mohou vrátit tentýž produkt, protože každý z nich ověřuje jinou referenci.
 
-Stejné pravidlo platí pro podmínky kombinované pomocí `and` – všechny musí být splněny jednou a tou samou referencí.
-Produkt, jehož první reference splňuje jednu podmínku a *jiná* reference splňuje druhou, neodpovídá jejich spojení.
+Všechna omezení spojená pomocí `and` musí splnit tatáž reference. Pokud jednu podmínku splní první reference
+a druhou *jiná* reference, produkt oběma podmínkám najednou nevyhoví.
 Stejně tak [`entityHaving`](#entity-having) a
 [`groupHaving`](#group-having) popisují referencovanou entitu a skupinu téže jediné reference.
 
@@ -68,7 +63,7 @@ negace uvnitř `referenceHaving` zjišťuje, zda **některá** reference podmín
 Chcete-li zjistit, zda **žádná** reference podmínku nesplňuje, negujte celé omezení `referenceHaving`.
 
 `referenceHaving("relatedProducts", not(attributeEquals("category", "alternativeProduct")))` odpovídá entitám,
-které mají alespoň jeden související produkt, který není alternativní produkt.
+které mají alespoň jeden související produkt jiného typu než alternativní produkt.
 
 `not(referenceHaving("relatedProducts", attributeEquals("category", "alternativeProduct")))` odpovídá entitám,
 které nemají žádný související produkt, který je alternativním produktem.
@@ -77,10 +72,10 @@ Entita může odpovídat oběma těmto dotazům, nebo žádnému z nich.
 
 </Note>
 
-Pro ukázku, jak omezení `referenceHaving` funguje, si dotazem vyhledáme produkty, které mají alespoň jeden alternativní
-produkt. Alternativní produkty jsou uloženy v referenci `relatedProducts` na entitě `Product` a mají atribut
-`category` nastavený na `alternativeProduct`. Mohou existovat i jiné typy souvisejících produktů než alternativní,
-například náhradní díly atd. – proto je třeba ve filtrační podmínce specifikovat atribut `category`.
+Omezení `referenceHaving` si ukážeme na dotazu, který vyhledá produkty s alespoň jedním alternativním produktem.
+Na alternativní produkty odkazuje reference `relatedProducts` entity `Product` s atributem
+`category` nastaveným na `alternativeProduct`. Stejná reference může odkazovat i na jiné související produkty,
+například náhradní díly. Proto ve filtru určujeme hodnotu atributu `category`.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -88,7 +83,7 @@ například náhradní díly atd. – proto je třeba ve filtrační podmínce s
 
 </SourceCodeTabs>
 
-Vrací následující výsledek:
+Dotaz vrátí následující výsledek:
 
 <Note type="info">
 
@@ -118,8 +113,8 @@ Vrací následující výsledek:
 
 </Note>
 
-Pokud bychom chtěli dotazovat produkty, které mají alespoň jednu referenci na související produkt jakéhokoliv typu
-`category`, můžeme použít následující zjednodušený dotaz:
+Pokud chcete najít produkty s alespoň jednou referencí na související produkt bez ohledu na hodnotu atributu
+`category`, stačí jednodušší dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -127,7 +122,7 @@ Pokud bychom chtěli dotazovat produkty, které mají alespoň jednu referenci n
 
 </SourceCodeTabs>
 
-Který vrací následující výsledek:
+Dotaz vrátí následující výsledek:
 
 <Note type="info">
 
@@ -157,9 +152,8 @@ Který vrací následující výsledek:
 
 </Note>
 
-Dalším často používaným případem je dotazování entit, které mají alespoň jednu referenci na jinou entitu s určitým
-primárním klíčem. Například chceme vyhledat produkty, které souvisejí se značkou `brand` s primárním klíčem `66465`.
-To lze provést následujícím dotazem:
+Často také potřebujete najít entity, které alespoň jednou odkazují na entitu s určitým primárním klíčem.
+Následující dotaz například vyhledá produkty s referencí `brand` na značku s primárním klíčem `66465`:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -167,7 +161,7 @@ To lze provést následujícím dotazem:
 
 </SourceCodeTabs>
 
-Který vrací následující výsledek:
+Dotaz vrátí následující výsledek:
 
 <Note type="info">
 
@@ -208,18 +202,19 @@ entityHaving(
 <dl>
     <dt>filterConstraint:any+</dt>
     <dd>
-        jedna nebo více filtračních podmínek spojených logickým AND, které musí být všechny splněny stejnou
-        cílovou referencovanou entitou jakékoliv zdrojové entity reference určené nadřazeným omezením `referenceHaving`
+        jedno nebo více filtračních omezení spojených logickým AND. Všechna musí splnit tatáž referencovaná entita,
+        na kterou odkazuje některá z referencí určených nadřazeným omezením `referenceHaving`
     </dd>
 </dl>
 
-Omezení `entityHaving` slouží ke zkoumání atributů nebo jiných filtrovatelných vlastností referencované entity.
-Lze jej použít pouze uvnitř omezení [`referenceHaving`](#reference-having), které určuje název entity reference,
-identifikující cílovou entitu, na kterou se mají vztahovat filtrační omezení v `entityHaving`.
-Více podmínek je spojeno logickým AND. Filtrační podmínky pro entitu mohou využívat celou škálu
+Omezení `entityHaving` filtruje podle atributů nebo jiných filtrovatelných vlastností referencované entity.
+Použít ho můžete jen uvnitř omezení [`referenceHaving`](#reference-having), které určuje název reference na cílovou
+entitu. Podmínky v `entityHaving` se vztahují právě na tuto entitu.
+Pokud jich zadáte více, spojí se logickým AND. Použít můžete všechny druhy
 [filtračních operátorů](../basics.md#filtrování).
 
-Použijme předchozí příklad a dotazujme produkty, které souvisejí se značkou `brand` s konkrétním atributem `code`:
+V předchozím příkladu jsme hledali produkty odkazující na značku podle primárního klíče. Teď použijeme referenci
+`brand` a vyhledáme produkty podle hodnoty atributu značky `code`:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -227,7 +222,7 @@ Použijme předchozí příklad a dotazujme produkty, které souvisejí se znač
 
 </SourceCodeTabs>
 
-Který vrací následující výsledek:
+Dotaz vrátí následující výsledek:
 
 <Note type="info">
 
@@ -268,32 +263,31 @@ groupHaving(
 <dl>
     <dt>filterConstraint:any+</dt>
     <dd>
-        jedna nebo více filtračních podmínek spojených logickým AND, které musí být všechny splněny stejnou
-        skupinovou entitou jakékoliv zdrojové entity reference určené nadřazeným omezením `referenceHaving`
+        jedno nebo více filtračních omezení spojených logickým AND. Všechna musí splnit tatáž skupinová entita
+        jedné z referencí určených nadřazeným omezením `referenceHaving`
     </dd>
 </dl>
 
 Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/GroupHaving.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/GroupHaving.cs</SourceClass></LS>
-slouží ke zkoumání atributů nebo jiných filtrovatelných vlastností **skupinové entity** spojené s referencí.
-Lze jej použít pouze uvnitř omezení [`referenceHaving`](#reference-having), které určuje název entity reference,
-jejíž skupinová entita je podrobena filtračním omezením v `groupHaving`. Filtrační podmínky pro skupinovou entitu
-jsou spojeny logickým AND a mohou využívat celou škálu
+filtruje podle atributů nebo jiných filtrovatelných vlastností **skupinové entity** spojené s referencí.
+Použít ho můžete jen uvnitř omezení [`referenceHaving`](#reference-having), které určuje název reference.
+Podmínky v `groupHaving` se vztahují na její skupinovou entitu, spojují se logickým AND a můžete v nich použít
+všechny druhy
 [filtračních operátorů](../basics.md#filtrování).
 
-Toto omezení vyžaduje, aby reference byla nakonfigurována s typem skupiny a aby měla povolenou komponentu
-`REFERENCED_GROUP_ENTITY` [indexované komponenty](../../use/schema.md#indexované-komponenty).
-Tři sourozenecká omezení cílí na různé "vrstvy" jedné reference a mohou být libovolně kombinována uvnitř `referenceHaving`:
+Reference musí mít nastavený typ skupiny a povolenou [indexovanou komponentu](../../use/schema.md#indexované-komponenty)
+`REFERENCED_GROUP_ENTITY`.
+Uvnitř `referenceHaving` můžete libovolně kombinovat následující tři způsoby filtrování téže reference:
 
 | Filtrační omezení                 | Cílí na                                  |
 |-----------------------------------|------------------------------------------|
-| (bez obalu, prostý atribut…)      | atributy na **referenční relaci**        |
+| (bez kontejneru, přímo podle atributu) | atributy **reference**                |
 | [`entityHaving`](#entity-having)  | atributy na **referencované entitě**     |
 | `groupHaving`                     | atributy na **skupinové entitě**         |
 
-V demo datasetu reference `parameterValues` ukazuje na entitu `ParameterValue` (např. *RAM 16 GB*) a je
-**seskupena** entitou `Parameter` (např. *RAM paměť*). Chcete-li najít MacBooky, které vůbec vystavují parametr
-*RAM paměť* – bez ohledu na to, kolik paměti mají – vybíráte referenci podle **skupiny**, nikoliv podle jednotlivých
-hodnot parametru:
+V ukázkové datové sadě reference `parameterValues` odkazuje na entitu `ParameterValue` (například *RAM 16 GB*)
+a do **skupiny** ji řadí entita `Parameter` (například *RAM paměť*). Pokud hledáte MacBooky, u kterých je uvedená
+kapacita paměti RAM bez ohledu na její velikost, vybírejte referenci podle **skupiny**:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -301,18 +295,18 @@ hodnot parametru:
 
 </SourceCodeTabs>
 
-Všimněte si, jak `groupHaving` filtruje na **úrovni skupiny**, zatímco sourozenecký filtr `referenceContentWithAttributes`
-na úrovni fetch používá `entityHaving` k promítnutí odpovídajících individuálních hodnot zpět do výsledku.
-Tato dvojice – *"vybrat podle skupiny, promítnout podle entity"* – je typickým tvarem dotazu s `groupHaving`:
-příklad zužuje výsledek na MacBooky, které mají alespoň jednu referenci `parameterValues`, jejíž skupinová entita je
-parametr `ram-memory`, a pak pro každý přeživší MacBook načte pouze ty hodnoty parametru, jejichž vlastní kód začíná
-na `ram-memory` (takže odpověď ukáže skutečnou velikost paměti bez výpisu všech ostatních parametrů, které produkt nabízí).
+Omezení `groupHaving` vybírá na **úrovni skupiny**. Požadavek `referenceContentWithAttributes` při načítání
+obsahu použije `entityHaving`, aby do výsledku zahrnul jen odpovídající hodnoty.
+Pro dotaz s `groupHaving` je tato kombinace běžná. Dotaz vybere MacBooky s alespoň jednou referencí
+`parameterValues`, jejíž skupinou je parametr `ram-memory`. U každého nalezeného MacBooku pak načte jen
+hodnoty parametrů, jejichž kód začíná na `ram-memory`. V odpovědi tak uvidíte skutečnou velikost paměti bez
+ostatních parametrů.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### MacBooky vystavující skupinu parametrů *RAM paměť*
+##### MacBooky s parametrem *RAM paměť*
 
 </NoteTitle>
 
@@ -336,59 +330,58 @@ facetHaving(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        název [entity reference](../../use/schema.md#reference), která bude podrobena filtračním
-        omezením ve druhém a následujících argumentech
+        název [reference entity](../../use/schema.md#reference), na kterou se vztahují filtrační omezení ve druhém
+        a dalších argumentech
     </dd>
     <dt>filterConstraint:any*</dt>
     <dd>
-        žádné nebo více filtračních omezení, která určují facet (referenci), která musí být přítomna na entitách
-        ve výsledné množině
+        žádné, jedno nebo více filtračních omezení, která určují fasetu (referenci), již musí mít entity ve výsledku
     </dd>
 </dl>
 
 Filtrační omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/FacetHaving.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/FacetHaving.cs</SourceClass></LS>
-je obvykle umístěno uvnitř kontejneru omezení [`userFilter`](behavioral.md#uživatelský-filtr) a reprezentuje požadavek uživatele
-zúžit výslednou množinu podle určitého facetu. Omezení `facetHaving` vybírá facety —
-referencované entity — a vrací entity, které je referencují, kombinované podle vztahů skupin facetů:
-ve výchozím nastavení jsou vybrané facety jedné skupiny kombinovány logickým OR a skupiny logickým AND, a negovaná
-skupina vylučuje entity, které referencují její vybrané facety (viz
-[výchozí pravidla výpočtu referencí](../requirements/reference.md#výchozí-pravidla-výpočtu-referencí)). Funguje
-ve spojení s požadavkem [`referenceSummary`](../requirements/reference.md#souhrn-referencí) pro správný výpočet
-statistik facetů a predikcí dopadů.
+obvykle patří do kontejneru [`userFilter`](behavioral.md#uživatelský-filtr) a odpovídá fasetě, podle níž uživatel
+zúžil výsledky. Omezení `facetHaving` vybírá fasety (referencované entity) a vrací entity, které na ně odkazují,
+podle vztahů mezi skupinami faset. Ve výchozím nastavení spojuje vybrané fasety v jedné skupině logickým OR
+a skupiny logickým AND. Negovaná skupina vylučuje entity, které odkazují na její vybrané fasety (viz
+[výchozí pravidla výpočtu referencí](../requirements/reference.md#výchozí-pravidla-výpočtu-referencí)). Spolu
+s požadavkem [`referenceSummary`](../requirements/reference.md#souhrn-referencí) umožňuje správně vypočítat
+statistiky faset i odhad dopadu jejich výběru.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Jak vnořená omezení vybírají facet
+##### Jak vnořená omezení vybírají fasetu
 </NoteTitle>
 
-Vnořená omezení `facetHaving` rozhodují, které facety jsou vybrány, nikoliv které reference odpovídají. Zde se
-`facetHaving` liší od [`referenceHaving`](#reference-having), jehož vnořená omezení jsou
-[vyhodnocována vůči každé jednotlivé referenci](#jak-jsou-vyhodnocovány-vnořené-podmínky).
+Vnořená omezení `facetHaving` rozhodují o výběru celých faset. Tím se `facetHaving` liší od omezení
+[`referenceHaving`](#reference-having), které vyhodnocuje vnořená omezení
+[pro každou referenci zvlášť](#jak-jsou-vyhodnocovány-vnořené-podmínky).
 
-Omezení na atribut reference je vyhodnoceno nad všemi referencemi směřujícími na facet dohromady, napříč
-entitami, které je drží. `attributeEquals` vybere facet, pokud alespoň jedna reference na něj nese hodnotu,
-a `attributeIsNull` vybere facet, pokud žádná z referencí na něj nenese atribut (pro referenci, která dovoluje
-duplikáty, jsou reference se stejnými reprezentativními hodnotami atributů sdruženy). Entita je
-spárována přes vybraný facet bez ohledu na to, zda její vlastní reference splňuje omezení.
+Omezení podle atributu reference se vyhodnocuje společně nad všemi referencemi na fasetu napříč entitami.
+`attributeEquals` vybere fasetu, pokud má alespoň jedna reference na ni požadovanou hodnotu. Omezení
+`attributeIsNull` ji vybere, pokud žádná reference na fasetu daný atribut nemá. U referencí, které povolují
+duplicity, se společně posuzují reference se stejnými reprezentativními hodnotami atributů. Entita vyhoví díky
+vybrané fasetě bez ohledu na to, zda její vlastní reference splňuje omezení.
 
-Čtení omezení po facetu udržuje výsledek konzistentní se statistikami facetů, které se počítají po facetu.
+Vyhodnocování omezení po fasetách zajišťuje soulad se statistikami, které se také počítají pro každou fasetu zvlášť.
 Použijte [`referenceHaving`](#reference-having), pokud omezení musí platit pro vlastní referenci entity.
 
-Přímé `entityLocaleEquals` testuje **vlastníka** reference. Například
+Přímo vnořené omezení `entityLocaleEquals` ověřuje jazykové nastavení **vlastníka** reference. Například
 `facetHaving('brand', entityLocaleEquals('cs'), entityPrimaryKeyInSet(1))` vyžaduje, aby produkt měl česká data
-a referencoval značku 1. Pouze s `entityLocaleEquals('cs')` musí produkt mít česká data a referencovat libovolný
-facet `brand`. Pod `or` a `not` si list locale zachovává svůj booleovský význam: neomezuje sourozeneckou větev
-`or`. Locale je názor na úrovni vlastníka; `entityHaving` a `groupHaving` zakládají nezávislé úrovně entity,
-jejichž názory proudí pouze dolů ke svým dětem. Filtry `includingChildrenHaving` a
-`includingChildrenExcept` také zakládají úroveň podkategorie: locale uvnitř nich platí pro uzly hierarchie,
-ponechává locale produktu nezměněné a nevyžaduje, aby produkt držel toto locale.
+a odkazoval na značku 1. Se samotným `entityLocaleEquals('cs')` musí mít produkt česká data a odkazovat na
+libovolnou fasetu reference `brand`. Uvnitř `or` a `not` je jazykové omezení běžnou logickou podmínkou. Další
+větev téhož `or` tedy nijak neomezuje. Jazykové nastavení patří na úroveň vlastníka. Omezení `entityHaving`
+a `groupHaving` vytvářejí samostatné úrovně entity, jejichž jazykové nastavení dědí jen jejich potomci.
+Filtry `includingChildrenHaving` a `includingChildrenExcept` obdobně vytvářejí samostatnou úroveň podkategorie.
+Jazykové nastavení v nich platí pro uzly hierarchie. Nastavení produktu nemění a nevyžaduje, aby produkt měl data
+v daném jazyce.
 
-Počty facetů a predikce dopadů zachovávají podmínku locale vlastníka při vyhodnocování výběru facetu.
+Při výpočtu počtů faset a odhadu dopadu výběru fasety stále platí jazykové omezení vlastníka.
 
-Pokud typ referencované entity není spravován evitaDB, lze facety vybírat pouze podle jejich primárních klíčů a
-podle atributů reference, a vnořené `entityHaving` způsobí selhání dotazu.
+Pokud evitaDB typ referencované entity nespravuje, můžete fasety vybrat jen podle jejich primárních klíčů a atributů
+reference. S vnořeným omezením `entityHaving` dotaz selže.
 
 </Note>
 
@@ -396,77 +389,77 @@ podle atributů reference, a vnořené `entityHaving` způsobí selhání dotazu
 
 <NoteTitle toggles="true">
 
-##### Skupiny facetů patří referencím
+##### Skupiny faset patří referencím
 </NoteTitle>
 
-Skupina facetu je vlastností reference, nikoli facetu: každá reference uvádí svou vlastní skupinu, takže jeden
-facet může být referencován pod několika skupinami — jeden produkt ho referencuje ve skupině *A*, jiný ve skupině *B*
-nebo bez skupiny. Vybraný facet se účastní každé skupiny, pod kterou je referencován v prohledávaných scopech, pokaždé
-s entitami, které ho referencují pod touto skupinou, a tyto skupiny jsou kombinovány podle jejich vztahů jako skupiny
-jakéhokoliv jiného vybraného facetu. S výchozími vztahy facet referencovaný ve skupinách *A* a *B* vybraný samostatně
-odpovídá pouze entitám, které ho referencují v obou skupinách. Souhrn referencí uvádí takový facet v každé z jeho skupin:
-každý z těchto záznamů počítá entity, které facet referencují pod jeho vlastní skupinou, a dopad každého záznamu
-predikuje stejný výběr. Pokud má facet fungovat jako jediná volba, referencujte ho pod jedinou skupinou.
+Každá reference určuje vlastní skupinu fasety. Jeden produkt proto může na tutéž fasetu odkazovat ve skupině *A*,
+jiný ve skupině *B* nebo bez skupiny. Vybraná faseta se v prohledávaných rozsazích započítá v každé skupině, ve
+které na ni některé entity odkazují, a to vždy s entitami dané skupiny. Skupiny se pak kombinují podle stejných
+pravidel jako u ostatních vybraných faset. Při výchozím nastavení samostatný výběr fasety referencované ve
+skupinách *A* a *B* odpovídá jen entitám, které na ni odkazují v obou skupinách. V souhrnu referencí se taková
+faseta objeví v každé své skupině. Záznam v každé skupině počítá entity, které na ni odkazují právě v této skupině,
+ale všechny záznamy odhadují dopad téhož výběru. Pokud má faseta fungovat jako jediná volba, odkazujte na ni pouze
+v jedné skupině.
 
-Vybraný facet, který žádná entita v prohledávaném scope nereferencuje, nemá referenci, ze které by převzal skupinu,
-takže je facetu bez skupiny v daném scope. Neodpovídá žádné entitě a řídí se vztahy facetů bez skupiny: s výchozí
-konjunkcí mezi skupinami vyprázdní výsledek, s disjunkcí nic nezmění a s negací nic nevyloučí. Vztahy skupiny,
-kterou má facet v jiném scope, se neuplatní. Pokud dotaz přes více scopů vybere facet jednou pro všechny, facet
-převezme skupiny každého scope, který ho referencuje. Pokud je stejný výběr umístěn do kontejnerů [`inScope`](behavioral.md#in-scope),
-každý scope skládá facet podle svých vlastních skupin, takže dva dotazy mohou vrátit různé entity.
+Pokud na vybranou fasetu v prohledávaném rozsahu neodkazuje žádná entita, nemá od které reference převzít skupinu.
+V tomto rozsahu tedy patří mezi fasety bez skupiny a neodpovídá žádné entitě. Při výchozí konjunkci mezi
+skupinami proto vyprázdní výsledek, při disjunkci ho nezmění a při negaci nic nevyloučí. Vztahy skupiny, do
+které faseta patří v jiném rozsahu, se nepoužijí. Pokud dotaz vybere fasetu společně pro více rozsahů, převezme
+faseta skupiny ze všech rozsahů, kde na ni entity odkazují. Pokud stejný výběr vložíte do kontejnerů
+[`inScope`](behavioral.md#v-rozsahu), vyhodnocuje se faseta v každém rozsahu podle jeho vlastních skupin. Oba dotazy
+proto mohou vrátit různé entity.
 
-Pouze vnořený filtr složený přesně z jednoho `entityPrimaryKeyInSet` — způsob, jakým klient vybírá možnosti podle
-jejich primárních klíčů — vybere facet, který prohledávaný scope nereferencuje. Jakýkoli jiný vnořený filtr (atributy
-reference, `entityHaving`, logické kontejnery, množina primárních klíčů vedle jiného omezení, nebo filtr včetně
-dětí hierarchických facetů) vybírá pouze mezi facety, které prohledávaný scope referencuje.
+Fasetu, na kterou v prohledávaném rozsahu neodkazuje žádná entita, může vybrat jen vnořený filtr složený z jediného
+omezení `entityPrimaryKeyInSet`. Takto klient vybírá volby podle primárních klíčů. Ostatní vnořené filtry vybírají
+pouze z faset, na které v daném rozsahu odkazují entity. Patří sem atributy reference, `entityHaving`, logické
+kontejnery, množina primárních klíčů spolu s jiným omezením i filtr zahrnující potomky hierarchických faset.
 
 </Note>
 
-Pro ukázku spolupráce mezi omezením `facetHaving` uvnitř `userFilter` a požadavkem `referenceSummary`
-si dotazem vyžádejme produkty v kategorii *e-readers* a požadujme souhrn facetů pro referenci `brand`.
-Zároveň si představme, že uživatel již zaškrtl facet *amazon*:
+Použití omezení `facetHaving` uvnitř `userFilter` spolu s požadavkem `referenceSummary` si ukážeme na dotazu
+na produkty z kategorie *e-readers* se souhrnem faset pro referenci `brand`. Uživatel už v příkladu zaškrtl
+fasetu *amazon*:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Příklad facet having](/documentation/user/en/query/filtering/examples/references/facet-having.evitaql)
+[Příklad filtrování podle fasety](/documentation/user/en/query/filtering/examples/references/facet-having.evitaql)
 
 </SourceCodeTabs>
 
-Jak vidíte, když je v dotazu detekováno omezení `facetHaving` a odpovídající výsledek statistik facetů je
-označen jako `requested`, náš vizualizátor zvolí zobrazit facet jako zaškrtnutý. Statistiky ostatních možností
-facetu odrážejí skutečnost, že uživatel již zaškrtl možnost facetu *amazon* a predikovaná čísla se podle toho
-změnila:
+Pokud dotaz obsahuje omezení `facetHaving` a příslušná faseta je ve statistikách označená jako `requested`,
+vizualizace ji zobrazí jako zaškrtnutou. Statistiky ostatních voleb už zohledňují výběr fasety *amazon*, takže
+se odhady dopadu změnily:
 
-| Souhrn facetů bez požadavku na facet              | Souhrn facetů po požadavku na facet             |
+| Souhrn faset bez vybrané fasety | Souhrn faset po výběru fasety |
 |----------------------------------------------------|-------------------------------------------------|
-| ![Before](../../../en/query/filtering/assets/facet-having-before.png "Before") | ![After](../../../en/query/filtering/assets/facet-having-after.png "After") |
+| ![Před výběrem fasety](../../../en/query/filtering/assets/facet-having-before.png "Before") | ![Po výběru fasety](../../../en/query/filtering/assets/facet-having-after.png "After") |
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek filtračního omezení facet having
+##### Výsledek filtrování podle fasety
 
 </NoteTitle>
 
-Protože JSON souhrnu facetů je poměrně dlouhý a ne příliš přehledný, ukážeme v této dokumentaci pouze zjednodušenou
-verzi výsledku souhrnu facetů. Jak vidíte, vybraný facet je zaškrtnutý a predikovaná čísla se podle toho změnila:
+Výstup souhrnu faset v JSON je dlouhý, proto ukazujeme jen zjednodušenou podobu. Vybraná faseta je zaškrtnutá
+a odhady dopadu zohledňují její výběr:
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="extraResults.ReferenceSummary">[Výsledek filtračního omezení facet having](/documentation/user/en/query/filtering/examples/references/facet-having.evitaql.string.md)</MDInclude>
+<MDInclude sourceVariable="extraResults.ReferenceSummary">[Výsledek filtrování podle fasety](/documentation/user/en/query/filtering/examples/references/facet-having.evitaql.string.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.extraResults.referenceSummary">[Výsledek filtračního omezení facet having](/documentation/user/en/query/filtering/examples/references/facet-having.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.extraResults.referenceSummary">[Výsledek filtrování podle fasety](/documentation/user/en/query/filtering/examples/references/facet-having.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude sourceVariable="extraResults.referenceSummary">[Výsledek filtračního omezení facet having](/documentation/user/en/query/filtering/examples/references/facet-having.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="extraResults.referenceSummary">[Výsledek filtrování podle fasety](/documentation/user/en/query/filtering/examples/references/facet-having.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -479,62 +472,61 @@ includingChildren()
 ```
 
 Filtrační omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/FacetIncludingChildren.java</SourceClass></LS>
-lze umístit pouze do nadřazeného omezení `facetHaving` a pouze pokud nadřazené omezení odkazuje na hierarchickou entitu.
-Toto omezení automaticky propaguje všechny podřízené entity jakékoliv entity, která odpovídá omezení `facetHaving`,
-do tohoto nadřazeného omezení, jako by `facetHaving` obsahoval děti přímo.
+můžete vložit jen do nadřazeného omezení `facetHaving`, které odkazuje na hierarchickou entitu.
+Omezení automaticky zahrne všechny potomky každé entity, která vyhoví omezení `facetHaving`, jako kdyby
+`facetHaving` tyto potomky vybíralo přímo.
 
 Ukažme si tuto situaci na reálných datech. Představte si, že máte kategorii `Laptops` s podkategoriemi `Netbooks`,
 `Ultrabooks` a dalšími:
 
-![Laptops category listing](../../../en/query/filtering/assets/laptops-category-listing.png "Laptops category listing")
+![Výpis produktů v kategorii notebooků](../../../en/query/filtering/assets/laptops-category-listing.png "Laptops category listing")
 
-Produkty mohou být přiřazeny k některé z těchto podkategorií, nebo přímo ke kategorii `Laptops` (pokud neodpovídají
-žádné z podkategorií). Pokud byste vygenerovali souhrn facetů pro referenci `category`, získali byste všechny kategorie
-s odpovídajícími produkty na stejné úrovni. Můžete však chtít zobrazit část souhrnu facetů pro kategorii jako strom
-pomocí požadavku [`hierarchy`](../requirements/hierarchy.md#hierarchie-reference). Když uživatel vybere jednu z
-možností kategorie, měly by se automaticky vybrat i všechny podkategorie a také změnit predikované
-[statistiky referencí](../requirements/reference.md#souhrn-referenčního-souhrnu) podle toho.
+Produkty mohou patřit do některé z podkategorií nebo přímo do kategorie `Laptops`, pokud se do žádné podkategorie
+nehodí. V běžném souhrnu faset pro referenci `category` jsou všechny kategorie s odpovídajícími produkty na stejné
+úrovni. Část souhrnu faset věnovanou kategoriím ale můžete zobrazit jako strom pomocí požadavku
+[`hierarchy`](../requirements/hierarchy.md#hierarchie-reference). Když uživatel vybere kategorii, měly by se
+automaticky vybrat i všechny její podkategorie. Výběr se pak má promítnout do odhadovaných
+[statistik referencí](../requirements/reference.md#souhrn-pro-konkrétní-referenci).
 
-K tomu můžete použít omezení `includingChildren` uvnitř omezení `facetHaving`. Dotaz je také omezen na produkty
-výrobce `ASUS`, aby souhrn facetů nebyl příliš dlouhý:
+K tomu můžete použít omezení `includingChildren` uvnitř omezení `facetHaving`. Příklad zahrnuje jen produkty
+výrobce `ASUS`, aby souhrn faset nebyl příliš dlouhý:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Příklad facet including children](/documentation/user/en/query/filtering/examples/references/facet-including-children.evitaql)
+[Příklad výběru fasety včetně potomků](/documentation/user/en/query/filtering/examples/references/facet-including-children.evitaql)
 
 </SourceCodeTabs>
 
-| Souhrn facetů bez požadavku na including children             | Souhrn facetů po požadavku na facet including children      |
+| Souhrn faset bez potomků vybrané fasety | Souhrn faset včetně potomků vybrané fasety |
 |----------------------------------------------------------------|-------------------------------------------------------------|
-| ![Before](../../../en/query/filtering/assets/facet-including-children-before.png "Before") | ![After](../../../en/query/filtering/assets/facet-including-children-after.png "After") |
+| ![Před zahrnutím potomků](../../../en/query/filtering/assets/facet-including-children-before.png "Before") | ![Po zahrnutí potomků](../../../en/query/filtering/assets/facet-including-children-after.png "After") |
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek filtračního omezení facet having including children
+##### Výsledek výběru fasety včetně potomků
 
 </NoteTitle>
 
-Protože JSON souhrnu facetů je poměrně dlouhý a ne příliš přehledný, ukážeme v této dokumentaci pouze zjednodušenou
-verzi výsledku souhrnu facetů. Jak vidíte, nejen facet `laptops` odpovídající funkci equals je zaškrtnutý,
-ale také všechny jeho děti. Predikovaná čísla se podle toho změnila:
+Výstup souhrnu faset v JSON je dlouhý, proto ukazujeme jen zjednodušenou podobu. Zaškrtnutá je faseta
+`laptops`, kterou vybrala podmínka rovnosti, i všichni její potomci. Odhady dopadu se podle toho změnily:
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="extraResults.ReferenceSummary">[Výsledek facet having including children](/documentation/user/en/query/filtering/examples/references/facet-including-children.evitaql.string.md)</MDInclude>
+<MDInclude sourceVariable="extraResults.ReferenceSummary">[Výsledek výběru fasety včetně potomků](/documentation/user/en/query/filtering/examples/references/facet-including-children.evitaql.string.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.extraResults.referenceSummary">[Výsledek facet having including children](/documentation/user/en/query/filtering/examples/references/facet-including-children.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.extraResults.referenceSummary">[Výsledek výběru fasety včetně potomků](/documentation/user/en/query/filtering/examples/references/facet-including-children.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude sourceVariable="extraResults.referenceSummary">[Výsledek facet having including children](/documentation/user/en/query/filtering/examples/references/facet-including-children.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="extraResults.referenceSummary">[Výsledek výběru fasety včetně potomků](/documentation/user/en/query/filtering/examples/references/facet-including-children.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -551,63 +543,60 @@ includingChildrenHaving(
 <dl>
     <dt>filterConstraint:any+</dt>
     <dd>
-        jedno nebo více filtračních omezení, která dále zužují podřízené entity, které budou zahrnuty
-        do nadřazeného omezení `facetHaving`
+        jedno nebo více filtračních omezení, která zužují výběr potomků zahrnutých do nadřazeného omezení `facetHaving`
     </dd>
 </dl>
 
 Filtrační omezení <LS to="e,j,r,g">
 <SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/FacetIncludingChildren.java</SourceClass></LS>
-je specializací [`includingChildren`](#including-children), která vám umožňuje omezit
-podřízené entity, které jsou zahrnuty do nadřazeného omezení `facetHaving`. To může být užitečné, pokud používáte
-filtry v [`referenceSummary`](../requirements/reference.md#souhrn-referenčního-souhrnu) a vaše logika výběru
-je potřebuje zohlednit.
+je variantou [`includingChildren`](#including-children), která zužuje výběr potomků zahrnutých do nadřazeného omezení
+`facetHaving`. Hodí se, pokud výběr potřebujete sladit s filtry v
+[`referenceSummary`](../requirements/reference.md#souhrn-pro-konkrétní-referenci).
 
-Filtr pro děti řeší své vlastní locale. Například dotaz na produkty v angličtině může použít
-`includingChildrenHaving(entityLocaleEquals('cs'))` pro zahrnutí českých podkategorií při vracení anglických produktů.
-Bez locale produktu toto locale děti ponechá produkty bez locale. Lokalizovaný filtr atributu podkategorie bez
-vlastního locale dědí locale dotazu na produkty.
+Filtr potomků může mít vlastní jazykové nastavení. Dotaz na produkty s anglickou lokalizací může například pomocí
+`includingChildrenHaving(entityLocaleEquals('cs'))` zahrnout podkategorie s českou lokalizací. Pokud dotaz neurčí
+jazykové nastavení produktů, nastavení potomků se na produkty nepřenese. Filtr lokalizovaného atributu podkategorie
+bez vlastního jazykového nastavení převezme nastavení dotazu na produkty.
 
-Pro lepší pochopení, jak omezení `includingChildrenHaving` funguje, se podívejme na příklad (dotaz je také
-omezen na produkty výrobce `ASUS`, aby souhrn facetů nebyl příliš dlouhý):
+Omezení `includingChildrenHaving` si ukážeme opět na produktech výrobce `ASUS`, aby souhrn faset nebyl příliš dlouhý:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Příklad facet including children having](/documentation/user/en/query/filtering/examples/references/facet-including-children-having.evitaql)
+[Příklad výběru fasety s filtrem potomků](/documentation/user/en/query/filtering/examples/references/facet-including-children-having.evitaql)
 
 </SourceCodeTabs>
 
-| Souhrn facetů se standardním požadavkem including children              | Souhrn facetů s omezeným facet including children having requested |
+| Souhrn faset se všemi potomky | Souhrn faset s potomky, kteří splňují filtr |
 |-----------------------------------------------------------------------|----------------------------------------------------------------------|
-| ![Before](../../../en/query/filtering/assets/facet-including-children-having-before.png "Before") | ![After](../../../en/query/filtering/assets/facet-including-children-having-after.png "After")   |
+| ![Před filtrováním potomků](../../../en/query/filtering/assets/facet-including-children-having-before.png "Before") | ![Po filtrování potomků](../../../en/query/filtering/assets/facet-including-children-having-after.png "After") |
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek filtračního omezení facet having including children having
+##### Výsledek výběru fasety s filtrem potomků
 
 </NoteTitle>
 
-Protože JSON souhrnu facetů je poměrně dlouhý a ne příliš přehledný, ukážeme v této dokumentaci pouze zjednodušenou
-verzi výsledku souhrnu facetů. Jak vidíte, nejen facet `laptops` odpovídající funkci equals je zaškrtnutý,
-ale také všechny jeho děti, jejichž atribut `code` obsahuje řetězec `books`. Predikovaná čísla se podle toho změnila:
+Výstup souhrnu faset v JSON je dlouhý, proto ukazujeme jen zjednodušenou podobu. Zaškrtnutá je faseta
+`laptops`, kterou vybrala podmínka rovnosti, i všichni její potomci, jejichž atribut `code` obsahuje řetězec
+`books`. Odhady dopadu se podle toho změnily:
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="extraResults.ReferenceSummary">[Výsledek facet having including children having](/documentation/user/en/query/filtering/examples/references/facet-including-children-having.evitaql.string.md)</MDInclude>
+<MDInclude sourceVariable="extraResults.ReferenceSummary">[Výsledek výběru fasety s filtrem potomků](/documentation/user/en/query/filtering/examples/references/facet-including-children-having.evitaql.string.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.extraResults.referenceSummary">[Výsledek facet having including children having](/documentation/user/en/query/filtering/examples/references/facet-including-children-having.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.extraResults.referenceSummary">[Výsledek výběru fasety s filtrem potomků](/documentation/user/en/query/filtering/examples/references/facet-including-children-having.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude sourceVariable="extraResults.referenceSummary">[Výsledek facet having including children having](/documentation/user/en/query/filtering/examples/references/facet-including-children-having.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="extraResults.referenceSummary">[Výsledek výběru fasety s filtrem potomků](/documentation/user/en/query/filtering/examples/references/facet-including-children-having.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -624,68 +613,65 @@ includingChildrenExcept(
 <dl>
     <dt>filterConstraint:any+</dt>
     <dd>
-        jedno nebo více filtračních omezení, která vylučují konkrétní podřízené entity z toho, aby byly zahrnuty
-        do nadřazeného omezení `facetHaving`
+        jedno nebo více filtračních omezení, která z nadřazeného omezení `facetHaving` vylučují vybrané potomky
     </dd>
 </dl>
 
 Filtrační omezení <LS to="e,j,r,g">
 <SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/FacetIncludingChildrenExcept.java</SourceClass></LS>
-je specializací [`includingChildren`](#including-children) a přesným opakem
-[`includingChildrenHaving`](#including-children-having),
-která vám umožňuje vyloučit odpovídající podřízené entity z toho, aby byly zahrnuty do nadřazeného omezení `facetHaving`.
-To může být užitečné, pokud používáte filtry v
-[`referenceSummary`](../requirements/reference.md#souhrn-referenčního-souhrnu) a vaše logika výběru je potřebuje
-zohlednit.
+je variantou [`includingChildren`](#including-children) a funguje opačně než
+[`includingChildrenHaving`](#including-children-having). Potomky splňující filtr vyloučí z nadřazeného omezení
+`facetHaving`. Hodí se, pokud výběr potřebujete sladit s filtry v
+[`referenceSummary`](../requirements/reference.md#souhrn-pro-konkrétní-referenci).
 
 Omezení `includingChildrenExcept` můžete také kombinovat s omezením `includingChildrenHaving`.
-V tomto případě je nejprve vyhodnoceno omezení `includingChildrenHaving` a omezení `includingChildrenExcept`
-je aplikováno na výsledek omezení `includingChildrenHaving`.
+V takovém případě evitaDB nejprve vyhodnotí `includingChildrenHaving` a potom na jeho výsledek použije
+`includingChildrenExcept`. Druhé omezení tedy vyřazuje potomky z výběru podle `includingChildrenHaving`.
 
-Vylučovací filtr má svou vlastní úroveň locale podkategorie, se stejným děděním jako
+Jazykové nastavení vylučovacího filtru má vlastní úroveň podkategorie a řídí se stejným děděním jako
 [`includingChildrenHaving`](#including-children-having). Například
-`includingChildrenExcept(entityLocaleEquals('cs'))` vyloučí české podkategorie, aniž by změnil locale produktu.
+`includingChildrenExcept(entityLocaleEquals('cs'))` vyloučí podkategorie s českou lokalizací a ponechá jazykové
+nastavení produktu beze změny.
 
-Pro lepší pochopení, jak omezení `includingChildrenExcept` funguje, se podívejme na příklad (dotaz je také
-omezen na produkty výrobce `ASUS`, aby souhrn facetů nebyl příliš dlouhý):
+Omezení `includingChildrenExcept` si ukážeme opět na produktech výrobce `ASUS`, aby souhrn faset nebyl příliš dlouhý:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Příklad facet including children except](/documentation/user/en/query/filtering/examples/references/facet-including-children-except.evitaql)
+[Příklad výběru fasety s vyloučením potomků](/documentation/user/en/query/filtering/examples/references/facet-including-children-except.evitaql)
 
 </SourceCodeTabs>
 
-| Souhrn facetů se standardním požadavkem including children              | Souhrn facetů s omezeným facet including children except requested |
+| Souhrn faset se všemi potomky | Souhrn faset po vyloučení potomků podle filtru |
 |-----------------------------------------------------------------------|----------------------------------------------------------------------|
-| ![Before](../../../en/query/filtering/assets/facet-including-children-except-before.png "Before") | ![After](../../../en/query/filtering/assets/facet-including-children-except-after.png "After")   |
+| ![Před vyloučením potomků](../../../en/query/filtering/assets/facet-including-children-except-before.png "Before") | ![Po vyloučení potomků](../../../en/query/filtering/assets/facet-including-children-except-after.png "After") |
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek filtračního omezení facet except including children except
+##### Výsledek výběru fasety s vyloučením potomků
 
 </NoteTitle>
 
-Protože JSON souhrnu facetů je poměrně dlouhý a ne příliš přehledný, ukážeme v této dokumentaci pouze zjednodušenou
-verzi výsledku souhrnu facetů. Jak vidíte, nejen facet `laptops` odpovídající funkci equals je zaškrtnutý,
-ale také všechny jeho děti, jejichž atribut `code` neobsahuje řetězec `books`. Predikovaná čísla se podle toho změnila:
+Výstup souhrnu faset v JSON je dlouhý, proto ukazujeme jen zjednodušenou podobu. Zaškrtnutá je faseta
+`laptops`, kterou vybrala podmínka rovnosti, i všichni její potomci, jejichž atribut `code` neobsahuje řetězec
+`books`. Odhady dopadu se podle toho změnily:
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="extraResults.ReferenceSummary">[Výsledek facet except including children except](/documentation/user/en/query/filtering/examples/references/facet-including-children-except.evitaql.string.md)</MDInclude>
+<MDInclude sourceVariable="extraResults.ReferenceSummary">[Výsledek výběru fasety s vyloučením potomků](/documentation/user/en/query/filtering/examples/references/facet-including-children-except.evitaql.string.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.extraResults.referenceSummary">[Výsledek facet except including children except](/documentation/user/en/query/filtering/examples/references/facet-including-children-except.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.extraResults.referenceSummary">[Výsledek výběru fasety s vyloučením potomků](/documentation/user/en/query/filtering/examples/references/facet-including-children-except.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude sourceVariable="extraResults.referenceSummary">[Výsledek facet except including children except](/documentation/user/en/query/filtering/examples/references/facet-including-children-except.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="extraResults.referenceSummary">[Výsledek výběru fasety s vyloučením potomků](/documentation/user/en/query/filtering/examples/references/facet-including-children-except.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -706,76 +692,75 @@ histogramHaving(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        název [entity reference](../../use/schema.md#reference), která hostuje histogram, který má být zúžen
+        název [reference entity](../../use/schema.md#reference), jejíž histogram má omezení zúžit
     </dd>
     <dt>argument:string?</dt>
     <dd>
-        volitelný název histogramu v rámci reference; může být vynechán (nebo předán jako `null` / prázdný řetězec),
-        pokud reference hostuje právě jeden histogram
+        volitelný název histogramu v rámci reference. Pokud má reference právě jeden histogram, můžete název vynechat
+        nebo předat `null` či prázdný řetězec
     </dd>
     <dt>argument:any?</dt>
     <dd>
-        volitelná inkluzivní dolní mez (`from`) rozsahu; `null` ponechá rozsah otevřený směrem dolů
+        volitelná dolní mez rozsahu (`from`) včetně. Hodnota `null` ponechá rozsah směrem dolů neomezený
     </dd>
     <dt>argument:any?</dt>
     <dd>
-        volitelná inkluzivní horní mez (`to`) rozsahu; `null` ponechá rozsah otevřený směrem nahoru;
-        alespoň jedna z hodnot `from` / `to` musí být nenulová
+        volitelná horní mez rozsahu (`to`) včetně. Hodnota `null` ponechá rozsah směrem nahoru neomezený.
+        Nejméně jeden z argumentů `from` a `to` musí obsahovat hodnotu
     </dd>
     <dt>filterConstraint:groupHaving?</dt>
     <dd>
-        volitelné jediné omezení [`groupHaving`](#group-having) vybírající **skupinovou** entitu pro slot skupinového
-        histogramu (například "parametr `height`" v rámci reference `parameterValues`); vynecháno pro
-        neskupinové sloty
+        nejvýše jedno omezení [`groupHaving`](#group-having), které vybírá **skupinovou** entitu pro příslušný slot
+        histogramu (například parametr `height` v rámci reference `parameterValues`). U slotů bez skupiny omezení
+        vynechte
     </dd>
 </dl>
 
 <Note type="warning">
 
-**Primární klíč skupiny `0` je rezervován.** Referenční histogramy používají hodnotu `0` jako rezervovaný sentinel
-bez skupiny v celém subsystému (v mapách rozsahů `histogramHaving`, v klíči slotu skupinového vs. neskupinového histogramu
-a v nosiči `ResolvedHistogramHaving`). Protože evitaDB přijímá klientem dodané primární klíče libovolné hodnoty `int`
-(včetně záporných), **nesmíte** použít `0` jako primární klíč pro žádnou entitu, která se může objevit jako **skupina**
-reference hostující histogram. Skutečná skupinová entita s PK `0` bude při dotazu odmítnuta s interní chybou.
+**Primární klíč skupiny `0` je rezervovaný.** V celém subsystému referenčních histogramů označuje hodnota `0`
+absenci skupiny. Platí to pro mapy rozsahů `histogramHaving`, klíče slotů histogramů se skupinou i bez ní
+a objekt `ResolvedHistogramHaving`. evitaDB jinak přijímá od klienta libovolné primární klíče typu `int`,
+včetně záporných. Klíč `0` ale **nesmíte** použít pro entitu, která může být **skupinou** některé reference
+s histogramem. Pokud dotaz narazí na skutečnou skupinovou entitu s klíčem `0`, skončí interní chybou.
 Pro takové entity použijte libovolné nenulové celé číslo (kladné nebo záporné).
 
 </Note>
 
 Omezení <LS to="e,j,r,g">
 <SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/HistogramHaving.java</SourceClass></LS>
-filtruje entity podle inkluzivního rozsahu `[from, to]` na referenci. Použijte jej pro výběr rozsahu pomocí posuvníku
-na **referencích** — například reference produktu `parameterValues`, která hostuje jeden
-histogram na každý parametr (`height`, `weight`, `depth`, …). Jedno `histogramHaving` identifikuje jednu
+filtruje entity podle rozsahu `[from, to]` na referenci včetně obou mezí. Hodí se pro výběr rozsahu posuvníkem
+nad **referencemi**. Příkladem je reference produktu `parameterValues` s jedním histogramem pro každý
+parametr (`height`, `weight`, `depth`, …). Každé omezení `histogramHaving` určuje jednu
 čtveřici `(referenceName, histogramName, groupSelector, [from, to])`.
 
 Uvnitř kontejneru [`userFilter`](behavioral.md#uživatelský-filtr) hraje `histogramHaving` dvojí roli:
 
-1. aplikuje se na filtrační formuli jako jakékoliv jiné dítě `userFilter` — výsledná množina je zúžena podle rozsahu;
-2. jako **nosič rozsahu** je obvykle odtržen od baseline atributových a referenčních histogramů, takže pohyb jednoho
-   posuvníku ponechá rozsah `[min, max]` sourozeneckých posuvníků nedotčený (viz
-   [pravidlo peel-by-family v behaviorálním filtrování](behavioral.md#jak-userfilter-ovlivňuje-predikce)).
+1. Stejně jako ostatní omezení v `userFilter` vstupuje do filtračního vzorce a zužuje výsledky podle zadaného rozsahu.
+2. Nese **vybraný rozsah**, který se při výpočtu výchozího rozsahu atributových a referenčních histogramů obvykle
+   vynechává. Pohyb jednoho posuvníku tak nezmění rozsah `[min, max]` ostatních posuvníků (viz
+   [pravidlo pro vynechávání omezení stejné rodiny v uživatelském filtrování](behavioral.md#jak-userfilter-ovlivňuje-predikce)).
 
-Mimo `userFilter` se `histogramHaving` chová jako ekvivalentní přepis [`referenceHaving`](#reference-having) —
-zúží výslednou množinu a neúčastní se relaxace baseline histogramu.
+Mimo `userFilter` se `histogramHaving` chová stejně jako odpovídající omezení
+[`referenceHaving`](#reference-having). Zúží výsledky a platí i při výpočtu výchozího rozsahu histogramu.
 
 V obou případech rozsah určuje příznaky `requested` pro odpovídající referenční histogram.
 
 ### Vyjádření nezávislých rozsahů na stejné referenci
 
-Dva sourozenci `histogramHaving` uvnitř jednoho `userFilter` vyjadřují nezávislé rozsahy na úrovni jednotlivých
-histogramů, které jsou kombinovány logickým AND — každý posuvník má svou vlastní čtveřici
-`(histogramName, groupSelector, from, to)`. Příklad níže zužuje kategorii *e-readers* na produkty, které zároveň
-spadají do váhového intervalu *200–400 g* **a** tloušťkového intervalu *6–10 mm*. Oba posuvníky ukazují na stejnou
-referenci `parameterValues` a stejný fyzický index histogramu (`intervalParameterValues`); **výběr skupiny** —
-`groupHaving` proti entitě skupiny parametrů — určuje evitaDB, ke kterému slotu (`weight` vs. `thickness`) se
-každé `histogramHaving` vztahuje. Sourozenecký `referenceSummaryOfReferenceWithHistograms` v `require()` pak žádá
-server o výpočet jednoho plného histogramu na každou skupinu parametrů, a protože `histogramHaving` je registrován
-jako *nosič rozsahu* uvnitř `userFilter`, rozsah `[min, max]` každého posuvníku zůstává na rozsahu všech *e-readers*
-v prohledávaném scope, místo aby se zúžil na aktuální rozsah uživatele:
+Dvě omezení `histogramHaving` na stejné úrovni uvnitř jednoho `userFilter` určují nezávislé rozsahy jednotlivých
+histogramů, které se spojují logickým AND. Každý posuvník má vlastní čtveřici
+`(histogramName, groupSelector, from, to)`. Příklad vybere z kategorie *e-readers* produkty s hmotností *200–400 g*
+**a** tloušťkou *6–10 mm*. Oba posuvníky používají stejnou referenci `parameterValues` i stejný fyzický index
+histogramu (`intervalParameterValues`). Omezení `groupHaving` vybírá **skupinu parametrů** a tím určuje, ke
+kterému slotu (`weight` nebo `thickness`) se každé `histogramHaving` vztahuje. Požadavek
+`referenceSummaryOfReferenceWithHistograms` v kontejneru `require()` vyžádá jeden úplný histogram pro každou skupinu
+parametrů. Protože `histogramHaving` v `userFilter` nese uživatelem vybraný rozsah, rozsah `[min, max]` každého
+posuvníku nadále odpovídá všem čtečkám v prohledávaném rozsahu, i když uživatel vybral užší interval:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Dva sourozenci `histogramHaving` na stejné referenci](/documentation/user/en/query/filtering/examples/references/histogram-having.evitaql)
+[Dvě omezení `histogramHaving` pro stejnou referenci](/documentation/user/en/query/filtering/examples/references/histogram-having.evitaql)
 
 </SourceCodeTabs>
 
@@ -783,13 +768,13 @@ v prohledávaném scope, místo aby se zúžil na aktuální rozsah uživatele:
 
 <NoteTitle toggles="true">
 
-##### E-readery zúžené nezávislými posuvníky váhy a tloušťky
+##### Čtečky vyfiltrované podle hmotnosti a tloušťky
 
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Dva sourozenci `histogramHaving` na stejné referenci](/documentation/user/en/query/filtering/examples/references/histogram-having.evitaql.md)</MDInclude>
+<MDInclude>[Dvě omezení `histogramHaving` pro stejnou referenci](/documentation/user/en/query/filtering/examples/references/histogram-having.evitaql.md)</MDInclude>
 
 </LS>
 

@@ -9,30 +9,30 @@ commit: db22fc3114a674fa1d094ea1840cd6e6f3959f88
 ---
 Typická stránka s výpisem produktů může vypadat takto:
 
-[![Stránka s výpisem kategorií z Alzashop.com](../../en/solve/assets/filtering-products-in-category/category-listing.png "Stránka s výpisem kategorií z Alzashop.com")](assets/filtering-products-in-category/category-listing.png)
+[![Stránka s výpisem produktů v kategorii na Alzashop.com](../../en/solve/assets/filtering-products-in-category/category-listing.png "Stránka s výpisem kategorií z Alzashop.com")](../../en/solve/assets/filtering-products-in-category/category-listing.png)
 
-Obvykle se skládá z následujících typických bloků:
+Obvykle se skládá z těchto částí:
 
-1. [popis kategorie](#popis-kategorie) s bohatým obsahem
-2. výpis produktů — někdy v různých variantách:
+1. podrobný [popis kategorie](#popis-kategorie)
+2. výpis produktů, někdy v několika variantách:
     - [běžný stránkovaný seznam](#výpis-produktů)
     - [N nejprodávanějších produktů](#nejprodávanější-produkty)
-    - naposledy navštívené produkty
-3. menu kategorií - na více místech:
+    - naposledy prohlížené produkty
+3. menu kategorií na několika místech:
     - [drobečková navigace](#drobečková-navigace)
     - [strom kategorií](render-category-menu.md#hybridní-menu)
     - [výpis podkategorií](render-category-menu.md#výpis-podkategorií)
 4. možnosti filtrování a řazení:
     - [cenový filtr](#cenový-filtr)
-    - [filtrování podle facety](#filtrování-podle-facety)
+    - [fasetové filtrování](#fasetové-filtrování)
     - [vyhledávací pole](external-fulltext.md)
     - [možnosti řazení](#možnosti-řazení)
 
-V tomto článku vysvětlíme, jaké dotazy lze použít k získání všech potřebných dat na základě schématu našeho demo datasetu. Pouze třetí blok - výpis kategorií - bude pokryt v [samostatném článku](render-category-menu.md), protože jeho rozsah je poměrně velký a zaslouží si vlastní analýzu.
+Na schématu naší ukázkové datové sady si ukážeme dotazy, kterými získáte potřebná data. Menu kategorií je obsáhlejší téma, kterému se věnujeme v [samostatném článku](render-category-menu.md).
 
 ## Popis kategorie
 
-Stránka s výpisem produktů obvykle začíná názvem a popisem kategorie. Tyto informace jsou snadno dostupné načtením entity kategorie v konkrétním jazyce prostřednictvím její unikátní URL:
+Stránka s výpisem produktů obvykle začíná názvem a popisem kategorie. Obojí získáte, když podle jedinečné URL načtete entitu kategorie v požadovaném jazyce:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -40,7 +40,7 @@ Stránka s výpisem produktů obvykle začíná názvem a popisem kategorie. Tyt
 
 </SourceCodeTabs>
 
-To vrátí požadovaná data:
+Dotaz vrátí tato data:
 
 <LS to="e,j,c">
 
@@ -62,12 +62,12 @@ To vrátí požadovaná data:
 
 ## Drobečková navigace
 
-Drobečková navigace není typické menu kategorií, ale často se používá v e-commerce aplikacích. Pomáhá uživateli vrátit se zpět do nadřazených kategorií. Lze ji získat ze dvou zdrojů:
+Drobečková navigace se v e-shopech běžně používá k návratu do nadřazených kategorií, i když sama o sobě netvoří klasické menu kategorií. Data pro ni získáte ze dvou zdrojů:
 
-1. z entity kategorie samotné – prostřednictvím referencí na entity a jejich informací o rodiči
-2. z výpisu produktů – jako požadavek menu [`parents`](../query/requirements/hierarchy.md#parents)
+1. přímo z entity kategorie, z referencí na entity a jejich údajů o nadřazených kategoriích
+2. z výpisu produktů pomocí požadavku [`parents`](../query/requirements/hierarchy.md#předci)
 
-První možnost je univerzálnější a lze ji použít nejen pro stránku detailu kategorie s výpisem produktů, ale také pro stránku detailu produktu, kde druhá možnost není použitelná, protože dotaz na detail produktu obvykle neobsahuje filtr [`hierarchyWithin`](../query/filtering/hierarchy.md#hierarchy-within) (protože ho tam nepotřebujeme).
+První možnost využijete na stránce kategorie s výpisem produktů i na detailu produktu. Na detailu produktu druhá možnost obvykle nepřipadá v úvahu, protože tam filtr [`hierarchyWithin`](../query/filtering/hierarchy.md#hierarchywithin) není potřeba, a dotaz ho tedy neobsahuje.
 
 Nejprve se podívejme, jak získat drobečkovou navigaci z entity kategorie:
 
@@ -77,7 +77,7 @@ Nejprve se podívejme, jak získat drobečkovou navigaci z entity kategorie:
 
 </SourceCodeTabs>
 
-Jak vidíte, požadované informace o rodiči jsou součástí samotné entity kategorie:
+Údaje o nadřazené kategorii najdete přímo v entitě kategorie:
 
 <LS to="e,j,c">
 
@@ -97,9 +97,9 @@ Jak vidíte, požadované informace o rodiči jsou součástí samotné entity k
 
 </LS>
 
-Protože je dotaz filtrován podle lokalizace, drobečková navigace sahá pouze tak vysoko, jak kategorie, které v ní mohou dodat požadované atributy – pokud potřebujete i ty nad nimi, podívejte se na [chování rodičů v hierarchii](../query/requirements/fetching.md#chování-rodičů-v-hierarchii).
+Dotaz filtruje podle jazykového nastavení, takže drobečková navigace sahá jen k nejvyšší kategorii, která v daném jazyce poskytuje požadované atributy. Pokud potřebujete i kategorie nad ní, podívejte se na [chování nadřazených uzlů v hierarchii](../query/requirements/fetching.md#chování-rodičů-v-hierarchii).
 
-Nyní se podívejme, jak získat drobečkovou navigaci pro konkrétní produkt. Zde je situace složitější, protože produkt může (a v našem příkladu i skutečně) patřit do více kategorií:
+U konkrétního produktu je získání drobečkové navigace složitější. Produkt totiž může patřit do více kategorií, stejně jako v našem příkladu:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -107,7 +107,7 @@ Nyní se podívejme, jak získat drobečkovou navigaci pro konkrétní produkt. 
 
 </SourceCodeTabs>
 
-V tomto případě jsou informace o rodičích součástí reference *categories* produktu a můžete vidět, že produkt patří do dvou takových kategorií: *Macbooks* a *Produkty v přípravě*. Obě mají zcela odlišné cesty rodičovských kategorií. Pro vykreslení drobečkové navigace byste museli zvolit jednu z těchto cest pomocí nějaké heuristiky (například nejdelší cesta, naposledy navštívená kategorie apod.).
+Údaje o nadřazených kategoriích jsou v referenci *categories*. Produkt patří do dvou kategorií, *Macbooks* a *Produkty v přípravě*, a každá má v hierarchii úplně jinou cestu. Pro drobečkovou navigaci musíte jednu z nich vybrat, například nejdelší cestu nebo cestu k naposledy navštívené kategorii.
 
 <LS to="e,j,c">
 
@@ -129,7 +129,7 @@ V tomto případě jsou informace o rodičích součástí reference *categories
 
 ## Výpis produktů
 
-Pro výpis produktů v kategorii je potřeba provést dotaz, který získá všechny produkty přiřazené ke kategorii. To se provádí dotazem na entitu `product` a filtrováním podle reference `categories` – která ukazuje na kategorii podle její unikátní URL *"/en/smartwatches"*:
+Pro výpis produktů v kategorii vyhledejte entity typu `product` a omezte je podle reference `categories`. Ta odkazuje na kategorii s jedinečnou URL *„/en/smartwatches“*:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -137,24 +137,24 @@ Pro výpis produktů v kategorii je potřeba provést dotaz, který získá vše
 
 </SourceCodeTabs>
 
-Dotaz je pravděpodobně složitější, než byste čekali. Nejde jen o jednoduchý filtr reference `categories`, ale obsahuje mnoho dalších filtrů a požadavků. Pojďme si je rozebrat:
+Dotaz vedle filtru reference `categories` obsahuje další filtry a požadavky. Nejprve si projdeme filtry:
 
-1. <LS to="e,j,c">entityLocaleEquals("en")</LS><LS to="g,r">entityLocaleEquals: en</LS> – omezuje pouze produkty s anglickou lokalizací
-2. <LS to="e,j,c">hierarchieV("kategorie", atributRovnáSe("url", "/en/smartwatches"))</LS><LS to="g,r">hierarchieKategorieUvnitř: { rodič: { atributUrlRovnáSe: "/en/smartwatches" } }</LS> – filtruje pouze produkty, které patří do kategorie s URL *"/en/smartwatches"* nebo do jejích podkategorií
-3. <LS to="e,j,c">attributeEquals("status", "ACTIVE")</LS><LS to="g,r">attributeStatusEquals: "AKTIVNÍ"</LS> – filtruje pouze veřejné produkty, mohou zde být i produkty ve stavu *PRIVATE*, které vidí pouze zaměstnanci připravující produkt k publikaci.
-4. <LS to="e,j,c">**`or(attributeInRangeNow("validity"), attributeIsNull("validity"))`**</LS><LS to="g,r">nebo: [ { attributeValidityInRangeNow: true }, { attributeValidityIs: NULL } ]</LS> – filtruje pouze produkty, které jsou aktuálně platné, nebo nemají platnost vůbec nastavenou
-5. <LS to="e,j,c">referenceHaving("stocks", attributeGreaterThan("quantityOnStock", 0))</LS><LS to="g,r">referenceStocksHaving: [ { attributeQuantityOnStockGreaterThan: 0 } ]</LS> – filtruje pouze produkty, které jsou skutečně skladem (mají kladné množství skladem) – nezáleží na tom, ve kterém skladu (v systému může být více skladů)
-6. <LS to="e,j,c">priceInCurrency("EUR"), priceInPriceLists("basic"), priceValidInNow()</LS><LS to="g,r">priceInCurrency: EUR, priceInPriceLists: ["basic"], priceValidInNow: true</LS> – filtruje pouze produkty, které mají platnou cenu v měně EUR a v ceníku *"basic"*
+1. <LS to="e,j,c">**`entityLocaleEquals("en")`**</LS><LS to="g,r">**`entityLocaleEquals: en`**</LS> – vybere jen produkty s anglickou lokalizací.
+2. <LS to="e,j,c">**`hierarchyWithin("categories", attributeEquals("url", "/en/smartwatches"))`**</LS><LS to="g,r">**`hierarchyCategoriesWithin: { ofParent: { attributeUrlEquals: "/en/smartwatches" } }`**</LS> – vybere jen produkty z kategorie s URL *„/en/smartwatches“* a jejích podkategorií.
+3. <LS to="e,j,c">**`attributeEquals("status", "ACTIVE")`**</LS><LS to="g,r">**`attributeStatusEquals: "ACTIVE"`**</LS> – vybere jen veřejné produkty. Produkty ve stavu *PRIVATE* vidí jen zaměstnanci, kteří je připravují ke zveřejnění.
+4. <LS to="e,j,c">**`or(attributeInRangeNow("validity"), attributeIsNull("validity"))`**</LS><LS to="g,r">**`or: [ { attributeValidityInRangeNow: true }, { attributeValidityIs: NULL } ]`**</LS> – vybere jen produkty, jejichž platnost zahrnuje aktuální okamžik nebo které nemají platnost nastavenou.
+5. <LS to="e,j,c">**`referenceHaving("stocks", attributeGreaterThan("quantityOnStock", 0))`**</LS><LS to="g,r">**`referenceStocksHaving: [ { attributeQuantityOnStockGreaterThan: 0 } ]`**</LS> – vybere jen produkty s kladným množstvím alespoň v jednom skladu.
+6. <LS to="e,j,c">**`priceInCurrency("EUR"), priceInPriceLists("basic"), priceValidInNow()`**</LS><LS to="g,r">**`priceInCurrency: EUR, priceInPriceLists: ["basic"], priceValidInNow: true`**</LS> – vybere jen produkty s platnou cenou v eurech v ceníku *basic*.
 
-Pro vykreslení dlaždic produktů dotaz také zahrnuje následující obsah v požadavku `entityFetch`:
+Požadavek `entityFetch` načte také údaje potřebné pro zobrazení dlaždic produktů:
 
-1. <LS to="e,j,c">attributeContent("name")</LS><LS to="r">attributeContent: ["name"]</LS><LS to="g">atributy { název }</LS> – získá název produktu
-2. <LS to="e,j,c">referenceContentWithAttributes("stocks", attributeContent("quantityOnStock"))</LS><LS to="r">referenceStocksContentWithAttributes: { attributeContent: ["quantityOnStock"] }</LS><LS to="g">stocks { attributes { quantityOnStock } }</LS> – získá množství skladem
-3. <LS to="e,j,c">priceContentRespectingFilter("reference")</LS><LS to="r">priceContentRespectingFilter: ["reference"]</LS><LS to="g">priceForSale { ... reference: accompanyingPrice(priceLists: ["reference"]) { ... } }</LS> – získá prodejní cenu a referenční cenu pro výpočet slevy
+1. <LS to="e,j,c">**`attributeContent("name")`**</LS><LS to="r">**`attributeContent: ["name"]`**</LS><LS to="g">**`attributes { name }`**</LS> – získá název produktu
+2. <LS to="e,j,c">**`referenceContentWithAttributes("stocks", attributeContent("quantityOnStock"))`**</LS><LS to="r">**`referenceStocksContentWithAttributes: { attributeContent: ["quantityOnStock"] }`**</LS><LS to="g">**`stocks { attributes { quantityOnStock } }`**</LS> – získá množství skladem
+3. <LS to="e,j,c">**`priceContentRespectingFilter("reference")`**</LS><LS to="r">**`priceContentRespectingFilter: ["reference"]`**</LS><LS to="g">**`priceForSale { ... reference: accompanyingPrice(priceLists: ["reference"]) { ... } }`**</LS> – získá prodejní cenu a referenční cenu pro výpočet slevy
 
-Dotaz také požaduje pouze první stránku s 16 produkty pomocí požadavku `page(1, 16)`.
+Omezení `page(1, 16)` vyžádá jen první stránku s 16 produkty.
 
-Dotaz je založen na modelu produktů demo sady. Ve vašem business doméně budete pravděpodobně mít jiný model, ale principy dotazu budou stejné, takže tento dotaz můžete použít jako inspiraci.
+Dotaz vychází z modelu produktů v ukázkové datové sadě. Ve své aplikaci budete nejspíš používat jiný model, ale dotaz můžete sestavit podle stejného principu.
 
 Výsledkem dotazu je seznam produktů s jejich atributy a referencemi:
 
@@ -178,7 +178,7 @@ Výsledkem dotazu je seznam produktů s jejich atributy a referencemi:
 
 ### Nejprodávanější produkty
 
-Pro výpis nejprodávanějších produktů byste použili podobný dotaz, ale s jinými možnostmi řazení a pravděpodobně i jinou velikostí stránky. Pro lepší přehlednost chceme dotaz na produkty zjednodušit na minimum:
+Pro výpis nejprodávanějších produktů použijte podobný dotaz s jiným řazením a pravděpodobně i jinou velikostí stránky. Pro přehlednost v příkladu uvádíme jen nezbytné části dotazu:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -186,11 +186,11 @@ Pro výpis nejprodávanějších produktů byste použili podobný dotaz, ale s 
 
 </SourceCodeTabs>
 
-Samozřejmě byste pravděpodobně potřebovali přidat podobnou sadu omezení jako ve standardním dotazu na výpis produktů.
+V praxi nejspíš přidáte podobná omezení jako u běžného výpisu produktů.
 
 <Note type="info">
 
-Plánujeme zjednodušit řešení tohoto případu použití tím, že umožníme vracet různé sady alternativně seřazených výsledků v jednom dotazu. Tato funkce je popsána v [issue #479](https://github.com/FgForrest/evitaDB/issues/479), a tento článek aktualizujeme, jakmile bude funkce implementována.
+Plánujeme umožnit, aby jeden dotaz mohl vrátit několik sad výsledků s různým řazením. Podrobnosti najdete v [issue #479](https://github.com/FgForrest/evitaDB/issues/479). Až funkci doplníme, aktualizujeme i tento článek.
 
 </Note>
 
@@ -214,63 +214,63 @@ Výsledek dotazu je následující:
 
 </LS>
 
-## Filtrování podle facety
+## Fasetové filtrování
 
-Stránka s výpisem produktů obvykle obsahuje sadu filtrů, které uživateli umožňují zúžit seznam produktů. Tyto filtry se nazývají facetové filtry a evitaDB takové filtry sestavuje na základě referencí na entity označených jako *faceted*. Ačkoliv můžete požadovat automaticky vypočítané facetové filtry ze všech dostupných referencí, obvykle požadujeme jen některé z nich. Důvodem je, že chceme ovlivnit pořadí hlavních skupin facet a také chceme vybírat pouze ty reference, které jsou relevantní pro daný pohled. Například v našem datasetu je reference `categories` faceted, ale nedává smysl zobrazovat facety kategorií na stránce detailu kategorie. Zato na stránce detailu značky to smysl dává. Samozřejmě pro referenci značky platí opačné potřeby.
+Stránka s výpisem produktů obvykle obsahuje fasetové filtry, kterými uživatel může zúžit seznam produktů. evitaDB je sestavuje z referencí na entity, které mají zapnuté fasetování (*faceted*). Můžete si je vyžádat pro všechny dostupné reference, obvykle ale stačí vybrat ty, které se hodí pro danou stránku, a určit pořadí hlavních skupin faset. V naší datové sadě má například reference `categories` zapnuté fasetování. Filtr kategorií se hodí na detail značky, zatímco filtr značek na detail kategorie.
 
-Řekněme, že chceme na stránce detailu kategorie zobrazit filtry `brand` a `parameterValues`. Začneme nejprve filtrem značky, protože je poměrně jednoduchý a ihned ukazuje situaci, kdy už má uživatel některé facety vybrané:
-
-<SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
-
-[Získání facetových filtrů značky](/documentation/user/en/solve/examples/filtering-products-in-category/faceted-search-brand.evitaql)
-
-</SourceCodeTabs>
-
-Vrácené značky jsou seřazeny podle názvu vzestupně, značka *Apple* je označena jako vybraná, což odkazuje na uživatelský výběr jedné ze značek v kontejneru `userFilter`, a výpočet obsahuje mnoho vypočítaných čísel. Pro správné vykreslení UI filtru je potřeba dodržet tato pravidla:
-
-1. facety označené jako `requested` by měly být vykresleny jako *zaškrtnuté*.
-2. facety s `impact.hasSense` nastaveným na `false` by měly být vykresleny jako *neaktivní* (protože pokud by byly vybrány, filtr by nevrátil žádné výsledky, takže nemá smysl je vybírat)
-3. facety ve skupině, která má alespoň jednu `requested`, by měly vykreslovat `impact.difference` v závorce za názvem facety (někdy se uživateli ukazuje jen pozitivní dopad) – to představuje počet produktů, které by byly přidány do výsledné množiny výběrem této konkrétní reference.
-4. ostatní facety by měly vykreslovat `count` v závorce za názvem facety – což představuje počet produktů, které tuto konkrétní referenci mají.
-
-Tato pravidla vzešla z uživatelského testování jako nejintuitivnější a nejpřátelštější způsob vykreslení filtru. Klidně ale experimentujte s vlastním nastavením. Vykreslený filtr podle výše uvedených pravidel by vypadal takto:
-
-<MDInclude sourceVariable="extraResults.ReferenceSummary">[Výsledek pro facetové filtry značky](/documentation/user/en/solve/examples/filtering-products-in-category/faceted-search-brand.evitaql.string.md)</MDInclude>
-
-Vztah značky je jednoduchý, ale hodnoty parametrů jsou jiná kapitola. Hodnota parametru (např. *modrá* nebo *červená*) patří k parametru, který slouží ke skupinování podobných hodnot (např. *barva*). Také chceme ovlivnit přítomnost parametru ve filtru pomocí vlastnosti nastavené na entitě parametru, aby administrátor mohl jednoduše rozhodnout, které parametry jsou relevantní pro filtrování a které ne, jednoduchým přepínačem v administračním rozhraní.
-
-Nakonec chceme vykreslit filtr se správně lokalizovanými názvy referencovaných entit a seřadit filtry podle vlastnosti `order` těchto entit. To je jeden z důvodů, proč stavíme naše facetové filtry nad referencemi na entity a ne nad atributy entit (což je přístup, který můžete vidět v některých databázových enginech).
-
-Finální dotaz na facety vypadá takto:
+Na detailu kategorie chceme zobrazit filtry `brand` a `parameterValues`. Začneme jednodušším filtrem značek, na kterém hned uvidíme případ, kdy už uživatel některé fasety vybral:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získání facetových filtrů](/documentation/user/en/solve/examples/filtering-products-in-category/faceted-search.evitaql)
+[Získání fasetových filtrů značek](/documentation/user/en/solve/examples/filtering-products-in-category/faceted-search-brand.evitaql)
 
 </SourceCodeTabs>
 
-Na odpověď aplikujeme stejnou logiku vykreslení a výsledek je následující:
+Dotaz vrátí značky vzestupně podle názvu. Značka *Apple* je označená jako vybraná, protože ji uživatel vybral v kontejneru `userFilter`. Odpověď obsahuje i vypočítané údaje pro zobrazení filtru. V rozhraní je použijte takto:
 
-<MDInclude sourceVariable="extraResults.ReferenceSummary">[Výsledek pro facetové filtry značky](/documentation/user/en/solve/examples/filtering-products-in-category/faceted-search.evitaql.string.md)</MDInclude>
+1. Fasety označené jako `requested` zobrazte jako *zaškrtnuté*.
+2. Fasety s hodnotou `impact.hasSense` nastavenou na `false` zobrazte jako *neaktivní*. Jejich výběr by nevrátil žádný výsledek.
+3. Pokud uživatel ve skupině vybral alespoň jednu fasetu označenou jako `requested`, uvádějte u faset této skupiny za názvem v závorce `impact.difference`. Udává, kolik produktů by výběr dané reference přidal do výsledné množiny. Někdy se zobrazuje jen kladná změna.
+4. U ostatních faset uvádějte za názvem v závorce `count`, tedy počet produktů, které danou referenci mají.
+
+Při uživatelském testování se tento způsob zobrazení filtru ukázal jako nejsrozumitelnější. Můžete ale vyzkoušet i vlastní nastavení. Podle těchto pravidel by filtr vypadal takto:
+
+<MDInclude sourceVariable="extraResults.ReferenceSummary">[Výsledek pro fasetové filtry značek](/documentation/user/en/solve/examples/filtering-products-in-category/faceted-search-brand.evitaql.string.md)</MDInclude>
+
+Reference na značku je jednoduchá. U hodnot parametrů navíc potřebujeme seskupit příbuzné hodnoty, například *modrou* a *červenou* pod parametr *barva*. Zobrazení parametru ve filtru chceme řídit vlastností na entitě parametru. Správce pak může jednotlivé parametry do filtru zařadit nebo z něj odebrat přepínačem v administraci.
+
+Ve filtru chceme také zobrazit lokalizované názvy referencovaných entit a řadit podle jejich vlastnosti `order`. I proto evitaDB staví fasetové filtry na referencích. Některé databázové stroje je staví na atributech entit.
+
+Výsledný dotaz na fasety vypadá takto:
+
+<SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
+
+[Získání fasetových filtrů](/documentation/user/en/solve/examples/filtering-products-in-category/faceted-search.evitaql)
+
+</SourceCodeTabs>
+
+Podle stejných pravidel zobrazíme výsledek takto:
+
+<MDInclude sourceVariable="extraResults.ReferenceSummary">[Výsledek pro fasetové filtry značek a parametrů](/documentation/user/en/solve/examples/filtering-products-in-category/faceted-search.evitaql.string.md)</MDInclude>
 
 <Note type="question">
 
 <NoteTitle toggles="true">
 
-##### Proč jsou barvy jako *Red*, *Gold* a *Pink* vykresleny jako neaktivní?
+##### Proč jsou barvy jako *Red*, *Gold* a *Pink* neaktivní?
 </NoteTitle>
 
-Demo dataset odkazuje tyto hodnoty pod dvěma různými skupinami parametrů s názvem *Color* a facet vybraný samostatně odpovídá pouze produktům, které jej referencují ve všech svých skupinách (viz [facetové skupiny patří referencím](../query/filtering/references.md#skupiny-facetů-patří-referencím)). Žádné chytré hodinky je nereferencují v obou skupinách, takže výběr kterékoliv z nich by nevrátil žádný produkt – přesně to předpovídá jejich impact. Pokud chcete mít hodnotu jako jednu možnost filtru, referencujte ji pouze v jedné skupině.
+V ukázkové datové sadě jsou tyto hodnoty referencované ve dvou různých skupinách parametrů s názvem *Color*. Samostatně vybraná faseta odpovídá jen produktům, které na ni odkazují ve všech jejích skupinách (viz [skupiny faset patří referencím](../query/filtering/references.md#skupiny-faset-patří-referencím)). Žádné chytré hodinky na tyto hodnoty neodkazují v obou skupinách. Výběr kterékoli z nich by tedy nevrátil žádný produkt, jak ukazuje odhad dopadu. Pokud má hodnota ve filtru tvořit jedinou volbu, odkazujte na ni pouze v jedné skupině.
 
 </Note>
 
-Nakonec budete chtít mít oba požadavky v jednom dotazu, ale projdeme si ještě další požadavky pro stránku detailu kategorie [než vše spojíme](#kompletní-dotazy-na-výpis-produktů-včetně-filtrování-a-řazení).
+Oba požadavky nakonec použijete v jednom dotazu. Než [vše spojíme](#kompletní-dotazy-na-výpis-produktů-včetně-filtrování-a-řazení), projdeme si ještě další požadavky pro detail kategorie.
 
 ## Cenový filtr
 
-Cena je obvykle jedním z hlavních faktorů při rozhodování uživatele o koupi produktu. Proto je řazení podle ceny a cenový filtr jedním z nejdůležitějších filtrů na stránce s výpisem produktů. Věříme, že cenový filtr by měl být vykreslen jako rozsahový posuvník s histogramem zobrazujícím rozložení produktů v cenovém rozsahu.
+Cena často rozhoduje o tom, zda si uživatel produkt koupí. Řazení podle ceny a cenový filtr proto na stránce s výpisem produktů patří k nejdůležitějším funkcím. Cenový filtr doporučujeme zobrazit jako posuvník pro výběr rozsahu s histogramem, který ukáže rozložení cen produktů.
 
-Předveďme si situaci, kdy uživatel již vybral určitý cenový rozsah:
+Podívejme se, jak dotaz vypadá, když už uživatel vybral cenový rozsah:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -280,7 +280,7 @@ Předveďme si situaci, kdy uživatel již vybral určitý cenový rozsah:
 
 <Note type="warning">
 
-Všimněte si, že pouze `priceBetween` je uvnitř kontejneru `userFilter`, což znamená, že ostatní podmínky týkající se ceny jsou povinné a systém je nesmí vynechat při žádném výpočtu výsledných dat.
+V kontejneru `userFilter` je jen `priceBetween`. Ostatní cenová omezení jsou proto povinná a platí při každém výpočtu výsledných dat.
 
 </Note>
 
@@ -304,24 +304,24 @@ Výsledek dotazu je následující:
 
 </LS>
 
-Při vykreslování histogramu najdete minimální cenu v odpovědi přímo v objektu `priceHistogram` (`min` a `max`) a jednotlivé "bucket" s dolní hranicí v poli `buckets`. `overallCount` představuje celkový počet produktů v histogramu (a v našem případě je roven počtu produktů v kategorii, protože všechny filtry produktů jsou povinné).
+Minimální a maximální cenu najdete přímo v objektu `priceHistogram` (`min` a `max`) a jednotlivé buckety s dolní hranicí najdete v poli `buckets`. Údaj `overallCount` udává celkový počet produktů v histogramu. V našem případě odpovídá počtu produktů v kategorii, protože všechna omezení pro výběr produktů jsou povinná.
 
-Bucket, které jsou překryty uživatelským výběrem, jsou označeny jako `requested` a můžete je vizualizovat jinak (například jinou barvou), abyste zvýraznili uživatelský výběr.
+Buckety, které se překrývají s rozsahem vybraným uživatelem, jsou označené jako `requested`. Můžete je zvýraznit třeba jinou barvou.
 
 ## Možnosti řazení
 
-Poslední částí stránky s výpisem produktů jsou možnosti řazení. Možnosti řazení jsou obvykle zobrazeny jako rozbalovací seznam nebo tabulátorové rozhraní. Nejčastější možnosti řazení jsou:
+Poslední částí stránky s výpisem produktů je řazení. Volby řazení se obvykle zobrazují v rozbalovacím seznamu nebo jako záložky. Mezi nejčastější patří:
 
-1. **Relevance** – výchozí možnost řazení, která je obvykle založena na nějaké předdefinované vlastnosti řazení produktu. V našem případě by ji reprezentovalo řazení: <LS to="e,j,c">`orderBy(attributeNatural("order", ASC))`</LS><LS to="g,r">`orderBy: [ { attributeOrderNatural: ASC } ]`</LS>.
-2. **Cena** – Řazení podle ceny vzestupně nebo sestupně. V našem případě by ji reprezentovalo řazení: <LS to="e,j,c">`orderBy(priceNatural(DESC))`</LS><LS to="g,r">`orderBy: [ { priceNatural: DESC } ]`</LS>.
-3. **Oblíbenost** – Řazení podle počtu prodejů nebo zobrazení. V našem případě by ji reprezentovalo řazení: <LS to="e,j,c">`orderBy(attributeNatural("rating", DESC))`</LS><LS to="g,r">`orderBy: [ { attributeRatingNatural: DESC } ]`</LS>.
-4. **Abecedně** – Řazení podle názvu vzestupně nebo sestupně. V našem případě by ji reprezentovalo řazení: <LS to="e,j,c">`orderBy(attributeNatural("name", ASC))`</LS><LS to="g,r">`orderBy: [ { attributeNameNatural: ASC } ]`</LS>.
+1. **Relevance** je výchozí volba a obvykle vychází z vlastnosti, která u produktu určuje jeho pořadí. V našem příkladu použijeme <LS to="e,j,c">`orderBy(attributeNatural("order", ASC))`</LS><LS to="g,r">`orderBy: [ { attributeOrderNatural: ASC } ]`</LS>.
+2. **Cena** umožňuje řadit od nejnižší nebo nejvyšší ceny. Pro sestupné řazení použijeme <LS to="e,j,c">`orderBy(priceNatural(DESC))`</LS><LS to="g,r">`orderBy: [ { priceNatural: DESC } ]`</LS>.
+3. **Oblíbenost** řadí například podle počtu prodejů nebo zobrazení. V našem příkladu použijeme <LS to="e,j,c">`orderBy(attributeNatural("rating", DESC))`</LS><LS to="g,r">`orderBy: [ { attributeRatingNatural: DESC } ]`</LS>.
+4. **Abecedně** řadí podle názvu vzestupně nebo sestupně. Pro vzestupné řazení použijeme <LS to="e,j,c">`orderBy(attributeNatural("name", ASC))`</LS><LS to="g,r">`orderBy: [ { attributeNameNatural: ASC } ]`</LS>.
 
-Protože je řazení poměrně jednoduché, přeskočíme v této kapitole celé dotazy a přejdeme k poslední, kde uvidíme všechny aspekty stránky s výpisem produktů pohromadě.
+Řazení je poměrně jednoduché, proto si celé dotazy ukážeme až v následující části, kde spojíme všechny údaje pro stránku s výpisem produktů.
 
 ## Kompletní dotazy na výpis produktů včetně filtrování a řazení
 
-Kombinací všech výše uvedených dotazů získáte následující dva dotazy:
+Z předchozích ukázek sestavíme dva dotazy. První načte detail kategorie s drobečkovou navigací:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -329,12 +329,12 @@ Kombinací všech výše uvedených dotazů získáte následující dva dotazy:
 
 </SourceCodeTabs>
 
-A dotaz na výpis produktů (dotaz na nejprodávanější produkty vynecháváme, protože by šlo jen o jednodušší verzi stejného dotazu s jiným řazením):
+Druhý načte výpis produktů. Dotaz na nejprodávanější produkty by byl jen jednodušší variantou s jiným řazením:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Výpis produktů s facetovými filtry a možnostmi řazení](/documentation/user/en/solve/examples/filtering-products-in-category/product-listing-with-facets-and-sorting.evitaql)
+[Výpis produktů s fasetovými filtry a možnostmi řazení](/documentation/user/en/solve/examples/filtering-products-in-category/product-listing-with-facets-and-sorting.evitaql)
 
 </SourceCodeTabs>
 
-Takže nakonec, pro vykreslení stránky detailu kategorie s výpisem produktů, budete muset provést dva nebo tři dotazy. Dotaz vypadá složitě, ale ve srovnání se složitostí dotazů, které byste museli provádět v jiných databázových enginech, je poměrně jednoduchý a přímočarý.
+K zobrazení detailu kategorie s výpisem produktů tedy stačí dva nebo tři dotazy. Dotaz na výpis produktů působí složitě, ale ve srovnání s dotazy, které byste potřebovali v jiných databázových strojích, je poměrně přímočarý.

@@ -1,14 +1,14 @@
 ---
 title: Kontejnery pro behaviorální filtrování
 date: '11.5.2026'
-perex: Speciální kontejnery pro behaviorální filtry se používají k definování rozsahu filtrační podmínky, která má odlišné zacházení při výpočtech, nebo k určení rozsahu, ve kterém jsou vyhledávány entity.
+perex: Speciální kontejnery pro behaviorální filtrování vymezují platnost podmínek, které se při výpočtech zpracovávají odlišně, nebo určují rozsah, ve kterém se vyhledávají entity.
 author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
 commit: '3d21b4294f6d14152a267beab6f0488c1187e991'
 ---
-## In Scope
+## V rozsahu
 
 ```evitaql-syntax
 inScope(
@@ -20,88 +20,86 @@ inScope(
 <dl>
     <dt>argument:enum(LIVE|ARCHIVED)</dt>
     <dd>
-        povinný enum argument představující rozsah, na který se aplikují filtrační podmínky ve druhém a dalších
+        povinná hodnota výčtu určující rozsah, ve kterém platí filtrační omezení ve druhém a dalších
         argumentech
     </dd>
     <dt>filterConstraint:any+</dt>
     <dd>
-        jedna nebo více povinných filtračních podmínek, které jsou spojeny logickým operátorem a slouží k filtrování entit pouze v
-        konkrétním rozsahu
+        alespoň jedno filtrační omezení, více omezení spojuje logický operátor a platí jen pro entity
+        v určeném rozsahu
     </dd>
 </dl>
 
 Kontejner filtru `inScope` (<LS to="e,j,r,g">
 <SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/FilterInScope.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/FilterInScope.cs</SourceClass></LS>) se používá
-k omezení filtračních podmínek tak, aby se vztahovaly pouze na konkrétní rozsah.
+<LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/FilterInScope.cs</SourceClass></LS>) omezuje platnost
+filtračních omezení na zadaný rozsah.
 
-Dotazovací engine evitaDB je přísný ohledně indexů a nedovoluje filtrovat nebo třídit podle dat (atributů, referencí
-atd.), pro která nebyl index připraven předem (snaží se vyhnout situacím, kdy by úplné prohledání zhoršilo výkon dotazu).
-Rozsahy nám naopak umožňují zbavit se zbytečných indexů, když víme, že je nebudeme potřebovat
-(archivovaná data se neočekává, že budou dotazována tak často jako živá data), a uvolnit tak zdroje pro důležitější
-úkoly.
+Databázový stroj evitaDB dovoluje filtrovat a řadit podle atributů, referencí a dalších dat, jen pokud pro ně existuje
+index. Vyhne se tak procházení všech dat, které by dotaz mohlo zpomalit. Díky rozsahům můžeme vynechat indexy,
+které nebudeme potřebovat, a uvolnit zdroje pro důležitější úlohy. Například u archivovaných dat počítáme
+s menším využitím dotazů než u živých dat.
 
-Filtrační podmínka [scope](#in-scope) nám umožňuje dotazovat entity v obou rozsazích najednou, což by nebylo možné,
-pokud bychom nemohli určit, kterou filtrační podmínku aplikovat na který rozsah. Kontejner `inScope` je navržen právě
-pro tuto situaci.
+Omezení [scope](#v-rozsahu) umožňuje hledat entity v obou rozsazích najednou. Aby to bylo možné, dotaz musí určit,
+ve kterém rozsahu které filtrační omezení platí. K tomu slouží kontejner `inScope`.
 
 <Note type="info">
 
-Je zřejmé, že kontejner `inScope` není nutný, pokud dotazujeme entity pouze v jednom rozsahu. Pokud jej však
-v tomto případě použijete, musí odpovídat rozsahu dotazu. Pokud použijete kontejner `inScope` s rozsahem `LIVE`,
-ale dotaz je prováděn v rozsahu `ARCHIVED`, engine vrátí chybu.
+Při hledání v jediném rozsahu kontejner `inScope` nepotřebujete. Pokud ho přesto použijete, musí odpovídat rozsahu
+dotazu. Pokud kontejner `inScope` určuje rozsah `LIVE` a dotaz hledá v rozsahu `ARCHIVED`, databázový stroj
+vrátí chybu.
 
-Kontejner `inScope` nelze vnořit do jiného kontejneru `inScope`, který filtruje stejné entity. S
-odlišným rozsahem by vnitřní podmínky platily pouze pro entity, které jsou současně v obou rozsazích, což žádné nejsou,
-a se stejným rozsahem by byl vnitřní kontejner zbytečný – proto je dotaz v obou případech odmítnut s chybou.
-Umístěte kontejnery vedle sebe. To platí i pro tělo
-[`referenceHaving`](references.md#reference-having), jehož referenční atributy patří dotazovaným entitám.
-Zde kontejner omezuje reference entit svého rozsahu: v dotazu přes oba rozsahy
-`referenceHaving` s tělem `inScope(LIVE, ...)` odpovídá živým entitám, které mají referenci tohoto jména splňující
-podmínky kontejneru, a každé archivované entitě, která má alespoň jednu referenci tohoto jména.
-Kontejner, který filtruje jinou entitu – [`entityHaving`](references.md#entity-having),
-[`groupHaving`](references.md#group-having), [`hierarchyWithin`](hierarchy.md#hierarchy-within) nebo
-[`hierarchyWithinRoot`](hierarchy.md#hierarchy-within-root) – může obsahovat svůj vlastní `inScope` kdekoliv mezi svými potomky,
-který pak omezuje rozsah této jiné entity. Takový `inScope` musí pojmenovat rozsah požadovaný dotazem nebo,
-když [`entityHaving`](references.md#entity-having) nebo [`groupHaving`](references.md#group-having) pojmenuje svůj vlastní
-[`scope`](constant.md#scope), tento rozsah. V dotazu přes oba rozsahy se chová stejně jako na nejvyšší úrovni: omezuje
-pouze entity svého rozsahu a propouští entity druhého rozsahu.
+Kontejner `inScope` nelze vnořit do jiného kontejneru `inScope`, který filtruje stejné entity. Při různých
+rozsazích by vnitřní podmínky platily jen pro entity v obou rozsazích současně, takové entity však neexistují.
+Při stejném rozsahu by byl vnitřní kontejner nadbytečný. Databáze v obou případech dotaz odmítne s chybou.
+Umístěte kontejnery vedle sebe. To platí i uvnitř [`referenceHaving`](references.md#reference-having), protože
+atributy referencí patří dotazovaným entitám. Kontejner zde omezuje reference entit ve svém rozsahu. Při dotazu
+v obou rozsazích odpovídají omezení `referenceHaving` s tělem `inScope(LIVE, ...)` živé entity, které mají
+referenci daného názvu splňující podmínky kontejneru, a všechny archivované entity s alespoň jednou referencí
+daného názvu. Kontejner, který filtruje jinou entitu ([`entityHaving`](references.md#entity-having),
+[`groupHaving`](references.md#group-having), [`hierarchyWithin`](hierarchy.md#hierarchywithin) nebo
+[`hierarchyWithinRoot`](hierarchy.md#hierarchywithinroot)), může mít kdekoli mezi potomky vlastní `inScope`,
+který omezí rozsah této jiné entity. Takové omezení `inScope` musí uvádět rozsah požadovaný dotazem nebo rozsah
+uvedený ve vlastním [`scope`](constant.md#rozsah), pokud ho [`entityHaving`](references.md#entity-having) či
+[`groupHaving`](references.md#group-having) určuje. Při dotazu v obou rozsazích pracuje stejně jako na nejvyšší
+úrovni. Omezuje jen entity v určeném rozsahu a entity z druhého rozsahu propouští.
 
-[`scope`](constant.md#scope) vybírá rozsahy prohledávané na celé úrovni entity. Může se objevit **jednou na úroveň**,
-na kořeni filtru této úrovně nebo pod libovolným řetězcem kontejnerů [`and`](logical.md#and) od tohoto
-kořene. [`or`](logical.md#or) s jediným potomkem je průhledný a může se na této cestě také objevit. Dva `scope`
-v jedné úrovni jsou odmítnuty, i když jsou identické; pojmenujte všechny rozsahy v jednom `scope(...)` v pořadí dle
-vaší preference. Opakování hodnoty uvnitř jednoho omezení je povoleno.
+Omezení [`scope`](constant.md#rozsah) vybírá rozsahy, ve kterých se hledá na celé úrovni entity. Smí se objevit
+**jednou na každé úrovni**, v kořeni filtru nebo pod libovolným řetězcem kontejnerů [`and`](logical.md#and)
+vedoucím od kořene. Na této cestě může být i [`or`](logical.md#or) s jediným potomkem. Dvě omezení `scope`
+na téže úrovni databáze odmítne, i když jsou totožná. Všechny rozsahy uveďte v jednom `scope(...)` v požadovaném
+pořadí. V jeho argumentech můžete stejnou hodnotu opakovat.
 
 Samostatná úroveň entity začíná v [`entityHaving`](references.md#entity-having) nebo
-[`groupHaving`](references.md#group-having), jejichž vlastní rozsah vybírá entity, ke kterým se dostanou. Každý filtr
-v sekci require, včetně filtru [`referenceContent`](../requirements/fetching.md#referenční-obsah), má svůj vlastní
-kořen. Na kořeni filtru [`facetGroups*`](../requirements/reference.md#konjunkce-skupin-facetů) nebo skupinového
-filtru [reference summary](../requirements/reference.md#souhrn-referenčního-souhrnu) vybírá rozsah skupiny,
-které se prohledávají, nezávisle na rozsazích dotazu.
+[`groupHaving`](references.md#group-having). Vlastní rozsah těchto omezení určuje, které entity mohou vybrat.
+Každý filtr v části s požadavky, včetně filtru [`referenceContent`](../requirements/fetching.md#obsah-referencí),
+má vlastní kořen. V kořeni filtru [`facetGroups*`](../requirements/reference.md#konjunkce-skupin-faset) nebo
+filtru skupin v [souhrnu referencí](../requirements/reference.md#souhrn-pro-konkrétní-referenci) určuje rozsah,
+ve kterých skupinách se hledá, nezávisle na rozsazích dotazu.
 
-V jedné úrovni je `scope` odmítnut uvnitř [`not`](logical.md#not), v `or` s více potomky, v `inScope`,
-[`userFilter`](#uživatelský-filtr) nebo v jakémkoliv jiném kontejneru mimo povolenou kořenovou cestu. Vybere rozsahy, ale
-nefiltruje entity. Výběr rozsahu umístěte na kořen **téže úrovně** a uvnitř `inScope` ponechte pouze podmínky.
+Na jedné úrovni nesmí být `scope` uvnitř [`not`](logical.md#not), `or` s více potomky, `inScope`,
+[`userFilter`](#uživatelský-filtr) ani jiného kontejneru mimo povolenou cestu z kořene. Určuje rozsahy vyhledávání,
+ale entity nefiltruje. Rozsah vyberte v kořeni **téže úrovně** a uvnitř `inScope` ponechte pouze podmínky.
 Například `scope(LIVE, ARCHIVED), inScope(LIVE, attributeEquals("code", "a"))` vrátí každou archivovanou
 entitu a živé entity s tímto kódem.
 
-Obalující `not`, `or`, `inScope` nebo `userFilter` neanuluje rozsah patřící samostatné vnořené úrovni
-`entityHaving` nebo `groupHaving`: obalující kontejner operuje s touto vnořenou podmínkou jako celkem. Rozsah na
-úrovni [`referenceHaving`](references.md#reference-having), [`facetHaving`](references.md#facet-having), hierarchického
-filtru nebo [`includingChildrenHaving`](references.md#including-children-having) /
-[`includingChildrenExcept`](references.md#including-children-except) je odmítnut, včetně pod `and`, protože tato
-úroveň nečte výběr rozsahu. Vnořený `entityHaving` nebo `groupHaving` si tam stále může vybrat svůj vlastní rozsah.
+Nadřazený kontejner `not`, `or`, `inScope` nebo `userFilter` nemění platnost rozsahu na samostatné vnořené úrovni
+`entityHaving` nebo `groupHaving`. S vnořenou podmínkou pracuje jako s celkem. Na úrovni
+[`referenceHaving`](references.md#reference-having), [`facetHaving`](references.md#facet-having), hierarchického
+filtru, [`includingChildrenHaving`](references.md#including-children-having) ani
+[`includingChildrenExcept`](references.md#including-children-except) nelze zvolit rozsah ani pod `and`, protože se
+na této úrovni výběr rozsahu nepoužívá. Vnořené omezení `entityHaving` nebo `groupHaving` si vlastní rozsah zvolit může.
 
-Dva akceptované kořeny nemají žádný efekt na výběr rozsahu: filtr `node` v požadavku na hierarchii a filtr
-`entityHaving` v `segmentu`. Jejich umístění a jedinečnost rozsahu jsou validovány, ale používají obalující
-hierarchický index nebo zpracovávají rozsahy místo výběru rozsahů z jejich kořenového `scope`.
+Ve dvou filtrech je výběr rozsahu v kořeni povolený, ale rozsah vyhledávání neovlivní. Jde o filtr `node`
+v požadavku na hierarchii a filtr `entityHaving` v omezení `segment`. Databáze zkontroluje umístění a jediný výskyt
+omezení. Při vyhodnocení použije nadřazený index hierarchie, případně rozsahy aktuálního zpracování.
+Kořenové omezení `scope` přitom nepoužije.
 
 </Note>
 
-Například v naší demo databázi máme v archivu indexováno jen několik atributů – konkrétně `url` a `code` a
-několik dalších. V archivu neindexujeme reference, hierarchii ani ceny. Pokud chceme hledat entity v obou
-rozsazích a použít odpovídající filtrační podmínky, musíme použít kontejner `inScope` následujícím způsobem:
+V archivu ukázkových dat indexujeme jen několik atributů, například `url` a `code`. Reference, hierarchii ani ceny
+v archivu neindexujeme. Abychom mohli hledat entity v obou rozsazích a použít odpovídající filtrační omezení,
+potřebujeme kontejner `inScope`:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -117,8 +115,8 @@ rozsazích a použít odpovídající filtrační podmínky, musíme použít ko
 </NoteTitle>
 
 Výsledek obsahuje dvě entity vybrané podle atributu URL. Entita v živém rozsahu také splňuje
-hierarchické a cenové podmínky zadané v kontejneru `inScope`. Tyto podmínky však nemusí být platné
-pro entitu v archivním rozsahu, jak je vidět při pohledu na vstupní dotaz.
+omezení hierarchie a ceny zadaná v kontejneru `inScope`. Jak ukazuje dotaz, pro entitu v archivním rozsahu tato
+omezení platit nemusejí.
 
 <LS to="e,j,c">
 
@@ -140,8 +138,8 @@ pro entitu v archivním rozsahu, jak je vidět při pohledu na vstupní dotaz.
 
 <Note type="info">
 
-Podobné kontejnery `scope` jsou k dispozici pro [řadicí podmínky](../ordering/behavioral.md#in-scope)
-a [požadavkové podmínky](../requirements/behavioral.md#v-rozsahu) se stejným účelem a významem.
+Stejnou úlohu plní obdobné kontejnery `scope` v [omezeních řazení](../ordering/behavioral.md#in-scope)
+a [omezeních v části s požadavky](../requirements/behavioral.md#požadavky-v-určitém-rozsahu).
 
 </Note>
 
@@ -156,71 +154,69 @@ userFilter(
 <dl>
     <dt>filterConstraint:any+</dt>
     <dd>
-        jedna nebo více povinných filtračních podmínek, které vytvoří logickou konjunkci
+        alespoň jedno filtrační omezení, více omezení tvoří logickou konjunkci
     </dd>
 </dl>
 
 <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/UserFilter.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/UserFilter.cs</SourceClass></LS>
-funguje stejně jako podmínka [`and`](logical.md#and), ale rozlišuje rozsah filtru, který je ovládán uživatelem
-prostřednictvím nějakého uživatelského rozhraní, od zbytku dotazu, který obsahuje povinné podmínky na výslednou
-množinu. Uživatelsky definovaný rozsah může být během některých výpočtů (například [reference summary](../requirements/reference.md#souhrn-referencí)
-nebo výpočtu [histogramu](../requirements/histogram.md)) upraven, zatímco povinná část mimo `userFilter` upravena být nemůže.
+funguje stejně jako omezení [`and`](logical.md#and). Zároveň odděluje část filtru, kterou uživatel ovládá přes
+uživatelské rozhraní, od zbývající části dotazu s povinnými omezeními výsledné množiny. Při některých výpočtech,
+například při výpočtu [souhrnu referencí](../requirements/reference.md#souhrn-referencí)
+nebo [histogramu](../requirements/histogram.md), se uživatelská část může měnit. Povinná omezení mimo `userFilter` platí dál.
 
-Podívejme se na příklad, kdy je podmínka [`facetHaving`](references.md#facet-having) použita uvnitř
-kontejneru `userFilter`:
+V následujícím příkladu je omezení [`facetHaving`](references.md#facet-having) uvnitř kontejneru `userFilter`:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Příklad kontejneru user filter](/documentation/user/en/query/filtering/examples/behavioral/user-filter.evitaql)
+[Příklad kontejneru uživatelského filtru](/documentation/user/en/query/filtering/examples/behavioral/user-filter.evitaql)
 
 </SourceCodeTabs>
 
 A porovnejme to se situací, kdy kontejner `userFilter` odstraníme:
 
-| Souhrn facety s `facetHaving` v `userFilter`  | Souhrn facety bez rozsahu `userFilter`       |
+| Souhrn faset s `facetHaving` v `userFilter`  | Souhrn faset bez `userFilter`               |
 |-----------------------------------------------|----------------------------------------------|
 | ![Před](../../../en/query/filtering/assets/user-filter-before.png "Before") | ![Po](../../../en/query/filtering/assets/user-filter-after.png "After") |
 
-Jak můžete vidět na druhém obrázku, souhrn facety je výrazně zredukován na jedinou možnost facety, kterou uživatel vybral.
-Protože je faceta v tomto případě považována za "povinnou" podmínku, chová se stejně jako
-podmínka [`referenceHaving`](references.md#reference-having), která je kombinována s ostatními podmínkami logickou
-disjunkcí. Protože neexistuje žádná jiná entita, která by odkazovala jak na značku *amazon*, tak na jinou značku (produkt
-může mít samozřejmě jen jednu značku), ostatní možné volby jsou ze souhrnu facety automaticky odstraněny,
-protože by vedly k prázdné výsledné množině.
+Na druhém obrázku zůstala v souhrnu faset jediná volba, kterou uživatel vybral. Faseta je v tomto případě
+„povinným“ omezením a chová se jako omezení [`referenceHaving`](references.md#reference-having), které se s ostatními
+omezeními kombinuje logickou disjunkcí. Produkt může mít jedinou značku a žádná entita tedy neodkazuje současně
+na značku *amazon* a na jinou značku. Ostatní volby proto ze souhrnu faset zmizí, protože by vedly k prázdnému výsledku.
 
 ### Jak userFilter ovlivňuje predikce
 
-Když dotaz požaduje v `require()` referenční souhrn, histogram nebo cenový histogram, server musí odpovědět
-na jinou otázku zaměřenou na zákazníka pro každou predikci – a každá otázka vyžaduje jiný základ. Podmínky,
-které uživatel vloží do `userFilter`, tvoří tři disjunktní **rodiny nosičů**:
+Když dotaz v `require()` požaduje souhrn referencí, histogram nebo cenový histogram, každá predikce odpovídá
+na jinou otázku zákazníka a vychází z jiné množiny dat. Omezení, která uživatel vloží do `userFilter`, tvoří tři
+nepřekrývající se **skupiny**:
 
-| Rodina nosičů              | Podmínky                                   | Ovlivňuje predikci                                       |
+| Skupina omezení            | Omezení                                    | K čemu slouží                                            |
 |----------------------------|--------------------------------------------|----------------------------------------------------------|
-| **Facetové nosiče**        | `facetHaving`                              | Počet a dopad facety v `referenceSummary`                |
-| **Nosiče hodnotových rozsahů** | `attributeBetween`, `histogramHaving`   | Histogramy atributů a parametrů (referencí)              |
-| **Nosiče cenových rozsahů**    | `priceBetween`                          | Cenový histogram                                         |
+| **Omezení podle faset**    | `facetHaving`                              | Počet a dopad volby fasety v `referenceSummary`          |
+| **Omezení podle intervalů hodnot** | `attributeBetween`, `histogramHaving` | Histogramy atributů a jednotlivých parametrů (referencí) |
+| **Omezení podle cenových intervalů** | `priceBetween`                   | Cenový histogram                                         |
 
-Celá matice toho, co každá predikce vidí z `userFilter`:
+Přehled ukazuje, která omezení z `userFilter` se při jednotlivých výpočtech uplatní:
 
-| Výpočet predikce pro…                             | Facetové nosiče                                | Nosiče hodnotových rozsahů | Nosiče cenových rozsahů |
+| Výpočet                                           | Omezení podle faset                            | Omezení podle intervalů hodnot | Omezení podle cenových intervalů |
 |---------------------------------------------------|:-----------------------------------------------:|:--------------------------:|:------------------------:|
-| **Počet facety** (pro možnost, na úrovni univerza) | vynecháno — celý `userFilter` je ignorován      | vynecháno                  | vynecháno                |
-| **Dopad facety** (pro možnost, delta)              | zachováno; výběr simulován dle skupinových pravidel | zachováno             | zachováno                |
-| **Histogram atributů / referencí (na parametr)**   | zachováno                                       | **vynecháno**              | zachováno                |
+| **Počet pro volbu fasety** (v celé výchozí množině) | vynecháno (stejně jako celý `userFilter`)      | vynecháno                  | vynecháno                |
+| **Dopad volby fasety** (změna počtu výsledků)      | zachováno, výběr se simuluje podle pravidel skupiny | zachováno              | zachováno                |
+| **Histogram atributu či reference (pro jednotlivé parametry)** | zachováno                         | **vynecháno**              | zachováno                |
 | **Cenový histogram**                              | zachováno                                       | zachováno                  | **vynecháno**            |
 
-Tato asymetrie je záměrná. **Počet facety** je stabilní horní mez – „jak velká je tato možnost v této kategorii“,
-proto je celý `userFilter` vynechán. **Dopad facety** je odpověď na „co bych viděl, kdybych tuto možnost právě teď vybral“,
-takže celý `userFilter` je zachován a výběr je simulován podle skupinových pravidel
-(výchozí OR-přidání, `facetGroupsExclusivity` nahrazuje, `facetGroupsConjunction` AND-slučuje atd.). Stejná skupinová
-pravidla nechávají počet beze změny, s jednou výjimkou: `facetGroupsNegation` přepíná počet na univerzum po vyloučení,
-protože pro přepínač „skrýt tuto“ je to smysluplné číslo. **Základy histogramů** odpovídají na otázku „kde by měly být
-posuvníky tohoto slideru“ – respektují zbytek uživatelského záměru, ale nikdy svou vlastní rodinu, takže se
-slidery neshroutí a sourozenci ve stejné rodině si zachovají svůj rozsah přes všechny rozsahy, které histogram pokrývá.
+Rozdíl je záměrný. **Počet pro volbu fasety** odpovídá na otázku „Kolik výsledků má tato volba v této kategorii?“
+Jde o stabilní horní mez, proto se celý `userFilter` při výpočtu vynechá. **Dopad volby fasety** odpovídá na otázku
+„Co uvidím, když teď vyberu tuto možnost?“ Celý `userFilter` zůstává v platnosti a výběr se simuluje podle pravidel
+skupiny. Ve výchozím nastavení přidá volbu přes OR, `facetGroupsExclusivity` stávající výběr nahradí,
+`facetGroupsConjunction` přidá volbu přes AND a podobně. Tato pravidla počet nemění, s jedinou výjimkou.
+S `facetGroupsNegation` se počítá množina po vyloučení volby, protože právě tento počet má smysl pro přepínač
+„Skrýt tuto volbu“. **Výchozí množiny pro histogramy** určují, kde mají být úchyty posuvníku. Berou v úvahu ostatní
+omezení zvolená uživatelem a vynechávají omezení z vlastní skupiny. Posuvníky si tak zachovají rozpětí hodnot
+i u ostatních omezení stejné skupiny ve všech rozsazích, které histogram pokrývá.
 
-Podmínky mimo `userFilter` (kategorie, lokalizace, měna, rozsah, ceník) nejsou nikdy odděleny. Definují
-univerzum; povolovací plochou je pouze `userFilter` a nic jiného.
+Omezení mimo `userFilter` (kategorie, jazyk a region, měna, rozsah, ceník) vždy platí a určují výchozí množinu.
+Při výpočtech lze vynechávat pouze omezení uvnitř `userFilter`.
 
-Pro příběh zaměřený na zákazníka za těmito pravidly – proč panel, který je ignoruje, působí rozbitě, a co
-cenový slider konkrétně stojí za správné fungování – viz blogový příspěvek
-[*Skrytá matematika panelu s faceted filtrem*](/documentation/blog/en/26-faceted-filter-choreography.md).
+Proč panel bez těchto pravidel z pohledu zákazníka působí, jako by nefungoval, a co obnáší správné chování cenového
+posuvníku, vysvětluje článek
+[*Skrytá matematika panelu s fasetovými filtry*](/documentation/blog/en/26-faceted-filter-choreography.md).

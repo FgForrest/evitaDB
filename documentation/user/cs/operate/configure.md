@@ -7,7 +7,7 @@ proofreading: done
 translated: 'true'
 commit: '5d3e6c74d0eddd9cd8fa1c2ed9f71f5dd2be8588'
 ---
-Server evitaDB je konfigurován ve formátu YAML a jeho výchozí nastavení je nejlépe popsáno následujícím kódem:
+Server evitaDB se konfiguruje ve formátu YAML. Následující ukázka obsahuje výchozí nastavení:
 
 ```yaml
 name: evitaDB                                     # [viz Konfigurace názvu](#název)
@@ -209,8 +209,8 @@ api:                                              # [viz Konfigurace API](#konfi
 ##### Existují nějaké zkratky pro velká čísla?
 </NoteTitle>
 
-Ano, existují – můžete použít standardizované metrické zkratky pro počty a velikosti (všechny zkratky jsou 
-**case-sensitive**). Viz následující tabulka:
+Pro počty a velikosti můžete použít metrické zkratky. Všechny **rozlišují velká a malá písmena**.
+Následující tabulky uvádějí také zkratky pro čas:
 
 <Table caption="Formáty čísel">
     <Thead>
@@ -324,12 +324,12 @@ Ano, existují – můžete použít standardizované metrické zkratky pro poč
 
 <NoteTitle toggles="true">
 
-##### Kde je výchozí konfigurace přiložená k Docker image?
+##### Kde najdu výchozí konfiguraci dodávanou s Docker image?
 </NoteTitle>
 
-Výchozí konfigurační soubor se nachází ve souboru <SourceClass>evita_server/src/main/resources/evita-configuration.yaml</SourceClass>.
-Jak můžete vidět, obsahuje proměnné, které umožňují propagaci argumentů z příkazové řádky / proměnných prostředí,
-které jsou přítomny při spuštění serveru. Formát použitý v tomto souboru je:
+Výchozí konfiguraci najdete v souboru <SourceClass>evita_server/src/main/resources/evita-configuration.yaml</SourceClass>.
+Obsahuje zástupné proměnné, do kterých server při spuštění dosadí argumenty příkazové řádky nebo proměnné prostředí.
+Soubor používá následující zápis:
 
 ```
 ${argument_name:defaultValue}
@@ -343,15 +343,14 @@ na classpath.
 
 ### Proměnné prostředí
 
-Jakoukoliv konfigurační vlastnost lze přepsat nastavením proměnné prostředí se speciálně vytvořeným názvem. Název
-proměnné lze vypočítat z proměnné použité ve výchozím konfiguračním souboru, který je vždy sestaven z 
-cesty k vlastnosti v konfiguračním souboru. Výpočet spočívá v převedení názvu proměnné na velká písmena, 
-nahrazení všech teček podtržítky a přidání prefixu `EVITADB_`. Například vlastnost `server.requestThreadPool.minThreadCount`
-lze přepsat nastavením proměnné prostředí `EVITADB_SERVER_REQUESTTHREADPOOL_MINTHREADCOUNT`.
+Každou konfigurační vlastnost můžete přepsat proměnnou prostředí. Její název odvoďte od proměnné ve výchozím
+konfiguračním souboru, jejíž název vždy vychází z cesty k vlastnosti. Převeďte název na velká písmena, nahraďte
+tečky podtržítky a přidejte předponu `EVITADB_`. Vlastnost `server.requestThreadPool.minThreadCount` tak přepíšete
+proměnnou prostředí `EVITADB_SERVER_REQUESTTHREADPOOL_MINTHREADCOUNT`.
 
 ### Argumenty příkazové řádky
 
-Jakoukoliv konfigurační vlastnost lze také přepsat nastavením argumentu příkazové řádky v následujícím formátu
+Každou konfigurační vlastnost můžete přepsat také argumentem příkazové řádky v tomto formátu:
 
 ```shell
 java -jar "target/evita-server.jar" "storage.storageDirectory=../data"
@@ -363,11 +362,11 @@ Argumenty aplikace mají přednost před proměnnými prostředí.
 
 <NoteTitle toggles="true">
 
-##### Jak nastavím argumenty aplikace v Docker kontejneru?
+##### Jak nastavím argumenty aplikace v kontejneru Dockeru?
 
 </NoteTitle>
 
-Při použití Docker kontejnerů můžete argumenty aplikace nastavit v proměnné prostředí `EVITA_ARGS` – například
+V kontejneru Dockeru můžete argumenty aplikace předat proměnnou prostředí `EVITA_ARGS`:
 
 ```shell
 docker run -i --rm --net=host -e EVITA_ARGS="storage.storageDirectory=../data" index.docker.io/evitadb/evitadb:latest
@@ -377,31 +376,28 @@ docker run -i --rm --net=host -e EVITA_ARGS="storage.storageDirectory=../data" i
 
 ### Vlastní konfigurační soubor
 
-Nakonec lze konfigurační soubor přepsat zadáním vlastního konfiguračního souboru ve složce konfigurace
-určené argumentem aplikace `configDir`. Vlastní konfigurační soubor musí být ve stejném YAML formátu jako 
-výchozí konfigurace, ale může obsahovat pouze podmnožinu vlastností, které chcete přepsat. Je také možné 
-definovat více přepisovacích souborů. Soubory jsou aplikovány v abecedním pořadí podle jejich názvů. Pokud si stavíte 
-vlastní Docker image, můžete použít následující příkaz pro přepsání konfiguračního souboru:
+Výchozí konfiguraci můžete přepsat vlastním konfiguračním souborem v adresáři, který určíte argumentem
+`configDir`. Soubor musí používat stejný formát YAML jako výchozí konfigurace. Stačí uvést vlastnosti, které
+chcete změnit. Můžete použít i více souborů. Server je načte v abecedním pořadí podle názvu. Při sestavování
+vlastní Docker image můžete konfigurační soubor přidat následujícím příkazem:
 
 ```shell
 COPY "your_file.yaml" "$EVITA_CONFIG_DIR"
 ```
 
-Pokud máte složitější řetězec pipeline, můžete do této složky kopírovat více souborů v různých fázích 
-pipeline – ale musíte zachovat správné abecední pořadí souborů, aby se přepsání aplikovala podle vašich představ.
+Ve složitější pipeline můžete do adresáře kopírovat soubory v různých fázích. Názvy zvolte tak, aby abecední
+pořadí odpovídalo pořadí, v jakém se mají hodnoty přepisovat.
 
 ## Název
 
-Název serveru je unikátní název instance serveru evitaDB a měl by být unikátní pro každou instanci (prostředí) 
-instalace evitaDB. Pokud není zadán žádný název a výchozí `evitaDB` zůstane nezměněn, automaticky se k němu připojí 
-hash hodnota vypočítaná z názvu hostitele serveru, hlavní cesty ke složce úložiště serveru a 
-časového razítka vytvoření složky úložiště. Toto je zajištěno proto, aby byl název serveru unikátní i v případě, 
-že je server spuštěn vícekrát na stejném stroji. Název serveru se používá v klientech pro rozlišení jednoho serveru 
-od druhého a pro správné zpracování unikátních serverových certifikátů.
+Každá instance serveru evitaDB by měla mít jedinečný název. Pokud ponecháte výchozí název `evitaDB`, server k němu
+automaticky připojí hash z názvu hostitele, hlavní cesty k adresáři úložiště a času vytvoření tohoto adresáře.
+Názvy se tak rozliší i při více spuštěních serveru na stejném stroji. Klienti podle názvu rozlišují servery
+a přiřazují jim příslušné certifikáty.
 
 ## Konfigurace serveru
 
-Tato sekce obsahuje obecná nastavení serveru evitaDB. Umožňuje konfigurovat thread pooly, fronty, timeouty:
+V obecném nastavení serveru evitaDB najdete například konfiguraci thread poolů, front a časových limitů.
 
 <dl>
     <dt>requestThreadPool</dt>
@@ -411,8 +407,8 @@ Tato sekce obsahuje obecná nastavení serveru evitaDB. Umožňuje konfigurovat 
     </dd>
     <dt>transactionThreadPool</dt>
     <dd>
-        <p>Nastavuje limity thread poolu transakcí používaného pro zpracování transakcí při jejich potvrzení. Tj. řešení konfliktů,
-        začlenění do hlavní větve a nahrazení používaných sdílených indexů. Více informací naleznete v [samostatné kapitole](#konfigurace-thread-poolu).</p>
+        <p>Nastavuje limity thread poolu pro potvrzování transakcí. Jeho vlákna řeší konflikty, začleňují změny
+        do hlavní větve a nahrazují používané sdílené indexy. Podrobnosti najdete v [samostatné kapitole](#konfigurace-thread-poolu).</p>
     </dd>
     <dt>serviceThreadPool</dt>
     <dd>
@@ -422,107 +418,108 @@ Tato sekce obsahuje obecná nastavení serveru evitaDB. Umožňuje konfigurovat 
     <dt>queryTimeoutInMilliseconds</dt>
     <dd>
         <p>**Výchozí:** `5s`</p>
-        <p>Nastavuje timeout v milisekundách, po jehož uplynutí by měla vlákna provádějící pouze-čtecí požadavky na relaci vypršet a 
-        ukončit svou činnost.</p>
+        <p>Nastavuje časový limit v milisekundách, po jehož uplynutí mají vlákna ukončit zpracování požadavků
+        relací pouze pro čtení.</p>
     </dd>
     <dt>transactionTimeoutInMilliseconds</dt>
     <dd>
         <p>**Výchozí:** `5m`</p>
-        <p>Nastavuje timeout v milisekundách, po jehož uplynutí by měla vlákna provádějící čtecí-zápisové požadavky na relaci vypršet a 
-        ukončit svou činnost.</p>
+        <p>Nastavuje časový limit v milisekundách, po jehož uplynutí mají vlákna ukončit zpracování požadavků
+        relací pro čtení a zápis.</p>
     </dd>
     <dt>closeSessionsAfterSecondsOfInactivity</dt>
     <dd>
         <p>**Výchozí:** `60`</p>
-        <p>Určuje maximální přípustnou dobu 
-        <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass> neaktivity předtím, 
-        než je relace serverovou stranou násilně ukončena.</p>
+        <p>Určuje maximální dobu nečinnosti relace
+        <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass>, po které
+        ji server sám ukončí.</p>
     </dd>
     <dt>dropCollationKeysAfterSecondsOfInactivity</dt>
     <dd>
         <p>**Výchozí:** `300` (5 minut); `0` uchovává klíče po dobu běhu procesu</p>
-        <p>Určuje, jak dlouho může být uložený kolokační klíč neporovnán, než jej server uvolní. Řazení nebo
-        indexování lokalizovaného atributu znamená konzultaci JVM collatoru pro pravidla dané lokalizace, což je zhruba o dva
-        řády náročnější než porovnání dvou předpočítaných kolokačních klíčů, proto evitaDB tyto klíče pro každou lokalizaci cachuje.
-        Zátěž, která porovnává téměř každou odlišnou hodnotu v korpusu – hromadný import nebo velká transakce nad řaditelným lokalizovaným atributem – 
-        tuto cache naplní a výrazně zrychlí, za cenu paměti úměrné počtu odlišných hodnot. Běžné dotazování porovnává mnohem menší horkou podmnožinu 
-        a nemá důvod platit za stopu importu; tento timeout omezuje, jak dlouho se nepoužívaný zbytek uchovává.</p>
+        <p>Určuje, jak dlouho server drží řadicí klíč v cache od jeho posledního použití při porovnávání.
+        Práce s pravidly řazení JVM při řazení nebo indexování lokalizovaného atributu je zhruba o dva řády
+        náročnější než porovnání dvou předem vypočtených klíčů. evitaDB proto drží klíče v cache podle jazykového
+        nastavení. Hromadný import nebo velká transakce nad řaditelným lokalizovaným atributem porovnává téměř
+        všechny různé hodnoty. Cache takovou operaci výrazně zrychlí za cenu paměti úměrné počtu různých hodnot.
+        Běžné dotazy používají mnohem menší podmnožinu. Časový limit určuje, jak dlouho v cache zůstanou klíče,
+        které po importu už nikdo nepoužívá.</p>
 
         <Note type="info">
 
         <NoteTitle toggles="true">
 
-        ##### Kdy má smysl nastavit?
+        ##### Kdy má smysl časový limit změnit?
         </NoteTitle>
 
-        Uvolnění klíčů nestojí hromadný import nic – lokalizovaný import 972 000 článků naměřil stejnou dobu
-        s povoleným i zakázaným uvolňováním, přičemž uvolnění vrací přibližně 146 MB na lokalizaci.
+        Hromadný import 972 000 lokalizovaných článků trval stejně dlouho se zapnutým i vypnutým uvolňováním klíčů.
+        Uvolňování přitom vrátilo přibližně 146 MB na každé jazykové nastavení.
 
-        Jediným místem, kde to dříve stálo čas, byla **první zápisová transakce po delší nečinnosti**, která musela znovu vypočítat
-        uvolněné klíče: na katalogu se 640 000 odlišnými hodnotami tato transakce narostla z 7,4 s na
-        12,9 s. Uchovávání bylo původně neomezené právě z tohoto důvodu. Tento náklad vznikal tím, že transakce znovu budovala
-        celou strukturu odlišných hodnot svého sort indexu, což už se neděje – insert nyní ukotvuje pouze svůj vlastní
-        bucket hodnot a dotýká se jen několika hodnot – proto se omezení uchovávání stalo lepším výchozím nastavením.
+        Dříve se zpomalila jen **první zápisová transakce po delší nečinnosti**, protože musela uvolněné klíče znovu
+        vypočítat. U katalogu se 640 000 různými hodnotami narostla její doba ze 7,4 s na 12,9 s. Proto se klíče
+        původně uchovávaly bez omezení. Transakce tehdy znovu sestavovala celou strukturu různých hodnot v indexu
+        pro řazení. Vložení dnes vychází z vlastního bucketu a pracuje jen s několika hodnotami. Jako výchozí
+        nastavení je proto vhodnější doba uchovávání omezená.
 
         Nasazení, která řadí podle velmi mála odlišných hodnot, nebo která chtějí držet klíče po celou dobu běhu procesu,
         mohou stále nastavit `0` a obnovit neomezené uchovávání.
         </Note>
 
-        <p>Poznámka: *velikost* cache – strop, pod kterým tento timeout funguje – je počet slotů na lokalizaci
-        konfigurovaný systémovou vlastností `evita.collationKeyCache.size`, nikoliv tímto souborem, protože musí být
-        známa při načtení třídy cache, dlouho před načtením této konfigurace; `0` zde cache zcela vypne. Výchozí hodnota
-        je odvozena od maximální velikosti heapu, takže obvykle není třeba ji měnit.</p>
+        <p>*Velikost* cache určuje maximální počet slotů pro jedno jazykové nastavení. Nastavuje se systémovou
+        vlastností `evita.collationKeyCache.size`, protože ji JVM potřebuje už při načtení třídy cache, dlouho před
+        načtením tohoto souboru. Hodnota `0` cache úplně vypne. Výchozí hodnota vychází z maximální velikosti heapu,
+        takže ji obvykle nemusíte měnit.</p>
     </dd>
     <dt>readOnly</dt>
     <dd>
         <p>**Výchozí:** `false`</p>
-        <p>Přepíná server evitaDB do režimu pouze pro čtení, kdy nejsou povoleny žádné aktualizace a server poskytuje 
-           pouze čtecí přístup k datům katalogů přítomných ve složce data při spuštění instance serveru.</p>
+        <p>Přepíná server evitaDB do režimu pouze pro čtení. Server povolí čtení dat katalogů, které byly v datovém
+           adresáři při spuštění instance, a odmítne aktualizace.</p>
     </dd>
     <dt>quiet</dt>
     <dd>
         <p>**Výchozí:** `false`</p>
-        <p>Zakáže logování pomocných informačních zpráv (např. informace o spuštění). Upozorňujeme, že to nezakáže hlavní logování
-           zajišťované [Slf4j](https://www.slf4j.org/) logging facade.</p>
+        <p>Vypne pomocné zprávy, například informace o spuštění. Hlavní logování přes rozhraní
+           [Slf4j](https://www.slf4j.org/) běží dál.</p>
          <Note type="warning">
-            Toto nastavení by nemělo být použito při běhu více instancí serveru v jedné JVM, protože aktuálně
-            není thread-safe.            
+            Pokud v jedné JVM běží více instancí serveru, toto nastavení nepoužívejte. V současné podobě není
+            bezpečné pro souběžný běh více vláken.
         </Note>
     </dd>
     <dt>usageStatisticsTracking</dt>
     <dd>
         <p>**Výchozí:** `true`</p>
-        <p>Řídí, zda engine počítá, jak často je každý index a každá příznaková schopnost schématu *dotazována* oproti tomu,
-           jak často je *udržována*. Tyto údaje jsou základem volání správy `BrowseIndexes` a `ListSchemaCapabilityUsage`
-           a ukazují, že příznak `filterable()` je placen při každém zápisu a nikdy není použit žádným dotazem.</p>
-        <p>Vypnutím této funkce se vzdáváte této diagnostiky a získáváte zpět její náklady, které jsou většinou paměťové, nikoliv
-           výkonnostní: na každý index se nealokuje držák aktivity (pět longů na každý, a velký katalog může mít
-           stovky tisíc indexů), dotazovací cesta přestane řešit držák schopností na každý kandidátní plán a
-           zápisová cesta přestane řešit jeden na každý dotčený prvek.</p>
-        <p>Obě správcovská volání fungují i s vypnutým sledováním a stále vypisují každý index a každou deklarovanou schopnost –
-           co se mění, je to, že každý řádek se hlásí jako **neměřený** místo toho, aby hlásil nuly. Tento rozdíl je důležitý:
-           nula požadavků v živém pozorovacím okně znamená *"nikdo tuto schopnost nepoužívá, může být odstraněna"*, což je
-           destruktivní závěr, pokud ve skutečnosti nikdo nepočítal.</p>
+        <p>Určuje, zda databázový stroj počítá, jak často dotazy využívají jednotlivé indexy a funkce zapnuté
+           příznaky schématu a jak často je databáze při zápisu aktualizuje. Tyto údaje používají správcovská volání
+           `BrowseIndexes` a `ListSchemaCapabilityUsage`. Ukážou například, že údržba indexu kvůli `filterable()`
+           stojí čas při každém zápisu, ačkoli ho žádný dotaz nepoužívá.</p>
+        <p>Vypnutím sledování přijdete o tyto údaje, ale ušetříte hlavně paměť. Pro každý index odpadne záznam
+           aktivity s pěti hodnotami typu long. Velký katalog přitom může mít stovky tisíc indexů. Při plánování
+           dotazu už databáze nevyhledává záznam o funkci pro každý zvažovaný plán a při zápisu ho nevyhledává pro
+           každý dotčený prvek.</p>
+        <p>Obě správcovská volání dál vypisují všechny indexy a všechny deklarované funkce. Místo nulových počtů označí
+           každý řádek jako **neměřený**. Nula v době aktivního měření může vést k závěru „tuto funkci nikdo nepoužívá,
+           můžeme ji odebrat“. Při vypnutém měření by takový závěr mohl vést k neoprávněnému odebrání funkce.</p>
     </dd>
     <dt>engineMutationProgressRetentionInSeconds</dt>
     <dd>
         <p>**Výchozí:** `300` (5 minut); `0` zapomene výsledek ihned</p>
-        <p>Každá operace na úrovni engine (vytvoření, přejmenování, nahrazení, duplikace, aktivace, deaktivace, smazání
-           katalogu, jeho oživení nebo změna jeho mutability) je sledována pod ID průběhu. GraphQL a
-           REST system API předávají toto ID klientovi asynchronního volání `...WithProgress` a klient
-           se na průběh operace s tímto ID přihlásí. Toto nastavení určuje, jak dlouho, počítáno od dokončení,
-           zůstává výsledek dokončené operace dostupný, aby klient, který se přihlásí až po dokončení operace, stále zjistil, jak skončila.
-           Probíhající operace nejsou nikdy zapomenuty.</p>
-        <p>Výsledky jsou uchovávány pouze v paměti: po restartu serveru nebo na jiném uzlu clusteru je ID
-           neznámé a klient musí přečíst stav katalogu.</p>
+        <p>Každá operace na úrovni databázového stroje má ID průběhu. Patří sem vytvoření, přejmenování,
+           nahrazení, duplikace, aktivace, deaktivace a smazání katalogu, jeho přepnutí do provozu nebo změna
+           možnosti zápisu. Systémová API GraphQL a REST vracejí toto ID klientovi při asynchronním volání
+           `...WithProgress`. Klient se s ním může přihlásit k odběru informací o průběhu. Nastavení určuje, jak
+           dlouho po dokončení zůstane výsledek dostupný i klientovi, který se přihlásí později. Dokud operace běží,
+           server ji eviduje.</p>
+        <p>Server drží výsledky jen v paměti. Po restartu nebo na jiném uzlu clusteru tedy klient musí zjistit stav
+           katalogu přímo, protože tam ID průběhu není známé.</p>
     </dd>
     <dt>engineMutationProgressRetentionLimit</dt>
     <dd>
         <p>**Výchozí:** `100`; `0` neuchovává žádný výsledek</p>
-        <p>Maximální počet uchovávaných výsledků dokončených operací najednou (viz
-           `engineMutationProgressRetentionInSeconds`). Probíhající operace se do limitu nikdy nepočítají. Limit je
-           sdílen všemi klienty a všemi API (včetně gRPC a Java API), takže nárazový provoz engine operací od
-           jiných klientů může vyřadit výsledek dříve, než se na něj pomalý klient přihlásí.</p>
+        <p>Maximální počet výsledků dokončených operací, které server drží současně (viz
+           `engineMutationProgressRetentionInSeconds`). Probíhající operace se do limitu nepočítají. Limit platí
+           společně pro všechny klienty a všechna API včetně gRPC a API pro Javu. Pokud jiní klienti zadají v krátké
+           době mnoho operací, výsledek může zmizet, než se k odběru přihlásí pomalejší klient.</p>
     </dd>
 </dl>
 
@@ -532,9 +529,9 @@ Tato sekce obsahuje obecná nastavení serveru evitaDB. Umožňuje konfigurovat 
     <dt>minThreadCount</dt>
     <dd>
         <p>**Výchozí:** `4`</p>
-        <p>Definuje minimální počet vláken v hlavním thread poolu evitaDB, vlákna jsou používána pro zpracování dotazů, 
-        transakčních aktualizací a servisních úloh (vakuování, revalidace cache). Hodnota by měla být alespoň rovna 
-        počtu jader stroje.</p>
+        <p>Určuje minimální počet vláken v hlavním thread poolu evitaDB. Vlákna zpracovávají dotazy, transakční
+        aktualizace a servisní úlohy, například vakuování nebo opětovné ověření cache. Hodnota by měla být alespoň
+        rovná počtu jader procesoru.</p>
     </dd>
     <dt>maxThreadCount</dt>
     <dd>
@@ -550,8 +547,8 @@ Tato sekce obsahuje obecná nastavení serveru evitaDB. Umožňuje konfigurovat 
     <dt>queueSize</dt>
     <dd>
         <p>**Výchozí:** `100`</p>
-        <p>Definuje maximální počet úloh, které se mohou nahromadit ve frontě čekající na volné vlákno z thread poolu,
-        které je zpracuje. Úlohy, které tento limit překročí, budou zahazovány (nové požadavky/jiné úlohy selžou s výjimkou).</p>
+        <p>Určuje maximální počet úloh, které mohou ve frontě čekat na volné vlákno. Při plné frontě nové
+        požadavky a další úlohy selžou s výjimkou.</p>
     </dd>
 </dl>
 
@@ -561,10 +558,10 @@ Tato sekce obsahuje obecná nastavení serveru evitaDB. Umožňuje konfigurovat 
     <dt>enabled</dt>
     <dd>
         <p>**Výchozí:** `false`</p>
-        <p>Pokud je nastaveno na `true`, server zaznamenává veškerý provoz do databáze (všechny katalogy) do jednoho sdíleného paměťového
-        a diskového bufferu, který může být volitelně uložen do souboru. Pokud je záznam provozu vypnutý, lze jej stále 
-        zapnout na vyžádání přes API (ale nebude automaticky zapnut a zaznamenáván). Záznam je optimalizován pro nízkou 
-        režii výkonu, ale neměl by být povolen na produkčních systémech (proto je výchozí hodnota `false`).</p>
+        <p>Při hodnotě `true` server zaznamenává provoz všech katalogů do společného bufferu v paměti a na disku.
+        Záznam můžete uložit do souboru. Pokud automatický záznam vypnete, můžete jej přesto spustit na vyžádání
+        přes API. Záznam je navržený s ohledem na nízkou režii, ale pro produkční systémy ho nedoporučujeme.
+        Proto je výchozí hodnota `false`.</p>
     </dd>
     <dt>sourceQueryTracking</dt>
     <dd>
@@ -576,37 +573,35 @@ Tato sekce obsahuje obecná nastavení serveru evitaDB. Umožňuje konfigurovat 
     <dt>trafficMemoryBufferSizeInBytes</dt>
     <dd>
         <p>**Výchozí:** `4MB`</p>
-        <p>Nastavuje velikost v bajtech paměťového bufferu používaného pro záznam provozu. I když je `enabled` nastaveno na `false`,
-        tato vlastnost se použije při požadavku na záznam provozu na vyžádání. Tato vlastnost ovlivňuje počet 
-        paralelních relací, které jsou zaznamenávány. Všechny požadavky v jedné relaci musí být nejprve shromážděny v tomto 
-        paměťovém bufferu, než budou postupně uloženy do diskového bufferu.</p> 
+        <p>Velikost paměťového bufferu pro záznam provozu v bajtech. U záznamu na vyžádání platí i tehdy, když
+        má `enabled` hodnotu `false`. Velikost ovlivňuje počet souběžně zaznamenávaných relací. Server do tohoto
+        bufferu nejprve shromáždí všechny požadavky jedné relace a pak je postupně uloží do diskového bufferu.</p>
     </dd>
     <dt>trafficDiskBufferSizeInBytes</dt>
     <dd>
         <p>**Výchozí:** `32MB`</p>
-        <p>Nastavuje velikost v bajtech diskového bufferu používaného pro záznam provozu. I když je `enabled` nastaveno na `false`,
-        tato vlastnost bude použita při požadavku na záznam provozu na vyžádání. Diskový buffer představuje kruhový
-        buffer, který je indexován a dostupný k prohlížení v rozhraní evitaLab. Čím větší buffer, tím více 
-        historických dat může uchovávat.</p>
+        <p>Velikost diskového bufferu pro záznam provozu v bajtech. U záznamu na vyžádání platí i tehdy, když
+        má `enabled` hodnotu `false`. Jde o indexovaný kruhový buffer, jehož obsah můžete procházet v evitaLab.
+        Čím je větší, tím více historie uchová.</p>
     </dd>
     <dt>exportFileChunkSizeInBytes</dt>
     <dd>
         <p>**Výchozí:** `16MB`</p>
-        <p>Nastavuje velikost v bajtech jednoho chunku exportovaného souboru. Soubor je při exportu obsahu záznamu provozu
-        rozdělen na chunk-y této velikosti. Chunky jsou následně komprimovány a ukládány do exportního adresáře.</p>
+        <p>Nastavuje velikost jedné části exportovaného souboru v bajtech. Při exportu záznamu provozu server soubor
+        rozdělí na části této velikosti, zkomprimuje je a uloží do exportního adresáře.</p>
     </dd>
     <dt>trafficSamplingPercentage</dt>
     <dd>
         <p>**Výchozí:** `100`</p>
-        <p>Určuje procento provozu, které má být zachyceno. Hodnota je mezi 0 a 100 – nula znamená, že se nezachytí žádný 
-           provoz (ekvivalent `enabled: false`) a 100 znamená, že se pokusí zachytit veškerý provoz.</p>
+        <p>Určuje procento provozu, které se server snaží zachytit. Při hodnotě 0 nezachytí žádný provoz
+           (stejně jako při `enabled: false`). Při hodnotě 100 se snaží zachytit vše.</p>
     </dd>
     <dt>trafficFlushIntervalInMilliseconds</dt>
     <dd>
         <p>**Výchozí:** `1m`</p>
-        <p>Nastavuje interval v milisekundách, po kterém je buffer provozu flushován na disk. Pro vývoj 
-        (tj. nízký provoz, okamžité ladění) lze nastavit na 0. Pro produkci by měla být nastavena rozumná 
-        hodnota (např. 60000 = minuta).</p>
+        <p>Nastavuje interval v milisekundách, ve kterém server zapisuje buffer provozu na disk. Při vývoji
+        s nízkým provozem a potřebou okamžitého ladění můžete nastavit 0. V produkci zvolte přiměřený interval,
+        například 60 000 ms (jednu minutu).</p>
     </dd>
 </dl>
 
@@ -623,11 +618,11 @@ Tato sekce obsahuje možnosti konfigurace pro úložnou vrstvu databáze.
     </dd>
     <dt>workDirectory</dt>
     <dd>
-        <p>**Výchozí:** Java temp directory (systémová vlastnost `java.io.tmpdir`)</p>
-        <p>Definuje složku, kde evitaDB vytváří dočasné infrastrukturní soubory s krátkou životností – maximálně
-        po dobu existence jedné instance evitaDB. Cesta může být zadána relativně k pracovnímu adresáři
-        aplikace nebo v absolutní podobě (doporučeno). Ve výchozím nastavení je použita dočasná složka Javy, ale lze ji
-        přesměrovat, pokud je temp složka příliš malá nebo nevhodná pro dočasné pracovní soubory.</p>
+        <p>**Výchozí:** dočasný adresář Javy (systémová vlastnost `java.io.tmpdir`)</p>
+        <p>Adresář, ve kterém evitaDB vytváří dočasné provozní soubory. Soubory existují nejdéle po dobu běhu instance.
+        Cestu můžete zadat relativně vůči pracovnímu adresáři aplikace nebo jako absolutní (doporučeno).
+        Ve výchozím nastavení se používá dočasný adresář Javy. Pokud je příliš malý nebo se pro pracovní soubory
+        nehodí, nastavte jiný.</p>
     </dd>
     <dt>lockTimeoutSeconds</dt>
     <dd>
@@ -638,55 +633,53 @@ Tato sekce obsahuje možnosti konfigurace pro úložnou vrstvu databáze.
     <dt>waitOnCloseSeconds</dt>
     <dd>
         <p>**Výchozí:** `60`</p>
-        <p>Určuje časový limit, po který evitaDB čeká na uvolnění čtecích handlerů souboru. Pokud není handler
-        uvolněn v rámci časového limitu, volající proces obdrží výjimku. Změna této hodnoty by neměla být
-        nutná, pokud vše funguje správně.</p>
+        <p>Určuje, jak dlouho evitaDB čeká na uvolnění deskriptorů souboru pro čtení. Pokud se některý včas
+        neuvolní, volající proces dostane výjimku. Při běžném provozu tuto hodnotu zpravidla nemusíte měnit.</p>
     </dd>
     <dt>outputBufferSize</dt>
     <dd>
         <p>**Výchozí:** `4MB`</p>
-        <p>Záznamy jsou serializovány do paměťového bufferu této velikosti před tím, než jsou připojeny do datových souborů.
-        Záznam, který se nevejde, je rozdělen do několika navazujících rámců, takže tato hodnota neomezuje velikost záznamu.
-        Omezuje velikost jednoho rámce a jakéhokoliv jednotlivého řetězce nebo binární hodnoty uvnitř záznamu. Buffer této velikosti
-        existuje pouze pro každý právě zapisovaný rámec, plus maximálně dva nečinné buffery na CPU jádro napříč všemi nastavenými velikostmi v
-        JVM-wide poolu. Každý buffer si zachovává přesně svou nastavenou velikost. Komprese si při dokončování rámce půjčuje další buffer;
-        limit nečinných bufferů pokrývá obě pole i na jednom CPU.</p>
+        <p>Před připsáním záznamu do datového souboru ho evitaDB serializuje do paměťového bufferu této velikosti.
+        Pokud se záznam nevejde, rozdělí ho do několika navazujících rámců. Hodnota tedy omezuje velikost jednotlivého
+        rámce, řetězce nebo binární hodnoty uvnitř záznamu. Buffer této velikosti používá každý právě zapisovaný
+        rámec. Společný pool v celé JVM navíc drží nejvýše dva nečinné buffery na jádro procesoru dohromady
+        pro všechny nastavené velikosti. Každý buffer má přesně nastavenou velikost. Komprese si při dokončování
+        rámce půjčuje další buffer. Do limitu nečinných bufferů se vejdou obě pole i na jediném jádru.</p>
     </dd>
     <dt>maxOpenedReadHandles</dt>
     <dd>
         <p>**Výchozí:** `počet CPU * 20`</p>
-        <p>Definuje maximální počet současně otevřených čtecích handlerů souborů.</p>
+        <p>Určuje nejvyšší počet současně otevřených deskriptorů souborů pro čtení.</p>
         <Note type="warning">
-            Toto nastavení by mělo být v souladu s nastavením handlerů souborů v operačním systému.
+            Hodnota by měla odpovídat limitům souborových deskriptorů v operačním systému.
             Přečtěte si tyto články pro [Linux](https://www.baeldung.com/linux/limit-file-descriptors) nebo
-            [MacOS](https://gist.github.com/tombigel/d503800a282fcadbee14b537735d202c)
+            [macOS](https://gist.github.com/tombigel/d503800a282fcadbee14b537735d202c).
         </Note>
     </dd>
     <dt>syncWrites</dt>
     <dd>
         <p>**Výchozí:** `true`</p>
-        <p>Určuje, zda úložná vrstva nutí operační systém pravidelně v "bezpečných bodech" flushnout interní buffery na disk.
-        Výchozí je true, aby nedošlo ke ztrátě dat při výpadku napájení.
+        <p>Určuje, zda úložiště v pravidelných „bezpečných bodech“ vynutí zápis interních bufferů operačního systému
+        na disk. Ve výchozím nastavení je zápis zapnutý kvůli ochraně dat při výpadku napájení.
         Existují situace, kdy vypnutí této funkce může zlepšit výkon a klient může akceptovat riziko
         ztráty dat (např. při spouštění automatizovaných testů apod.).</p>
     </dd>
     <dt>computeCRC32C</dt>
     <dd>
         <p>**Výchozí:** `true`</p>
-        <p>Určuje, zda se pro zapisované záznamy v key/value úložišti počítají kontrolní součty CRC32C, a také zda se
-        kontrolní součet CRC32C kontroluje při čtení záznamu.</p>
-        <p>Toto nastavení také určuje **jak write-ahead log přežije pád systému**, což znamená, že jeho vypnutí je mnohem
-        nákladnější než samotný výpočet kontrolního součtu. Pád systému může zanechat záznam s *dírou* – chybějícími bajty uprostřed,
-        zatímco pozdější bajty se dostaly na zařízení – a přežití této situace vyžaduje buď detekci díry, nebo
-        záruku, že nemůže nastat:</p>
+        <p>Určuje, zda evitaDB počítá kontrolní součty CRC32C při zápisu záznamů do úložiště klíč–hodnota a zda
+        tyto součty při čtení ověřuje.</p>
+        <p>Nastavení zároveň určuje, **jak write-ahead log přežije pád systému**. Vypnutí proto stojí víc než
+        samotný výpočet kontrolního součtu. Po pádu mohou uprostřed záznamu chybět bajty, i když se následující
+        bajty stihly zapsat na zařízení. Úložiště musí takovou mezeru buď rozpoznat, nebo zajistit, aby nevznikla:</p>
         <ul>
-            <li>**`true`** – kumulativní CRC32C řetězec WAL detekuje díru a při obnově se log zkrátí na poslední neporušenou
-                transakci. Log lze tedy zapisovat při **jednom synchronizování zařízení na batch transakcí**,
-                což umožňuje škálování propustnosti commitů s počtem souběžných zapisovačů.</li>
-            <li>**`false`** – nic nerozpozná díru od platných dat, protože délka souboru se nezmění a záznam
-                stále projde parsováním, takže poškození by bylo přehráno jako skutečná historie. WAL je proto otevřen s
-                `DSYNC`, což synchronizuje **každý jednotlivý zápis** a tím zaručuje, že pád může zanechat pouze čistý
-                prefix. To je správně, ale stojí to zhruba jedno synchronizování zařízení na zápis místo na batch.</li>
+            <li>**`true`** – řetězec kumulativních součtů CRC32C ve WAL odhalí mezeru a obnova zkrátí log po poslední
+                neporušenou transakci. Stačí tak **jedna synchronizace se zařízením na dávku transakcí**, což umožňuje
+                zvyšovat propustnost commitů s počtem souběžných zapisovačů.</li>
+            <li>**`false`** – délka souboru se nemění a záznam stále projde parsováním, takže by se při obnově poškozená
+                data přehrála jako platná historie. evitaDB proto otevírá WAL s příznakem `DSYNC`, který vynutí
+                synchronizaci **každého jednotlivého zápisu**. Po pádu tak může zůstat jen souvislý neporušený začátek
+                logu. Za tuto záruku platí úložiště zhruba jednou synchronizací na zápis místo na dávku.</li>
         </ul>
         <Note type="warning">
             Důrazně doporučujeme toto nastavení ponechat na `true`. Kromě toho, že co nejdříve hlásí potenciálně poškozené záznamy,
@@ -697,31 +690,30 @@ Tato sekce obsahuje možnosti konfigurace pro úložnou vrstvu databáze.
     <dt>compress</dt>
     <dd>
         <p>**Výchozí:** `false`</p>
-        <p>Určuje, zda se má data komprimovat. Pokud je nastaveno na true, budou všechna data komprimována, ale pouze ta,
-        jejichž komprimovaná velikost je menší než původní, budou uložena v komprimované podobě. Nastavení této vlastnosti
-        na `true` může zpomalit zápisy (i když ne výrazně) a zvýšit rychlost a propustnost čtení, protože je
-        zapotřebí méně pomalých diskových I/O. V současnosti je používána standardní metoda ZIP/deflate.</p>
+        <p>Zapíná kompresi dat. Pokud ji povolíte, evitaDB zkusí zkomprimovat všechna data a komprimovanou podobu uloží
+        jen tehdy, když je menší než původní. Hodnota `true` může mírně zpomalit zápis a zrychlit čtení, které pak
+        potřebuje méně pomalých diskových operací. V současnosti se používá standardní metoda ZIP/deflate.</p>
     </dd>
     <dt>minimalActiveRecordShare</dt>
     <dd>
         <p>**Výchozí:** `0.5` (při plýtvání nad 50 % je soubor zkompaktován)</p>
-        <p>Minimální podíl aktivních záznamů v datovém souboru. Pokud je podíl nižší a velikost souboru překročí také
-            limit `fileSizeCompactionThresholdBytes`, soubor bude zkompaktován. To znamená, že vedle původního souboru bude
-            vytvořen nový soubor obsahující pouze aktivní záznamy.</p>
+        <p>Minimální podíl aktivních záznamů v datovém souboru. Pokud podíl klesne pod tuto hranici a soubor zároveň
+            překročí velikost `fileSizeCompactionThresholdBytes`, evitaDB provede kompakci. Vedle původního souboru
+            vytvoří nový soubor, do kterého zapíše jen aktivní záznamy.</p>
     </dd>
     <dt>fileSizeCompactionThresholdBytes</dt>
     <dd>
         <p>**Výchozí:** `100MB`</p>
-        <p>Minimální velikost souboru pro spuštění kompakce. Pokud je velikost souboru menší, soubor nebude zkompaktován ani
-            v případě, že podíl aktivních záznamů je nižší než minimální podíl.</p>
+        <p>Minimální velikost souboru pro spuštění kompakce. Menší soubor evitaDB nekompaktuje, ani když podíl
+            aktivních záznamů klesne pod minimum.</p>
     </dd>
     <dt>timeTravelEnabled</dt>
     <dd>
         <p>**Výchozí:** `false`</p>
-        <p>Pokud je nastaveno na true, datové soubory nejsou ihned po kompakci odstraněny, ale zůstávají na disku tak dlouho,
-        dokud je k dispozici historie ve WAL logu. To umožňuje pořídit snímek databáze v libovolném bodě
-        historie pokryté WAL logem. Ze snímku lze databázi obnovit do přesného bodu v čase se všemi daty dostupnými v té době.</p>
-        <p>Kolik místa na disku může tato historie zabírat, je omezeno nastavením `timeTravelSizeLimitBytes`.</p>
+        <p>Pokud je time travel zapnutý, datové soubory po kompakci zůstávají na disku, dokud je ve WAL dostupná jejich
+        historie. Můžete tak vytvořit snapshot databáze k libovolnému okamžiku z historie pokryté WAL a ze snapshotu
+        obnovit databázi se všemi daty dostupnými v daném okamžiku.</p>
+        <p>Množství místa na disku pro tuto historii omezuje nastavení `timeTravelSizeLimitBytes`.</p>
     </dd>
     <dt>timeTravelSizeLimitBytes</dt>
     <dd>
@@ -729,11 +721,11 @@ Tato sekce obsahuje možnosti konfigurace pro úložnou vrstvu databáze.
         <p>Horní hranice prostoru na disku, který může zabírat uchovávaná historie **nad rámec aktivní datové sady**, pro
             každý katalog. Nastavení je neaktivní, pokud není `timeTravelEnabled` nastaveno na `true`, protože jinak se žádná historická data
             neuchovávají.</p>
-        <p>Náklady na time travel nejsou na transakci – je to jedna úplná kopie datového souboru na každou kompakci, protože
-            při zapnutém time travel je zkompaktovaný soubor uchován místo smazání. Kompakce se spouští na základě plýtvání a velikosti
-            jednotlivého souboru, zatímco rotace write-ahead logu se spouští podle přidaných bajtů, takže nastavení uchovávání WAL
-            (`walFileSizeBytes` × `walFileCountKept`) omezuje bajty WAL, ale neříká nic o bajtech na disku. Toto omezení je to, co je skutečně omezuje:
-            kdykoli uchovávaná historie překročí tento limit, nejstarší generace jsou odstraněny, dokud se opět nevejde.</p>
+        <p>Při zapnutém time travel zůstává po každé kompakci na disku jedna úplná kopie původního datového souboru.
+            O kompakci rozhoduje velikost souboru a množství nevyužitého místa v něm. O rotaci write-ahead logu
+            rozhoduje množství připsaných dat. Nastavení uchovávání WAL (`walFileSizeBytes` × `walFileCountKept`)
+            proto omezuje jen velikost WAL. Pro velikost samotné historie platí tento limit. Při jeho překročení
+            evitaDB postupně odstraní nejstarší generace, dokud se historie do limitu opět nevejde.</p>
         <p>Způsob kompakce má dvě důsledky, které nelze konfigurovat:</p>
         <p>- Limit **nemůže omezit špičkové využití pod jednu generaci**. Kompakce zapíše plnou novou kopii předtím,
             než může být starý soubor odstraněn, takže přechodná špička je zhruba *aktivní + starý soubor* bez ohledu na zde nastavenou hodnotu.</p>
@@ -743,65 +735,60 @@ Tato sekce obsahuje možnosti konfigurace pro úložnou vrstvu databáze.
         <p>Záporná hodnota znamená *bez limitu* a obnovuje chování před verzí 2026.2, kdy bylo uchovávání omezeno pouze
             write-ahead logem – což je charakteristika neomezeného růstu, kterou má tento limit odstranit. Hodnota
             `0` neuchovává žádnou historii.</p>
-        <p>Vypnutí limitu **nevypíná úklid**: datové soubory, ke kterým již žádný uchovávaný bod v čase nevede, jsou
-            uvolněny bez ohledu na zde nastavenou hodnotu. Tyto soubory nejsou historie – nelze se k nim vrátit – takže žádný rozpočet,
-            jakkoli štědrý, není důvodem je uchovávat.</p>
+        <p>Úklid probíhá **i při vypnutém limitu**. Pokud žádný z uchovaných okamžiků už daný soubor nepoužívá,
+            evitaDB ho uvolní bez ohledu na nastavenou hodnotu. Z takového souboru už nelze obnovit žádný stav
+            a nemá smysl ho dál uchovávat.</p>
     </dd>
     <dt>minCompactionIntervalMilliseconds</dt>
     <dd>
         <p>**Výchozí:** `1m` (60000 ms)</p>
-        <p>Minimální čas v reálném čase, který musí uplynout od poslední kompakce datového souboru, než může být znovu zkompaktován
-            pouze kvůli tomu, že je pod `minimalActiveRecordShare`. Kompaktovat datový soubor častěji nemá praktický smysl –
-            I/O náklady na přepis celého souboru převyšují jakékoliv úspory. Soubor je zkompaktován
-            nejdříve po uplynutí tohoto intervalu **pokud** jeho podíl aktivních záznamů neklesne pod `maxWasteActiveShare`, v
-            takovém případě je zkompaktován ihned bez ohledu na interval. Hodnota `0` vypíná tuto bránu
-            úplně, což znamená, že kompakce proběhne, jakmile je soubor vhodný ke kompakci
-            (`minimalActiveRecordShare` a `fileSizeCompactionThresholdBytes` rozhodují samy, což odpovídá chování před verzí 2026.2).
-            Má efekt pouze tehdy, pokud je `maxWasteActiveShare` nastaveno pod `minimalActiveRecordShare` –
-            jinak nemá interval žádné okno pro odklad a je fakticky nečinný.</p>
+        <p>Minimální doba od poslední kompakce datového souboru do další kompakce vyvolané poklesem pod
+            `minimalActiveRecordShare`. Častější přepis celého souboru stojí víc diskových operací, než kolik ušetří.
+            Pokud podíl aktivních záznamů klesne pod `maxWasteActiveShare`, evitaDB provede kompakci ihned bez
+            ohledu na interval. Hodnota `0` čekání úplně vypíná. O kompakci pak rozhodují pouze
+            `minimalActiveRecordShare` a `fileSizeCompactionThresholdBytes`, stejně jako před verzí 2026.2.
+            Interval má účinek jen tehdy, když je `maxWasteActiveShare` menší než `minimalActiveRecordShare`.
+            Jinak není žádná oblast, ve které by kompakci mohl odložit.</p>
     </dd>
     <dt>maxWasteActiveShare</dt>
     <dd>
         <p>**Výchozí:** `0.1` (90 % plýtvání)</p>
-        <p>Podíl aktivních záznamů, pod který je kompakce vynucena ihned, bez ohledu na
-            `minCompactionIntervalMilliseconds`. Toto je "nouzový" strop plýtvání – musí být nastaven pod
-            `minimalActiveRecordShare`, aby měl `minCompactionIntervalMilliseconds` nějaký efekt. Výchozí hodnota
-            `0.1` udržuje 1minutový interval smysluplně aktivní již v základu, místo aby jej přepsání vždy přebíjelo.</p>
+        <p>Podíl aktivních záznamů, pod kterým evitaDB provede kompakci ihned bez ohledu na
+            `minCompactionIntervalMilliseconds`. Tato nouzová hranice musí být nižší než `minimalActiveRecordShare`,
+            aby měl `minCompactionIntervalMilliseconds` účinek. Při výchozí hodnotě `0.1` tak výchozí minutový
+            interval stále může kompakci odložit.</p>
     </dd>
 </dl>
 
 ## Konfigurace exportu
 
-Tato sekce obsahuje možnosti konfigurace pro exportní funkce. evitaDB podporuje export dat buď do
-lokálního souborového systému, nebo do S3-kompatibilního úložiště. V jeden okamžik může být aktivní pouze jeden exportní backend – pokud
-je více backendů nastaveno na `enabled: true`, při startu dojde k chybě.
+evitaDB umí exportovat data do místního souborového systému nebo do úložiště kompatibilního s S3. Současně může být
+aktivní jen jeden exportní backend. Pokud mají oba nastaveno `enabled: true`, server při spuštění ohlásí chybu.
 
 ### Konfigurace exportu do souborového systému
 
-Konfigurace pro exportní backend lokálního souborového systému. Toto je výchozí backend, pokud není explicitně povolen jiný backend.
+Místní souborový systém je výchozím cílem exportu, pokud výslovně nepovolíte jiný backend.
 
 <dl>
     <dt>enabled</dt>
     <dd>
         <p>**Výchozí:** `null` (výchozí je true, pokud není povolen jiný backend)</p>
-        <p>Pokud je nastaveno na `true`, povolí exportní backend lokálního souborového systému. Pokud jsou obě hodnoty
-        `fileSystem.enabled` a `s3.enabled` `null`, je výchozí backend souborového systému použit automaticky.</p>
+        <p>Hodnota `true` povolí export do místního souborového systému. Pokud mají `fileSystem.enabled`
+        i `s3.enabled` hodnotu `null`, použije server souborový systém automaticky.</p>
     </dd>
     <dt>sizeLimitBytes</dt>
     <dd>
         <p>**Výchozí:** `1G`</p>
-        <p>Určuje maximální celkovou velikost všech exportovaných souborů uložených tímto backendem, včetně metadatového
-        souboru uloženého vedle každého z nich. Pokud celková velikost překročí tento limit, nejstarší soubory jsou odstraněny,
-        dokud celková velikost neklesne pod limit.</p>
-        <p>Do tohoto limitu se musí vejít i jednotlivá záloha, JFR záznam nebo záznam provozu. Pokud by jej překročila,
-        zastaví se ihned po překročení limitu, nic neuchová a její úloha selže s chybou pojmenovávající toto nastavení.
+        <p>Určuje maximální celkovou velikost exportovaných souborů včetně souboru s metadaty ke každému exportu.
+        Při překročení limitu server maže nejstarší soubory, dokud celková velikost neklesne pod limit.</p>
+        <p>Do limitu se musí vejít i každá jednotlivá záloha, záznam JFR nebo záznam provozu. Při překročení server
+        úlohu okamžitě zastaví a výstup neuloží. Chybová zpráva uvede název tohoto nastavení.
         Pro uchování většího souboru zvyšte limit a restartujte server.</p>
     </dd>
     <dt>historyExpirationSeconds</dt>
     <dd>
         <p>**Výchozí:** `7d`</p>
-        <p>Určuje maximální stáří exportovaných souborů pro tento backend. Soubory starší než definované stáří budou
-        automaticky odstraněny.</p>
+        <p>Určuje maximální stáří exportovaných souborů. Starší soubory server automaticky odstraní.</p>
     </dd>
     <dt>directory</dt>
     <dd>
@@ -814,29 +801,28 @@ Konfigurace pro exportní backend lokálního souborového systému. Toto je vý
 
 ### Konfigurace exportu do S3
 
-Konfigurace pro exportní backend S3-kompatibilního úložiště. Vyžaduje modul `evita_export_s3` na classpath.
+Export do úložiště kompatibilního s S3 vyžaduje modul `evita_export_s3` na classpath.
 
 <dl>
     <dt>enabled</dt>
     <dd>
         <p>**Výchozí:** `null` (zakázáno)</p>
-        <p>Pokud je nastaveno na `true`, povolí exportní backend S3-kompatibilního úložiště. Pole `endpoint`, `bucket`,
-        `accessKey` a `secretKey` jsou povinná při zapnutí S3.</p>
+        <p>Hodnota `true` povolí export do úložiště kompatibilního s S3. Při zapnutí musíte vyplnit pole `endpoint`,
+        `bucket`, `accessKey` a `secretKey`.</p>
     </dd>
     <dt>sizeLimitBytes</dt>
     <dd>
         <p>**Výchozí:** `1G`</p>
-        <p>Určuje maximální celkovou velikost všech exportovaných souborů uložených tímto backendem. Pokud celková velikost
-        překročí tento limit, nejstarší soubory jsou odstraněny, dokud celková velikost neklesne pod limit.</p>
-        <p>Do tohoto limitu se musí vejít i jednotlivá záloha, JFR záznam nebo záznam provozu. Pokud by jej překročila,
-        zastaví se ihned po překročení limitu, nic neuchová a její úloha selže s chybou pojmenovávající toto nastavení.
+        <p>Určuje maximální celkovou velikost exportovaných souborů. Při překročení limitu server maže nejstarší soubory,
+        dokud celková velikost neklesne pod limit.</p>
+        <p>Do limitu se musí vejít i každá jednotlivá záloha, záznam JFR nebo záznam provozu. Při překročení server
+        úlohu okamžitě zastaví a výstup neuloží. Chybová zpráva uvede název tohoto nastavení.
         Pro uchování většího souboru zvyšte limit a restartujte server.</p>
     </dd>
     <dt>historyExpirationSeconds</dt>
     <dd>
         <p>**Výchozí:** `7d`</p>
-        <p>Určuje maximální stáří exportovaných souborů pro tento backend. Soubory starší než definované stáří budou
-        automaticky odstraněny.</p>
+        <p>Určuje maximální stáří exportovaných souborů. Starší soubory server automaticky odstraní.</p>
     </dd>
     <dt>endpoint</dt>
     <dd>
@@ -862,41 +848,37 @@ Konfigurace pro exportní backend S3-kompatibilního úložiště. Vyžaduje mod
     <dt>region</dt>
     <dd>
         <p>**Výchozí:** `null`</p>
-        <p>AWS region pro S3 bucket (např. `us-east-1`). Volitelné – některé S3-kompatibilní služby
-        nemusí region vyžadovat.</p>
+        <p>Region AWS pro bucket S3, například `us-east-1`. Některé služby kompatibilní s S3 region nevyžadují.</p>
     </dd>
     <dt>requestTimeoutInMillis</dt>
     <dd>
         <p>**Výchozí:** `30s`</p>
-        <p>Určuje časový limit pro navázání spojení a jednotlivé zápisy a čtení socketů.
-        Nahrávání může celkově trvat déle, pokud spojení stále postupuje. Stejná hodnota
-        omezuje čekání na operace s bucketem, stahování, mazání a čtení metadat. Zvyšte tuto hodnotu,
-        pokud váš S3 poskytovatel nebo síť vykazuje vyšší latence.</p>
+        <p>Určuje časový limit pro navázání spojení a jednotlivé operace čtení a zápisu na socketu.
+        Celé nahrávání může trvat déle, pokud data průběžně přicházejí. Stejná hodnota omezuje čekání na operace
+        s bucketem, stahování, mazání a čtení metadat. Pokud má služba S3 nebo síť delší odezvu, limit zvyšte.</p>
     </dd>
 </dl>
 
 ## Konfigurace transakcí
 
-Tato sekce obsahuje možnosti konfigurace pro úložnou vrstvu databáze určenou pro zpracování transakcí.
+Tato nastavení určují, jak úložiště databáze zpracovává transakce.
 
 <dl>
     <dt>transactionWorkDirectory</dt>
     <dd>
         <p>**Výchozí:** `/tmp/evita/transaction`</p>
-        <p>Adresář na lokálním disku, kde Evita vytváří dočasné složky a soubory pro transakční transakce.
-            Ve výchozím nastavení je použita dočasná složka – ale je vhodné nastavit vlastní adresář, abyste předešli problémům
-            s místem na disku.</p>
+        <p>Adresář na místním disku, kde evitaDB vytváří dočasné soubory a podadresáře pro transakce.
+            Ve výchozím nastavení používá dočasný adresář. Vlastní adresář může předejít problémům s místem na disku.</p>
     </dd>
     <dt>transactionMemoryBufferLimitSizeBytes</dt>
     <dd>
         <p>**Výchozí:** `16MB`</p>
-        <p>Počet bajtů, které jsou alokovány v off-heap paměti pro transakční paměťový buffer. Tento buffer slouží k
-            uchování dočasných (izolovaných) transakčních dat před jejich potvrzením do databáze.
-            Pokud je buffer plný, transakční data jsou ihned zapsána na disk a zpracování transakce
-            se zpomalí.</p>
-        <p>Každý katalog si alokuje vlastní buffer při spuštění své první transakce a engine ještě jeden navíc pro své
-            vlastní změny, jako je vytvoření katalogu. Buffer katalogu je uvolněn po uzavření katalogu a pokud už žádná
-            transakce buffer nepoužívá – na JDK, které neumožňuje explicitní uvolnění, při uvolnění garbage collectorem.</p>
+        <p>Velikost transakčního bufferu v bajtech mimo heap. Buffer uchovává dočasná izolovaná data transakce,
+            dokud se transakce nepotvrdí. Když se buffer zaplní, evitaDB zapíše transakční data ihned na disk
+            a zpracování transakce se zpomalí.</p>
+        <p>Každý katalog si alokuje buffer při první transakci. Databázový stroj si alokuje ještě jeden pro vlastní
+            změny, například vytvoření katalogu. Po uzavření katalogu může evitaDB jeho buffer uvolnit, jakmile
+            ho přestanou používat všechny transakce. Pokud JDK přímé uvolnění neumožňuje, obstará ho garbage collector.</p>
     </dd>
     <dt>transactionMemoryRegionCount</dt>
     <dd>
@@ -913,67 +895,64 @@ Tato sekce obsahuje možnosti konfigurace pro úložnou vrstvu databáze určeno
     <dt>walFileCountKept</dt>
     <dd>
         <p>**Výchozí:** `8`</p>
-        <p>Počet uchovávaných WAL souborů. Zvyšte tuto hodnotu v kombinaci s `walFileSizeBytes`, pokud chcete
+        <p>Počet uchovávaných souborů WAL. Zvyšte tuto hodnotu v kombinaci s `walFileSizeBytes`, pokud chcete
             uchovávat delší historii změn.</p>
     </dd>
     <dt>waitForTransactionAcceptanceInMillis</dt>
     <dd>
         <p>**Výchozí:** `20s`</p>
-        <p>Maximální doba v milisekundách, po kterou systém čeká na přijetí zapisované transakce,
-            tj. na zápis do sdíleného transakčního WAL. Tento časový úsek zahrnuje jak fázi řešení konfliktů,
-            tak připojení do sdíleného WAL souboru. Při vypršení časového limitu bude celá transakce
-            vrácena zpět.</p>
+        <p>Maximální doba v milisekundách, po kterou systém čeká na přijetí zápisové transakce, tedy na její zápis
+            do sdíleného WAL. Zahrnuje řešení konfliktů i připsání transakce do sdíleného souboru WAL.
+            Při vypršení limitu systém celou transakci vrátí zpět.</p>
     </dd>
     <dt>flushFrequencyInMillis</dt>
     <dd>
         <p>**Výchozí:** `10s`</p>
-        <p>Frekvence flushování transakčních dat na disk při jejich sekvenčním zpracování.
-            Pokud databáze zpracuje (malou) transakci velmi rychle, může se rozhodnout zpracovat další transakci před
-            flushnutím změn na disk. Pokud klient čeká na `WAIT_FOR_CHANGES_VISIBLE`, může čekat celých
-            `flushFrequencyInMillis` milisekund, než obdrží odpověď.</p>
+        <p>Interval zápisu transakčních dat na disk při sekvenčním zpracování. Pokud databáze zpracuje malou
+            transakci rychle, může ještě před zápisem změn na disk zpracovat další. Klient, který zvolí
+            `WAIT_FOR_CHANGES_VISIBLE`, může na odpověď čekat celých `flushFrequencyInMillis` milisekund.</p>
     </dd>
     <dt>checkpointIntervalInMillis</dt>
     <dd>
         <p>**Výchozí:** `1s`</p>
-        <p>Jak často jsou datové soubory zajištěny (fsync) a je zapsán bootstrap záznam na ně ukazující.
-            Zpracování transakcí vždy zapisuje své bajty, ale mezi checkpointy se dostanou pouze do page cache operačního systému –
-            flush zařízení je to, co tento interval omezuje. Nastavte na `0` pro checkpoint na konci
-            každého kola zpracování transakcí.</p>
-        <p>Toto je záměrně jiné tempo než `flushFrequencyInMillis`: to omezuje, kdy se změny stanou
-            **viditelnými**, toto omezuje, kdy se stanou **trvalými na datových souborech**. Trvalost potvrzeného
-            commitu na tom nezávisí – write-ahead log je pro to zdrojem pravdy a vše zapsané
-            po posledním checkpointu se při restartu přehraje z WAL. To, co interval vyvažuje, je uchovávání WAL
-            a čas přehrání při restartu (obojí omezené intervalem) oproti propustnosti zápisu.</p>
-        <p>Zisk je největší na málo zatížených systémech. Checkpoint stojí pevný počet flushů zařízení
-            bez ohledu na počet pokrytých transakcí, takže když je v běhu málo transakcí, je tato cena rozpočítána
-            mezi málo z nich: měřeno na zhruba 57 % kola zpracování se dvěma souběžnými zapisovači a
-            zanedbatelné s čtyřiašedesáti. Zvýšení intervalu pomáhá hlavně v prvním případě; druhý je již
-            ovlivněn jinou prací.</p>
-        <p>Nastavení nemá žádný efekt, pokud je `storage.syncWrites` nastaveno na `false`, protože pak není co
-            flushovat na zařízení.</p>
+        <p>Určuje, jak často evitaDB zajistí trvalý zápis datových souborů (fsync) a zapíše inicializační záznam,
+            který na ně odkazuje. Při zpracování transakcí se data zapisují vždy, ale mezi checkpointy končí v page
+            cache operačního systému. Interval určuje četnost synchronizace se zařízením. Hodnota `0` znamená
+            checkpoint na konci každého kola zpracování transakcí.</p>
+        <p>Nastavení `flushFrequencyInMillis` omezuje dobu, za kterou se změny stanou **viditelnými**. Interval
+            checkpointů omezuje dobu, za kterou se změny **trvale zapíšou do datových souborů**. Trvalost
+            potvrzeného commitu zajišťuje WAL. Při restartu z něj evitaDB přehraje vše od posledního checkpointu.
+            Interval určuje, kolik historie spoléhá na WAL a jak dlouho může trvat její přehrání po restartu.
+            Delší interval umožní vyšší propustnost zápisu.</p>
+        <p>Největší přínos mají delší intervaly na málo zatížených systémech. Checkpoint vždy vyžaduje stejný
+            počet synchronizací se zařízením, takže při malém počtu souběžných transakcí připadá na každou větší díl
+            nákladů. Se dvěma souběžnými zapisovači tvořily zhruba 57 % doby zpracování jednoho kola. Se
+            čtyřiašedesáti byl jejich podíl zanedbatelný, protože čas určovaly jiné operace.</p>
+        <p>Pokud má `storage.syncWrites` hodnotu `false`, tento interval nemá účinek. Databáze v takovém režimu
+            synchronizaci se zařízením nevyžaduje.</p>
     </dd>
     <dt>conflictRingBufferSize</dt>
     <dd>
         <p>**Výchozí:** `65536`</p>
-        <p>Kapacita in-memory ring bufferu každého katalogu, měřená ve verzovaných klíčích konfliktů.
-            Musí být alespoň 2, protože evikce potřebuje samostatný slot pro nový nejstarší záznam.
-            Když se buffer zaplní, nové klíče vytlačí nejstarší. Pokud buffer již nepokrývá
-            snapshot commitující session, engine rekonstruuje chybějící klíče konfliktů z write-ahead logu.
+        <p>Kapacita kruhového bufferu katalogu v paměti, vyjádřená počtem verzovaných klíčů konfliktů.
+            Musí být alespoň 2, protože při vyřazení záznamu potřebuje buffer samostatný slot pro nový nejstarší
+            záznam. Po zaplnění bufferu nové klíče vytlačují nejstarší. Pokud buffer už nepokrývá snapshot relace,
+            která potvrzuje transakci, databázový stroj obnoví chybějící klíče konfliktů z write-ahead logu.
             Viz [řešení konfliktů](../deep-dive/transactions.md#1-řešení-konfliktů).</p>
     </dd>
     <dt>conflictPolicy</dt>
     <dd>
         <p>**Výchozí:** `{ policy: ENTITY }`</p>
-        <p>Výchozí engine-wide politika řešení konfliktů používaná k řešení konfliktů s jinými paralelními sessions během
-            commitování transakce. Řídí granularitu, na které jsou detekovány a serializovány konflikty zápisu:
-            čím jemnější rozsah, tím více mutací lze zpracovat souběžně bez blokování; čím hrubší rozsah,
-            tím méně konfliktů je možné, ale za cenu nižší souběžnosti. Výchozí engine lze
-            přepsat na úrovni katalogu, typu entity i schématické položky (atribut / associated data / reference) — viz
-            [deep-dive řešení konfliktů](../deep-dive/transactions.md#1-řešení-konfliktů) pro celý model.
-            Viz sekci [Politiky konfliktů](#politiky-konfliktů) pro popis dostupných politik.</p>
-        <p>Hodnota je objekt s povinnou hrubou `policy` (`NONE` / `CATALOG` / `COLLECTION` / `ENTITY`) a
-            volitelným seznamem `granularity` upřesňujícím rozsah `ENTITY`. Holý skalár je akceptován jako zkratka pro
-            pouze hrubou politiku. Příklady:</p>
+        <p>Výchozí politika databázového stroje pro řešení konfliktů se souběžnými relacemi při commitu transakce.
+            Určuje, v jakém rozsahu databáze zjišťuje konflikty zápisu a řadí kolidující zápisy za sebe. Užší rozsah
+            dovolí zpracovat více mutací souběžně bez blokování. Širší rozsah omezuje souběžnost a předchází tak
+            části konfliktů. Výchozí politiku lze přepsat na úrovni katalogu, typu entity nebo položky schématu
+            (atributu, asociovaných dat či reference). Celý model popisuje kapitola o
+            [řešení konfliktů](../deep-dive/transactions.md#1-řešení-konfliktů). Přehled možností najdete v části
+            [Politiky konfliktů](#politiky-konfliktů).</p>
+        <p>Objekt obsahuje povinnou základní politiku `policy` (`NONE` / `CATALOG` / `COLLECTION` / `ENTITY`)
+            a volitelný seznam `granularity`, který upřesňuje rozsah politiky `ENTITY`. Pokud zadáváte jen základní
+            politiku, stačí uvést samotnou hodnotu:</p>
         <ul>
             <li>`{ policy: ENTITY }` (nebo jednoduše `ENTITY`) – výchozí, konflikty detekovány na úrovni entity</li>
             <li>`{ policy: ENTITY, granularity: [ENTITY_ATTRIBUTE, REFERENCE_ATTRIBUTE] }` – konflikty na úrovni entity,
@@ -985,88 +964,79 @@ Tato sekce obsahuje možnosti konfigurace pro úložnou vrstvu databáze určeno
 
 ## Politiky konfliktů
 
-Politiky konfliktů určují granularitu, na které jsou v evitaDB detekovány a serializovány konflikty zápisu. Pokud se více
-transakcí pokouší současně upravit stejná data, politika konfliktů určuje, zda tyto operace
-budou navzájem v konfliktu, nebo mohou proběhnout nezávisle.
+Politiky konfliktů určují, v jakém rozsahu evitaDB zjišťuje konflikty zápisu a řadí kolidující zápisy za sebe.
+Pokud se více transakcí pokouší současně upravit stejná data, politika určí, zda se operace střetnou, nebo mohou
+proběhnout nezávisle.
 
-EvitaDB odvozuje klíč konfliktu pro každou příchozí mutaci zápisu. Rozsah tohoto klíče je řízen politikou konfliktu:
-čím jemnější rozsah, tím více mutací lze zpracovat souběžně bez blokování; čím hrubší rozsah,
-tím méně konfliktů je možné, ale za cenu nižší souběžnosti.
+evitaDB odvozuje klíč konfliktu pro každou příchozí zápisovou mutaci. Jeho rozsah určuje politika konfliktů.
+Užší rozsah umožňuje zpracovat více mutací souběžně bez blokování. Širší rozsah omezuje souběžnost a předchází
+tak části konfliktů.
 
 ### Dostupné politiky konfliktů
 
 <dl>
     <dt>CATALOG</dt>
     <dd>
-        <p>Tato politika generuje klíče konfliktů s rozsahem na celý katalog. Každý zápis do katalogu bude
-            považován za potenciálně kolidující s jakýmkoliv jiným zápisem do téhož katalogu, což v praxi znamená,
-            že nebude povolen žádný souběžný zápis do téhož katalogu.</p>
+        <p>Klíč konfliktu platí pro celý katalog. Každý zápis může kolidovat s kterýmkoli jiným zápisem do stejného
+            katalogu. Zápisy do téhož katalogu proto nemohou probíhat souběžně.</p>
         <p>**Použití:** Maximální bezpečnost, pokud potřebujete zajistit striktní pořadí všech úprav katalogu,
             za cenu nejnižší souběžnosti.</p>
     </dd>
     <dt>COLLECTION</dt>
     <dd>
-        <p>Tato politika generuje klíče konfliktů s rozsahem na kolekce v rámci katalogu. Mutace cílené
-            na různé kolekce lze zpracovat souběžně, zatímco souběžné mutace cílené na stejnou kolekci
-            budou generovat konflikty.</p>
+        <p>Klíč konfliktu platí pro jednotlivou kolekci v katalogu. Mutace v různých kolekcích mohou probíhat
+            souběžně. Souběžné mutace ve stejné kolekci kolidují.</p>
         <p>**Použití:** Pokud potřebujete zajistit konzistenci v každé kolekci nezávisle, ale umožnit
             souběžné úpravy různých kolekcí.</p>
     </dd>
     <dt>ENTITY</dt>
     <dd>
-        <p>**Výchozí politika.** Tato politika generuje klíče konfliktů s rozsahem na jednotlivé entity v rámci
-            kolekce. Mutace cílené na různé entity lze zpracovat souběžně, zatímco souběžné
-            mutace cílené na stejnou entitu budou generovat konflikty.</p>
-        <p>**Použití:** Doporučeno pro většinu aplikací. Poskytuje dobrý kompromis mezi souběžností a bezpečností,
-            zajišťuje, že úpravy téže entity jsou správně serializovány.</p>
+        <p>**Výchozí politika.** Klíč konfliktu platí pro jednotlivou entitu v kolekci. Mutace různých entit mohou
+            probíhat souběžně. Souběžné mutace téže entity kolidují.</p>
+        <p>**Použití:** Doporučujeme ji pro většinu aplikací. Umožňuje souběžné zpracování a zároveň zajistí,
+            aby změny téže entity proběhly postupně.</p>
     </dd>
     <dt>ENTITY_ATTRIBUTE</dt>
     <dd>
-        <p>Tato politika generuje klíče konfliktů s rozsahem na konkrétní atributy entit. Souběžné mutace
-            cílené na stejný atribut téže entity budou generovat konflikty, zatímco mutace cílené na různé
-            atributy, části téže entity nebo různé entity lze zpracovat souběžně.</p>
+        <p>Klíč konfliktu platí pro konkrétní atribut entity. Souběžné změny stejného atributu téže entity
+            kolidují. Změny různých atributů, jiných částí téže entity nebo jiných entit mohou probíhat souběžně.</p>
         <p>**Poznámka:** Tato politika se nevztahuje na atributy referencí, viz <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/mutation/conflict/ConflictPolicy.java</SourceClass> pro tuto oblast.</p>
         <p>**Použití:** Maximální souběžnost, pokud lze různé části téže entity bezpečně upravovat
             nezávisle (např. současná aktualizace popisu a skladového množství produktu).</p>
     </dd>
     <dt>REFERENCE</dt>
     <dd>
-        <p>Tato politika generuje klíče konfliktů s rozsahem na konkrétní reference entit. Souběžné mutace
-            cílené na stejnou referenci téže entity budou generovat konflikty, zatímco mutace cílené na různé
-            reference, části téže entity nebo různé entity lze zpracovat souběžně.</p>
+        <p>Klíč konfliktu platí pro konkrétní referenci entity. Souběžné změny stejné reference téže entity
+            kolidují. Změny různých referencí, jiných částí téže entity nebo jiných entit mohou probíhat souběžně.</p>
         <p>**Použití:** Pokud potřebujete jemně řídit vztahy entit a chcete umožnit souběžné
             úpravy různých referencí téže entity.</p>
     </dd>
     <dt>REFERENCE_ATTRIBUTE</dt>
     <dd>
-        <p>Tato politika generuje klíče konfliktů s rozsahem na konkrétní atributy referencí v rámci entit.
-            Souběžné mutace cílené na stejný atribut téže reference téže entity budou generovat
-            konflikty, zatímco mutace cílené na různé atributy, reference, části téže entity nebo různé
-            entity lze zpracovat souběžně.</p>
-        <p>**Použití:** Nejjemnější granularita pro atributy referencí, umožňuje maximální souběžnost při úpravách
-            různých atributů referencí entit.</p>
+        <p>Klíč konfliktu platí pro konkrétní atribut reference entity. Souběžné změny téhož atributu stejné
+            reference téže entity kolidují. Změny různých atributů, referencí, jiných částí téže entity nebo jiných
+            entit mohou probíhat souběžně.</p>
+        <p>**Použití:** Nejužší rozsah pro atributy referencí umožňuje nejvyšší souběžnost při úpravách jejich
+            různých atributů.</p>
     </dd>
     <dt>ASSOCIATED_DATA</dt>
     <dd>
-        <p>Tato politika generuje klíče konfliktů s rozsahem na associated data entit. Souběžné mutace
-            cílené na stejná associated data téže entity budou generovat konflikty, zatímco mutace cílené
-            na různá associated data, části téže entity nebo různé entity lze zpracovat souběžně.</p>
-        <p>**Použití:** Pokud potřebujete umožnit souběžné úpravy různých položek associated data
+        <p>Klíč konfliktu platí pro položku asociovaných dat entity. Souběžné změny stejné položky téže entity
+            kolidují. Změny jiných položek, jiných částí téže entity nebo jiných entit mohou probíhat souběžně.</p>
+        <p>**Použití:** Pokud potřebujete umožnit souběžné úpravy různých položek asociovaných dat
             téže entity.</p>
     </dd>
     <dt>PRICE</dt>
     <dd>
-        <p>Tato politika generuje klíče konfliktů s rozsahem na ceny entit. Souběžné mutace
-            cílené na stejnou cenu téže entity budou generovat konflikty, zatímco mutace cílené na různé
-            ceny, části téže entity nebo různé entity lze zpracovat souběžně.</p>
+        <p>Klíč konfliktu platí pro konkrétní cenu entity. Souběžné změny stejné ceny téže entity kolidují.
+            Změny různých cen, jiných částí téže entity nebo jiných entit mohou probíhat souběžně.</p>
         <p>**Použití:** Pokud potřebujete umožnit souběžné úpravy různých cen téže entity
             (např. nezávislá aktualizace různých ceníků).</p>
     </dd>
     <dt>HIERARCHY</dt>
     <dd>
-        <p>Tato politika generuje klíče konfliktů s rozsahem na hierarchii entit. Souběžné mutace
-            cílené na stejnou pozici v hierarchii téže entity budou generovat konflikty, zatímco mutace
-            cílené na různé pozice, části téže entity nebo různé entity lze zpracovat souběžně.</p>
+        <p>Klíč konfliktu platí pro pozici entity v hierarchii. Souběžné změny stejné hierarchické pozice téže
+            entity kolidují. Změny různých pozic, jiných částí téže entity nebo jiných entit mohou probíhat souběžně.</p>
         <p>**Použití:** Pokud potřebujete zajistit konzistenci hierarchických vztahů a zároveň umožnit
             souběžné úpravy různých částí hierarchie.</p>
     </dd>
@@ -1076,19 +1046,19 @@ tím méně konfliktů je možné, ale za cenu nižší souběžnosti.
 
 Při výběru politik konfliktů pro vaši aplikaci zvažte:
 
-1. **Požadavky na souběžnost:** Jemnější politiky (např. `ENTITY_ATTRIBUTE`, `REFERENCE_ATTRIBUTE`) umožňují více
+1. **Požadavky na souběžnost.** Politiky s užším rozsahem (například `ENTITY_ATTRIBUTE` a `REFERENCE_ATTRIBUTE`) umožňují více
    souběžných operací, ale vyžadují pečlivé zvážení závislostí v datech.
 
-2. **Požadavky na konzistenci dat:** Hrubší politiky (např. `ENTITY`, `COLLECTION`) poskytují silnější
+2. **Požadavky na konzistenci dat.** Politiky s širším rozsahem (například `ENTITY` a `COLLECTION`) poskytují silnější
    záruky konzistence, ale mohou omezit souběžnost.
 
-3. **Vzor použití aplikace:** Pokud vaše aplikace často současně upravuje různé části téže entity,
-   zvažte použití více jemnozrnných politik současně.
+3. **Způsob práce aplikace s daty.** Pokud aplikace často souběžně upravuje různé části téže entity,
+   zvažte kombinaci více politik s užším rozsahem.
 
-4. **Kompromis výkon vs. bezpečnost:** Začněte s výchozí politikou `ENTITY` a přejděte na jemnější granularitu
-   pouze pokud zjistíte konkrétní úzká místa v souběžnosti.
+4. **Kompromis mezi výkonem a bezpečností.** Začněte s výchozí politikou `ENTITY` a rozsah zužte, jen pokud
+   zjistíte, že politika omezuje souběžnost v konkrétním místě.
 
-### Režim poslední zápis vítězí
+### Režim „poslední zápis vítězí“
 
 Nastavte `conflictPolicy` na `{ policy: NONE }` nebo použijte zkratku `conflictPolicy: NONE` pro vypnutí detekce
 konfliktů zápisu tam, kde se tato politika uplatňuje. Souběžné zápisy do stejných dat mohou být oba potvrzeny a pozdější zápis může
@@ -1096,110 +1066,109 @@ přepsat ten dřívější.
 
 ## Konfigurace cache
 
-Mezivýsledková cache pro výsledky vzorců je **ve výchozím nastavení vypnuta**. Pokud je povolena, uchovává způsobilé výsledky výpočtů pro opětovné použití napříč dotazy. Její paměťový rozpočet je cílová hodnota odhadovaná podle velikostí uchovávaných položek; souběžné vkládání může tento rozpočet dočasně překročit. Paměť využívaná právě probíhajícími dotazy je mimo tento rozpočet. Viz [Cache výsledků vzorců](../deep-dive/cache.md) pro pravidla způsobilosti, vkládání a ověřování.
+Cache výsledků vzorců je **ve výchozím nastavení vypnutá**. Po zapnutí uchovává výsledky výpočtů, které splňují podmínky pro uložení a mohou je využít další dotazy. Paměťový rozpočet je cílová hodnota založená na odhadu velikosti položek. Souběžné vkládání ho může dočasně překročit. Paměť právě zpracovávaných dotazů se do rozpočtu nepočítá. Podmínky pro uložení, způsob vkládání a ověřování popisuje kapitola [Cache výsledků vzorců](../deep-dive/cache.md).
 
-Možnosti cache přijímají pouze nezáporné prahy, rozpočty, doby vypršení a míry ověřování. Tyto výchozí hodnoty jsou sdíleny mezi vloženými instancemi a konfigurací serveru v YAML.
+Prahy, rozpočty, doby platnosti a míry ověřování cache musí být nezáporné. Vestavěné instance i server konfigurovaný v YAML používají stejné výchozí hodnoty.
 
 <dl>
     <dt>reflection</dt>
     <dd>
         <p>**Výchozí:** `CACHE`</p>
-        <p>Řídí cachování metadat Java reflexe. `CACHE` je doporučeno pro běžný provoz; `NO_CACHE` zakáže cachování reflexe nezávisle na cachování výsledků vzorců.</p>
+        <p>Řídí ukládání metadat reflexe Javy do cache. Pro běžný provoz doporučujeme `CACHE`. Hodnota `NO_CACHE` vypne cache reflexe nezávisle na cache výsledků vzorců.</p>
     </dd>
     <dt>enabled</dt>
     <dd>
         <p>**Výchozí:** `false`</p>
-        <p>Povoluje nebo zakazuje mezidotazovou cache výsledků výpočtů vzorců. Použijte `false` pro vypnutí této cache. Cache je aktivní pouze pokud je `enabled` nastaveno na `true` a `cacheSizeInBytes` není `0`.</p>
+        <p>Zapíná nebo vypíná sdílení výsledků vzorců mezi dotazy. Hodnotou `false` cache vypnete. Cache je aktivní jen tehdy, když má `enabled` hodnotu `true` a `cacheSizeInBytes` není `0`.</p>
     </dd>
     <dt>minimalComplexityThreshold</dt>
     <dd>
         <p>**Výchozí:** `10K` (`10000`)</p>
-        <p>Minimální odhadovaná cena výpočtu, jehož výsledek může být cachován, v jednotkách ceny plánovače, nikoliv v uplynulém čase nebo bajtech. `0` odstraní tuto minimální hranici; ostatní pravidla způsobilosti a velikostní limity stále platí. Zvýšení tohoto prahu omezuje vkládání pouze na náročnější výpočty.</p>
+        <p>Nejnižší odhadované náklady výpočtu, při kterých se výsledek může uložit do cache. Vyjadřují se v nákladových jednotkách plánovače, nikoli v čase nebo bajtech. Hodnota `0` tuto hranici odstraní. Ostatní podmínky a velikostní limity dál platí. S vyšším prahem se ukládají jen výsledky náročnějších výpočtů.</p>
     </dd>
     <dt>cacheSizeInBytes</dt>
     <dd>
         <p>**Výchozí:** `null` (25 % volného heapu změřeného při inicializaci `CacheOptions`)</p>
-        <p>Cílový rozpočet v bajtech pro odhadované uchovávané payloady, klíče a režii položek. Výchozí hodnota je vypočtena jednorázově z maximálního heapu mínus aktuálně využitý heap, před načtením katalogu. Vynechání a `null` zvolí výchozí rozpočet. YAML přípony velikosti jako `MB` používají mocniny 1024; číselné přípony jako `M` používají mocniny 1000. `0` zakáže cachování výsledků vzorců bez ohledu na `enabled`; záporné hodnoty jsou odmítnuty.</p>
+        <p>Cílový rozpočet v bajtech na obsah, klíče a režii položek cache podle odhadu jejich velikosti. Výchozí rozpočet se počítá jednou před načtením katalogu z rozdílu mezi maximální velikostí heapu a jeho aktuálním využitím. Použije se, pokud hodnotu vynecháte nebo zadáte `null`. Přípony velikostí v YAML jako `MB` vycházejí z mocnin 1024, číselné přípony jako `M` z mocnin 1000. Hodnota `0` vypne cache výsledků vzorců bez ohledu na `enabled`. Záporné hodnoty nejsou povolené.</p>
     </dd>
     <dt>dropEntriesAfterSecondsOfInactivity</dt>
     <dd>
         <p>**Výchozí:** `600`</p>
-        <p>Doba nečinnosti v sekundách, po které položka expiruje, a zároveň interval údržby. Expirující položky jsou uvolňovány během údržby na základě nejlepší snahy. `0` zakáže expirační mechanismus i jeho časovač.</p>
+        <p>Doba v sekundách, po kterou může položka zůstat bez použití, a současně interval údržby. Položky po uplynutí této doby se uvolňují podle možností při údržbě. Hodnota `0` vypne vyřazování podle stáří i jeho časovač.</p>
     </dd>
     <dt>verifyOneHitIn</dt>
     <dd>
         <p>**Výchozí:** `1000`</p>
-        <p>Míra vzorkování pro ověřování cachovaných výsledků přepočtem: `1000` dává každému zásahu šanci jedna ku tisíci na ověření, `1` ověřuje každý zásah a `0` ověřování zakáže. Potvrzený nesoulad způsobí selhání detekujícího dotazu a zakáže cachování výsledků vzorců po zbytek životnosti této instance enginu.</p>
+        <p>Určuje, jak často evitaDB ověřuje výsledek z cache novým výpočtem. Při hodnotě `1000` má každý zásah šanci jedna ku tisíci, že ho evitaDB ověří. Hodnota `1` znamená kontrolu každého zásahu a `0` ověřování vypne. Pokud se neshoda potvrdí, dotaz, který ji odhalil, selže a cache výsledků vzorců se vypne po zbytek běhu dané instance databázového stroje.</p>
     </dd>
 </dl>
 
 ## Konfigurace API
 
-Tato sekce konfigurace vám umožňuje selektivně povolit, zakázat a upravit konkrétní API.
+Jednotlivá API můžete zapnout, vypnout nebo nakonfigurovat samostatně.
 
 <dl>
     <dt>workerGroupThreads</dt>
     <dd>
         <p>**Výchozí:** `počet CPU`</p>
-        <p>Definuje počet IO vláken, která budou použita Armeria pro přijímání a odesílání HTTP payloadu.</p>
+        <p>Určuje počet vláken I/O, která Armeria používá k příjmu a odesílání dat HTTP.</p>
     </dd>
     <dt>idleTimeoutInMillis</dt>
     <dd>
         <p>**Výchozí:** `60K`</p>
-        <p>Doba, po kterou může být spojení nečinné, než dojde k jeho ukončení. Nečinné spojení je takové, u kterého nedošlo k žádnému přenosu dat během této doby. Toto je poměrně hrubý mechanismus a malé hodnoty mohou způsobit problémy u požadavků s dlouhou dobou zpracování. Výchozí hodnota je bezpečně nad výchozím intervalem keep-alive ping Java driveru (30 s, viz [Možnosti spojení](../use/connectors/java.md#možnosti-spojení)), takže aktivně pingující klientské spojení nebude nikdy ukončeno.</p>
+        <p>Doba bez přenosu dat, po které server spojení ukončí. Příliš krátká doba může přerušit požadavky s dlouhým zpracováním. Výchozí hodnota je delší než běžný interval keep-alive pingů klienta pro Javu (30 s, viz [Možnosti spojení](../use/connectors/java.md#možnosti-spojení)), takže spojení s pravidelnými pingy tento limit nepřekročí.</p>
     </dd>
     <dt>requestTimeoutInMillis</dt>
     <dd>
         <p>**Výchozí:** `2K`</p>
-        <p>Rozpočet na zpracování **celého požadavku**, měřený od jeho začátku do úplného odeslání odpovědi. Toto je vhodné pro jednorázové volání, kde je práce jeden omezený round trip. Pro dlouhotrvající streamovanou odpověď je to nevhodné, proto má gRPC API samostatnou možnost [streamingRequestTimeoutInMillis](#konfigurace-grpc-api).</p>
+        <p>Časový limit pro **celý požadavek** od jeho zahájení do úplného odeslání odpovědi. Hodí se pro jednorázové volání s jedním požadavkem a jednou odpovědí. Pro dlouhotrvající streamované odpovědi má gRPC API samostatný limit [streamingRequestTimeoutInMillis](#konfigurace-grpc-api).</p>
     </dd> 
     <dt>maxEntitySizeInBytes</dt>
     <dd>
         <p>**Výchozí:** `2MB`</p>
-        <p>Výchozí maximální velikost entity požadavku. Pokud je tělo entity větší než tento limit, bude při čtení požadavku (při prvním čtení u požadavků s pevnou délkou, při překročení limitu u chunkovaných požadavků) vyhozena výjimka IOException.</p>
+        <p>Výchozí maximální velikost těla požadavku. Při překročení limitu server vyvolá výjimku IOException. U požadavku s pevnou délkou ji vyvolá při prvním čtení, u požadavku přenášeného po částech při překročení limitu.</p>
     </dd>
     <dt>accessLog</dt>
     <dd>
         <p>**Výchozí:** `false`</p>
-        <p>Povoluje / zakazuje logování přístupových zpráv pro všechna API.</p>
+        <p>Zapíná nebo vypíná přístupový log pro všechna API.</p>
     </dd> 
 </dl>
 
 ### Konfigurace hlaviček
 
-Hlavičky obsahují rozumné výchozí hodnoty, ale v některých případech je můžete chtít přepsat (například hlavička `X-Forwarded-For` je někdy používána proxy servery mezi klientem a serverem).
+Výchozí názvy hlaviček můžete přepsat podle potřeby. Například hlavičku `X-Forwarded-For` mohou používat proxy servery mezi klientem a serverem.
 
-Běžná konfigurace je v podsekci `headers` v rámci `api`.
-Umožňuje vám nastavit tato nastavení:
+Společná nastavení najdete v sekci `headers` pod `api`:
 
 <dl>
     <dd>
-        <p>Tato sekce obsahuje konfiguraci názvů HTTP hlaviček, které jsou rozpoznávány evitaDB.</p>
+        <p>V této sekci určujete názvy HTTP hlaviček, které evitaDB rozpoznává.</p>
         <dl>
             <dt>forwardedUri</dt>
             <dd>
                 <p>**Výchozí:** `["X-Forwarded-Uri"]`</p>
-                <p>Pole názvů hlaviček, které jsou rozpoznávány jako hlavičky předaného URI. Tyto hlavičky se používají, když je evitaDB za proxy, pro určení původního URI požadovaného klientem.</p>
+                <p>Pole názvů hlaviček s předaným URI. Pokud evitaDB běží za proxy, z těchto hlaviček zjistí původní URI požadované klientem.</p>
             </dd>
             <dt>forwardedFor</dt>
             <dd>
                 <p>**Výchozí:** `["Forwarded", "X-Forwarded-For", "X-Real-IP"]`</p>
-                <p>Pole názvů hlaviček, které jsou rozpoznávány jako hlavičky předané IP adresy klienta. Tyto hlavičky se používají, když je evitaDB za proxy, pro určení původní IP adresy klienta.</p>
+                <p>Pole názvů hlaviček s předanou IP adresou klienta. Pokud evitaDB běží za proxy, z těchto hlaviček zjistí původní IP adresu klienta.</p>
             </dd>
             <dt>label</dt>
             <dd>
                 <p>**Výchozí:** `["X-EvitaDB-Label"]`</p>
-                <p>Pole názvů hlaviček pro meta štítky, které umožňují nastavit štítky pro záznam provozu prostřednictvím HTTP hlaviček.</p>
+                <p>Pole názvů HTTP hlaviček, kterými může klient nastavit štítky pro záznam provozu.</p>
             </dd>
             <dt>clientId</dt>
             <dd>
                 <p>**Výchozí:** `["X-EvitaDB-ClientID"]`</p>
-                <p>Pole názvů hlaviček, které jsou rozpoznávány jako hlavičky identifikátoru klienta. Tyto hlavičky lze použít k identifikaci klientské aplikace, která požadavek odeslala.</p>
+                <p>Pole názvů hlaviček, podle kterých evitaDB může identifikovat klientskou aplikaci, jež požadavek odeslala.</p>
             </dd>
             <dt>traceParent</dt>
             <dd>
                 <p>**Výchozí:** `["traceparent"]`</p>
-                <p>Pole názvů hlaviček, které jsou rozpoznávány jako hlavičky trace parent. Tyto hlavičky se používají pro distribuované trasování k propojení požadavků napříč různými službami.</p>
+                <p>Pole názvů hlaviček s kontextem nadřazené stopy. Distribuované trasování podle nich propojuje požadavky mezi službami.</p>
             </dd>
         </dl>
     </dd>
@@ -1207,22 +1176,21 @@ Umožňuje vám nastavit tato nastavení:
 
 ### Konfigurace TLS
 
-Podpora TLS je ve výchozím nastavení povolena pro většinu API, ale lze ji individuálně zakázat pro každé API v jeho konfiguraci. Pokud nastavíte různé TLS nastavení pro každé API, každé API musí mít svůj vlastní port.
+Většina API má TLS ve výchozím nastavení zapnuté. V konfiguraci jednotlivých API ho můžete vypnout. Pokud jednotlivým API nastavíte odlišné režimy TLS, každé z nich musí mít vlastní port.
 
-Běžná konfigurace je v podsekci `certificate` v rámci `api`.
-Umožňuje nastavit tato nastavení:
+Společná nastavení najdete v sekci `certificate` pod `api`:
 
 <dl>
   <dt>generateAndUseSelfSigned</dt>
   <dd>
     <p>**Výchozí:** `true`</p>
-    <p>Pokud je nastaveno na `true`, je při startu serveru automaticky vygenerována samo-podepsaná <Term location="/documentation/user/en/operate/tls.md">certifikační autorita</Term> 
-    <Term location="/documentation/user/en/operate/tls.md">certifikát</Term> a jeho <Term location="/documentation/user/en/operate/tls.md">soukromý klíč</Term> a použity pro komunikaci s klienty.</p>
+    <p>Při hodnotě `true` server během startu automaticky vytvoří pro <Term location="/documentation/user/en/operate/tls.md">certifikační autoritu</Term>
+    samopodepsaný <Term location="/documentation/user/en/operate/tls.md">certifikát</Term> a k němu <Term location="/documentation/user/en/operate/tls.md">soukromý klíč</Term>. Použije je při komunikaci s klienty.</p>
   </dd>
   <dt>folderPath</dt>
   <dd>
     <p>**Výchozí:** podsložka `evita-server-certificates` v pracovním adresáři</p>
-    <p>Představuje cestu ke složce, kde jsou uložené vygenerované certifikáty autority a jejich soukromé klíče. Toto nastavení je použito pouze pokud je `generateAndUseSelfSigned` nastaveno na `true`.</p>
+    <p>Cesta k adresáři s vygenerovaným certifikátem autority a jeho soukromým klíčem. Použije se jen tehdy, když má `generateAndUseSelfSigned` hodnotu `true`.</p>
   </dd>
   <dt>custom</dt>
   <dd>
@@ -1252,20 +1220,21 @@ Umožňuje nastavit tato nastavení:
 
     </NoteTitle>
 
-    Ano, existuje. Můžete použít standardizovaný způsob importu <Term location="/documentation/user/en/operate/tls.md">certifikační autority</Term> 
-    <Term location="/documentation/user/en/operate/tls.md">certifikátu</Term> do Java trust store. Tento postup je podrobně popsán v [tomto článku](https://medium.com/expedia-group-tech/how-to-import-public-certificates-into-javas-truststore-from-a-browser-a35e49a806dc).
+    Ano. Certifikát můžete do úložiště důvěryhodných certifikátů Javy importovat standardním postupem. V tomto
+    případě importujete pro <Term location="/documentation/user/en/operate/tls.md">certifikační autoritu</Term>
+    její <Term location="/documentation/user/en/operate/tls.md">certifikát</Term>. Podrobný postup najdete v [tomto článku](https://medium.com/expedia-group-tech/how-to-import-public-certificates-into-javas-truststore-from-a-browser-a35e49a806dc).
 
     </Note>
   </dd>
 </dl>
 
-Pokud není nastaven vlastní certifikát, server se nespustí a bude vyhozena výjimka. Server neposkytuje nezabezpečené spojení z bezpečnostních důvodů.
+Pokud v režimu vlastního certifikátu žádný certifikát nenastavíte, server při startu skončí s výjimkou. Z bezpečnostních důvodů v tomto případě nepřejde na nezabezpečené spojení.
 
 ### Výchozí konfigurace endpointu
 
-Výchozí nastavení endpointů jsou použita jako základ pro všechny endpointy, pokud nejsou přepsána v konkrétním endpointu. To vám umožňuje nastavit společná nastavení pro všechny endpointy na jednom místě. Server sloučí uživatelskou konfiguraci s vlastní zabalenou konfigurací a poté doplní všechny chybějící nebo `null` klíče endpointu z `api.endpointDefaults`. Neoznačená prázdná hodnota YAML (například `tlsMode:`) je také `null` a řídí se tímto pravidlem. Nastavení pouze `api.endpoints.system.tlsMode: null` tedy dědí sdílenou hodnotu `FORCE_TLS`; použijte `FORCE_NO_TLS` pro zachování tohoto endpointu na čistém HTTP.
+Společné výchozí hodnoty pro všechny endpointy stačí zadat na jednom místě. Nastavení jednotlivých endpointů je mohou přepsat. Server nejprve sloučí uživatelskou konfiguraci s dodávanou konfigurací a pak hodnoty, které u endpointu chybí nebo mají hodnotu `null`, doplní z `api.endpointDefaults`. Prázdná hodnota YAML bez uvozovek (například `tlsMode:`) se také vyhodnotí jako `null`. Pokud nastavíte jen `api.endpoints.system.tlsMode: null`, endpoint převezme společnou hodnotu `FORCE_TLS`. Pro samotné HTTP použijte `FORCE_NO_TLS`.
 
-Pokud jsou sdílené i endpoint `tlsMode` nastaveny na `null`, použijí se výchozí hodnoty endpointu: `FORCE_TLS` pro GraphQL, REST, gRPC a evitaLab, a `FORCE_NO_TLS` pro system a observability. Tyto výchozí hodnoty platí také při programovém vytváření možností endpointu bez určeného TLS režimu.
+Pokud má společné nastavení i nastavení endpointu pro `tlsMode` hodnotu `null`, použije se výchozí režim daného endpointu. Pro GraphQL, REST, gRPC a evitaLab je to `FORCE_TLS`, pro system a observability `FORCE_NO_TLS`. Stejné hodnoty platí i při vytváření konfigurace endpointu v kódu bez zadání režimu TLS.
 
 <dl>
     <dt>enabled</dt>
@@ -1276,14 +1245,14 @@ Pokud jsou sdílené i endpoint `tlsMode` nastaveny na `null`, použijí se výc
     <dt>host</dt>
     <dd>
         <p>**Výchozí:** `:5555`</p>
-        <p>Určuje hostitele a port, na kterém má konkrétní API naslouchat. Pokud hostitel není definován, použije se zástupná adresa `0.0.0.0` pro IPv4 a `::` pro IPv6. Pokud je hostitel definován jako platná IP adresa, použije se přímo. Pokud je zadán název domény, je přeložen na IP adresu pomocí Java DNS lookup a použit místo toho (výsledná IP adresa nemusí být ta, kterou jste očekávali – ale výsledná IP je zalogována do logu a konzole při startu serveru evitaDB, takže ji můžete snadno zkontrolovat).</p>
-        <p>Můžete definovat více hostitelů / portů oddělených čárkou. Server bude naslouchat na všech.</p>
+        <p>Určuje hostitele a port, na kterých má API naslouchat. Pokud hostitele neuvedete, server použije zástupnou adresu `0.0.0.0` pro IPv4 a `::` pro IPv6. Zadanou platnou IP adresu použije přímo. Doménové jméno přeloží na IP adresu přes DNS v Javě. Výslednou adresu můžete při startu serveru ověřit v logu nebo na konzoli.</p>
+        <p>Můžete zadat více kombinací hostitelů a portů oddělených čárkami. Server bude naslouchat na všech.</p>
     </dd>
     <dt>exposeOn</dt>
     <dd>
         <p>**Výchozí:** `localhost`</p>
-        <p>Když evitaDB běží v Docker kontejneru a porty jsou vystaveny na hostitelském systému, interně rozpoznané lokální jméno hostitele a port obvykle neodpovídají jménu hostitele a portu, na kterém je evitaDB dostupná na hostitelském systému.</p> 
-        <p>Vlastnost `exposeOn` vám umožňuje přepsat nejen externí hostname a schéma, ale také zadat externí port, ale minimální konfigurací je hostname. Pokud nezadáte schéma / port, předpokládá se, že bude použito výchozí schéma / port nastavené pro webové API.</p>
+        <p>Když evitaDB běží v kontejneru Dockeru a porty zpřístupníte na hostitelském systému, jméno hostitele a port zjištěné v kontejneru obvykle neodpovídají údajům, pod kterými je server dostupný na hostitelském systému.</p>
+        <p>Vlastností `exposeOn` můžete přepsat vnější jméno hostitele, schéma URL i port. Stačí zadat jméno hostitele. Pokud schéma nebo port vynecháte, použije se výchozí hodnota webového API.</p>
     </dd>
     <dt>tlsMode</dt>
     <dd>
@@ -1294,7 +1263,7 @@ Pokud jsou sdílené i endpoint `tlsMode` nastaveny na `null`, použijí se výc
             <li>`FORCE_NO_TLS`: Povolená je pouze nešifrovaná (non-TLS) komunikace.</li>
             <li>`RELAXED`: Obě varianty budou dostupné podle volby klienta.</li>
         </ol>
-        <p>Názvy jsou case-sensitive a musí přesně odpovídat `FORCE_TLS`, `FORCE_NO_TLS` nebo `RELAXED`. Jakákoli jiná nenulová hodnota endpointu, ať už nastavená přímo nebo zděděná z `api.endpointDefaults`, způsobí při startu serveru chybu konfigurace s identifikací neplatné hodnoty a akceptovaných názvů. To zahrnuje i prázdný řetězec v uvozovkách (`""`). Sdílená hodnota, kterou žádný endpoint nepřebírá, protože každý endpoint má vlastní nastavení, není nikdy použita a proto není kontrolována. Hodnota `null` se řídí výše uvedeným pravidlem dědění.</p>
+        <p>Názvy rozlišují velká a malá písmena. Musí přesně odpovídat `FORCE_TLS`, `FORCE_NO_TLS` nebo `RELAXED`. Pokud endpoint dostane jinou hodnotu přímo nebo ji zdědí z `api.endpointDefaults`, server při startu ohlásí chybu s neplatnou hodnotou a seznamem povolených názvů. To platí i pro prázdný řetězec v uvozovkách (`""`). Společnou hodnotu server nekontroluje, pokud ji žádný endpoint nepřebírá. Pro `null` platí uvedené pravidlo dědění.</p>
     </dd>
     <dt>keepAlive</dt>
     <dd>
@@ -1309,7 +1278,7 @@ Pokud jsou sdílené i endpoint `tlsMode` nastaveny na `null`, použijí se výc
     <dt>mTls.allowedClientCertificatePaths</dt>
     <dd>
         <p>**Výchozí:** `[]`</p>
-        <p>Umožňuje definovat nula nebo více cest k souborům veřejných <Term location="/documentation/user/en/operate/tls.md" name="certificate">klientských certifikátů</Term>, které mohou komunikovat pouze s tímto API.</p>
+        <p>Volitelný seznam cest k souborům veřejných <Term location="/documentation/user/en/operate/tls.md" name="certificate">klientských certifikátů</Term>, které klienti mohou použít pro přístup k tomuto API. Seznam platí jen pro toto API.</p>
     </dd>
 </dl>
 
@@ -1340,26 +1309,26 @@ Pokud jsou sdílené i endpoint `tlsMode` nastaveny na `null`, použijí se výc
     <dt>parallelize</dt>
     <dd>
         <p>**Výchozí:** `true`</p>
-        <p>Řídí, zda jsou GraphQL dotazy a mutace prováděny asynchronně na thread poolech evitaDB enginu – dotazy na `requestThreadPool`, mutace na `transactionThreadPool` (viz [konfigurace serveru](#konfigurace-serveru)) – což umožňuje souběžné získání top-level polí jednoho dotazu. Pokud je `false`, běží na vlákně, které zpracovává požadavek. Subscriptions nejsou ovlivněny.</p>
+        <p>Určuje, zda se dotazy a mutace GraphQL zpracovávají asynchronně v thread poolech evitaDB. Dotazy používají `requestThreadPool` a mutace `transactionThreadPool` (viz [konfigurace serveru](#konfigurace-serveru)). Pole nejvyšší úrovně v jednom dotazu tak lze načítat souběžně. Při hodnotě `false` se vše zpracuje ve vlákně požadavku. Odběrů GraphQL se toto nastavení netýká.</p>
     </dd>
     <dt>documentCacheSizeInBytes</dt>
     <dd>
         <p>**Výchozí:** `16MB`</p>
-        <p>Přibližný paměťový rozpočet cache parsovaných a validovaných GraphQL dokumentů. Pokud je stejný text dotazu odesílán opakovaně (typicky front store posílající statické dotazy s proměnnými), je lexikálně analyzován, parsován a validován pouze jednou a cachovaný dokument je znovu použit při dalších požadavcích. Cachují se pouze úspěšně validované dokumenty, neplatné dotazy jsou zpracovány při každém požadavku.</p>
-        <p>Rozpočet platí **pro každou GraphQL instanci zvlášť** – tj. pro data API a schema API každého katalogu a pro system API – takže celkově může být využito více paměti. Velikost cachovaného dokumentu je odhadována jako 1 KB plus 8× délka jeho textu (měřeno na reálných e-commerce dotazech, parsovaný dokument zabírá přibližně 6,3–7,4× velikost textu, malé dokumenty jsou ovlivněny fixní režií několika set bajtů). Cache katalogu je odstraněna při každém znovuvytvoření GraphQL schématu (např. po změně schématu katalogu).</p>
+        <p>Přibližný paměťový rozpočet cache pro naparsované a ověřené dokumenty GraphQL. Pokud klient opakovaně posílá stejný text dotazu, třeba když e-shop používá statické dotazy s proměnnými, server jej lexikálně analyzuje, naparsuje a ověří jen jednou. Při dalších požadavcích dokument převezme z cache. Do cache ukládá jen dokumenty, které ověřením prošly. Neplatné dotazy zpracuje pokaždé znovu.</p>
+        <p>Rozpočet platí **pro každou instanci GraphQL zvlášť**. Vlastní rozpočet tedy má API pro data i API pro schéma každého katalogu a také systémové API. Celková spotřeba paměti může být násobkem nastavené hodnoty. Velikost uloženého dokumentu server odhaduje jako 1 KB plus osminásobek délky textu. Při měření běžných dotazů z e-shopů zabral naparsovaný dokument přibližně 6,3–7,4násobek velikosti textu. U malých dokumentů převažuje pevná režie několika set bajtů. Cache katalogu server zahodí při každém novém sestavení schématu GraphQL, například po změně schématu katalogu.</p>
         <p>Nastavte na `0` pro vypnutí cache. Záporné hodnoty jsou odmítnuty.</p>
     </dd>
     <dt>maxQueryDepth</dt>
     <dd>
         <p>**Výchozí:** `100`</p>
-        <p>Maximální hloubka výběru polí v GraphQL dotazu, s rozbalenými fragmenty. Hlubší dotaz je odmítnut s validační chybou před jeho provedením. Limit je kontrolován na dotazovacím dokumentu zaslaném klientem, takže nezávisí na velikosti schématu katalogu ani výsledku.</p>
-        <p>Introspekční dotazy jsou navíc omezeny graphql-java na hloubku 20 a 500 polí, bez ohledu na nastavené limity.</p>
+        <p>Maximální hloubka výběru polí v dotazu GraphQL po rozbalení fragmentů. Hlubší dotaz server při validaci odmítne ještě před spuštěním. Limit ověřuje v dokumentu dotazu od klienta, takže nezávisí na velikosti schématu katalogu ani výsledku.</p>
+        <p>Knihovna graphql-java navíc omezuje introspekční dotazy na hloubku 20 a 500 polí bez ohledu na nastavené limity.</p>
         <p>Hodnota musí být kladná.</p>
     </dd>
     <dt>maxQueryFieldsCount</dt>
     <dd>
         <p>**Výchozí:** `100000`</p>
-        <p>Maximální počet polí v GraphQL dotazu, počítáno se všemi rozbalenými fragmenty. Dotaz s více poli je odmítnut s validační chybou před jeho provedením. Stejně jako `maxQueryDepth` limit chrání server před zbytečně nákladnými dokumenty a platí pro dotazovací dokument, ne pro výsledek.</p>
+        <p>Maximální počet polí v dotazu GraphQL po rozbalení všech použitých fragmentů. Dotaz s větším počtem polí server při validaci odmítne ještě před spuštěním. Stejně jako `maxQueryDepth` tento limit chrání server před zbytečně nákladnými dokumenty a vztahuje se na dokument dotazu bez ohledu na výsledek.</p>
         <p>Hodnota musí být kladná.</p>
     </dd>
     <dt>mTls.enabled</dt>
@@ -1437,14 +1406,14 @@ Pokud jsou sdílené i endpoint `tlsMode` nastaveny na `null`, použijí se výc
     <dt>exposeDocsService</dt>
     <dd>
         <p>**Výchozí:** `false`</p>
-        <p>Povoluje / zakazuje gRPC službu, která poskytuje dokumentaci pro gRPC API a umožňuje experimentálně volat libovolné služby z webového rozhraní a zkoumat jejich výstup.</p>
+        <p>Zapíná nebo vypíná službu, která poskytuje dokumentaci k API gRPC. Ve webovém rozhraní si můžete volání jednotlivých služeb vyzkoušet a prohlédnout si výstup.</p>
     </dd>
     <dt>streamingRequestTimeoutInMillis</dt>
     <dd>
         <p>**Výchozí:** `300K`</p>
-        <p>Jak dlouho může **streamované** RPC nevykazovat žádný pokrok, než jej server opustí. Na rozdíl od sdíleného [requestTimeoutInMillis](#konfigurace-api) tento limit omezuje *ticho*, nikoliv celkovou dobu trvání: je znovu nastaven pokaždé, když je zpráva předána transportu, takže pomalý, ale stabilně postupující přenos jej nikdy nedosáhne, ať trvá jakkoli dlouho.</p>
-        <p>Celkový rozpočet požadavku není vhodný pro stream, protože doba stahování závisí na velikosti souboru a rychlosti linky – ani jedno server nezná. Nastavte podle nejpomalejšího klienta, kterému chcete sloužit: musí pohodlně překročit dobu, kterou **jedna zpráva** potřebuje k dosažení tohoto klienta. Snížení směrem k `requestTimeoutInMillis` znovu zavádí minimální požadovanou rychlost linky pro velká stahování – RPC pro stahování souborů streamuje 1 MB bloky, takže 2s rozpočet by vyžadoval přibližně 4 Mbit/s trvale.</p>
-        <p>Stejná hodnota omezuje, jak dlouho zůstane pracovník serveru čekat na klienta, který přestal číst, takže je to také bod, kdy je takový stream opuštěn s `DEADLINE_EXCEEDED`. Nenulová nebo záporná hodnota použije výchozí nastavení.</p>
+        <p>Doba bez pokroku, po které server ukončí **streamované** RPC. Sdílený limit [requestTimeoutInMillis](#konfigurace-api) platí pro celý požadavek. U streamu se časový limit začne počítat znovu při každém předání zprávy transportní vrstvě. I pomalý přenos tedy může běžet libovolně dlouho, pokud zprávy průběžně odcházejí.</p>
+        <p>Doba stahování závisí na velikosti souboru a rychlosti spojení, které server předem nezná. Zvolte proto limit s rezervou podle doby, kterou potřebuje **jedna zpráva** k nejpomalejšímu klientovi. Když hodnotu snížíte k `requestTimeoutInMillis`, velká stahování budou znovu vyžadovat určitou minimální rychlost spojení. RPC posílá soubory v blocích o velikosti 1 MB, takže limit 2 s vyžaduje trvale přibližně 4 Mbit/s.</p>
+        <p>Stejná hodnota určuje, jak dlouho vlákno serveru čeká na klienta, který přestal číst. Po vypršení limitu server ukončí stream s `DEADLINE_EXCEEDED`. Při nulové nebo záporné hodnotě použije výchozí nastavení.</p>
     </dd>
     <dt>mTls.enabled</dt>
     <dd>
@@ -1460,9 +1429,9 @@ Pokud jsou sdílené i endpoint `tlsMode` nastaveny na `null`, použijí se výc
 
 ### Konfigurace System API
 
-Existuje speciální endpoint `api.endpoints.system`, který umožňuje přístup přes nezabezpečený HTTP protokol (jeho `tlsMode` je ve výchozím nastavení `FORCE_NO_TLS`). Ve výchozím nastavení sdílí port s ostatními API. Endpoint umožňuje komukoli stáhnout veřejnou část serverového certifikátu na `/system/server.crt`, pokud alespoň jeden endpoint vyžaduje TLS. Tato URL je vypsána při startu jak v režimu generovaného, tak vlastního certifikátu. Pokud je `api.certificate.generateAndUseSelfSigned` nastaveno na `false`, poskytuje `api.certificate.custom.certificate`. Před důvěrou certifikátu staženému přes čistý HTTP jej ověřte podle [otisku při startu serveru](tls.md#výchozí-chování-mtls-nebezpečné).
+Endpoint `api.endpoints.system` je ve výchozím nastavení dostupný přes nezabezpečené HTTP (`tlsMode` má hodnotu `FORCE_NO_TLS`) a sdílí port s ostatními API. Pokud alespoň jeden endpoint vyžaduje TLS, může si kdokoli na adrese `/system/server.crt` stáhnout veřejnou část certifikátu serveru. Server při startu vypíše tuto URL pro generovaný i vlastní certifikát. Pokud má `api.certificate.generateAndUseSelfSigned` hodnotu `false`, endpoint poskytne certifikát z `api.certificate.custom.certificate`. Certifikátu staženému přes HTTP důvěřujte až po ověření proti [otisku vypsanému při startu serveru](tls.md#mtls-s-výchozími-certifikáty-pro-vývoj).
 
-Umožňuje také stáhnout výchozí klientský privátní/veřejný klíč, pokud jsou současně nastaveny `api.certificate.generateAndUseSelfSigned` a některé z `api.*.mTLS` na `true`. Viz [výchozí nezabezpečené chování mTLS](tls.md#výchozí-chování-mtls-nebezpečné) pro více informací. Klientské certifikáty a privátní klíče nejsou v custom režimu distribuovány.
+Endpoint umožňuje také stáhnout výchozí pár soukromého a veřejného klientského klíče, pokud mají `api.certificate.generateAndUseSelfSigned` i některé nastavení z `api.*.mTLS` hodnotu `true`. Podrobnosti popisuje kapitola o [výchozím nezabezpečeném chování mTLS](tls.md#mtls-s-výchozími-certifikáty-pro-vývoj). V režimu vlastního certifikátu server klientské certifikáty ani soukromé klíče neposkytuje.
 
 <dl>
     <dt>enabled</dt>
@@ -1500,8 +1469,8 @@ Umožňuje také stáhnout výchozí klientský privátní/veřejný klíč, pok
 
 ### Konfigurace evitaLab
 
-Konfigurace evitaLab primárně poskytuje přístup ke všem povoleným evitaDB API pro [webového klienta evitaLab](https://github.com/lukashornych/evitaLab).
-Kromě toho může také vystavit a obsluhovat celou vestavěnou verzi webového klienta evitaLab. Ve výchozím nastavení bude vystaven vestavěný webový klient evitaLab s přednastaveným připojením k serveru evitaDB podle konfigurace ostatních API.
+Endpoint zpřístupňuje [webovému klientu evitaLab](https://github.com/lukashornych/evitaLab) všechna povolená API evitaDB.
+Může poskytovat i samotného vestavěného webového klienta. Ve výchozím nastavení je klient dostupný a připojení k serveru evitaDB má přednastavené podle konfigurace ostatních API.
 
 <dl>
     <dt>enabled</dt>
@@ -1543,7 +1512,7 @@ Kromě toho může také vystavit a obsluhovat celou vestavěnou verzi webového
 
 #### Konfigurace GUI
 
-Tato konfigurace určuje, jak bude skutečný webový klient evitaLab poskytován přes HTTP protokol.
+Tato nastavení určují, jak server zpřístupňuje webového klienta evitaLab přes HTTP.
 
 <dl>
     <dt>enabled</dt>
@@ -1554,13 +1523,13 @@ Tato konfigurace určuje, jak bude skutečný webový klient evitaLab poskytová
     <dt>readOnly</dt>
     <dd>
         <p>**Výchozí**: `false`</p>
-        <p>Zda má být webový klient evitaLab poskytován v režimu pouze pro čtení. To znamená, že jeho runtime data a konfigurace nemohou být měněny. Neznamená to, že vám neumožní měnit data připojené instance evitaDB. Toto je nutné nastavit na [úrovni instance evitaDB](#konfigurace-serveru).</p>
+        <p>Určuje, zda webový klient evitaLab poběží v režimu pouze pro čtení. V tomto režimu nemůžete měnit provozní data ani nastavení klienta. Zápis do připojené databáze se řídí nastavením na [úrovni instance evitaDB](#konfigurace-serveru).</p>
     </dd>
 </dl>
 
 ### Konfigurace observability
 
-Konfigurace řídí všechna observability rozhraní vystavená externím systémům. Aktuálně jde o endpoint pro scraping Prometheus metrik, OTEL trace exporter a záznamové možnosti Java Flight Recorderu.
+Tato nastavení řídí rozhraní pro sledování provozu, která evitaDB poskytuje externím systémům. Patří sem endpoint pro sběr metrik v Prometheu, export tras OpenTelemetry a záznam událostí v Java Flight Recorderu.
 
 <dl>
     <dt>enabled</dt>
@@ -1587,34 +1556,34 @@ Konfigurace řídí všechna observability rozhraní vystavená externím systé
     <dt>tracing.serviceName</dt>
     <dd>
         <p>**Výchozí:** `evitaDB`</p>
-        <p>Určuje jméno služby, pro kterou mají být trasování publikována.</p>
+        <p>Určuje název služby, pod kterým evitaDB publikuje stopy.</p>
     </dd>
     <dt>tracing.endpoint</dt>
     <dd>
         <p>**Výchozí:** `null`</p>
-        <p>Určuje URL na [OTEL collector](https://opentelemetry.io/docs/collector/), který sbírá trasování. Je vhodné spouštět collector na stejném hostiteli jako evitaDB, aby bylo možné dále filtrovat trasování a vyhnout se zbytečné síťové komunikaci.</p>
+        <p>Určuje URL [collectoru OpenTelemetry](https://opentelemetry.io/docs/collector/), který sbírá stopy. Pokud collector běží na stejném hostiteli jako evitaDB, může stopy filtrovat ještě před odesláním po síti.</p>
     </dd>
     <dt>tracing.protocol</dt>
     <dd>
         <p>**Výchozí:** `grpc`</p>
-        <p>Určuje protokol použitý mezi aplikací a OTEL collectorem pro předávání trasování. Možné hodnoty jsou `grpc` a `http`. gRPC je mnohem výkonnější a je preferovanou volbou.</p>
+        <p>Určuje protokol, kterým aplikace posílá stopy collectoru OpenTelemetry. Možné hodnoty jsou `grpc` a `http`. Doporučujeme gRPC, protože má výrazně vyšší výkon.</p>
     </dd>
     <dt>exportedQueryLabels</dt>
     <dd>
         <p>**Výchozí:** `null` (nic se neexportuje)</p>
-        <p>Seznam názvů [štítků dotazů](../query/header/label.md), jejichž hodnota je vystavena jako dimenze Prometheus na metrikách dotazů. Názvy jsou libovolné a volí je operátor – evitaDB si žádné nerezervuje – a každý je vystaven pod svou Prometheus-sanitizovanou podobou. Na rozdíl od většiny ostatních seznamů v konfiguraci evitaDB znamená nenastavený nebo prázdný seznam, že se *nic* neexportuje, nikoliv vše – viz [poznámky k bezpečnosti kardinality štítků](../query/header/label.md#kardinalita-labelů-a-export-do-promethea), proč je toto výchozí nastavení obrácené. Vnitřně vysoce-kardinalitní štítky (`trace-id`, `client-id`, `ip-address`, `uri`) jsou rezervovány a při startu odmítnuty.</p>
+        <p>Seznam názvů [štítků dotazů](../query/header/label.md), jejichž hodnoty se objeví jako dimenze metrik dotazů v Prometheu. Názvy vlastních štítků volí správce a evitaDB je při exportu upraví do formátu Promethea. Pokud seznam vynecháte nebo ponecháte prázdný, evitaDB neexportuje *žádný* štítek. Důvod popisují [poznámky ke kardinalitě štítků](../query/header/label.md#kardinalita-štítků-a-export-do-promethea). Interní štítky s vysokou kardinalitou (`trace-id`, `client-id`, `ip-address`, `uri`) jsou rezervované a server je při startu odmítne.</p>
     </dd>
     <dt>readinessCatalogActivationTimeoutInMillis</dt>
     <dd>
         <p>**Výchozí:** `300K` (pět minut)</p>
-        <p>Jak dlouho, v milisekundách, [readiness probe](observe.md#readiness-probe) čeká, než GraphQL a REST dokončí aktivaci katalogu po jeho načtení z disku – tj. vytvoření API katalogu. API, které nedokáže katalog aktivovat, nebo to nestihne v tomto čase, je zalogováno jako chyba a již neblokuje readiness probe, takže server se vždy stane ready. Čas je měřen pro každý katalog zvlášť, od okamžiku jeho načtení, takže u více katalogů se limity nesčítají: katalogy blokují probe maximálně tuto dobu po načtení posledního z nich. Samotné načítání omezeno není – katalog drží probe čekající po celou dobu načítání. Hodnota musí být větší než nula. Nastavení platí i když je endpoint observability vypnutý.</p>
+        <p>Doba v milisekundách, po kterou [kontrola připravenosti](observe.md#sonda-připravenosti) po načtení katalogu z disku čeká, až GraphQL a REST vytvoří jeho API. Pokud aktivace katalogu selže nebo překročí tento limit, server zapíše chybu do logu a dané API už kontrolu připravenosti neblokuje. Čas se počítá každému katalogu zvlášť od jeho načtení. Limity se tedy nesčítají a kontrola čeká nejvýše tuto dobu po načtení posledního katalogu. Na samotné načítání čeká bez časového limitu. Hodnota musí být kladná. Nastavení platí i při vypnutém endpointu observability.</p>
     </dd>
     <dt>errorOriginLogging</dt>
     <dd>
         <p>**Výchozí:** `INTERNAL`</p>
-        <p>Určuje, které hierarchie chyb mají místo svého vzniku zapsané do logu při prvním výskytu. Samotné metriky chyb nejsou ovlivněny – `io_evitadb_errors_total` a `io_evitadb_client_errors_total` jsou vždy sbírány, pod stejnými názvy a štítky, bez ohledu na režim.</p>
-        <p>Tyto metriky počítají vytvoření výjimky a nesou pouze název třídy, takže chyba, která je spolknuta – nebo vyhozena volajícímu, který již odpojil spojení – zvýší čítač, ale nezanechá žádnou selhanou odpověď, žádný error span ani logovací řádek. Toto nastavení je to, co promění takový pohyb čítače v místo, které můžete otevřít.</p>
-        <p>Možné hodnoty jsou `NONE` (nikdy neřešit ani nelogovat původ), `INTERNAL` (pouze interní chyby – ty jsou ze své podstaty závady a vzácné) a `ALL` (také klientské chyby, které vznikají při běžných zamítacích cestách a jsou tedy mnohem častější). První výskyt každého místa je zalogován na úrovni `WARN` s plným stack trace; poté je pouze počítán a znovu zalogován, když počet dosáhne mocniny deseti. Java chyby nejsou nikdy zahrnuty: JVM vyhazuje předalokované instance `OutOfMemoryError` bez volání konstruktoru a alokace logovací zprávy uvnitř takové chyby je spolehlivý způsob, jak z přežitelného selhání udělat fatální.</p>
+        <p>Určuje, u kterých skupin výjimek evitaDB při prvním výskytu zaznamená do logu místo vzniku. Metriky `io_evitadb_errors_total` a `io_evitadb_client_errors_total` se sbírají se stejnými názvy a štítky bez ohledu na zvolený režim.</p>
+        <p>Metriky počítají vytvoření výjimky a uvádějí jen název její třídy. Když kód výjimku potlačí nebo ji vyvolá pro klienta, který se už odpojil, čítač se zvýší i bez chybové odpovědi, chybového spanu nebo záznamu v logu. Díky tomuto nastavení můžete dohledat místo, kde výjimka vznikla.</p>
+        <p>Hodnota `NONE` vypíná zjišťování i logování původu. Režim `INTERNAL` sleduje jen vzácné interní chyby a režim `ALL` také mnohem častější chyby klienta vznikající při běžném odmítnutí požadavku. Při prvním výskytu daného místa server zapíše zprávu na úrovni `WARN` s úplným výpisem zásobníku. Další výskyty počítá a znovu je zaznamená, když počet dosáhne mocniny deseti. Chyby třídy Error v Javě se nesledují. JVM může vyvolat předem alokovanou instanci `OutOfMemoryError` bez volání konstruktoru a alokace zprávy během takové chyby může z jinak zvládnutelného selhání udělat fatální.</p>
     </dd>
     <dt>mTls.enabled</dt>
     <dd>

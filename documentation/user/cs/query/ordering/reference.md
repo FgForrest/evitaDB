@@ -21,16 +21,16 @@ referenceProperty(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        povinný název reference, jejíž atribut má být použit pro řazení
+        povinný název reference, podle jejíhož atributu se řadí
     </dd>
     <dt>constraint:(traverseByEntityProperty|pickFirstByEntityProperty)?</dt>
     <dd>
-        volitelný omezení, které určuje způsob řazení entit, viz dokumentace omezení [`pickFirstByEntityProperty`](#pick-first-by-entity-property)
-        a [`traverseByEntityProperty`](#traverse-by-entity-property) pro více detailů
+        volitelné omezení určující způsob řazení entit. Podrobnosti popisují omezení
+        [`pickFirstByEntityProperty`](#pick-first-by-entity-property) a [`traverseByEntityProperty`](#traverse-by-entity-property)
     </dd>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        jedno nebo více [řadicích omezení](natural.md), která určují řazení podle atributu reference
+        jedno nebo více [omezení řazení](natural.md), která určují řazení podle atributu reference
     </dd>
 </dl>
 
@@ -38,63 +38,65 @@ referenceProperty(
 
 <NoteTitle toggles="false">
 
-##### `referenceProperty` je implicitní v požadavku `referenceContent`
+##### `referenceProperty` platí v požadavku `referenceContent` implicitně
 
 </NoteTitle>
 
-V klauzuli `orderBy` uvnitř požadavku [`referenceContent`](../requirements/fetching.md#referenční-obsah)
-je omezení `referenceProperty` implicitní a nesmí být opakováno. Všechna omezení řazení atributů
-v `referenceContent` automaticky odkazují na atributy reference, pokud zde není použit kontejner [`entityProperty`](#entity-property).
+V klauzuli `orderBy` uvnitř požadavku [`referenceContent`](../requirements/fetching.md#obsah-referencí)
+platí omezení `referenceProperty` implicitně, takže ho nesmíte uvádět znovu. Všechna omezení řazení podle atributů
+v `referenceContent` se automaticky vztahují na atributy reference, pokud nepoužijete kontejner [`entityProperty`](#entity-property).
 
-Lokálně deklarovaný `ReferencedEntityPredecessor` řadí reference vlastníka podle řetězce tvořeného řádky referencí tohoto vlastníka.
-Celý řetězec určuje pořadí před aplikací filtru reference a stránkování. Použijte
-`referenceContent(..., orderBy(attributeNatural(...)))` pro získání referencí v tomto pořadí. Seznam vlastníka
-nemůže řadit samotné vlastníky pomocí `referenceProperty`.
+`ReferencedEntityPredecessor` deklarovaný přímo na referenci řadí reference vlastníka podle řetězce tvořeného jeho
+referenčními řádky. Pořadí určuje celý řetězec ještě před filtrováním referencí a stránkováním. Chcete-li načíst reference
+v tomto pořadí,
+použijte `referenceContent(..., orderBy(attributeNatural(...)))`. Podle seznamu referencí jednoho vlastníka
+nelze pomocí `referenceProperty` řadit samotné vlastníky.
 
-`ReferencedEntityPredecessor` zděděný od odražené reference následuje řetězec `Predecessor` dopředné reference v rámci jednoho scope.
-S `scope(LIVE, ARCHIVED)` neobalené zděděné řetězcové řazení selže s chybou
+`ReferencedEntityPredecessor`, který zdědí reflektovaná reference, se v jednom rozsahu řídí řetězcem `Predecessor`
+původní reference.
+Pokud použijete `scope(LIVE, ARCHIVED)` a zděděné řazení podle řetězce neomezíte na jediný rozsah, dotaz skončí chybou
 `Chain sort cannot be executed in multiple scopes (LIVE, ARCHIVED) simultaneously.` Obalte řazení do `inScope`,
 například `orderBy(inScope(LIVE, attributeNatural('position')))`.
 
 </Note>
 
-Řazení podle atributu reference není tak běžné jako řazení podle atributů entity, ale umožňuje řadit entity,
-které jsou v určité kategorii nebo mají určitou skupinu, konkrétně podle priority/pořadí pro daný vztah.
+Řazení podle atributů reference je méně běžné než řazení podle atributů entity. Hodí se třeba tehdy,
+když chcete entity v kategorii nebo skupině seřadit podle priority či pořadí v daném vztahu.
 
-Chcete-li seřadit produkty související se skupinou "sale" podle atributu `orderInGroup` nastaveného na referenci, musíte použít
+Chcete-li seřadit produkty ze skupiny „sale“ podle atributu `orderInGroup` na referenci, použijte
 následující dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Dotaz na produkty ve "sale" seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural.evitaql)
+[Dotaz na produkty ve skupině „sale“ seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam produktů ve "sale" seřazených podle řetězce předchůdců
+##### Produkty ve skupině „sale“ seřazené podle řetězce předchůdců
 </NoteTitle>
 
-Příklad je založen na jednoduché referenci typu jedna-na-nula-nebo-jedna (produkt může mít maximálně jednu referenci na entitu skupiny).
-Odpověď vrátí pouze produkty, které mají referenci na skupinu "sale", všechny obsahují atribut
-`orderInGroup` (protože je označen jako nepovinný atribut). Protože je příklad velmi jednoduchý, lze výsledek předvídat:
+V příkladu má produkt nejvýše jednu referenci na entitu skupiny. Dotaz vrátí pouze produkty s referencí
+na skupinu „sale“. Všechny tyto reference obsahují atribut `orderInGroup`, protože jeho hodnota nesmí být null.
+Výsledek tohoto jednoduchého dotazu lze snadno předvídat:
 
 <LS to="e,j,c">
 
-<MDInclude>[Seznam produktů ve "sale" seřazených podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural.evitaql.md)</MDInclude>
+<MDInclude>[Produkty ve skupině „sale“ seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Seznam produktů ve "sale" seřazených podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural.graphql.json.md)</MDInclude>
+<MDInclude>[Produkty ve skupině „sale“ seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Seznam produktů ve "sale" seřazených podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural.rest.json.md)</MDInclude>
+<MDInclude>[Produkty ve skupině „sale“ seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -108,19 +110,18 @@ Odpověď vrátí pouze produkty, které mají referenci na skupinu "sale", vše
 
 </NoteTitle>
 
-Situace se může zkomplikovat, pokud je reference typu jedna-na-mnoho. Co byste měli očekávat, když spustíte dotaz,
-který zahrnuje řazení podle vlastnosti na atributu reference? Relační databáze to umožňují, ale musíte řešit
-problém násobení řádků. V evitaDB pracujete s entitním modelem, takže se tímto problémem nemusíte zabývat.
-Je to možné, ale existují určitá specifika, protože evitaDB podporuje hierarchické entity.
+Při řazení podle atributu reference s kardinalitou 1:N může v relační databázi dojít k násobení řádků.
+V evitaDB pracujete s entitami, takže násobení řádků řešit nemusíte. Výběr reference pro řazení závisí na tom,
+zda je referencovaná entita hierarchická.
 
 Rozdělme si to na dva případy:
 
 **Nehirarchická entita**
 
-Pokud je referencovaná entita nehierarchická a vrácená entita odkazuje na více entit, pro řazení bude použita pouze reference
-s nejnižším primárním klíčem referencované entity, která má zároveň nastavenou vlastnost řazení.
+Pokud vrácená entita odkazuje na více nehierarchických entit, evitaDB pro řazení vybere referenci s nejnižším
+primárním klíčem referencované entity z těch referencí, které mají hodnotu pro řazení.
 To je stejné, jako kdybyste použili omezení [`pickFirstByEntityProperty`](#pick-first-by-entity-property)
-ve vašem kontejneru `referenceProperty`:
+v kontejneru `referenceProperty`:
 
 ```evitaql
 pickFirstByEntityProperty(   
@@ -130,13 +131,13 @@ pickFirstByEntityProperty(
 
 **Hierarchická entita**
 
-Pokud je referencovaná entita **hierarchická** a vrácená entita odkazuje na více entit, reference použitá
-pro řazení je ta, která obsahuje vlastnost řazení a je nejbližším uzlem hierarchie ke kořeni filtrovaného
-hierarchického uzlu.
+Pokud vrácená entita odkazuje na více **hierarchických** entit, evitaDB pro řazení vybere referenci,
+která má hodnotu pro řazení a ukazuje na uzel nejblíže kořeni filtrované části hierarchie.
 
-Zní to složitě, ale je to opravdu docela jednoduché. Představte si, že vypisujete produkty z kategorie a zároveň je řadíte
-podle vlastnosti `orderInCategory` na referenci kategorie. Nejprve získáte produkty přímo související s kategorií v pořadí podle `orderInCategory`. Pak získáte produkty z první podkategorie a tak dále, přičemž zachováváte pořadí stromu kategorií. To je stejné, jako když použijete omezení [`traverseByEntityProperty`](#traverse-by-entity-property)
-ve vašem kontejneru `referenceProperty`:
+Představte si, že vypisujete produkty z kategorie a řadíte je podle atributu `orderInCategory` na referenci
+na kategorii. V odpovědi nejprve dostanete produkty přímo z této kategorie, seřazené podle `orderInCategory`.
+Pak následují produkty z první podkategorie a další podle pořadí ve stromu kategorií. Stejně funguje omezení
+[`traverseByEntityProperty`](#traverse-by-entity-property) v kontejneru `referenceProperty`:
 
 ```evitaql
 traverseByEntityProperty(  
@@ -147,11 +148,10 @@ traverseByEntityProperty(
 
 **Poznámka:**
 
-Chování můžete ovlivnit použitím omezení `pickFirstByEntityProperty` nebo `traverseByEntityProperty` ve vašem
-kontejneru `referenceProperty`. `traverseByEntityProperty` můžete použít i pro nehierarchické entity a pro 1:1
-reference. Změní pořadí tak, že entity jsou nejprve řazeny podle vlastnosti entity, na kterou odkazují,
-a pak podle vlastnosti reference samotné. Pro více informací si prohlédněte příklady a podrobnou dokumentaci
-omezení [`traverseByEntityProperty`](#traverse-by-entity-property).
+Chování můžete upravit omezením `pickFirstByEntityProperty` nebo `traverseByEntityProperty` v kontejneru
+`referenceProperty`. Omezení `traverseByEntityProperty` můžete použít i pro nehierarchické entity a pro reference
+s kardinalitou 1:1. Řadí nejprve podle vlastnosti referencované entity a pak podle vlastnosti samotné reference.
+Podrobnosti i příklady najdete u omezení [`traverseByEntityProperty`](#traverse-by-entity-property).
 
 </Note>
 
@@ -166,133 +166,131 @@ pickFirstByEntityProperty(
 <dl>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        jedno nebo více [řadicích omezení](natural.md), která určují pořadí referencí, ze kterých se vybere první
-        z referencí na stejnou entitu, která bude použita pro řazení pomocí `referenceProperty`
+        jedno nebo více [omezení řazení](natural.md), která určují pořadí referencí pro výběr první použitelné
+        reference dané entity, podle níž řadí `referenceProperty`
     </dd>
 </dl>
 
 Omezení řazení `pickFirstByEntityProperty` lze použít pouze v rámci omezení řazení [`referenceProperty`](#reference-property).
-Má smysl pouze v případě, že kardinalita reference je 1:N (i když to není aktivně kontrolováno dotazovacím
-enginem). Toto omezení umožňuje určit pořadí referencí, ze kterých se vybere první z referencí na stejnou entitu,
-která bude použita pro řazení pomocí `referenceProperty`.
+Smysl má pouze u referencí s kardinalitou 1:N, ačkoli evitaDB kardinalitu při vyhodnocování dotazu nekontroluje.
+Omezení určuje, v jakém pořadí se procházejí reference dané entity při výběru první použitelné reference
+pro řazení pomocí `referenceProperty`.
 
-Reference použitá pro řazení entity je vybrána podle následujících pravidel:
+evitaDB vybírá referenci pro řazení entity podle těchto pravidel:
 
-1. Reference entity jsou zvažovány v pořadí daném omezeními `pickFirstByEntityProperty`
-   (podle primárního klíče referencované entity vzestupně, pokud je omezení vynecháno). Reference na
-   stejnou entitu, které může reference s kardinalitou umožňující duplikáty obsahovat, následují v pořadí svých
-   hodnot reprezentativních atributů.
-2. První reference, která má hodnotu řazené vlastnosti, je vybrána. Reference bez hodnoty jsou přeskočeny
-   a entita bez takové reference je zařazena za všechny seřazené, kde o jejím umístění rozhoduje další řadicí omezení
-   dotazu.
+1. Reference entity se procházejí v pořadí podle omezení `pickFirstByEntityProperty`. Pokud omezení neuvedete,
+   řadí se vzestupně podle primárního klíče referencované entity. Pokud kardinalita umožňuje odkazovat na tutéž
+   entitu vícekrát, pořadí těchto referencí určí hodnoty jejich reprezentativních atributů.
+2. Vybere se první reference, která má hodnotu pro řazení. Reference bez hodnoty se přeskočí. Entita, která
+   žádnou takovou referenci nemá, přijde až za všechny seřazené entity. O její pozici rozhodne další omezení řazení.
 3. Omezení [`referenceHaving`](../filtering/references.md#reference-having) zaměřené na stejnou referenci rozhoduje,
-   které entity jsou vráceny, ale nikdy ne, která z jejich referencí je použita pro řazení. Filtrovaná hierarchie
-   omezuje způsobilé reference: [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within) nebo
-   [`hierarchyWithinRoot`](../filtering/hierarchy.md#hierarchy-within-root) na řazené referenci následuje stejná
-   pravidla scope, modifikátoru a filtračního kontejneru jako [traverse ordering](#jak-jsou-entity-umisťovány) níže.
-   Reference mimo tento rozsah jsou přeskočeny před výběrem první reference s hodnotou.
-4. Entity, jejichž vybrané reference mají stejnou hodnotu, jsou řazeny podle svého primárního klíče ve směru
-   řazení (vzestupně pro vzestupné řazení, sestupně pro sestupné), stejně jako u jiných atributů.
+   které entity dotaz vrátí. Výběr jejich referencí pro řazení ovlivní až filtr hierarchie. Omezení
+   [`hierarchyWithin`](../filtering/hierarchy.md#hierarchywithin) nebo
+   [`hierarchyWithinRoot`](../filtering/hierarchy.md#hierarchywithinroot) na řazené referenci se řídí stejnými
+   pravidly pro rozsahy, modifikátory a filtrační kontejnery jako [řazení při procházení hierarchie](#zařazování-entit-do-bloků).
+   Reference mimo takto vymezenou část se při výběru první reference s hodnotou přeskočí.
+4. Při shodě hodnot vybraných referencí určuje pořadí primární klíč entity ve stejném směru jako při řazení
+   podle atributu (vzestupně nebo sestupně).
 
 Tato pravidla platí pro atributy, jejichž hodnoty lze vzájemně porovnávat. Atributy typu
-[`Predecessor`](../../use/data-types.md#predecessor) tvoří řetězce vlastníků v rámci každé referencované entity a lze je
-řadit entitu po entitě, stejně jako to dělá omezení
+[`Predecessor`](../../use/data-types.md#predecessor) tvoří řetězce vlastníků zvlášť pro každou referencovanou entitu.
+Řadit je lze po jednotlivých referencovaných entitách, stejně jako to dělá omezení
 [`traverseByEntityProperty`](#traverse-by-entity-property).
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Detaily: řetězce a přesné řazení při pick-first
+##### Řetězce a přesné řazení při výběru první reference
 
 </NoteTitle>
 
-Pokud není zadáno `pickFirstByEntityProperty` a řazený atribut je řetězec, řetězce následují pořadí
-referencovaných entit a pak pořadí hodnot reprezentativních atributů referencí na stejnou entitu. Pro stejné
-reprezentativní hodnoty předchází řetězec živých entit řetězci archivovaných.
+Pokud neuvedete `pickFirstByEntityProperty` a řadíte podle atributu s řetězcem, pořadí řetězců určují
+nejprve referencované entity a pak hodnoty reprezentativních atributů referencí na stejnou entitu.
+Při shodě reprezentativních hodnot má řetězec živých entit přednost před řetězcem archivovaných.
 
-[`attributeSetExact`](constant.md#přesné-pořadí-hodnot-atributů-entit) při pick-first a
+[`attributeSetExact`](constant.md#přesné-pořadí-hodnot-atributů-entit) při výběru první reference a
 [`attributeSetInFilter`](constant.md#přesné-pořadí-hodnot-atributů-entit-použité-ve-filtru) uvnitř jakéhokoli řazení
 referencí fungují pouze tehdy, když dotaz zúží řazenou referenci na jedinou referencovanou entitu, například filtrováním
-pomocí `referenceHaving`. Jinak dotaz selže s chybou požadující právě jeden index. Blokové přesné řazení
-[`traverseByEntityProperty`](#jak-jsou-entity-umisťovány) takové omezení nemá.
+pomocí `referenceHaving`. Jinak dotaz skončí chybou, která upozorní, že je potřeba právě jeden index.
+Přesné řazení po blocích [`traverseByEntityProperty`](#zařazování-entit-do-bloků) takové omezení nemá.
 
 </Note>
 
-Rozšiřme náš předchozí příklad o produkty, které odkazují jak na skupinu "sale", tak na "new":
+Rozšiřme předchozí příklad o produkty, které odkazují jak na skupinu „sale“, tak na „new“:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Dotaz na produkty ve skupinách "sale" nebo "new" seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple.evitaql)
+[Dotaz na produkty ve skupinách „sale“ nebo „new“ seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam produktů ve skupinách "sale" nebo "new" seřazených podle řetězce předchůdců
+##### Produkty ve skupinách „sale“ nebo „new“ seřazené podle řetězce předchůdců
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Seznam produktů ve skupinách "sale" nebo "new" seřazených podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple.evitaql.md)</MDInclude>
+<MDInclude>[Produkty ve skupinách „sale“ nebo „new“ seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Seznam produktů ve skupinách "sale" nebo "new" seřazených podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple.graphql.json.md)</MDInclude>
+<MDInclude>[Produkty ve skupinách „sale“ nebo „new“ seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Seznam produktů ve skupinách "sale" nebo "new" seřazených podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple.rest.json.md)</MDInclude>
+<MDInclude>[Produkty ve skupinách „sale“ nebo „new“ seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
-Výsledek bude obsahovat nejprve produkty ze skupiny "new", která má nejnižší primární klíč. Poté budou následovat
-produkty ze skupiny "sale". Pořadí produktů v každé skupině určí atribut `orderInGroup`. Takto se běžně postupuje
-u referencí, které cílí na nehierarchické entity.
+Výsledek začne produkty ze skupiny „new“, která má nejnižší primární klíč. Potom následují produkty ze skupiny
+„sale“. Pořadí produktů v každé skupině určuje atribut `orderInGroup`. Jde o běžné chování u referencí
+na nehierarchické entity.
 
-Pokud chceme změnit pořadí skupin, můžeme použít řadicí omezení `pickFirstByEntityProperty` a explicitně
-určit pořadí skupin. Například pokud chceme nejprve vypsat produkty ve skupině "sale", použijeme
+Pořadí skupin můžeme zadat přímo pomocí omezení `pickFirstByEntityProperty`. Pokud například chceme
+vypsat nejprve produkty ze skupiny „sale“, použijeme
 následující dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Dotaz na produkty ve skupinách "sale" nebo "new" seřazené podle řetězce předchůdců s explicitním řazením](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple-explicit.evitaql)
+[Dotaz na produkty ve skupinách „sale“ nebo „new“ řazené podle řetězce předchůdců, s výslovně určeným pořadím skupin](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple-explicit.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam produktů ve skupinách "sale" nebo "new" seřazených podle řetězce předchůdců s explicitním řazením skupin
+##### Produkty ze skupin „sale“ a „new“ podle řetězce předchůdců a zadaného pořadí skupin
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Seznam produktů ve skupinách "sale" nebo "new" seřazených podle řetězce předchůdců s explicitním řazením skupin](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple-explicit.evitaql.md)</MDInclude>
+<MDInclude>[Produkty ze skupin „sale“ a „new“ podle řetězce předchůdců a zadaného pořadí skupin](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple-explicit.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Seznam produktů ve skupinách "sale" nebo "new" seřazených podle řetězce předchůdců s explicitním řazením skupin](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple-explicit.graphql.json.md)</MDInclude>
+<MDInclude>[Produkty ze skupin „sale“ a „new“ podle řetězce předchůdců a zadaného pořadí skupin](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple-explicit.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Seznam produktů ve skupinách "sale" nebo "new" seřazených podle řetězce předchůdců s explicitním řazením skupin](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple-explicit.rest.json.md)</MDInclude>
+<MDInclude>[Produkty ze skupin „sale“ a „new“ podle řetězce předchůdců a zadaného pořadí skupin](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-multiple-explicit.rest.json.md)</MDInclude>
 
 </LS>
 
-Pokud je produkt v obou skupinách, prioritu má skupina "sale" a ta bude použita pro řazení. Můžete použít různé
-řadicí omezení a upravit řazení podle svých potřeb.
+Pokud je produkt v obou skupinách, pro řazení má přednost skupina „sale“. Pořadí můžete přizpůsobit
+dalšími omezeními řazení.
 
 </Note>
 
@@ -308,52 +306,51 @@ traverseByEntityProperty(
 <dl>
     <dt>argument:enum(DEPTH_FIRST|BREADTH_FIRST)?</dt>
     <dd>
-        volitelný argument, který určuje režim procházení referencí, výchozí hodnota je `DEPTH_FIRST`
+        volitelný argument určující režim procházení referencí. Výchozí hodnota je `DEPTH_FIRST`
     </dd>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        jedno nebo více [řadicích omezení](natural.md), která mění pořadí procházení referencí
-        řazené entity před aplikací řazení `referenceProperty`
+        jedno nebo více [omezení řazení](natural.md), která mění pořadí procházení referencí řazené entity
+        před použitím omezení `referenceProperty`
     </dd>
 </dl>
 
-Řadicí omezení `traverseByEntityProperty` lze použít pouze s omezením řazení [`referenceProperty`](#reference-property).
+Omezení řazení `traverseByEntityProperty` lze použít pouze s omezením [`referenceProperty`](#reference-property).
 Vrácené entity řadí nejprve podle entit, na které odkazují, a teprve poté podle hodnoty vlastnosti reference.
-Pokud je referencovaná entita hierarchická, můžete určit, zda má být hierarchie procházená v [hloubce-první](https://en.wikipedia.org/wiki/Depth-first_search)
-nebo [šířce-první](https://en.wikipedia.org/wiki/Breadth-first_search) pořadí.
+Pokud je referencovaná entita hierarchická, můžete určit, zda se hierarchie prochází
+[do hloubky](https://en.wikipedia.org/wiki/Depth-first_search) nebo [do šířky](https://en.wikipedia.org/wiki/Breadth-first_search).
 
-### Jak jsou entity umisťovány
+### Zařazování entit do bloků
 
-Výsledek si představte jako sekvenci *bloků*, jeden pro každou referencovanou entitu. Pořadí výsledku určují dvě věci,
-které můžete ovlivnit:
+Výsledek si představte jako posloupnost *bloků*, po jednom pro každou referencovanou entitu. Můžete určit jak pořadí
+bloků, tak pořadí entit uvnitř nich:
 
-- **Pořadí bloků** je pořadí referencovaných entit. Řadicí omezení uvnitř
-  `traverseByEntityProperty` je řadí – podle primárního klíče, atributu referencované entity atd. U
-  hierarchické entity režim procházení také určuje, zda děti uzlu následují ihned po něm
+- **Pořadí bloků** odpovídá pořadí referencovaných entit. Řadí je omezení uvnitř
+  `traverseByEntityProperty`, například podle primárního klíče nebo atributu referencované entity.
+  V hierarchii režim procházení také určuje, zda se na potomky uzlu přejde hned po něm
   (`DEPTH_FIRST`), nebo až po všech uzlech jeho úrovně (`BREADTH_FIRST`).
-- **Pořadí uvnitř bloku** určuje řadicí omezení, které následuje za `traverseByEntityProperty` v
-  `referenceProperty`, typicky atribut reference jako `orderInCategory`. Entity se stejnou hodnotou
-  jsou řazeny podle svého primárního klíče ve směru řazení.
+- **Pořadí uvnitř bloku** určuje omezení řazení, které v `referenceProperty` následuje za
+  `traverseByEntityProperty`. Obvykle řadí podle atributu reference, například `orderInCategory`.
+  Při shodě rozhodne primární klíč entity ve stejném směru řazení.
 
-Entita může odkazovat na více entit, ale je vrácena pouze jednou. Je umístěna do **prvního bloku, v pořadí bloků,
-ve kterém má referenci s hodnotou pro řazení**. Reference bez této hodnoty entitu neumístí, ta pak čeká na pozdější blok.
-Entity, které žádný blok neumístí, následují za všemi bloky v pořadí určeném dalším řadicím omezením dotazu.
+Dotaz vrátí každou entitu jen jednou, i když odkazuje na více entit. Zařadí ji do **prvního bloku, ve kterém má
+referenci s hodnotou pro řazení**. Pokud reference hodnotu nemá, může se entita zařadit v některém z dalších bloků.
+Entity, které se nezařadí do žádného bloku, následují až za nimi. Jejich pořadí určuje další omezení řazení v dotazu.
 
 Pouze hierarchický filtr omezuje, které referencované entity dostanou blok:
 
-- Pokud dotaz filtruje podle [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within) nebo
-  [`hierarchyWithinRoot`](../filtering/hierarchy.md#hierarchy-within-root) na stejné referenci, blok dostanou pouze entity
-  z filtrované části hierarchie. Produkt uvedený v kategorii je pak řazen v rámci podstromu této kategorie, i když
+- Pokud dotaz filtruje podle [`hierarchyWithin`](../filtering/hierarchy.md#hierarchywithin) nebo
+  [`hierarchyWithinRoot`](../filtering/hierarchy.md#hierarchywithinroot) na stejné referenci, blok dostanou pouze entity
+  z filtrované části hierarchie. Produkt se pak řadí v rámci podstromu vybrané kategorie, i když
   patří také do kategorie, která je ve stromu dříve.
 - Bez takového filtru dostane blok každá referencovaná entita. Zejména
-  [`referenceHaving`](../filtering/references.md#reference-having) pouze vybírá, které entity budou vráceny:
-  entita může být umístěna podle reference na entitu, kterou filtr nevyžadoval.
+  [`referenceHaving`](../filtering/references.md#reference-having) vybírá jen entity, které dotaz vrátí.
+  Entita se může zařadit i podle reference na entitu, kterou filtr nevyžadoval.
 
 Entita může také odkazovat na *stejnou* entitu vícekrát, pokud kardinalita reference umožňuje duplikáty.
-Všechny tyto reference spadají do bloku této jedné referencované entity a entita je řazena pouze podle jedné z nich:
-té reference, která má nejnižší hodnoty [reprezentativních atributů](../../use/schema.md#kardinalita-referencí) mezi těmi,
-které mají hodnotu pro řazení. Žádné omezení dotazu tuto volbu nemění – rozhodují vaše data: pokud má rozhodovat
-konkrétní reference, nastavte atribut pro řazení pouze na ni.
+Všechny tyto reference patří do jednoho bloku. Pro řazení se použije jediná, která má mezi referencemi s hodnotou
+pro řazení nejnižší hodnoty [reprezentativních atributů](../../use/schema.md#kardinalita-referencí).
+O výběru rozhodují data. Pokud chcete použít konkrétní referenci, nastavte atribut pro řazení pouze na ní.
 
 Následující příklady ukazují každé z těchto pravidel na několika produktech v tomto stromu kategorií, kde primární klíče
 kategorií jsou v závorkách:
@@ -381,7 +378,7 @@ orderBy(
 
 <NoteTitle toggles="true">
 
-##### Příklad: entita ve více kategoriích a pořadí bloků
+##### Pořadí bloků u entit ve více kategoriích
 
 </NoteTitle>
 
@@ -392,18 +389,18 @@ orderBy(
 | C       | Cables: 1, Phones: 2             |
 | D       | Phones: 3                        |
 
-S `DEPTH_FIRST` následují bloky pořadí Accessories, Cables, Cases, Phones:
+S `DEPTH_FIRST` následují bloky v pořadí Accessories, Cables, Cases, Phones:
 
-- *Accessories* umístí B.
-- *Cables* umístí C (1) a pak A (2).
-- *Cases* nikoho neumístí.
-- *Phones* umístí D. B a C také odkazují na Phones, ale už byly umístěny.
+- Do bloku *Accessories* se zařadí B.
+- Do bloku *Cables* se zařadí C (1) a pak A (2).
+- Blok *Cases* zůstane prázdný.
+- Do bloku *Phones* se zařadí D. B a C také odkazují na Phones, ale už jsou v dřívějších blocích.
 
 Výsledek je **B, C, A, D**.
 
-S `BREADTH_FIRST` jdou nejprve kořenové kategorie, takže bloky následují pořadí Accessories, Phones, Cables,
-Cases. *Phones* nyní předchází *Cables* a umístí C (2) a D (3), takže výsledek je **B, C, D, A**. Stejná data
-dají jiný výsledek, protože se změnilo pořadí bloků.
+S `BREADTH_FIRST` jsou první kořenové kategorie. Pořadí bloků je Accessories, Phones, Cables, Cases.
+Do bloku *Phones* se teď C (2) a D (3) zařadí dříve, než přijde na řadu *Cables*. Výsledek je **B, C, D, A**.
+Stejná data dají jiný výsledek, protože se změnilo pořadí bloků.
 
 </Note>
 
@@ -411,7 +408,7 @@ dají jiný výsledek, protože se změnilo pořadí bloků.
 
 <NoteTitle toggles="true">
 
-##### Příklad: reference bez hodnoty pro řazení
+##### Reference bez hodnoty pro řazení
 
 </NoteTitle>
 
@@ -421,12 +418,13 @@ dají jiný výsledek, protože se změnilo pořadí bloků.
 | E       | Cables: *(žádná)*, Phones: 2     |
 | F       | Cases: *(žádná)*                 |
 
-Dotaz také řadí podle primárního klíče po referenci:
+Za omezením řazení podle reference je v dotazu ještě řazení podle primárního klíče:
 `orderBy(referenceProperty("categories", ...), entityPrimaryKeyNatural(ASC))`.
 
-- *Cables* umístí A. E také odkazuje na Cables, ale tato reference nemá `orderInCategory`, takže E čeká.
-- *Phones* umístí E podle jeho druhé reference.
-- F nemá žádnou referenci s hodnotou, takže ho neumístí žádný blok. Následuje za všemi bloky, řazen podle primárního klíče.
+- Do bloku *Cables* se zařadí A. E také odkazuje na Cables, ale tato reference nemá `orderInCategory`,
+  takže se E zatím nezařadí.
+- Do bloku *Phones* se E zařadí podle své druhé reference.
+- F nemá referenci s hodnotou pro řazení. Objeví se až za všemi bloky, kde pořadí určuje primární klíč.
 
 Výsledek je **A, E, F**.
 
@@ -436,7 +434,7 @@ Výsledek je **A, E, F**.
 
 <NoteTitle toggles="true">
 
-##### Příklad: hierarchický filtr omezuje bloky, `referenceHaving` ne
+##### Omezení bloků hierarchickým filtrem a chování `referenceHaving`
 
 </NoteTitle>
 
@@ -445,15 +443,15 @@ Výsledek je **A, E, F**.
 | G       | Cables: 1, Cases: 3              |
 | H       | Cases: 2                         |
 
-Vypisujete produkty kategorie *Cases* a chcete je v pořadí v této kategorii.
+Chcete vypsat produkty z kategorie *Cases* podle jejich pořadí v této kategorii.
 
-S `filterBy(hierarchyWithin("categories", entityPrimaryKeyInSet(3)))` dostane blok pouze *Cases*. Umístí H (2)
-a pak G (3), takže výsledek je **H, G**.
+S `filterBy(hierarchyWithin("categories", entityPrimaryKeyInSet(3)))` vznikne blok pouze pro *Cases*.
+Nejprve se do něj zařadí H (2) a pak G (3), takže výsledek je **H, G**.
 
-S `filterBy(referenceHaving("categories", entityPrimaryKeyInSet(3)))` jsou vráceny stejné dva produkty, ale každý
-kategorie dostane blok. *Cables* je první a umístí G podle jeho reference na Cables, *Cases* umístí H, takže výsledek
-je **G, H**. G je řazen podle pozice v kategorii, o kterou jste nežádali. Chcete-li řadit produkty jedné kategorie
-podle pořadí v této kategorii, filtrujte podle `hierarchyWithin`.
+S `filterBy(referenceHaving("categories", entityPrimaryKeyInSet(3)))` dotaz vrátí stejné dva produkty, ale blok
+vznikne pro každou kategorii. Do dřívějšího bloku *Cables* se zařadí G podle své reference na Cables. Do bloku
+*Cases* se zařadí H. Výsledek je **G, H**, protože G se řadí podle pozice v jiné než vyžádané kategorii.
+Chcete-li řadit produkty jedné kategorie podle pořadí v této kategorii, filtrujte podle `hierarchyWithin`.
 
 </Note>
 
@@ -461,7 +459,7 @@ podle pořadí v této kategorii, filtrujte podle `hierarchyWithin`.
 
 <NoteTitle toggles="true">
 
-##### Příklad: více referencí na stejnou entitu
+##### Více referencí na stejnou entitu
 
 </NoteTitle>
 
@@ -484,14 +482,14 @@ orderBy(
 | L       | `web`: 2                                        |
 | M       | `app`: *(žádná)*, `web`: 3                      |
 
-Reference jednoho produktu na *Sale* se zkouší v pořadí hodnot `channel`, `app` před `web`, a první s `orderInGroup`
-je použita:
+evitaDB prochází reference produktu na *Sale* v pořadí podle hodnoty `channel`, takže `app` předchází `web`.
+Použije první referenci s hodnotou `orderInGroup`:
 
-- K je řazen podle 5, z jeho reference `app`. Reference `web` s 1 se nepoužije.
-- L je řazen podle 2.
-- M má v referenci `app` žádnou hodnotu, takže je řazen podle 3 z reference `web`.
+- K se řadí podle hodnoty 5 z reference `app`. Reference `web` s hodnotou 1 se nepoužije.
+- L se řadí podle hodnoty 2.
+- Reference `app` produktu M nemá hodnotu, takže se M řadí podle hodnoty 3 z reference `web`.
 
-Výsledek je **L, M, K**. Pokud má rozhodovat reference `web`, nastavte `orderInGroup` pouze na ně.
+Výsledek je **L, M, K**. Pokud mají rozhodovat reference `web`, nastavte `orderInGroup` pouze na nich.
 
 </Note>
 
@@ -499,61 +497,64 @@ Výsledek je **L, M, K**. Pokud má rozhodovat reference `web`, nastavte `orderI
 
 <NoteTitle toggles="true">
 
-##### Detailní pravidla
+##### Podrobná pravidla řazení
 
 </NoteTitle>
 
-Následující pravidla přesně popisují výše uvedené chování. *Vlastník* je entita, která je vrácena; *řádek* je jedna z jejích
-referencí na referencovanou entitu, nazývanou *cíl*. Oba způsoby, jak může engine dotaz vyhodnotit – procházením indexů
-nebo řazením přednačtených entit – dodržují stejná pravidla, včetně stránek, které překračují hranice bloků.
+*Vlastník* je entita, kterou dotaz vrátí. *Řádek* je jedna z jejích referencí a *cíl* je entita, na kterou tato
+reference ukazuje. Stejná pravidla platí při procházení indexů i při řazení předem načtených entit. Platí také
+pro stránky výsledků, které zasahují do více bloků.
 
-1. Filtrovaná hierarchie omezuje procházení. [`hierarchyWithin`](../filtering/hierarchy.md#hierarchy-within) nebo
-   [`hierarchyWithinRoot`](../filtering/hierarchy.md#hierarchy-within-root) na řazené referenci poskytuje
-   vyřešenou množinu uzlů, včetně [`excluding`](../filtering/hierarchy.md#excluding),
-   [`excludingRoot`](../filtering/hierarchy.md#excluding-root), [`having`](../filtering/hierarchy.md#having),
-   [`anyHaving`](../filtering/hierarchy.md#any-having) a
-   [`directRelation`](../filtering/hierarchy.md#direct-relation). Pro referenci `hierarchyWithin(..., directRelation())` zahrnuje i samotné nadřazené uzly. Omezení musí být dosaženo z [`filterBy`](../basics.md#filtrování) přes [`and`](../filtering/logical.md#and),
-   [`inScope`](../filtering/behavioral.md#in-scope) nebo [`userFilter`](../filtering/behavioral.md#uživatelský-filtr);
+1. Filtrovaná hierarchie omezuje procházení. [`hierarchyWithin`](../filtering/hierarchy.md#hierarchywithin) nebo
+   [`hierarchyWithinRoot`](../filtering/hierarchy.md#hierarchywithinroot) na řazené referenci určuje výslednou
+   množinu uzlů se zohledněním [`excluding`](../filtering/hierarchy.md#excluding),
+   [`excludingRoot`](../filtering/hierarchy.md#excludingroot), [`having`](../filtering/hierarchy.md#having),
+   [`anyHaving`](../filtering/hierarchy.md#anyhaving) a
+   [`directRelation`](../filtering/hierarchy.md#directrelation). U reference zahrnuje
+   `hierarchyWithin(..., directRelation())` i samotné nadřazené uzly. Od [`filterBy`](../basics.md#filtrování)
+   smí cesta k omezení vést pouze přes [`and`](../filtering/logical.md#and),
+   [`inScope`](../filtering/behavioral.md#v-rozsahu) nebo [`userFilter`](../filtering/behavioral.md#uživatelský-filtr);
    omezení pod [`or`](../filtering/logical.md#or) nebo [`not`](../filtering/logical.md#not) neomezují
-   procházení. Omezení uvnitř `inScope` platí pouze pro tento scope; ostatní scope zůstávají neomezené, pokud nemají
-   vlastní omezení. Více souběžných hierarchických omezení přispívá sjednocením svých množin uzlů, protože každé může být
-   splněno jiným řádkem. Bez kvalifikujícího hierarchického omezení je způsobilý každý cíl referencovaný ve scopech,
-   které řazení zpracovává. [`referenceHaving`](../filtering/references.md#reference-having) vybírá vlastníky a
-   nikdy nezužuje procházení; [`facetHaving`](../filtering/references.md#facet-having) jej také nezužuje.
-2. Pro každý cíl je jeden blok. Obsahuje všechny řádky na tento cíl, bez ohledu na jejich reprezentativní atributy,
-   ze scope, které řazení zpracovává. [`inScope`](behavioral.md#in-scope) řazení ponechá vlastníky jiných scope
-   pro další řadič. Cíl je navštíven ve stromu hierarchie svého vlastního scope, nejprve živý strom, pak archivní strom,
-   i když jeho vlastníci mají jiný scope. Vnořené řazení cílů používá cíle, které procházení navštíví,
-   včetně předků potřebných pro průchod hierarchií; nezmenšuje se na cíle vybraných vlastníků.
-3. V každém bloku je vlastník reprezentován svým prvním řádkem na tento cíl, který nese hodnotu, podle které se řadí.
-   Řádky jednoho vlastníka na jeden cíl se zkouší ve vzestupném pořadí hodnot reprezentativních atributů. Řádek
-   bez hodnoty předá vlastníka dalšímu řádku. Vlastníci jsou řazeni podle svých reprezentativních hodnot, při shodě
-   podle primárního klíče vlastníka ve směru řazení. Vlastníci různých scope jsou sloučeni podle stejných pravidel.
+   procházení. Omezení uvnitř `inScope` platí pouze pro daný rozsah. Ostatní rozsahy může zúžit jejich vlastní
+   omezení. U více hierarchických omezení spojených logickou spojkou AND se množiny uzlů sjednotí, protože každé
+   omezení může splnit jiný řádek. Bez odpovídajícího hierarchického omezení se bere v úvahu každý cíl,
+   na který vedou reference ve zpracovávaných rozsazích. [`referenceHaving`](../filtering/references.md#reference-having)
+   vybírá vlastníky. Procházení nezužuje ani toto omezení, ani [`facetHaving`](../filtering/references.md#facet-having).
+2. Na každý cíl připadá jeden blok. Obsahuje všechny řádky odkazující na tento cíl ze zpracovávaných rozsahů
+   bez ohledu na jejich reprezentativní atributy. Omezení řazení [`inScope`](behavioral.md#in-scope) přenechá
+   vlastníky z jiných rozsahů dalšímu omezení řazení. Každý cíl se prochází ve stromu hierarchie svého rozsahu,
+   i když jeho vlastníci patří do jiného rozsahu. Přednost má živý strom před archivním. Vnořené řazení cílů
+   pracuje se všemi navštívenými cíli včetně předků potřebných k průchodu hierarchií.
+3. V každém bloku zastupuje vlastníka první z jeho řádků odkazujících na daný cíl, který má hodnotu pro řazení.
+   Tyto řádky evitaDB prochází vzestupně podle hodnot reprezentativních atributů a řádky bez hodnoty pro řazení
+   přeskočí. Vlastníky seřadí podle hodnot pro řazení z vybraných řádků, při shodě podle primárního klíče vlastníka
+   ve stejném směru řazení. Podle těchto pravidel sloučí i vlastníky z různých rozsahů.
    Pro [`entityPrimaryKeyNatural`](comparable.md#přirozené-řazení-podle-primárního-klíče) mají všichni vlastníci v bloku stejný primární
    klíč cíle, takže jejich vlastní primární klíče určují pořadí v požadovaném směru.
-4. Vlastník bez hodnotného řádku pro vnořený řadič přechází na další vnořený řadič v bloku. Totéž platí pro vlastníka
-   mimo scope kontejneru `inScope` obalujícího tento řadič a vlastníka scope, který neindexuje řazený
-   [sortable attribute compound](../../use/schema.md#složené-řaditelné-atributy). Pokud jej neumístí žádný vnořený
-   řadič, zůstává pro pozdější bloky. Vlastník umístěný v jednom bloku je vrácen pouze jednou; ten, kterého neumístí
-   žádný blok, jde na další řadicí omezení po traverse. Tato pravidla platí i pro blok s jediným vlastníkem.
+4. Pokud žádný řádek vlastníka nemá hodnotu pro dané vnořené omezení řazení, rozhodne další vnořené omezení
+   v bloku. Stejně se postupuje u vlastníka mimo rozsah kontejneru `inScope`, který toto omezení obsahuje, nebo
+   u vlastníka z rozsahu bez indexu pro daný [složený atribut pro řazení](../../use/schema.md#složené-atributy-pro-řazení).
+   Pokud ho nezařadí žádné vnořené omezení, přijde na řadu v dalších blocích. Vlastníka zařazeného do bloku
+   dotaz vrátí jen jednou. Pro vlastníky mimo všechny bloky rozhodne další omezení řazení po procházení.
+   Stejná pravidla platí i v bloku s jediným vlastníkem.
 5. [`attributeSetExact`](constant.md#přesné-pořadí-hodnot-atributů-entit) funguje blok po bloku. Používá první
-   hodnotný řádek z pravidla 3, i když tato hodnota není v seznamu a pozdější řádek má hodnotu v seznamu. Seznamové
-   hodnoty jdou první v pořadí seznamu, při shodě podle vzestupného primárního klíče vlastníka. Neseznamová nebo
-   chybějící hodnota předá vlastníka dalšímu vnořenému řadiči a pokud stále není umístěn, pozdějším blokům. Blok
-   bez žádné hodnoty atributu nevybírá nic.
+   řádek s hodnotou podle pravidla 3, i když jeho hodnota v seznamu není a hodnota z pozdějšího řádku v něm je.
+   Hodnoty ze seznamu mají přednost a řadí se podle něj. Při shodě rozhoduje primární klíč vlastníka vzestupně.
+   S hodnotou mimo seznam nebo bez hodnoty vlastník přejde k dalšímu vnořenému omezení, případně do pozdějších
+   bloků. Pokud atribut nemá v celém bloku žádnou hodnotu, tento blok nikoho nezařadí.
 6. Řetězce [`Predecessor`](../../use/data-types.md#predecessor) zachovávají své pořadí v rámci každého bloku.
-   Pokud řádky s různými hodnotami reprezentativních atributů přispívají řetězci, první řádek, který může řetězec
-   umístit, reprezentuje vlastníka: nižší reprezentativní hodnoty předcházejí vyšším, a pro stejné hodnoty
-   předchází živý řetězec archivnímu.
+   Pokud do bloku přispívají řetězce řádků s různými hodnotami reprezentativních atributů, vlastníka zastupuje
+   první řádek, podle něhož ho lze v řetězci zařadit. Nižší hodnoty reprezentativních atributů mají přednost
+   a při shodě má živý řetězec přednost před archivním.
 
 </Note>
 
-Toto chování je nejlépe ilustrováno následujícím příkladem. Vypišme produkty v kategorii 'Accessories' v pořadí
-podle atributu `orderInCategory` na referenci kategorie:
+V následujícím příkladu vypíšeme produkty v kategorii „Accessories“ podle atributu `orderInCategory`
+na referenci na kategorii:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Dotaz na produkty v kategorii "Accessories" seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-hierarchy.evitaql)
+[Dotaz na produkty v kategorii „Accessories“ seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-hierarchy.evitaql)
 
 </SourceCodeTabs>
 
@@ -561,49 +562,48 @@ podle atributu `orderInCategory` na referenci kategorie:
 
 <NoteTitle toggles="true">
 
-##### Seznam produktů v kategorii "Accessories" seřazených podle řetězce předchůdců
+##### Produkty v kategorii „Accessories“ seřazené podle řetězce předchůdců
 
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Seznam produktů v kategorii "Accessories" seřazených podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-hierarchy.evitaql.md)</MDInclude>
+<MDInclude>[Produkty v kategorii „Accessories“ seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-hierarchy.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Seznam produktů v kategorii "Accessories" seřazených podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-hierarchy.graphql.json.md)</MDInclude>
+<MDInclude>[Produkty v kategorii „Accessories“ seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-hierarchy.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Seznam produktů v kategorii "Accessories" seřazených podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-hierarchy.rest.json.md)</MDInclude>
+<MDInclude>[Produkty v kategorii „Accessories“ seřazené podle řetězce předchůdců](/documentation/user/en/query/ordering/examples/reference/reference-attribute-natural-hierarchy.rest.json.md)</MDInclude>
 
 </LS>
 
-Výsledek bude nejprve obsahovat produkty v kategorii *Accessories*, seřazené podle `orderInCategory` od nejvyššího po nejnižší,
-pak produkty v kategorii *Christmas electronics* (která je prvním potomkem kategorie *Accessories* s
-nejnižším primárním klíčem), pak produkty v kategorii *Smart wearable* (která nemá přímo související produkty),
-pak produkty v kategorii *Bands* (která je prvním potomkem kategorie *Smart wearable*) a tak dále.
+Ve výsledku budou nejprve produkty v kategorii *Accessories*, seřazené sestupně podle `orderInCategory`.
+Pak následují produkty z kategorie *Christmas electronics*, prvního potomka kategorie *Accessories* s nejnižším
+primárním klíčem. Dále je na řadě *Smart wearable*, kam přímo nepatří žádný produkt, za ní její první
+podkategorie *Bands* a tak dále.
 Pořadí odpovídá pořadí kategorií na následujícím obrázku:
 
 ![dynamic-tree.png](../../../en/query/requirements/assets/dynamic-tree.png)
 
-Pokud produkt spadá jak do kategorie **Christmas** electronics, tak **Smart wearable**, bude uveden pouze jednou.
-Je to proto, že v tomto dotazu se k procházení hierarchie používá primární klíč kategorie.
+Pokud produkt patří do kategorií **Christmas** electronics i **Smart wearable**, dotaz ho vrátí jen jednou.
+V tomto dotazu procházíme hierarchii podle primárního klíče kategorie.
 
 </Note>
 
-Zde je další příklad: chceme vypsat produkty v kategorii *Accessories* v určitém pořadí. Toto pořadí je založeno
-na atributu `orderInCategory` na referenci ke kategorii. Ale chceme procházet hierarchii
-[šířkově-prvním způsobem](https://en.wikipedia.org/wiki/Breadth-first_search), kde by každá úroveň hierarchie měla být řazena
-nejprve podle atributu `order` kategorie:
+V dalším příkladu opět vypíšeme produkty z kategorie *Accessories* podle atributu `orderInCategory`
+na referenci na kategorii. Hierarchii tentokrát projdeme [do šířky](https://en.wikipedia.org/wiki/Breadth-first_search).
+Na každé úrovni nejprve seřadíme kategorie podle jejich atributu `order`:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Seznam produktů šířkově-prvně podle pořadí v kategorii v pořadí kategorií](/documentation/user/en/query/ordering/examples/reference/reference-traverse-by.evitaql)
+[Produkty podle pořadí v kategoriích procházených do šířky](/documentation/user/en/query/ordering/examples/reference/reference-traverse-by.evitaql)
 
 </SourceCodeTabs>
 
@@ -611,28 +611,28 @@ nejprve podle atributu `order` kategorie:
 
 <NoteTitle toggles="true">
 
-##### Výsledek výpisu produktů podle pořadí v kategorii v šířkově-prvním pořadí kategorií
+##### Výsledek řazení produktů při procházení kategorií do šířky
 </NoteTitle>
 
 <LS to="e,j">
 
-<MDInclude sourceVariable="recordData">[Výsledek výpisu produktů podle pořadí v kategorii v šířkově-prvním pořadí kategorií](/documentation/user/en/query/ordering/examples/reference/reference-traverse-by.evitaql.json.md)</MDInclude>
+<MDInclude sourceVariable="recordData">[Výsledek řazení produktů při procházení kategorií do šířky](/documentation/user/en/query/ordering/examples/reference/reference-traverse-by.evitaql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Výsledek výpisu produktů podle pořadí v kategorii v šířkově-prvním pořadí kategorií](/documentation/user/en/query/ordering/examples/reference/reference-traverse-by.graphql.json.md)</MDInclude>
+<MDInclude>[Výsledek řazení produktů při procházení kategorií do šířky](/documentation/user/en/query/ordering/examples/reference/reference-traverse-by.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Výsledek výpisu produktů podle pořadí v kategorii v šířkově-prvním pořadí kategorií](/documentation/user/en/query/ordering/examples/reference/reference-traverse-by.rest.json.md)</MDInclude>
+<MDInclude>[Výsledek řazení produktů při procházení kategorií do šířky](/documentation/user/en/query/ordering/examples/reference/reference-traverse-by.rest.json.md)</MDInclude>
 
 </LS>
 
-Jak vidíte, můžete si uspořádat pořadí entit a referencí v hierarchii dle libosti.
+Pořadí entit i referencí v hierarchii tak můžete přizpůsobit svým potřebám.
 
 </Note>
 
@@ -647,49 +647,49 @@ entityProperty(
 <dl>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        jedno nebo více [řadicích omezení](natural.md), která určují řazení podle atributů referencované entity
+        jedno nebo více [omezení řazení](natural.md), která určují řazení podle atributů referencované entity
     </dd>
 </dl>
 
-Řadicí omezení `entityProperty` lze použít pouze v rámci požadavku [`referenceContent`](../requirements/fetching.md#referenční-obsah).
-Umožňuje změnit kontext řazení reference z atributů samotné reference na atributy entity, na kterou reference ukazuje.
+Omezení řazení `entityProperty` lze použít pouze v požadavku [`referenceContent`](../requirements/fetching.md#obsah-referencí).
+Přepíná řazení z atributů samotné reference na atributy referencované entity.
 
-Jinými slovy, pokud má entita `Product` více referencí na entity `ParameterValue`, můžete tyto
-reference seřadit například podle atributu `order` nebo `name` entity `ParameterValue`. Podívejme se na příklad:
+Pokud má například entita `Product` více referencí na entity `ParameterValue`, můžete je seřadit
+podle atributu `order` nebo `name` entity `ParameterValue`:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získat produkt s parametry seřazenými podle priority](/documentation/user/en/query/ordering/examples/reference/entity-property.evitaql)
+[Dotaz na produkt s hodnotami parametrů seřazenými podle názvu](/documentation/user/en/query/ordering/examples/reference/entity-property.evitaql)
 </SourceCodeTabs>
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Získat produkt s hodnotami parametrů seřazenými podle názvu
+##### Produkt s hodnotami parametrů seřazenými podle názvu
 </NoteTitle>
 
 <LS to="e,j">
 
-<MDInclude sourceVariable="recordData.0">[Získat produkt s parametry seřazenými podle názvu](/documentation/user/en/query/ordering/examples/reference/entity-property.evitaql.json.md)</MDInclude>
+<MDInclude sourceVariable="recordData.0">[Produkt s hodnotami parametrů seřazenými podle názvu](/documentation/user/en/query/ordering/examples/reference/entity-property.evitaql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Získat produkt s parametry seřazenými podle názvu](/documentation/user/en/query/ordering/examples/reference/entity-property.graphql.json.md)</MDInclude>
+<MDInclude>[Produkt s hodnotami parametrů seřazenými podle názvu](/documentation/user/en/query/ordering/examples/reference/entity-property.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Získat produkt s parametry seřazenými podle názvu](/documentation/user/en/query/ordering/examples/reference/entity-property.rest.json.md)</MDInclude>
+<MDInclude>[Produkt s hodnotami parametrů seřazenými podle názvu](/documentation/user/en/query/ordering/examples/reference/entity-property.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
-## Vlastnost skupiny entit
+## Entity group property
 
 ```evitaql-syntax
 entityGroupProperty(
@@ -700,17 +700,20 @@ entityGroupProperty(
 <dl>
     <dt>constraint:orderingConstraint+</dt>
     <dd>
-        jeden nebo více [řadicích omezení](natural.md), která určují řazení podle atributů odkazované skupiny entit
+        jedno nebo více [omezení řazení](natural.md), která určují řazení podle atributů referencované skupiny entit
     </dd>
 </dl>
 
-Řadicí omezení `entityGroupProperty` lze použít pouze v rámci požadavku [`referenceContent`](../requirements/fetching.md#referenční-obsah). Umožňuje změnit kontext řazení referencí z atributů samotné reference na atributy skupinové entity, ve které je reference agregována.
+Omezení řazení `entityGroupProperty` lze použít pouze v požadavku [`referenceContent`](../requirements/fetching.md#obsah-referencí).
+Přepíná řazení z atributů samotné reference na atributy entity, která danou referenci seskupuje.
 
-Jinými slovy, pokud má entita `Product` více referencí na entity `ParameterValue`, které jsou seskupeny podle jejich přiřazení k entitě `Parameter`, můžete tyto reference řadit primárně podle atributu `name` seskupující entity a sekundárně podle atributu `name` referencované entity. Podívejme se na příklad:
+Pokud má například entita `Product` více referencí na entity `ParameterValue` seskupené podle přiřazení
+k entitě `Parameter`, můžete reference řadit nejprve podle atributu `name` skupiny a pak podle atributu `name`
+referencované entity:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získat produkt s parametry seřazenými podle názvu jejich skupiny a názvu](/documentation/user/en/query/ordering/examples/reference/entity-group-property.evitaql)
+[Dotaz na produkt s řazením hodnot parametrů podle názvu skupiny a názvu hodnoty](/documentation/user/en/query/ordering/examples/reference/entity-group-property.evitaql)
 
 </SourceCodeTabs>
 
@@ -718,24 +721,24 @@ Jinými slovy, pokud má entita `Product` více referencí na entity `ParameterV
 
 <NoteTitle toggles="true">
 
-##### Získat produkt s parametry seřazenými podle jejich priority
+##### Řazení hodnot parametrů podle názvu skupiny a názvu hodnoty
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="recordData.0">[Získat produkt s parametry seřazenými podle názvu jejich skupiny a názvu](/documentation/user/en/query/ordering/examples/reference/entity-group-property.evitaql.json.md)</MDInclude>
+<MDInclude sourceVariable="recordData.0">[Produkt s řazením hodnot parametrů podle názvu skupiny a názvu hodnoty](/documentation/user/en/query/ordering/examples/reference/entity-group-property.evitaql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Získat produkt s parametry seřazenými podle názvu jejich skupiny a názvu](/documentation/user/en/query/ordering/examples/reference/entity-group-property.graphql.json.md)</MDInclude>
+<MDInclude>[Produkt s řazením hodnot parametrů podle názvu skupiny a názvu hodnoty](/documentation/user/en/query/ordering/examples/reference/entity-group-property.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Získat produkt s parametry seřazenými podle názvu jejich skupiny a názvu](/documentation/user/en/query/ordering/examples/reference/entity-group-property.rest.json.md)</MDInclude>
+<MDInclude>[Produkt s řazením hodnot parametrů podle názvu skupiny a názvu hodnoty](/documentation/user/en/query/ordering/examples/reference/entity-group-property.rest.json.md)</MDInclude>
 
 </LS>
 

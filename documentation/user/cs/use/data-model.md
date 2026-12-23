@@ -1,6 +1,6 @@
 ---
 title: Datový model
-perex: Tento článek popisuje strukturu databázové entity (alternativa k záznamu v relační databázi nebo dokumentu v některých NoSQL databázích). Porozumění struktuře entity je klíčové pro práci s evitaDB.
+perex: Tento článek popisuje strukturu databázové entity (alternativy k záznamu v relační databázi nebo dokumentu v některých NoSQL databázích). Porozumění struktuře entity je klíčové pro práci s evitaDB.
 date: '11.5.2026'
 author: Ing. Jan Novotný
 proofreading: done
@@ -12,22 +12,19 @@ commit: '08a75dc602fea3048f59766975168673446d65c0'
     <h4>Použité pojmy v tomto dokumentu</h4>
 	<dl>
 		<dt>facet</dt>
-		<dd>Facet je vlastnost entity, která slouží uživateli k rychlému filtrování entit. Zobrazuje se jako
-        zaškrtávací políčko ve filtračním panelu nebo jako posuvník v případě velkého množství různých číselných hodnot. Facety pomáhají
-        zákazníkovi zúžit aktuální seznam kategorií, seznam výrobců nebo výsledky fulltextového vyhledávání. Bylo by
-        obtížné pro zákazníka procházet desítky stránek výsledků a pravděpodobně by byl nucen hledat nějakou
-        podkategorii nebo najít lepší vyhledávací frázi. Je to pro uživatele frustrující a facety mohou tento proces
-        usnadnit. Několika kliknutími může uživatel zúžit výsledky na relevantní facety. Klíčovým aspektem je zde
-        poskytnout dostatek informací a navést uživatele k nejrelevantnějším kombinacím facet. Je velmi užitečné
-        ignorovat facety, jakmile by jejich výběr vedl k nulovému výsledku, nebo dokonce uživatele informovat, že
-        výběrem určité facety dojde ke zúžení výsledků na velmi málo záznamů a jeho svoboda volby bude
-        výrazně omezena.</dd>
+		<dd>Faseta je vlastnost entity, podle které může uživatel rychle filtrovat. Ve filtračním panelu se zobrazuje
+        jako zaškrtávací políčko nebo jako posuvník, pokud má mnoho různých číselných hodnot. Fasety zákazníkovi
+        pomáhají zúžit výpis aktuální kategorie, výpis pro určitého výrobce nebo výsledky fulltextového vyhledávání.
+        Procházet desítky stránek výsledků je obtížné a zákazník by nejspíš musel najít vhodnou podkategorii
+        nebo změnit hledaný výraz. Fasety mu tuto práci usnadní. Několika kliknutími může zúžit výsledky podle toho,
+        co ho zajímá. Potřebuje k tomu dostatek informací, aby si mohl vybrat vhodnou kombinaci faset.
+        Fasety, jejichž výběr by nevrátil žádné výsledky, je vhodné vynechat. Uživatele také můžete upozornit,
+        že výběr určité fasety zúží výsledky jen na několik záznamů a výrazně omezí další možnosti výběru.</dd>
 		<dt>facet group</dt>
-		<dd>Skupina facet slouží ke sdružení facet stejného typu. Skupina facet řídí mechanismus filtrování facet.
-        To znamená, že skupiny facet umožňují definovat, zda budou facety ve skupině při filtrování kombinovány pomocí
-        booleovských vztahů OR, AND. Umožňuje také definovat, jak bude tato skupina facet kombinována s
-        ostatními skupinami facet ve stejném dotazu (tj. AND, OR, NOT). Tento typ booleovské logiky ovlivňuje výpočet
-        statistik facet a je klíčovou součástí vyhodnocení facet.</dd>
+		<dd>Skupina faset sdružuje fasety stejného typu a určuje, jak se podle nich filtruje. Ve skupině lze nastavit,
+        zda se fasety při filtrování spojí operátorem OR, nebo AND. Lze také nastavit, jak se celá skupina spojí
+        s ostatními skupinami faset v dotazu (AND, OR, NOT). Tato pravidla jsou klíčová pro vyhodnocení faset
+        a ovlivňují výpočet jejich statistik.</dd>
 	</dl>
 </UsedTerms>
 
@@ -37,25 +34,25 @@ Datový model evitaDB se skládá ze tří vrstev:
 2. [kolekce entit](#kolekce)
 3. [entita](#entita) (data)
 
-Každý katalog zabírá jednu složku uvnitř složky `data` v evitaDB. Každá kolekce v tomto katalogu je obvykle
-reprezentována jedním souborem (key/value store) v této složce. Entity jsou uloženy v binárním formátu v souboru kolekce. Více [detailů o formátu úložiště](../deep-dive/storage-model.md) najdete v samostatné kapitole.
+Každý katalog má vlastní složku v adresáři `data` databáze evitaDB. Každá kolekce katalogu má v této složce obvykle
+jeden soubor (úložiště dvojic klíč a hodnota). V souboru kolekce se entity ukládají v binárním formátu.
+Podrobnosti popisuje kapitola o [formátu úložiště](../deep-dive/storage-model.md).
 
 ## Katalog
 
-Katalog je nejvyšší izolační vrstva. V jiných databázových termínech je ekvivalentem *databáze*. Katalog
-obsahuje sadu kolekcí entit, které uchovávají data pro jednoho nájemce. evitaDB nepodporuje dotazy, které by
-zasahovaly do více katalogů. Katalogy jsou na disku i v paměti zcela izolované.
+Katalog je nejvyšší vrstva izolace a odpovídá tomu, čemu se v jiných systémech říká *databáze*. Obsahuje kolekce
+entit s daty jednoho tenanta. Dotaz v evitaDB může pracovat jen s jedním katalogem. Katalogy jsou na disku
+i v paměti zcela oddělené.
 
-Katalog je popsán svým [schématem](schema.md#katalog). Změny ve struktuře katalogu lze provádět pouze pomocí
-mutací schématu katalogu.
+[Schéma](schema.md#katalog) popisuje strukturu katalogu. Změnit ji můžete jen mutacemi schématu katalogu.
 
 ## Kolekce
 
-Kolekce je úložná jednotka pro data týkající se stejného [typu entity](#typ-entity). V termínech jiných NoSQL databází, jako je MongoDB, je ekvivalentem *kolekce*. Ve světě relačních databází je nejbližším pojmem *tabulka*,
-ale kolekce v evitaDB spravuje mnohem více dat, než by mohla jedna relační tabulka. Správná projekce
-ve světě relačních databází by byla „sada logicky propojených tabulek“.
+Kolekce je jednotka úložiště pro data stejného [typu entity](#typ-entity). Odpovídá *kolekci* v jiných NoSQL databázích,
+například v MongoDB. Z relačních pojmů je jí nejbližší *tabulka*, kolekce v evitaDB však spravuje víc dat než jedna
+relační tabulka. Přesnějším protějškem by byla „sada logicky propojených tabulek“.
 
-Kolekce v evitaDB nejsou izolované a entity v nich mohou být propojeny s entitami v různých kolekcích.
+Entity v evitaDB mohou odkazovat i na entity v jiných kolekcích.
 V současné době jsou vztahy pouze jednosměrné.
 
 <Note type="info">
@@ -65,78 +62,76 @@ V současné době jsou vztahy pouze jednosměrné.
 ##### Musím definovat schéma před vložením dat?
 </NoteTitle>
 
-Ačkoliv evitaDB vyžaduje schéma pro každý typ entity, podporuje automatickou evoluci, pokud ji povolíte. Pokud
-nespecifikujete jinak, evitaDB se učí o atributech entity, jejich datových typech a všech potřebných vztazích při
-přidávání nových dat. Jakmile jsou atributy, asociovaná data nebo jiné obrysy entity známy, jsou v evitaDB vynuceny. Tento
-mechanismus je do určité míry podobný přístupu bez schématu, ale vede k mnohem konzistentnějšímu datovému úložišti.
+evitaDB vyžaduje schéma pro každý typ entity a umožňuje jeho automatický vývoj, pokud ho povolíte. Pokud neurčíte
+jinak, z nově vkládaných dat odvozuje atributy, jejich datové typy a všechny potřebné vztahy. Jakmile zná atributy,
+asociovaná data a další části struktury entity, začne jejich definici vynucovat. Tento mechanismus připomíná
+přístup bez schématu, ale výsledná data jsou mnohem konzistentnější.
 
 </Note>
 
-Kolekce je popsána svým [schématem](schema.md#entita). Změny v definici typu entity lze provádět pouze
-pomocí mutací schématu entity.
+[Schéma](schema.md#entita) kolekce popisuje typ entity. Jeho definici můžete změnit jen mutacemi schématu entity.
 
 ## Entita
 
-Minimální definice entity se skládá z:
+Základní definice entity má dvě části:
 
 - [Typ entity](#typ-entity)
 - [Primární klíč](#primární-klíč)
 
-Ostatní data entity jsou čistě volitelná a nemusí být vůbec použita. Primární klíč může být nastaven na `NULL` a
-databáze jej vygeneruje automaticky.
+Ostatní data entity jsou volitelná. Pokud primární klíč ponecháte jako `NULL`, databáze ho vygeneruje automaticky.
 <LS to="j,c">
-Tuto minimální strukturu entity pokrývá rozhraní
+Tuto minimální strukturu entity popisuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityReferenceContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IEntityReference.cs</SourceClass></LS>.
 
-Plná entita s daty, referencemi, atributy a asociovanými daty je reprezentována rozhraním
+Úplnou entitu s daty, referencemi, atributy a asociovanými daty popisuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IEntity.cs</SourceClass></LS>.
 </LS>
 
 ### Typ entity
 
-Typ entity musí být <LS to="e,j,r,g">[String type](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS>
-<LS to="c">[string type](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS>.
+Typ entity musí být <LS to="e,j,r,g">[řetězec typu String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS>
+<LS to="c">[řetězec typu string](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS>.
 
-Typ entity je hlavní obchodní klíč (ekvivalent *názvu tabulky* v relační databázi) – všechna data entit stejného typu
-jsou uložena v samostatném indexu. V rámci typu entity je entita jednoznačně reprezentována
+Typ entity je hlavní obchodní klíč a odpovídá *názvu tabulky* v relační databázi. Pro data entit stejného typu
+existuje samostatný index. Entitu daného typu jednoznačně určíte
 [primárním klíčem](#primární-klíč).
 
 ### Primární klíč
 
 Primární klíč musí být <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS>
 <LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS> kladné
-číslo (max. 2<sup>63</sup>-1). Může být použit pro rychlé vyhledávání entity (entit). Primární klíč musí být jedinečný
+číslo (max. 2<sup>63</sup>-1). Slouží k rychlému vyhledávání entit. Primární klíč musí být jedinečný
 v rámci stejného [typu entity](#typ-entity).
 
-Může být ponechán jako `NULL`, pokud má být generován databází automaticky. Primární klíč umožňuje evitaDB rozhodnout,
-zda má být entita vložena jako nová, nebo má být aktualizována existující entita.
+Pokud má databáze klíč vygenerovat automaticky, ponechte ho jako `NULL`. Podle primárního klíče evitaDB rozhoduje,
+zda vloží novou entitu, nebo aktualizuje existující.
 
 <Note type="question">
 
 <NoteTitle toggles="true">
 
-##### Proč byl pro primární klíč zvolen omezený typ `int`?
+##### Proč jsme pro primární klíč zvolili omezený typ `int`?
 
 </NoteTitle>
 
-Všechny primární klíče jsou ukládány ve struktuře zvané "[RoaringBitmap](https://github.com/RoaringBitmap/RoaringBitmap)".
-Ta byla původně napsána v [C](https://github.com/RoaringBitmap/CRoaring) [Danielem Lemirem](https://lemire.me/blog/),
-a tým vedený [Richardem Statinem](https://richardstartin.github.io/) ji portoval do Javy. Tato knihovna je
-používána v mnoha existujících databázích pro podobné účely (Lucene, Druid, Spark, Pinot a mnoho dalších).
+Všechny primární klíče ukládáme v datové struktuře [RoaringBitmap](https://github.com/RoaringBitmap/RoaringBitmap).
+Její původní verzi napsal [Daniel Lemire](https://lemire.me/blog/) v jazyce [C](https://github.com/RoaringBitmap/CRoaring).
+Do Javy ji přenesl tým pod vedením [Richarda Startina](https://richardstartin.github.io/). K podobným účelům ji
+používají i další databázové systémy, například Lucene, Druid, Spark nebo Pinot.
 
 Tuto knihovnu jsme zvolili ze dvou hlavních důvodů:
 
-1. umožňuje ukládat pole int v kompaktnějším formátu než jednoduché pole primitivních integerů,
-2. a obsahuje algoritmy pro rychlé booleovské operace nad těmito množinami integerů
+1. umožňuje ukládat hodnoty typu int úsporněji než obyčejné pole celých čísel,
+2. obsahuje algoritmy pro rychlé logické operace nad těmito množinami celých čísel.
 
 Tato datová struktura funguje nejlépe pro celá čísla, která jsou blízko u sebe. To dobře odpovídá databázovým sekvencím,
-které generují čísla inkrementovaná po jedné. Existuje varianta stejné datové struktury, která pracuje s typem `long`,
+které zvyšují číslo vždy o jedna. Existuje varianta stejné datové struktury pro typ `long`,
 ale má dvě nevýhody:
 
 1. používá dvakrát více paměti
-2. je mnohem pomalejší pro booleovské operace
+2. logické operace v ní trvají mnohem déle
 
 Protože evitaDB je in-memory databáze, očekáváme, že počet entit nepřesáhne dvě miliardy.
 
@@ -146,7 +141,7 @@ Protože evitaDB je in-memory databáze, očekáváme, že počet entit nepřes�
 
 <NoteTitle toggles="false">
 
-##### Seznam všech mutací nejvyšší úrovně entity
+##### Seznam všech mutací na nejvyšší úrovni entity
 </NoteTitle>
 
 - **<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/mutation/EntityUpsertMutation.java</SourceClass>**
@@ -156,8 +151,8 @@ Protože evitaDB je in-memory databáze, očekáváme, že počet entit nepřes�
 
 ### Hierarchické umístění
 
-Entity mohou být organizovány hierarchicky. To znamená, že entita může odkazovat na jednoho rodiče a může být
-odkazována více podřízenými entitami. Hierarchie vždy sestává z entit stejného typu.
+Entity můžete uspořádat hierarchicky. Entita může odkazovat na jediného rodiče a může na ni odkazovat více
+podřízených entit. Hierarchie vždy sestává z entit stejného typu.
 
 Každá entita může být součástí nejvýše jedné hierarchie (stromu).
 
@@ -165,7 +160,7 @@ Každá entita může být součástí nejvýše jedné hierarchie (stromu).
 
 <Note type="info">
 
-Hierarchické umístění je reprezentováno polem `parent` v:
+Umístění v hierarchii určuje pole `parent` v rozhraní
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityContract.java</SourceClass>.
 
 Definice hierarchie je součástí hlavního schématu entity:
@@ -178,7 +173,7 @@ Definice hierarchie je součástí hlavního schématu entity:
 
 <Note type="info">
 
-Hierarchické umístění je reprezentováno vlastností `Parent` v:
+Umístění v hierarchii určuje vlastnost `Parent` v rozhraní
 <SourceClass>EvitaDB.Client/Models/Data/IEntity.cs</SourceClass>.
 
 Definice hierarchie je součástí hlavního schématu entity:
@@ -191,7 +186,7 @@ Definice hierarchie je součástí hlavního schématu entity:
 
 <Note type="info">
 
-Hierarchické umístění je reprezentováno poli `parentPrimaryKey` a `parents` v objektu entity.
+Umístění v hierarchii určují pole `parentPrimaryKey` a `parents` v objektu entity.
 Definice hierarchie je součástí hlavního schématu entity.
 
 </Note>
@@ -200,7 +195,7 @@ Definice hierarchie je součástí hlavního schématu entity.
 <LS to="r">
 
 <Note type="info">
-Hierarchické umístění je reprezentováno poli `parent` a `parentEntity` v objektu entity.
+Umístění v hierarchii určují pole `parent` a `parentEntity` v objektu entity.
 Definice hierarchie je součástí hlavního schématu entity.
 </Note>
 
@@ -222,37 +217,40 @@ Definice hierarchie je součástí hlavního schématu entity.
 
 <NoteTitle toggles="true">
 
-##### Proč podporujeme hierarchické entity jako prvotřídní občany?
+##### Proč mají hierarchické entity přímou podporu?
 </NoteTitle>
 
-Většina e-commerce systémů organizuje své produkty v hierarchickém systému kategorií. Kategorie jsou zdrojem
-pro katalogová menu a když uživatel prohlíží obsah kategorie, obvykle vidí produkty v celém podstromu kategorie. Proto jsou hierarchie přímo podporovány v evitaDB.
+Většina e-shopů řadí produkty do hierarchie kategorií. Kategorie tvoří navigaci katalogu a uživatel při prohlížení
+kategorie obvykle vidí i produkty ze všech jejích podkategorií. Proto evitaDB podporuje hierarchie přímo.
 </Note>
 
-Více detailů o hierarchickém umístění je popsáno v [kapitole o definici schématu](schema.md#umístění-v-hierarchii).
+Podrobnosti o umístění v hierarchii najdete v [kapitole o definici schématu](schema.md#umístění-v-hierarchii).
 
 ### Atributy (unikátní, filtrovatelné, řaditelné, lokalizované)
 
 Atributy entity umožňují definovat sadu dat, která se získávají hromadně spolu s tělem entity.
-Každé schéma atributu může být označeno jako filtrovatelné, aby bylo možné podle něj filtrovat, nebo řaditelné, aby bylo možné podle něj řadit.
+Ve schématu atributu můžete povolit filtrování nebo řazení podle jeho hodnoty.
 
 <Note type="warning">
-Atributy jsou automaticky filtrovatelné / řaditelné, když jsou automaticky přidány mechanismem automatické evoluce schématu, aby byl přístup „je mi to jedno“ ke schématu snadný a „prostě fungoval“. Nicméně filtrovatelné nebo řaditelné atributy vyžadují indexy, které jsou v evitaDB drženy celé v paměti, a tento přístup vede k plýtvání zdroji. Proto doporučujeme použít přístup „schema-first“ a označit jako filtrovatelné / řaditelné pouze ty atributy, které jsou opravdu používány pro filtrování / řazení.
+Když evitaDB při automatickém vývoji schématu přidá atribut, rovnou u něj povolí filtrování i řazení. Díky tomu
+lze atribut ihned použít v dotazu bez ručního nastavení. Filtrování a řazení však vyžaduje indexy, které evitaDB
+drží celé v paměti. Doporučujeme proto předem definovat schéma a zapnout filtrování nebo řazení jen u atributů,
+u kterých tuto možnost skutečně využijete.
 </Note>
 
-Atributy se také doporučuje používat pro často používaná data, která doprovázejí entitu (například „název“,
-„perex“, „hlavní motiv“), i když je nutně nepotřebujete pro filtrování/řazení. evitaDB ukládá a
-načítá všechny atributy v jednom bloku, takže uchovávání těchto často používaných dat v atributech snižuje celkové I/O.
+Do atributů se hodí i často používané údaje o entitě, například název, perex nebo hlavní motiv, i když podle nich
+nepotřebujete filtrovat ani řadit. evitaDB ukládá a načítá všechny atributy v jednom bloku, takže tím omezíte
+celkový počet operací I/O.
 
 <LS to="j,c">
 
 <Note type="info">
 
-Poskytovatel atributů ([entita](#typ-entity) nebo [reference](#reference)) je reprezentován rozhraním:
+Atributy [entity](#typ-entity) nebo [reference](#reference) zpřístupňuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/AttributesContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IAttributes.cs</SourceClass></LS>
 
-Schéma atributu je popsáno v:
+Schéma atributu popisuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/AttributeSchemaContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/IAttributeSchema.cs</SourceClass></LS>
 
@@ -260,18 +258,21 @@ Schéma atributu je popsáno v:
 
 </LS>
 
-Více detailů o atributech je popsáno v [kapitole o definici schématu](schema.md#atributy).
+Podrobnosti o atributech najdete v [kapitole o definici schématu](schema.md#atributy).
 
 #### Lokalizované atributy
 
-Atribut může obsahovat lokalizované hodnoty. To znamená, že pro filtrování/řazení a vracení spolu s entitou by měly být použity různé hodnoty, pokud je v [dotazu](../query/filtering/locale.md) použita konkrétní lokalizace. Lokalizované atributy jsou standardní součástí většiny e-commerce systémů a právě proto pro ně evitaDB poskytuje speciální zacházení.
+Atribut může obsahovat lokalizované hodnoty. Pokud v [dotazu](../query/filtering/locale.md) zadáte lokalizaci,
+evitaDB podle ní vybere hodnoty pro filtrování, řazení i načtení spolu s entitou. Lokalizované atributy jsou běžnou
+součástí většiny systémů pro e-shopy, proto pro ně má evitaDB zvláštní podporu.
 
 #### Datové typy v atributech
 
-Atributy umožňují použití [různých datových typů](data-types.md) a jejich polí. Databáze podporuje všechny základní typy,
-typy pro datum a čas a <LS to="e,j,r,g"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/Range.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/DataTypes/Range.cs</SourceClass></LS> typy. Hodnoty rozsahu jsou povoleny pomocí speciálního typu [dotazu](../query/basics.md) filtračního omezení –
-[`inRange`](../query/filtering/range.md). Toto filtrační omezení umožňuje filtrovat entity, které jsou uvnitř hranic rozsahu.
+Atributy mohou mít [různé datové typy](data-types.md), včetně polí. Databáze podporuje všechny základní typy,
+typy pro datum a čas i intervalové typy <LS to="e,j,r,g"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/Range.java</SourceClass></LS>
+<LS to="c"><SourceClass>EvitaDB.Client/DataTypes/Range.cs</SourceClass></LS>. K filtrování podle intervalových hodnot
+slouží v [dotazu](../query/basics.md) omezení [`inRange`](../query/filtering/range.md). Vybere entity,
+jejichž interval zahrnuje zadanou hodnotu.
 
 <Note type="info">
 
@@ -293,35 +294,36 @@ typy pro datum a čas a <LS to="e,j,r,g"><SourceClass>evita_common/src/main/java
 ##### Mohu uložit více hodnot do jednoho atributu?
 </NoteTitle>
 
-Jakýkoli z podporovaných datových typů může být zabalen do pole – tedy atribut může reprezentovat více hodnot najednou. Takový atribut nelze použít pro řazení, ale lze jej použít pro filtrování, kde splní filtrační podmínku, pokud **některá** z hodnot v poli odpovídá predikátu podmínky. To je obzvlášť užitečné pro rozsahy, kde můžete jednoduše definovat více období platnosti, například, a omezení [`inRange`](../query/filtering/range.md)
-bude odpovídat všem entitám, které mají alespoň jedno období zahrnující vstupní datum a čas (to je další běžný případ použití v e-commerce systémech).
+Atribut může obsahovat pole hodnot libovolného podporovaného typu. Podle takového atributu lze filtrovat,
+řadit podle něj však nelze. Filtračnímu omezení vyhoví, pokud jeho podmínku splní **alespoň jedna** hodnota v poli.
+Hodí se to například pro intervaly s více obdobími platnosti. Omezení [`inRange`](../query/filtering/range.md)
+vybere všechny entity, u kterých alespoň jedno období zahrnuje zadané datum a čas. To je běžná potřeba v e-shopech.
 
 </Note>
 
 ### Složené atributy pro řazení
 
-Složené atributy pro řazení se do entity nevkládají, ale jsou automaticky vytvářeny databází při
-vložení entity a udržují index pro definované hodnoty atributů entity / reference. Složené atributy
-lze použít pouze pro řazení entit stejným způsobem jako atribut.
+Složené atributy pro řazení vytvoří databáze automaticky při vložení entity. Udržuje pro ně index hodnot určených
+atributů entity nebo reference. Složené atributy lze použít pouze k řazení entit, stejně jako běžné řaditelné atributy.
 
 ### Asociovaná data
 
-Asociovaná data nesou další datové položky, které nikdy nejsou použity pro filtrování / řazení, ale mohou být potřeba načíst spolu s entitou za účelem zobrazení dat cílovému spotřebiteli (tj. uživateli / API / botovi). Asociovaná data umožňují
-ukládat všechny základní [datové typy](data-types.md#jednoduché-datové-typy) a také [komplexní](data-types.md#komplexní-datové-typy),
-dokumentové typy.
+Asociovaná data doplňují entitu o údaje, které lze spolu s ní načíst a zpřístupnit uživateli, API nebo botovi.
+K filtrování ani řazení neslouží. Mohou obsahovat všechny základní [datové typy](data-types.md#jednoduché-datové-typy)
+i [komplexní typy](data-types.md#komplexní-datové-typy) podobné dokumentům.
 
 [Dotaz](../query/basics.md) musí obsahovat konkrétní
 [požadavek](../query/requirements/fetching.md#obsah-asociovaných-dat) na načtení asociovaných dat spolu s entitou.
-Asociovaná data jsou ukládána a načítána samostatně podle svého názvu a *lokalizace* (pokud jsou asociovaná data
+Asociovaná data se ukládají a načítají samostatně podle názvu a *lokalizace* (pokud jsou
 [lokalizovaná](#lokalizovaná-asociovaná-data)).
 
 <LS to="j,c">
 <Note type="info">
-Poskytovatel AssociatedData ([entita](#typ-entity)) je reprezentován rozhraním:
+Asociovaná data [entity](#typ-entity) zpřístupňuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/AssociatedDataContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IAssociatedData.cs</SourceClass></LS>
 
-Schéma asociovaných dat je popsáno v:
+Schéma asociovaných dat popisuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/AssociatedDataSchemaContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/IAssociatedDataSchema.cs</SourceClass></LS>.
 
@@ -329,11 +331,13 @@ Schéma asociovaných dat je popsáno v:
 
 </LS>
 
-Více detailů o asociovaných datech je popsáno v [kapitole o definici schématu](schema.md#asociovaná-data).
+Podrobnosti o asociovaných datech najdete v [kapitole o definici schématu](schema.md#asociovaná-data).
 
 #### Lokalizovaná asociovaná data
 
-Hodnota asociovaných dat může obsahovat lokalizované hodnoty. To znamená, že různé hodnoty by měly být vráceny spolu s entitou, pokud je v [dotazu](../query/basics.md) použita určitá lokalizace. Lokalizovaná data jsou standardní součástí většiny e-commerce systémů a právě proto pro ně evitaDB poskytuje speciální zacházení.
+Asociovaná data mohou mít lokalizované hodnoty. Pokud v [dotazu](../query/basics.md) zadáte lokalizaci, evitaDB
+podle ní vybere hodnoty, které načte s entitou. Lokalizovaná data jsou běžnou součástí většiny systémů pro e-shopy,
+proto pro ně má evitaDB zvláštní podporu.
 
 <Note type="info">
 
@@ -349,38 +353,40 @@ Hodnota asociovaných dat může obsahovat lokalizované hodnoty. To znamená, �
 
 ### Reference
 
-Reference, jak název napovídá, odkazují na jiné entity (stejného nebo jiného typu entity). Reference umožňují filtrování entit podle atributů definovaných na vztahu reference nebo podle atributů referencovaných entit. Reference umožňují výpočet [statistik](../query/requirements/reference.md), pokud je pro tento typ referencované entity povolen index facet. Reference je primárně reprezentována podepsaným 32bitovým <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS> cílovým primárním klíčem a <LS to="e,j,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS><LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS> typem entity a může reprezentovat <Term>facet</Term>, který je součástí jedné nebo více <Term name="facet group">skupin facet</Term>, také identifikovaných pomocí <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>. Identifikátor reference v entitě je jedinečný a patří do jedné skupiny id. U více entit může reference na stejnou referencovanou entitu být součástí různých skupin.
+Reference odkazují na jiné entity stejného nebo jiného typu. Entity můžete filtrovat podle atributů reference nebo referencované entity. Pokud je pro daný typ referencované entity povolen index faset, lze počítat i [statistiky](../query/requirements/reference.md). Referenci tvoří především cílový primární klíč (32bitové celé číslo se znaménkem typu <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>) a typ entity (řetězec typu <LS to="e,j,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS><LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS>). Reference může představovat fasetu (anglicky <Term>facet</Term>), která patří do jedné nebo více <Term name="facet group">skupin faset</Term>. Klíčem skupiny je také hodnota typu <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>. Identifikátor reference je v rámci entity jedinečný a má přiřazený jediný identifikátor skupiny. Reference na tutéž entitu mohou v různých entitách patřit do různých skupin.
 
-Referencovaný typ entity může odkazovat na jinou entitu spravovanou evitaDB, nebo může odkazovat na jakoukoli externí entitu, která má jedinečný <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS>
-<LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS> klíč jako svůj identifikátor. Očekáváme, že evitaDB bude spravovat data pouze částečně a že bude koexistovat s dalšími systémy za běhu – například systémy pro správu obsahu, skladovými systémy, ERP a podobně.
+Reference může odkazovat na entitu spravovanou v evitaDB nebo na libovolnou externí entitu s jedinečným klíčem typu
+<LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS>
+<LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>. Počítáme s tím, že evitaDB bude spravovat
+jen část dat a bude fungovat vedle dalších systémů, například vedle správy obsahu, skladového systému nebo ERP.
 
-Referencovaný primární klíč musí být nenulový, protože `0` je rezervováno pro označení „žádná entita“.
+Primární klíč referencované entity musí být nenulový, protože hodnota `0` znamená „žádná entita“.
 
-Reference jsou jednosměrné, což znamená, že pokud reference směřuje z entity A na entitu B, neznamená to, že entita B automaticky odkazuje zpět na entitu A. Je možné nastavit obousměrnou referenci vytvořením tzv. „reflektované reference“ na druhém typu entity a identifikovat původní referenci, která má být reflektována.
+Reference jsou jednosměrné. Když entita A odkazuje na entitu B, entita B tím automaticky nezíská odkaz zpět na entitu A. Obousměrnou referenci vytvoříte tak, že na druhém typu entity nastavíte reflektovanou referenci a určíte původní referenci, kterou má zrcadlit.
 
-Reference mohou nést další data typu klíč-hodnota vztahující se k tomuto vztahu entity (např. počet položek na vztahu ke skladu). Data na referencích podléhají stejným pravidlům jako [atributy entity](#atributy-unikátní-filtrovatelné-řaditelné-lokalizované).
+Reference může obsahovat další údaje o vztahu mezi entitami v podobě dvojic klíč a hodnota, například počet položek ve skladu u reference na sklad. Pro data na referencích platí stejná pravidla jako pro [atributy entity](#atributy-unikátní-filtrovatelné-řaditelné-lokalizované).
 
 <LS to="j,c">
 
 <Note type="info">
 
-Reference je reprezentována rozhraním:
+Referenci představuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/ReferenceContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IReference.cs</SourceClass></LS>.
 
-Schéma reference je popsáno v:
+Schéma reference popisuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReferenceSchemaContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/IReferenceSchema.cs</SourceClass></LS>.
 
-Reflektovaná reference je reprezentována stejným rozhraním jako jakákoli jiná reference; její schéma je popsáno v:
+Reflektovaná reference má stejné rozhraní jako ostatní reference. Její schéma popisuje
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReflectedReferenceSchemaContract.java</SourceClass></LS>
-<LS to="c">(zatím není podporováno v C# driveru – viz [issue 8](https://github.com/FgForrest/evitaDB-C-Sharp-client/issues/8))</LS>.
+<LS to="c">(klient pro C# ho zatím nepodporuje, viz [hlášení č. 8](https://github.com/FgForrest/evitaDB-C-Sharp-client/issues/8))</LS>.
 
 </Note>
 
 </LS>
 
-Více detailů o referencích je popsáno v [kapitole o definici schématu](schema.md#reference).
+Podrobnosti o referencích najdete v [kapitole o definici schématu](schema.md#reference).
 
 <Note type="info">
 
@@ -393,14 +399,15 @@ Více detailů o referencích je popsáno v [kapitole o definici schématu](sche
 - **<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/mutation/reference/RemoveReferenceMutation.java</SourceClass>**
 - **<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/mutation/reference/SetReferenceGroupMutation.java</SourceClass>**
 - **<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/mutation/reference/RemoveReferenceGroupMutation.java</SourceClass>**
-- **<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/mutation/reference/ReferenceAttributeMutation.java</SourceClass> která musí mít přesně jednu z [mutací atributu](#seznam-všech-mutací-souvisejících-s-atributy) vnořenou**
+- **<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/mutation/reference/ReferenceAttributeMutation.java</SourceClass> musí obsahovat právě jednu vnořenou [mutaci atributu](#seznam-všech-mutací-souvisejících-s-atributy)**
 
 </Note>
 
 ### Ceny
 
-Ceny jsou specifické pro velmi málo typů entit (obvykle produkty, způsoby dopravy atd.), ale protože správný výpočet ceny
-je velmi komplexní a důležitou součástí e-commerce systémů a výrazně ovlivňuje výkon filtrování a řazení entit, zaslouží si v modelu entity prvotřídní podporu. V B2B systémech je běžné, že jeden produkt má desítky cen přiřazených různým zákazníkům.
+Ceny má jen několik typů entit, obvykle produkty nebo způsoby dopravy. Výpočet správné ceny je pro e-shopy složitý
+a důležitý a výrazně ovlivňuje rychlost filtrování a řazení entit. Model entity proto ceny podporuje přímo.
+V systémech B2B je běžné, že jeden produkt má desítky cen přiřazených různým zákazníkům.
 
 Cena má následující strukturu:
 
@@ -410,77 +417,71 @@ Cena má následující strukturu:
         <LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32) `PriceId`</LS>
     </dt>
     <dd>
-	    Obsahuje identifikaci ceny v externích systémech. Toto ID se očekává pro
-        synchronizaci ceny ve vztahu k primárnímu zdroji cen. Cena se stejným ID musí
-        být v rámci jedné entity jedinečná. Ceny se stejným ID ve více entitách by měly představovat stejnou
-        cenu z hlediska ostatních hodnot – jako je platnost, měna, ceník, samotná cena a všechny ostatní
-        vlastnosti. Tyto hodnoty se mohou po omezenou dobu lišit (například ceny Entity A a Entity B
-        mohou být stejné, ale Entity A je aktualizována v jiném sezení/transakci a v jiném čase než
-        Entity B).
+	    Identifikátor ceny v externích systémech. Slouží k synchronizaci ceny s primárním zdrojem cen.
+        Identifikátor ceny musí být v rámci jedné entity jedinečný. Ceny se stejným ID v různých entitách
+        by měly mít shodnou platnost, měnu, ceník, částku i ostatní vlastnosti. Hodnoty se mohou krátkodobě lišit,
+        například když se stejná cena u entit A a B aktualizuje v různé době v různých relacích nebo transakcích.
     </dd>
     <dt>
-        <LS to="e,j,r,g">priceList</LS>
-        <LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string) `Ceník`</LS>
+        <LS to="e,j,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html) `priceList`</LS>
+        <LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string) `PriceList`</LS>
     </dt>
     <dd>
-        Obsahuje identifikaci ceníku v externím systému. Každá cena musí odkazovat na ceník.
-        Identifikace ceníku může odkazovat na jinou entitu Evita nebo obsahovat jakoukoli externí identifikaci ceníku
-        (např. ID nebo jedinečný název ceníku v externím systému).
-		Očekává se, že jedna entita bude mít jednu cenu pro ceník, pokud není zadána `validity`. Jinými
-        slovy, nemá smysl mít více současně platných cen pro stejnou entitu, které vycházejí ze
-        stejného ceníku.
+        Identifikátor ceníku v externím systému. Každá cena musí odkazovat na ceník.
+        Identifikátor může odkazovat na jinou entitu v evitaDB nebo na externí ceník, například podle ID
+        nebo jedinečného názvu v externím systému. Pokud cena nemá určenou `validity`, měla by mít entita
+        pro každý ceník jen jednu cenu. Více současně platných cen jedné entity ve stejném ceníku nemá smysl.
     </dd>
     <dt>
-        <LS to="e,j,r,g">měna</LS>
-        <LS to="c">Měna</LS>
+        <LS to="e,j,r,g">[Currency](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Currency.html) `currency`</LS>
+        <LS to="c">[Currency](https://github.com/FgForrest/evitaDB-C-Sharp-client/blob/master/EvitaDB.Client/DataTypes/Currency.cs) `Currency`</LS>
     </dt>
     <dd>
-        Identifikace měny. Třípísmenná forma dle [ISO 4217](https://en.wikipedia.org/wiki/ISO_4217).
+        Třípísmenný kód měny podle [ISO 4217](https://en.wikipedia.org/wiki/ISO_4217).
     </dd>
     <dt>
         <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html) `innerRecordId`</LS>
         <LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32) `InnerRecordId`</LS>
     </dt>
     <dd>
-        Některé speciální produkty (například hlavní produkty nebo produktové sady) mohou obsahovat ceny všech „podřízených“ produktů, aby agregující produkt mohl zobrazit jejich ceny v určitých pohledech produktu. V tomto případě je nutné rozlišit projektované ceny podřízených produktů v produktu, který je reprezentuje.
+        Některé produkty, například hlavní produkty nebo sady, mohou obsahovat ceny všech podřízených produktů. Díky tomu lze jejich ceny zobrazit i v některých pohledech na nadřazený produkt. V takovém případě je třeba v nadřazeném produktu rozlišit, kterému podřízenému produktu jednotlivé ceny patří.
     </dd>
     <dt>
-        <LS to="e,j,r,g">BigDecimal `priceWithoutTax`</LS>
-        <LS to="c">Cena bez daně</LS>
+        <LS to="e,j,r,g">[BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html) `priceWithoutTax`</LS>
+        <LS to="c">[decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decimal) `PriceWithoutTax`</LS>
     </dt>
     <dd>
         Cena bez daně.
     </dd>
     <dt>
-        <LS to="e,j,r,g">BigDecimal `priceWithTax`</LS>
-        <LS to="c">decimal `PriceWithTax`</LS>
+        <LS to="e,j,r,g">[BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html) `priceWithTax`</LS>
+        <LS to="c">[decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decimal) `PriceWithTax`</LS>
     </dt>
     <dd>
         Cena s daní.
     </dd>
     <dt>
-        <LS to="e,j,r,g">BigDecimal `taxRate`</LS>
+        <LS to="e,j,r,g">[BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html) `taxRate`</LS>
         <LS to="c">[decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decimal) `TaxRate`</LS>
     </dt>
     <dd>
-        Procento daně (tj. pro 19 % to bude 19.00)
+        Sazba daně v procentech (například hodnota 19.00 odpovídá 19 %).
     </dd>
     <dt>
         [DateTimeRange](data-types.md#datetimerange) <LS to="e,j,r,g">`validity`</LS>
         <LS to="c">`Validity`</LS>
     </dt>
     <dd>
-        Datum a časový interval, pro který je cena platná (včetně).
+        Časový interval platnosti ceny, včetně krajních hodnot.
     </dd>
     <dt>
-        <LS to="e,j,r,g">indexováno</LS>
-        <LS to="c">Indexováno</LS>
+        <LS to="e,j,r,g">[boolean](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html) `indexed`</LS>
+        <LS to="c">[bool](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/bool) `Indexed`</LS>
     </dt>
     <dd>
-        Určuje, zda je cena předmětem logiky filtrování/řazení, neindexované ceny budou načteny spolu s
-        entitou, ale nebudou zohledněny při vyhodnocování dotazu. Tyto ceny lze použít pro „informativní“
-        ceny, například referenční cenu (přeškrtnutá cena často uváděná na e-shopech jako
-        „běžná cena“), ale nejsou použity jako „prodejní cena“.
+        Určuje, zda se cena používá k filtrování a řazení. Neindexované ceny lze načíst spolu s entitou,
+        při vyhodnocení dotazu se však neuplatní. Mohou sloužit jako informativní ceny, například jako referenční
+        cena (přeškrtnutá „běžná cena“ na e-shopu). Jako prodejní cena se nepoužívají.
     </dd>
 </dl>
 
@@ -488,11 +489,11 @@ Cena má následující strukturu:
 
 <Note type="info">
 
-Poskytovatel cen je reprezentován rozhraním:
+Ceny entity zpřístupňuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PricesContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IPrices.cs</SourceClass></LS>
 
-Jednotlivá cena je reprezentována rozhraním:
+Jednotlivou cenu představuje rozhraní
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceContract.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IPrice.cs</SourceClass></LS>
 
@@ -524,26 +525,25 @@ Schéma ceny je součástí hlavního schématu entity:
 ##### Chcete vědět více o tom, jak se počítá prodejní cena?
 </NoteTitle>
 
-Algoritmus je poměrně složitý a pro jeho pochopení je potřeba mnoho příkladů. Proto existuje
-[samostatná kapitola na toto téma](../deep-dive/price-for-sale-calculation.md).
+Algoritmus je poměrně složitý, proto ho na příkladech vysvětluje
+[samostatná kapitola](../deep-dive/price-for-sale-calculation.md).
 
 </Note>
 
-Více detailů o cenách je popsáno v [kapitole o definici schématu](schema.md#ceny).
+Podrobnosti o cenách najdete v [kapitole o definici schématu](schema.md#ceny).
 
-### Scope
+### Rozsah
 
-Scope jsou oddělené oblasti paměti, kde jsou uloženy indexy entit. Scope se používají k oddělení živých dat od archivovaných
-dat. Scope se používají k řešení tzv. „soft delete“ – aplikace si může vybrat mezi tvrdým smazáním a
-archivací entity, což jednoduše přesune entitu do scope archivu. Detaily procesu archivace jsou
-popsány v [kapitole Archivace](schema.md#scopy) a důvody této funkce jsou vysvětleny v
-[samostatném blogovém příspěvku](https://evitadb.io/blog/15-soft-delete).
+Rozsahy jsou oddělené oblasti paměti s indexy entit. Oddělují živá data od archivovaných a umožňují takzvané
+„měkké mazání“. Aplikace může entitu buď smazat natrvalo, nebo ji archivovat, čímž ji přesune do archivního
+rozsahu. Podrobnosti najdete v [kapitole o archivaci](schema.md#rozsahy) a důvody zavedení této funkce
+v [článku na blogu](https://evitadb.io/blog/15-soft-delete).
 
 <Note type="info">
 
 <NoteTitle toggles="false">
 
-##### Seznam všech mutací souvisejících se scope
+##### Seznam všech mutací souvisejících s rozsahy
 </NoteTitle>
 
 - **<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/mutation/scope/SetEntityScopeMutation.java</SourceClass>**

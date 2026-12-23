@@ -2,31 +2,31 @@
 translated: 'true'
 commit: '4c7c4716566189b47000b3e3cd46581b58ccbe7f'
 ---
-# WebSocket protokol pro REST API
+# Protokol WebSocket pro REST API
 
-Tento protokol představuje komunikační schéma pro WebSocket endpointy definované v REST API evitaDB.
-Je založen na [GraphQL Transport WS protokolu](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md).
+Tento protokol určuje, jak komunikovat s endpointy WebSocket v REST API evitaDB.
+Vychází z [protokolu GraphQL Transport WS](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md).
 
-## Nomenklatura
+## Terminologie
 
-- **Socket** je hlavní WebSocket komunikační kanál mezi _serverem_ a _klientem_
-- **Connection** je spojení **v rámci již navázaného socketu**, které popisuje „spojení“, přes které budou komunikovány požadavky na operace
+- **Socket** je hlavní komunikační kanál WebSocket mezi _serverem_ a _klientem_.
+- **Connection** je spojení **v rámci již navázaného socketu**, přes které klient posílá požadavky na operace.
 
 ## Komunikace
 
-Použijte subprotokol `rest-transport-ws` a zahrňte hlavičku `Origin`, která odpovídá HTTP(S) originu serveru při navazování spojení.
+Při navazování spojení použijte subprotokol `rest-transport-ws` a připojte hlavičku `Origin` odpovídající HTTP(S) originu serveru.
 
-Zprávy jsou reprezentovány pomocí JSON struktury a jsou serializovány do řetězce před odesláním po síti. Jsou obousměrné, což znamená, že jak server, tak klient musí dodržovat specifikovanou strukturu zpráv.
+Server i klient posílají zprávy jako řetězce JSON a oba musí dodržovat předepsanou strukturu zpráv.
 
-**Všechny** zprávy obsahují pole `type`, které určuje akci, kterou tato zpráva popisuje.
+Pole `type` ve **všech** zprávách určuje, o jakou akci jde.
 
 Zprávy odpovídající operacím musí obsahovat pole `id`, které slouží k jednoznačné identifikaci odpovědí serveru a jejich propojení s požadavky klienta.
 
-Více operací identifikovaných různými ID může být aktivních současně a jejich zprávy mohou být v rámci spojení prokládány.
+Současně může běžet více operací s různými ID a jejich zprávy mohou v rámci jednoho spojení přicházet na přeskáčku.
 
-Server může socket kdykoliv uzavřít (odpojit klienta). Událost uzavření odeslaná serverem slouží k popisu fatální chyby klientovi.
+Server může socket kdykoli uzavřít, a tím klienta odpojit. V události uzavření klientovi sdělí, k jaké závažné chybě došlo.
 
-Klient uzavírá socket a spojení odesláním události `1000: Normal Closure` serveru, což značí normální ukončení.
+Při běžném ukončení klient uzavře socket i spojení tím, že serveru pošle událost `1000: Normal Closure`.
 
 ## Typy zpráv
 
@@ -34,11 +34,11 @@ Klient uzavírá socket a spojení odesláním události `1000: Normal Closure` 
 
 Směr: **Klient -> Server**
 
-Indikuje, že klient chce navázat spojení v rámci existujícího socketu. Toto spojení **není** samotný WebSocket komunikační kanál, ale spíše rámec v jeho rámci, který žádá server o povolení budoucích požadavků na operace.
+Klient touto zprávou žádá o navázání spojení v rámci existujícího socketu. Zprávu posílá jako rámec po již otevřeném kanálu WebSocket a žádá v ní server o povolení dalších požadavků na operace.
 
-**Poznámka:** aktuální implementace serveru nevynucuje zvláštní časový limit pro přijetí této zprávy — neexistuje parametr `connectionInitWaitTimeout` a není odesílána událost uzavření `4408`. Klient, který nikdy neodešle `ConnectionInit`, drží socket otevřený, dokud jej sám neuzavře nebo dokud není základní spojení jinak ukončeno.
+**Poznámka:** Server na tuto zprávu čeká bez zvláštního časového limitu. Nemá parametr `connectionInitWaitTimeout` a neposílá událost uzavření `4408`. Pokud klient nepošle `ConnectionInit`, socket zůstane otevřený, dokud ho klient neuzavře nebo dokud se podkladové spojení neukončí jinak.
 
-Pokud server obdrží více než jednu zprávu `ConnectionInit` v daném okamžiku, uzavře socket s událostí `4429: Too many initialisation requests`.
+Pokud server v rámci jednoho socketu dostane více než jednu zprávu `ConnectionInit`, uzavře ho událostí `4429: Too many initialisation requests`.
 
 Pokud chce server spojení odmítnout, například během autentizace, doporučuje se uzavřít socket s událostí `4403: Forbidden`.
 
@@ -53,9 +53,9 @@ interface ConnectionInitMessage {
 
 Směr: **Server -> Klient**
 
-Očekávaná odpověď na zprávu `ConnectionInit` od klienta, která potvrzuje úspěšné navázání spojení se serverem.
+Touto odpovědí na zprávu `ConnectionInit` server potvrzuje, že se spojení podařilo navázat.
 
-Server může využít volitelné pole `payload` pro přenos dalších detailů o spojení.
+Do volitelného pole `payload` může server přidat další informace o spojení.
 
 ```typescript
 interface ConnectionAckMessage {
@@ -64,19 +64,19 @@ interface ConnectionAckMessage {
 }
 ```
 
-Klient je nyní **připraven** žádat o operace typu subscription.
+Klient nyní **může** požádat o odběr.
 
 ### `Ping`
 
 Směr: **obousměrný**
 
-Užitečné pro detekci selhaných spojení, zobrazování metrik latence nebo jiné typy síťového testování.
+Zpráva slouží ke zjišťování výpadků spojení, zobrazování metrik latence nebo dalším síťovým testům.
 
-Na přijatou zprávu `Ping` musí přijímající strana co nejdříve odpovědět zprávou `Pong`.
+Příjemce musí na zprávu `Ping` co nejdříve odpovědět zprávou `Pong`.
 
-Zpráva `Ping` může být odeslána kdykoliv v rámci navázaného socketu.
+Zprávu `Ping` lze poslat kdykoli po otevření socketu.
 
-Volitelné pole `payload` může být použito pro přenos dalších detailů o pingu.
+Volitelné pole `payload` může obsahovat další informace o pingu.
 
 ```typescript
 interface PingMessage {
@@ -89,11 +89,11 @@ interface PingMessage {
 
 Směr: **obousměrný**
 
-Odpověď na zprávu `Ping`. Musí být odeslána ihned po přijetí zprávy `Ping`.
+Odpověď na zprávu `Ping`. Příjemce ji musí poslat ihned po přijetí zprávy `Ping`.
 
-Zpráva `Pong` může být odeslána kdykoliv v rámci navázaného socketu. Dále může být zpráva `Pong` odeslána i nevyžádaně jako jednosměrný heartbeat.
+Zprávu `Pong` lze poslat kdykoli po otevření socketu. I nevyžádaný `Pong` může sloužit jako jednosměrný heartbeat.
 
-Volitelné pole `payload` může být použito pro přenos dalších detailů o pongu.
+Volitelné pole `payload` může obsahovat další informace o pongu.
 
 ```typescript
 interface PongMessage {
@@ -106,11 +106,11 @@ interface PongMessage {
 
 Směr: **Klient -> Server**
 
-Požaduje nové subscription definované WS endpointem s parametry definovanými v poli `payload`. Tato zpráva poskytuje unikátní pole ID (doporučujeme použít UUID), které propojuje publikované zprávy s operací požadovanou touto zprávou.
+Klient žádá o nový odběr, který nabízí endpoint WebSocket. Parametry odběru předá v poli `payload`. Jedinečné ID (doporučujeme UUID) umožňuje přiřadit zprávy z odběru k požadované operaci.
 
-Pokud již existuje aktivní subscriber pro operaci se zadaným ID, bez ohledu na typ operace, server **musí** socket okamžitě uzavřít s událostí `4409: Subscriber for <unique-operation-id> already exists`.
+Pokud už má operace se zadaným ID aktivního odběratele, server **musí** socket okamžitě uzavřít událostí `4409: Subscriber for <unique-operation-id> already exists`, bez ohledu na typ operace.
 
-Server musí sledovat ID pouze po dobu, kdy je subscription aktivní. Jakmile klient operaci dokončí, může toto ID znovu použít.
+Server musí ID evidovat jen po dobu aktivního odběru. Jakmile klient operaci dokončí, může toto ID znovu použít.
 
 ```typescript
 interface SubscribeMessage {
@@ -120,13 +120,13 @@ interface SubscribeMessage {
 }
 ```
 
-Provádění operací je povoleno **pouze** po té, co server potvrdil spojení zprávou `ConnectionAck`. Pokud spojení není potvrzeno, socket bude okamžitě uzavřen s událostí `4401: Unauthorized`.
+Klient smí požádat o provedení operace **až poté**, co server potvrdí spojení zprávou `ConnectionAck`. Při předčasném požadavku server socket okamžitě uzavře událostí `4401: Unauthorized`.
 
 ### `Next`
 
 Směr: **Server -> Klient**
 
-Výsledek(y) provedení operace ze zdrojového streamu vytvořeného navázanou zprávou `Subscribe`. Po odeslání všech výsledků následuje zpráva `Complete`, která indikuje dokončení streamu.
+Zpráva přenáší výsledky operace ze zdrojového streamu, který vznikl na základě příslušné zprávy `Subscribe`. Po odeslání všech výsledků server ukončí stream zprávou `Complete`.
 
 ```typescript
 interface NextMessage {
@@ -143,7 +143,7 @@ interface NextMessage {
 
 Směr: **Server -> Klient**
 
-Chyba(y) při provádění operace v reakci na zprávu `Subscribe`. Může nastat _před_ zahájením provádění, obvykle kvůli validačním chybám, nebo _během_ provádění požadavku. Tato zpráva ukončuje operaci a žádné další zprávy již nebudou odeslány.
+Zpráva hlásí chybu operace požadované zprávou `Subscribe`. Chyba může nastat _před_ spuštěním operace, obvykle při validaci, nebo _během_ zpracování požadavku. Touto zprávou server operaci ukončí a další zprávy k ní už nepošle.
 
 ```typescript
 interface ErrorMessage {
@@ -159,11 +159,11 @@ interface ErrorMessage {
 
 Směr: **obousměrný**
 
-- **Server -> Klient** indikuje, že požadovaná operace byla dokončena. Pokud server odeslal zprávu `Error` vztahující se k původní zprávě `Subscribe`, zpráva `Complete` již nebude odeslána.
+- **Server -> Klient** oznamuje dokončení požadované operace. Pokud server v reakci na původní zprávu `Subscribe` poslal zprávu `Error`, zprávu `Complete` už nepošle.
 
-- **Klient -> Server** indikuje, že klient přestal naslouchat a chce subscription ukončit. Žádné další události týkající se původního subscription by již neměly být odesílány. I když klient odešle zprávu `Complete` pro _operaci s jediným výsledkem_ před jejím vyřešením, výsledek by již neměl být odeslán.
+- **Klient -> Server** oznamuje, že klient přestal čekat na zprávy a chce odběr ukončit. Server by už neměl posílat další události k danému odběru. Pokud klient pošle zprávu `Complete` před dokončením _operace s jediným výsledkem_, server by její výsledek už neměl poslat.
 
-Poznámka: Asynchronní povaha full-duplex spojení znamená, že klient může odeslat zprávu `Complete` serveru i v případě, že jsou zprávy stále na cestě ke klientovi, nebo když server již operaci ukončil (pomocí zprávy `Error` nebo `Complete`). Obě strany musí být tedy připraveny přijímat (a ignorovat) zprávy pro operace, které již považují za dokončené.
+Při asynchronní obousměrné komunikaci může klient poslat zprávu `Complete`, zatímco k němu ještě putují zprávy od serveru nebo když server už operaci ukončil zprávou `Error` či `Complete`. Obě strany proto musí počítat s tím, že mohou dostat zprávu k operaci, kterou už považují za dokončenou, a takovou zprávu ignorovat.
 
 ```typescript
 interface CompleteMessage {
@@ -176,18 +176,18 @@ interface CompleteMessage {
 
 Směr: **obousměrný**
 
-Přijetí zprávy typu nebo formátu, který není v tomto dokumentu specifikován, povede k **okamžitému** uzavření socketu s událostí `4400: <error-message>`. `<error-message>` může být stručně popisné ohledně důvodu neplatnosti přijaté zprávy.
+Pokud některá strana přijme zprávu typu nebo formátu, který tento dokument nedefinuje, **okamžitě** uzavře socket událostí `4400: <error-message>`. V `<error-message>` může stručně uvést, proč je zpráva neplatná.
 
-Přijetí zprávy (jiné než `Subscribe`) s ID, které patří operaci, která již byla dříve dokončena, není považováno za chybu. Je přípustné jednoduše ignorovat všechna _neznámá_ ID bez uzavření spojení.
+Zpráva (jiná než `Subscribe`) s ID už dokončené operace se nepovažuje za chybu. Všechna _neznámá_ ID lze ignorovat a spojení nechat otevřené.
 
 ## Příklady
 
-Pro větší přehlednost následující příklady demonstrují komunikační protokol.
+Následující příklad ukazuje, jak komunikace probíhá.
 
 <h3 id="successful-connection-initialisation">Úspěšná inicializace spojení</h3>
 
-1. _Klient_ odešle požadavek na WebSocket handshake se subprotokolem: `rest-transport-ws`
-1. _Server_ přijme handshake a naváže WebSocket komunikační kanál (který nazýváme „socket“)
-1. _Klient_ ihned odešle zprávu `ConnectionInit` a volitelně poskytne payload dle dohody se serverem
-1. _Server_ ověří požadavek na inicializaci spojení a při úspěšném spojení odešle klientovi zprávu `ConnectionAck`
-1. _Klient_ obdrží potvrzovací zprávu a je nyní připraven žádat o provedení operací
+1. _Klient_ zahájí handshake pro WebSocket se subprotokolem `rest-transport-ws`.
+1. _Server_ přijme handshake a otevře komunikační kanál WebSocket (socket).
+1. _Klient_ ihned pošle zprávu `ConnectionInit`. Může k ní připojit data podle dohody se serverem.
+1. _Server_ ověří požadavek na navázání spojení a při úspěchu pošle klientovi zprávu `ConnectionAck`.
+1. _Klient_ dostane potvrzení a může žádat o provedení operací.

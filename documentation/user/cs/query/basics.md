@@ -10,20 +10,19 @@ commit: '4f4bf94120e5667bded014a2e6e81839c94d4a17'
 ---
 <LS to="e,j,c">
 
-Dotazovací jazyk evitaDB se skládá z vnořené sady funkcí představujících jednotlivá "omezení".
-Každé omezení (funkce) má svůj název a sadu argumentů uzavřených v závorkách `constraintName(arguments)`,
-argument může být prostá hodnota podporovaného [datového typu](../use/data-types.md) nebo další omezení.
-Argumenty a omezení jsou odděleny čárkou
-`argument1, argument2`. Řetězce jsou uzavřeny v <LS to="e">`'toto je řetězec'` nebo </LS>`"toto je řetězec"`.
+Dotaz v jazyce evitaDB tvoří vnořené funkce, kterým říkáme „omezení“.
+Každé omezení má název a argumenty v závorkách podle vzoru `constraintName(arguments)`.
+Argumentem může být hodnota podporovaného [datového typu](../use/data-types.md) nebo další omezení.
+Argumenty a omezení oddělujte čárkou jako v zápisu
+`argument1, argument2`. Řetězce zapisujte v uvozovkách <LS to="e">`'toto je řetězec'` nebo </LS>`"toto je řetězec"`.
 
 </LS>
 <LS to="g,r">
 
-Dotazovací jazyk evitaDB se skládá z vnořených JSON objektů a primitiv, které představují jednotlivá "omezení".
-Každé omezení (představované buď vnořeným objektem nebo jednoduchou primitivní hodnotou) má svůj název určený klíčem vlastnosti
-a sadu argumentů definovaných jako hodnotu vlastnosti. Argument může být prostá hodnota podporovaného [datového typu](../use/data-types.md)
-nebo další omezení. Argumenty a omezení lze zapsat několika různými způsoby, v závislosti na konkrétním omezení
-a jeho podporovaných argumentech:
+Dotaz v jazyce evitaDB tvoří vnořené objekty JSON a primitivní hodnoty, které představují jednotlivá „omezení“.
+Klíč vlastnosti určuje název omezení a hodnota vlastnosti obsahuje jeho argumenty.
+Argumentem může být hodnota podporovaného [datového typu](../use/data-types.md) nebo další omezení.
+Způsob zápisu závisí na konkrétním omezení a na tom, jaké argumenty přijímá:
 
 - jako primitivní hodnota, pokud omezení přijímá jediný primitivní argument
 	- `constraintName: "string argument"`
@@ -33,25 +32,22 @@ a jeho podporovaných argumentech:
 - jako vnořený objekt obsahující podřízená omezení
 	- `constraintName: { childConstraintName: "string argument" }`
 
-Mohou existovat i různé kombinace těchto možností.
+Tyto způsoby zápisu lze i kombinovat.
 
 </LS>
 
-Tento jazyk je určen pro použití lidskými operátory, na úrovni kódu je dotaz reprezentován
-stromem objektů dotazu, který lze sestavit přímo bez jakékoli mezilehlé řetězcové podoby jazyka (na rozdíl
-od jazyka SQL, který je striktně řetězcového typu).
+Tento zápis je určený lidem. V kódu má dotaz podobu stromu objektů, který můžete sestavit přímo,
+bez převodu přes textový zápis. Dotazy v SQL se naproti tomu zapisují jako řetězce.
 
 Dotaz má tyto čtyři <LS to="g">_logické_</LS> části:
 
-- **[hlavička](#hlavička):** definuje dotazovanou kolekci entit (je povinná, pokud filtr neobsahuje
-  omezení zaměřená na globálně unikátní atributy) a umožňuje označit dotaz vlastními štítky
-- **[filtrování](#filtrování):** definuje omezení, která omezují vrácené entity (volitelné, pokud chybí, jsou vráceny všechny entity v
-  kolekci)
-- **[řazení](#řazení):** definuje pořadí, ve kterém jsou entity vráceny (volitelné, pokud chybí, jsou entity seřazeny podle
-  primárního celočíselného klíče vzestupně)
-- **[požadavky](#požadavky):** obsahuje dodatečné informace pro dotazovací engine - například nastavení stránkování,
-  požadavky na úplnost vrácených entit a požadavky na výpočet doprovodných datových struktur
-  (volitelné, pokud chybí, jsou vráceny pouze primární klíče entit).
+- **[hlavička](#hlavička)** určuje dotazovanou kolekci entit a umožňuje označit dotaz vlastními štítky. Je povinná,
+  pokud filtr neobsahuje omezení na globálně unikátní atribut.
+- **[filtrování](#filtrování)** určuje, které entity dotaz vrátí. Bez filtru dotaz vrátí všechny entity v kolekci.
+- **[řazení](#řazení)** určuje pořadí entit ve výsledku. Bez něj se entity řadí vzestupně podle celočíselného
+  primárního klíče.
+- **[požadavky](#požadavky)** upřesňují například stránkování, rozsah dat vrácených entit a výpočet doprovodných
+  datových struktur. Bez požadavků dotaz vrátí jen primární klíče entit.
 
 ## Gramatika
 
@@ -78,59 +74,52 @@ Nebo složitější příklad:
 
 <LS to="g">
 
-Kde část _header_ (dotazovaná kolekce) je součástí samotného názvu GraphQL dotazu a části _filter_, _order_ a _require_
-jsou definovány pomocí argumentů GraphQL tohoto dotazu.
-Navíc má GraphQL jedinečnou reprezentaci části _require_. I když můžete definovat _require_
-omezení jako argument GraphQL, jedná se pouze o obecná omezení, která definují pravidla pro výpočty.
-Hlavní část require, která definuje úplnost vrácených entit (a další výsledky), je definována pomocí výstupních polí
-GraphQL dotazu. Tímto způsobem, na rozdíl od ostatních API, přesně určujete výstupní podobu výsledku dotazu na základě
-toho, co vám doménové schéma evitaDB umožňuje získat.
+Část _header_ (dotazovaná kolekce) je součástí názvu dotazu GraphQL. Části _filter_, _order_ a _require_ určujete
+jeho argumenty. Část _require_ má v GraphQL zvláštní podobu. Argumentem GraphQL můžete zadat jen obecná omezení
+části _require_, která určují pravidla výpočtů. Hlavní část požadavků určují výstupní pole dotazu GraphQL.
+Ta říkají, jaká data mají vrácené entity obsahovat a jaké další výsledky má dotaz vrátit. V ostatních API
+tato možnost není. V GraphQL přesnou podobu výsledku určujete výběrem polí, která nabízí doménové schéma evitaDB.
 
-Existují i další jednodušší varianty gramatiky GraphQL dotazu, které jsou podrobněji popsány [zde](../use/api/query-data.md#definice-dotazů-v-graphql-api),
-ale základní logika je vždy stejná.
+Jednodušší varianty zápisu najdete v části [Definice dotazů v GraphQL API](../use/api/query-data.md#definice-dotazů-v-graphql-api).
+Základní pravidla jsou u všech variant stejná.
 
 </LS>
 <LS to="r">
-Kde část _header_ (dotazovaná kolekce) je součástí cesty URL a části _filter_, _order_ a _require_ jsou definovány
-jako vlastnosti vstupního JSON objektu.
+Část _header_ (dotazovaná kolekce) je součástí cesty URL. Části _filter_, _order_ a _require_ se zapisují
+jako vlastnosti vstupního objektu JSON.
 
-Existují i další jednodušší varianty gramatiky REST dotazu, které jsou podrobněji popsány [zde](../use/api/query-data.md#definice-dotazů-v-rest-api),
-ale základní logika je vždy stejná.
+Jednodušší varianty zápisu najdete v části [Definice dotazů v REST API](../use/api/query-data.md#definice-dotazů-v-rest-api).
+Základní pravidla jsou u všech variant stejná.
 
 </LS>
 
 <LS to="e,j,c">
 
-Každá část dotazu je volitelná. Pouze část `collection` je obvykle povinná, ale existuje výjimka z tohoto pravidla.
-Pokud část `filterBy` obsahuje omezení, které cílí na globálně unikátní atribut, lze část `collection` také vynechat,
-protože evitaDB může implicitně určit kolekci tohoto globálně unikátního atributu automaticky.
-Nicméně v dotazu může být maximálně jedna část každé z `collection`, `filterBy`, `orderBy` a `require`.
-Pořadí částí lze libovolně prohodit (na pořadí nezáleží). Například následující dotaz je stále platný a představuje
-nejjednodušší možný dotaz:
+Obvykle je povinná jen část `collection`.
+Pokud však část `filterBy` obsahuje omezení na globálně unikátní atribut, můžete vynechat i část `collection`.
+evitaDB pak z atributu sama určí kolekci.
+Každá z částí `collection`, `filterBy`, `orderBy` a `require` smí být v dotazu nejvýše jednou.
+Na pořadí částí nezáleží. Následující příklad ukazuje nejjednodušší platný dotaz.
 
 </LS>
 <LS to="g,r">
 
-Téměř každá část dotazu je volitelná. Pouze `collection` je obvykle povinná, ale existuje výjimka z tohoto pravidla.
-Vždy musíte použít konkrétní <LS to="g">GraphQL dotaz</LS><LS to="r">REST endpoint</LS>,
-kde je název kolekce již definován, nicméně můžete
-použít obecný <LS to="g">GraphQL dotaz</LS><LS to="r">REST endpoint</LS>
-(i když je velmi omezený kvůli povaze generovaného schématu)
-a použít omezení, které cílí na globálně unikátní atribut. V tomto případě lze část `collection`
-vynechat, protože evitaDB může implicitně určit kolekci tohoto globálně unikátního atributu automaticky.
-<LS to="g">Ostatní části definované pomocí argumentů jsou volitelné, ale kvůli povaze GraphQL musíte definovat alespoň
-jedno výstupní pole.</LS>
-<LS to="r">Ostatní části definované pomocí vlastností vstupního JSON objektu jsou volitelné.</LS>
-Nicméně v dotazu může být maximálně jedna část každé z _header_, _filter_, _order_ a _require_.
+Obvykle je povinná jen část `collection`. Zpravidla ji určíte tím, že použijete konkrétní
+<LS to="g">dotaz GraphQL</LS><LS to="r">endpoint REST</LS> s předem daným názvem kolekce. Můžete však použít i
+obecný <LS to="g">dotaz GraphQL</LS><LS to="r">endpoint REST</LS>, jehož možnosti výrazně omezuje generované schéma,
+a filtrovat podle globálně unikátního atributu. Část `collection` pak můžete vynechat,
+protože evitaDB určí kolekci podle atributu.
+<LS to="g">Ostatní části zadávané jako argumenty jsou volitelné. GraphQL však vyžaduje alespoň jedno výstupní pole.</LS>
+<LS to="r">Ostatní části zadávané jako vlastnosti vstupního objektu JSON jsou volitelné.</LS>
+Každá z částí _header_, _filter_, _order_ a _require_ smí být v dotazu nejvýše jednou.
 
-Další specifikum v gramatice dotazu <LS to="g">GraphQL</LS><LS to="r">REST</LS>
-je, že názvy omezení obvykle obsahují klasifikátory cílových dat (např. název atributu).
-To je důležitý rozdíl oproti ostatním API a je to proto, že tímto způsobem může
-<LS to="g">GraphQL</LS><LS to="r">REST</LS>
-schéma pro hodnotu vlastnosti omezení být specifické pro omezení a cílová data a IDE může poskytovat
-správné doplňování a validaci argumentů omezení.
+V dotazech <LS to="g">GraphQL</LS><LS to="r">REST</LS>
+názvy omezení obvykle označují i cílová data (například názvem atributu). Tím se tato API liší od ostatních.
+Schéma <LS to="g">GraphQL</LS><LS to="r">REST</LS>
+tak může přizpůsobit povolenou hodnotu vlastnosti konkrétnímu omezení a jeho cílovým datům.
+IDE pak může argumenty omezení správně doplňovat a ověřovat.
 
-Například následující dotaz je stále platný a představuje nejjednodušší možný dotaz:
+Následující příklad ukazuje nejjednodušší platný dotaz.
 
 </LS>
 
@@ -140,8 +129,8 @@ Například následující dotaz je stále platný a představuje nejjednodušš
 
 </SourceCodeTabs>
 
-... nebo i tento (i když je doporučeno zachovat pořadí kvůli lepší čitelnosti:
-`head`, `filterBy`, `orderBy`, `require`):
+Platí i následující dotaz s jiným pořadím částí. Kvůli čitelnosti doporučujeme pořadí
+`head`, `filterBy`, `orderBy`, `require`.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -157,15 +146,15 @@ Například následující dotaz je stále platný a představuje nejjednodušš
 ##### Chcete si přečíst více o tom, jak byla gramatika navržena?
 </NoteTitle>
 
-Více o specifikách gramatiky dotazu <LS to="g">GraphQL</LS><LS to="r">REST</LS>
-si můžete přečíst [zde](/documentation/blog/en/02-designing-evita-query-language-for-graphql-api.md).
+Podrobnosti o gramatice dotazů <LS to="g">GraphQL</LS><LS to="r">REST</LS>
+najdete v [článku o návrhu dotazovacího jazyka](/documentation/blog/en/02-designing-evita-query-language-for-graphql-api.md).
 
 </Note>
 </LS>
 
 ### Formát syntaxe
 
-V dokumentaci jsou omezení popsána v sekci **Syntaxe**, která má tento formát:
+V dokumentaci popisujeme omezení v sekci **Syntaxe** v tomto formátu:
 
 ```evitaql-syntax
 constraintName(
@@ -177,16 +166,16 @@ constraintName(
 <dl>
   <dt>argument:type,specification</dt>
   <dd>
-    argument představuje argument určitého typu, například: `argument:string` představuje řetězcový argument na
-    určité pozici.
+    Položka argument určuje typ argumentu na dané pozici. Zápis `argument:string` například označuje
+    řetězcový argument.
   </dd>
   <dt>constraint:type,specification</dt>
   <dd>
-    constraint představuje argument typu omezení - supertyp (`filter`/`order`/`require`) omezení
-    je vždy uveden před dvojtečkou, například: `filterConstraint:any`;
+    Položka constraint označuje argument, kterým je omezení. Před dvojtečkou vždy stojí nadřazený typ omezení
+    (`filter`/`order`/`require`) jako v zápisu `filterConstraint:any`.
 
-    za dvojtečkou je uveden přesný typ povoleného omezení, nebo je použito klíčové slovo `any`, pokud lze použít
-    libovolné samostatné omezení
+    Za dvojtečkou stojí přesný typ povoleného omezení nebo klíčové slovo `any`, pokud lze použít libovolné
+    samostatné omezení.
   </dd>
 </dl>
 
@@ -194,10 +183,10 @@ constraintName(
 
 <Note type="warning">
 
-Tento formát syntaxe je aktuálně specifický pouze pro základní jazyk evitaQL a neodráží rozdíly v
-<LS to="g">GraphQL</LS><LS to="r">REST</LS> API.
-Nicméně i tak z této syntaxe můžete těžit, protože názvy a přijímané argumenty jsou stejné (pouze v mírně odlišném formátu).
-<LS to="g">Specifičtější GraphQL omezení/dotazy však mají vlastní dokumentaci.</LS>
+Tento zápis popisuje základní jazyk evitaQL. V API
+<LS to="g">GraphQL</LS><LS to="r">REST</LS>
+platí stejné názvy a argumenty omezení, jen se zapisují trochu jinak.
+<LS to="g">Omezení a dotazy specifické pro GraphQL mají vlastní dokumentaci.</LS>
 
 </Note>
 
@@ -205,14 +194,13 @@ Nicméně i tak z této syntaxe můžete těžit, protože názvy a přijímané
 
 #### Variadické argumenty
 
-Pokud argument může být více hodnot stejného typu (pole), je ke specifikaci připojen speciální
-znak:
+Pokud argument přijímá více hodnot stejného typu (pole), na konec specifikace se přidává jeden z těchto znaků:
 
 <dl>
   <dt>`*` (hvězdička)</dt>
-  <dd>označuje, že argument se může vyskytnout nula, jednou nebo vícekrát (volitelný vícehodnotový argument).</dd>
+  <dd>označuje volitelný vícehodnotový argument, který může mít libovolný počet hodnot včetně nuly.</dd>
   <dt>`+` (plus)</dt>
-  <dd>označuje, že argument se musí vyskytnout jednou nebo vícekrát (povinný vícehodnotový argument).</dd>
+  <dd>označuje povinný vícehodnotový argument, který musí mít alespoň jednu hodnotu.</dd>
 </dl>
 
 <Note type="info">
@@ -230,12 +218,12 @@ znak:
   </dd>
   <dt>`argument:int*`</dt>
   <dd>
-    argument na této pozici přijímá pole <LS to="e,j,r,g">[intů](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[intů](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>
-    a může obsahovat nula nebo více položek
+    argument na této pozici přijímá pole hodnot typu <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>,
+    které může obsahovat libovolný počet položek včetně nuly
   </dd>
   <dt>`filterConstraint:any*`</dt>
   <dd>
-    argument na této pozici přijímá pole libovolných samostatných filtračních omezení s nulovým nebo více výskyty
+    argument na této pozici přijímá pole libovolných samostatných filtračních omezení, které může být i prázdné
   </dd>
 </dl>
 
@@ -260,8 +248,7 @@ Povinný argument je označen znakem `!` (vykřičník) nebo v případě variad
   </dd>
   <dt>`argument:int!`</dt>
   <dd>
-    argument na této pozici přijímá hodnotu typu <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>,
-    která je povinná a musí být zadána
+    na této pozici musíte zadat hodnotu typu <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>
   </dd>
 </dl>
 
@@ -269,8 +256,7 @@ Povinný argument je označen znakem `!` (vykřičník) nebo v případě variad
 
 #### Kombinované argumenty
 
-Seznam specifikací může obsahovat kombinovaný výraz s použitím `|` pro kombinaci více specifikací v logickém
-disjunkčním významu (booleovské NEBO) a závorek `()` pro agregaci.
+Více specifikací můžete ve výrazu spojit operátorem `|` (logické NEBO) a seskupit je pomocí závorek `()`.
 
 <Note type="info">
 
@@ -282,20 +268,19 @@ disjunkčním významu (booleovské NEBO) a závorek `()` pro agregaci.
 <dl>
   <dt>`filterConstraint:(having|excluding)`</dt>
   <dd>
-    buď `having` nebo `excluding`, nebo žádné, ale ne obě, a není povoleno žádné jiné filtrační omezení
+    lze zadat nejvýše jedno z omezení `having` a `excluding`. Jiné typy filtračních omezení nejsou povolené.
   </dd>
   <dt>`filterConstraint:(having|excluding)!`</dt>
   <dd>
-    buď `with` nebo `exclude` filtrační omezení, ale ne obě, a ne žádné, a není povoleno žádné jiné filtrační omezení
+    musíte zadat právě jedno z omezení `with` a `exclude`. Jiné typy filtračních omezení nejsou povolené.
   </dd>
   <dt>`filterConstraint:(having|excluding)*`</dt>
   <dd>
-    buď `having` nebo `excluding` filtrační omezení, nebo obě, nebo žádné, ale není povoleno žádné jiné filtrační omezení.
+    můžete zadat omezení `having`, `excluding`, obě nebo žádné. Jiné typy filtračních omezení nejsou povolené.
   </dd>
   <dt>`filterConstraint:(having|excluding)+`</dt>
   <dd>
-    buď `having` nebo `excluding` filtrační omezení, nebo obě, ale alespoň jedno z nich a není povoleno žádné filtrační omezení
-    jiného typu
+    musíte zadat alespoň jedno omezení `having` nebo `excluding`. Jiné typy filtračních omezení nejsou povolené.
   </dd>
 </dl>
 
@@ -303,35 +288,34 @@ disjunkčním významu (booleovské NEBO) a závorek `()` pro agregaci.
 
 ### Pravidla pojmenování omezení
 
-Aby byla omezení srozumitelnější, vytvořili jsme sadu interních pravidel pro pojmenovávání omezení:
+Aby byla omezení srozumitelnější, držíme se při jejich pojmenovávání několika pravidel:
 
-1. název entity by měl být v tvaru (čase), který odpovídá anglické dotazovací frázi: *query collection ..., and filter entities by ..., and order result by ..., and require ...*
-    - dotaz by měl být srozumitelný i někomu, kdo není obeznámen se syntaxí a interními mechanismy evitaDB.
-2. Název omezení začíná částí entity, na kterou cílí – tj. `entity`, `attribute`, `reference` – následovanou <LS to="g,r">obvykle klasifikátorem cílových dat, za kterým následuje</LS> slovo vystihující podstatu omezení.
-3. Pokud omezení dává smysl pouze v kontextu nějakého nadřazeného omezení, nesmí být použitelné jinde a může uvolnit pravidlo #2 (protože kontext bude zřejmý z nadřazeného omezení).
+1. Název entity by měl mít tvar (čas), který odpovídá anglické formulaci dotazu: *query collection ..., and filter entities by ..., and order result by ..., and require ...*
+    - Dotaz by měl být srozumitelný i někomu, kdo nezná syntaxi ani vnitřní fungování evitaDB.
+2. Název omezení začíná označením části entity, na kterou míří (`entity`, `attribute`, `reference`). Za ním následuje <LS to="g,r">obvykle označení cílových dat a pak</LS> slovo, které vystihuje podstatu omezení.
+3. Pokud omezení dává smysl jen uvnitř určitého nadřazeného omezení, jinde ho použít nelze. Druhé pravidlo pak
+   nemusí platit, protože kontext je zřejmý z nadřazeného omezení.
 
 ## Obecná pravidla dotazů
 
 ### Převod datových typů
 
-Pokud hodnota, která má být porovnávána v argumentu omezení, neodpovídá datovému typu atributu, evitaDB se pokusí
-automaticky ji převést na správný typ před porovnáním. Proto můžete pro porovnání s číselnými typy zadat i *řetězcové* hodnoty.
-Samozřejmě je lepší poskytovat evitaDB správné typy a vyhnout se automatickému převodu.
+Pokud hodnota zadaná jako argument omezení neodpovídá datovému typu atributu, evitaDB se ji před porovnáním
+pokusí automaticky převést na správný typ. Proto můžete pro porovnání s číselnými typy zadat i *řetězcové* hodnoty.
+Automatickému převodu se vyhnete, když rovnou zadáte hodnotu správného typu.
 
-### Pole cílená omezením
+### Omezení nad atributy typu pole
 
-Pokud omezení cílí na atribut, který je polem, omezení automaticky odpovídá entitě, pokud
-**některá** z položek pole atributu splňuje podmínku.
+U atributu typu pole stačí, aby omezení splňovala **alespoň jedna** položka pole. Pak mu vyhovuje celá entita.
 
-Například mějme pole atributu typu <LS to="e,j,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS><LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS>
-s názvem `oneDayDeliveryCountries` s hodnotami: `GB`, `FR`, `CZ`. Filtrační omezení
-[`attributeEquals`](filtering/comparable.md#atribut-rovný) zapsané takto: <LS to="e,j,c">`attributeEquals("oneDayDeliveryCountries", "GB")`</LS>
+Představte si atribut `oneDayDeliveryCountries`, který obsahuje pole hodnot typu <LS to="e,j,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS><LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS>,
+konkrétně `GB`, `FR` a `CZ`. Hodnota *GB* je v poli, takže entita vyhoví následujícímu omezení
+[`attributeEquals`](filtering/comparable.md#shoda-hodnoty-atributu) <LS to="e,j,c">`attributeEquals("oneDayDeliveryCountries", "GB")`</LS>
 <LS to="g">`attributeOneDayDeliveryCountriesEquals: "GB"`</LS>
-<LS to="r">`"attributeOneDayDeliveryCountriesEquals": "GB"`</LS>
-bude odpovídat entitě, protože *GB* je jednou z hodnot pole.
+<LS to="r">`"attributeOneDayDeliveryCountriesEquals": "GB"`</LS>.
 
-Podívejme se na složitější, ale užitečnější příklad. Mějme pole atributu [`DateTimeRange`](../use/data-types.md#datetimerange)
-nazvané `validity`, které obsahuje více časových období, kdy lze entitu použít:
+Ve složitějším příkladu má entita atribut `validity`, který obsahuje pole hodnot typu
+[`DateTimeRange`](../use/data-types.md#datetimerange). Každá hodnota určuje období, kdy lze entitu použít:
 
 ```plain
 [2023-01-01T00:00:00+01:00,2023-02-01T00:00:00+01:00]
@@ -339,41 +323,40 @@ nazvané `validity`, které obsahuje více časových období, kdy lze entitu po
 [2023-12-01T00:00:00+01:00,2024-01-01T00:00:00+01:00]
 ```
 
-Stručně řečeno, entita je platná pouze v lednu, červnu a prosinci 2023. Pokud chceme zjistit, zda je možné ji použít
-(např. koupit produkt) v květnu pomocí omezení <LS to="e,j,c">`attributeInRange("validity", "2023-05-05T00:00:00+01:00")`</LS>
+Entita je platná jen v lednu, červnu a prosinci 2023. Zda ji lze použít v květnu (například koupit produkt),
+můžete ověřit omezením <LS to="e,j,c">`attributeInRange("validity", "2023-05-05T00:00:00+01:00")`</LS>
 <LS to="g">`attributeValidityInRange: "2023-05-05T00:00:00+01:00"`</LS>
-<LS to="r">`"attributeValidityInRange": "2023-05-05T00:00:00+01:00"`</LS>, výsledek
-bude prázdný, protože žádný z rozsahů pole `validity` neodpovídá tomuto datu a času. Samozřejmě, pokud se zeptáme na entitu,
-která je platná v červnu pomocí
+<LS to="r">`"attributeValidityInRange": "2023-05-05T00:00:00+01:00"`</LS>. Dotaz nic nevrátí, protože žádný
+z intervalů v poli `validity` nezahrnuje zadané datum a čas. Dotaz s červnovým datem a omezením
 <LS to="e,j,c">`attributeInRange("validity", "2023-06-05T00:00:00+01:00")`</LS>
 <LS to="g">`attributeValidityInRange: "2023-06-05T00:00:00+01:00"`</LS>
-<LS to="r">`"attributeValidityInRange": "2023-06-05T00:00:00+01:00"`</LS>, entita bude vrácena,
-protože v poli je jediný rozsah data/času, který toto omezení splňuje.
+<LS to="r">`"attributeValidityInRange": "2023-06-05T00:00:00+01:00"`</LS> entitu vrátí,
+protože jeden z intervalů v poli zadané datum a čas zahrnuje.
 
 ## Hlavička
 
-<LS to="e,j,c">Část hlavičky umožňuje specifikovat omezení `collection`, které definuje kolekci entit cílenou tímto dotazem.</LS>
-<LS to="g,r">Definice cílové kolekce entit je určena jako součást <LS to="g">názvu GraphQL dotazu</LS><LS to="r">URL endpointu</LS>.</LS>
-Lze ji vynechat <LS to="g,r">při použití obecného <LS to="g">GraphQL dotazu</LS><LS to="r">endpointu</LS></LS>
-pokud [filterBy](#filtrování) obsahuje omezení, které cílí na globálně unikátní atribut.
-To je užitečné pro jeden z nejdůležitějších e-commerce scénářů, kde požadované URI musí odpovídat jedné z existujících
-entit (viz kapitola [routing](../solve/routing.md) pro podrobný návod).
+<LS to="e,j,c">V hlavičce určíte dotazovanou kolekci entit omezením `collection`.</LS>
+<LS to="g,r">Dotazovanou kolekci entit určíte v rámci <LS to="g">názvu dotazu GraphQL</LS><LS to="r">URL endpointu</LS>.</LS>
+Kolekci můžete vynechat <LS to="g,r">při použití obecného <LS to="g">dotazu GraphQL</LS><LS to="r">endpointu</LS></LS>,
+pokud [filterBy](#filtrování) obsahuje omezení na globálně unikátní atribut.
+Jedním z nejdůležitějších případů použití v e-commerce je přiřazení požadovaného URI k existující entitě.
+Podrobný návod najdete v kapitole o [směrování](../solve/routing.md).
 
-Volitelně můžete specifikovat jeden nebo více [štítků](header/label.md) spojených s tímto dotazem, které budou
-připojeny ke [stopám](../operate/observe.md#tracing) generovaným pro tento dotaz. Štítky jsou také zaznamenány s
-dotazem v provozních stopách, které lze použít pro další analýzu nebo přehrání.
+K dotazu můžete přidat jeden nebo více [štítků](header/label.md). evitaDB je připojí ke
+[stopám](../operate/observe.md#trasování) dotazu a uloží je spolu s dotazem do záznamu provozu.
+Záznam můžete později analyzovat nebo přehrát.
 
 - [collection](header/collection.md)
 - [label](header/label.md)
 
 ## Filtrování
 
-Filtrační omezení vám umožňují vybrat pouze několik entit z mnoha, které existují v cílové kolekci. Je to
-podobné jako klauzule "where" v SQL. Aktuálně jsou k dispozici tato filtrační omezení.
+Filtrační omezení vybírají z dotazované kolekce jen entity, které splňují zadané podmínky, podobně jako klauzule
+„where“ v SQL. K dispozici jsou následující filtrační omezení.
 
 ### Logická omezení
 
-Logická omezení slouží k provádění logických operací na výsledcích podřízených funkcí:
+Logická omezení provádějí logické operace nad výsledky podřízených omezení:
 
 - [and](filtering/logical.md#and)
 - [or](filtering/logical.md#or)
@@ -381,74 +364,71 @@ Logická omezení slouží k provádění logických operací na výsledcích po
 
 ### Behaviorální omezení
 
-Behaviorální omezení ovlivňují samotné chování filtračního procesu, místo aby filtrovala entity na základě
-jejich dat. Tato omezení obalují jiná filtrační omezení, aby upravila jejich chování:
+Behaviorální omezení obalují jiná filtrační omezení a mění způsob, jakým se vyhodnocují.
+Sama podle dat entity nefiltrují:
 
 - [in scope](filtering/behavioral.md#v-rozsahu)
 - [user filter](filtering/behavioral.md#uživatelský-filtr)
 
 ### Konstantní omezení
 
-Konstantní omezení přímo určují primární klíče entit, které se očekávají ve výstupu, nebo definují rozsah,
-ve kterém má být filtrování aplikováno:
+Konstantní omezení přímo určují primární klíče entit ve výsledku nebo rozsah, ve kterém se má filtrovat:
 
 - [entity primary key in set](filtering/constant.md#primární-klíč-entity-v-množině)
-- [scope](filtering/constant.md#scope)
+- [scope](filtering/constant.md#rozsah)
 
 ### Lokalizační omezení
 
-Lokalizační omezení vám umožňují zúžit [lokalizované atributy](../use/data-model.md#lokalizované-atributy)
-na jeden <LS to="e,j,r,g">[locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html)</LS><LS to="c">[locale](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.cultureinfo)</LS>, který se používá
-k výběru správných hodnot pro porovnání v ostatních filtračních omezeních, která cílí na tyto atributy:
+Lokalizační omezení vybírají pro [lokalizované atributy](../use/data-model.md#lokalizované-atributy) jednu
+<LS to="e,j,r,g">[lokalizaci](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html)</LS><LS to="c">[lokalizaci](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.cultureinfo)</LS>. Ostatní filtrační omezení pak při porovnávání těchto atributů
+použijí hodnoty pro vybranou lokalizaci:
 
 - [entity locale equals](filtering/locale.md#entity-locale-equals)
 
 ### Porovnávací omezení
 
-Porovnávací omezení porovnávají konstanty předané jako argumenty s konkrétním atributem entity a poté filtrují
-výsledný výstup tak, aby obsahoval pouze hodnoty, které splňují omezení.
+Porovnávací omezení porovnávají hodnotu konkrétního atributu s konstantami zadanými jako argumenty.
+Do výsledku se dostanou jen entity, jejichž hodnota podmínku splňuje.
 
-- [attribute equals](filtering/comparable.md#atribut-rovný)
+- [attribute equals](filtering/comparable.md#shoda-hodnoty-atributu)
 - [attribute greater than](filtering/comparable.md#atribut-větší-než)
 - [attribute greater than, equals](filtering/comparable.md#atribut-větší-nebo-roven)
 - [attribute less than](filtering/comparable.md#atribut-menší-než)
 - [attribute less than, equals](filtering/comparable.md#atribut-menší-nebo-roven)
-- [attribute between](filtering/comparable.md#atribut-mezi)
-- [attribute in set](filtering/comparable.md#atribut-v-množině)
+- [attribute between](filtering/comparable.md#hodnota-atributu-v-rozsahu)
+- [attribute in set](filtering/comparable.md#hodnota-atributu-v-množině)
 - [attribute is](filtering/comparable.md#atribut-existuje)
 
 ### Řetězcová omezení
 
-Řetězcová omezení jsou podobná [Porovnávacím](#porovnávací-omezení), ale fungují pouze na
-<LS to="e,j,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS><LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS> datovém typu atributu a
-umožňují operace specifické pro něj:
+Řetězcová omezení jsou podobná [porovnávacím omezením](#porovnávací-omezení). Pracují výhradně s atributy typu
+<LS to="e,j,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS><LS to="c">[string](https://learn.microsoft.com/en-us/dotnet/api/system.string)</LS> a umožňují operace specifické pro řetězce:
 
-- [attribute contains](filtering/string.md#attribut-obsahuje)
-- [attribute starts with](filtering/string.md#attribut-začíná-na)
-- [attribute ends with](filtering/string.md#attribut-končí-na)
+- [attribute contains](filtering/string.md#atribut-obsahuje)
+- [attribute starts with](filtering/string.md#atribut-začíná-řetězcem)
+- [attribute ends with](filtering/string.md#atribut-končí-řetězcem)
 
 ### Rozsahová omezení
 
-Rozsahová omezení jsou podobná [Porovnávacím](#porovnávací-omezení), ale fungují pouze na
-<LS to="e,j,r,g"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/Range.java</SourceClass></LS><LS to="e,j,r,g"><SourceClass>EvitaDB.Client/DataTypes/Range.cs</SourceClass></LS> datovém typu atributu a
-umožňují operace specifické pro něj:
+Rozsahová omezení jsou podobná [porovnávacím omezením](#porovnávací-omezení). Pracují výhradně s atributy typu
+<LS to="e,j,r,g"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/Range.java</SourceClass></LS><LS to="e,j,r,g"><SourceClass>EvitaDB.Client/DataTypes/Range.cs</SourceClass></LS> a umožňují operace specifické pro rozsahy:
 
 - [attribute in range](filtering/range.md#atribut-v-rozsahu)
-- [attribute in range now](filtering/range.md#atribut-v-aktuálním-rozsahu)
+- [attribute in range now](filtering/range.md#aktuální-čas-v-rozsahu-atributu)
 
 ### Cenová omezení
 
-Cenová omezení umožňují filtrovat entity podle shody s cenou, kterou mají:
+Cenová omezení vybírají entity, které mají cenu splňující zadanou podmínku:
 
 - [price in currency](filtering/price.md#cena-v-měně)
-- [price in price lists](filtering/price.md#cena-v-cenících)
-- [price valid in](filtering/price.md#cena-platná-v)
+- [price in price lists](filtering/price.md#cena-v-ceníku)
+- [price valid in](filtering/price.md#cena-platná-v-čase)
 - [price between](filtering/price.md#cena-v-rozmezí)
 
 ### Referenční omezení
 
-Referenční omezení umožňují filtrovat entity podle existence referenčních atributů zadaných na jejich
-referencích/vztazích k jiným entitám, nebo podle filtračního omezení na referencované entitě samotné:
+Referenční omezení umožňují filtrovat entity podle toho, zda jejich reference na jiné entity mají určité atributy,
+nebo podle toho, zda referencovaná entita sama splňuje filtrační omezení:
 
 - [reference having](filtering/references.md#reference-having)
 - [entity having](filtering/references.md#entity-having)
@@ -456,131 +436,129 @@ referencích/vztazích k jiným entitám, nebo podle filtračního omezení na r
 
 ### Hierarchická omezení
 
-Hierarchická omezení využívají reference na hierarchickou sadu entit (tvořící strom) a umožňují
-filtrovat entity podle toho, že odkazují na určitou část stromu:
+Hierarchická omezení využívají reference na entity uspořádané do stromu. Můžete tak vybrat entity, které odkazují
+na určitou část stromu:
 
-- [hierarchy within](filtering/hierarchy.md#hierarchy-within)
-- [hierarchy within root](filtering/hierarchy.md#hierarchy-within-root)
-- [excluding root](filtering/hierarchy.md#excluding-root)
+- [hierarchy within](filtering/hierarchy.md#hierarchywithin)
+- [hierarchy within root](filtering/hierarchy.md#hierarchywithinroot)
+- [excluding root](filtering/hierarchy.md#excludingroot)
 - [excluding](filtering/hierarchy.md#excluding)
 - [having](filtering/hierarchy.md#having)
-- [any having](filtering/hierarchy.md#any-having)
-- [direct relation](filtering/hierarchy.md#direct-relation)
+- [any having](filtering/hierarchy.md#anyhaving)
+- [direct relation](filtering/hierarchy.md#directrelation)
 
 ## Řazení
 
-Omezení řazení vám umožňují definovat pravidlo, které určuje pořadí entit ve výstupu. Je to podobné jako
-klauzule "order by" v SQL. Aktuálně jsou k dispozici tato omezení řazení:
+Omezení řazení určují pořadí entit ve výsledku, podobně jako klauzule „order by“ v SQL.
+K dispozici jsou následující omezení řazení:
 
 - [entity primary key in filter](ordering/constant.md#přesné-pořadí-primárních-klíčů-entit-použité-ve-filtru)
 - [entity primary key exact](ordering/constant.md#přesné-pořadí-primárních-klíčů-entit)
 - [entity primary key natural](ordering/comparable.md#přirozené-řazení-podle-primárního-klíče)
-- [attribute set in filter](ordering/constant.md#přesné-pořadí-hodnot-atributu-entity-použité-ve-filtru)
-- [attribute set exact](ordering/constant.md#přesné-pořadí-hodnot-atributu-entity)
-- [attribute natural](ordering/comparable.md#atribut-natural)
-- [price natural](ordering/price.md#přirozená-cena)
-- [price discount](ordering/price.md#sleva-z-ceny)
-- [reference property](ordering/reference.md#vlastnost-reference)
-- [entity property](ordering/reference.md#vlastnost-entity)
-- [entity group property](ordering/reference.md#vlastnost-skupiny-entit)
-- [random](ordering/random.md#náhodné)
-- [in scope](ordering/behavioral.md#v-rozsahu)
+- [attribute set in filter](ordering/constant.md#přesné-pořadí-hodnot-atributů-entit-použité-ve-filtru)
+- [attribute set exact](ordering/constant.md#přesné-pořadí-hodnot-atributů-entit)
+- [attribute natural](ordering/comparable.md#přirozené-řazení-podle-atributu)
+- [price natural](ordering/price.md#řazení-podle-prodejní-ceny)
+- [price discount](ordering/price.md#řazení-podle-slevy)
+- [reference property](ordering/reference.md#reference-property)
+- [entity property](ordering/reference.md#entity-property)
+- [entity group property](ordering/reference.md#entity-group-property)
+- [random](ordering/random.md#náhodné-řazení)
+- [in scope](ordering/behavioral.md#in-scope)
 
 ## Požadavky
 
-Požadavky nemají přímou obdobu v jiných databázových jazycích. Definují boční výpočty, stránkování, množství
-dat načtených pro každou vrácenou entitu atd., ale nikdy neovlivňují počet ani pořadí vrácených entit.
-Aktuálně jsou vám k dispozici tyto požadavky:
+Požadavky nemají přímou obdobu v jiných databázových jazycích. Určují například doprovodné výpočty, stránkování
+a rozsah dat načítaných pro každou entitu. Počet ani pořadí vrácených entit neovlivňují.
+K dispozici jsou následující požadavky:
 
 ### Behaviorální omezení
 
-Behaviorální omezení ovlivňují samotné chování procesu požadavků. Tato omezení obalují jiná požadavková
-omezení, aby upravila jejich chování:
+Behaviorální omezení obalují jiné požadavky a mění způsob, jakým se vyhodnocují:
 
-- [in scope](requirements/behavioral.md#v-rozsahu)
+- [in scope](requirements/behavioral.md#požadavky-v-určitém-rozsahu)
 
 ### Stránkování
 
-Požadavky na stránkování určují, jak velká a která podmnožina velké filtrované množiny entit je skutečně vrácena
-ve výstupu.
+Požadavky na stránkování určují, kterou část výsledku filtrování dotaz vrátí a jak bude tato část velká.
 
 <LS to="e,j,r,c">
-- [page](requirements/paging.md#page)
-- [strip](requirements/paging.md#strip)
-- [gap](requirements/paging.md#gap)
-- [spacing](requirements/paging.md#spacing)
+- [page](requirements/paging.md#stránka)
+- [strip](requirements/paging.md#výřez)
+- [gap](requirements/paging.md#mezera)
+- [spacing](requirements/paging.md#mezery-na-stránkách)
 </LS>
 <LS to="g">
-- [`list` dotazy](requirements/paging.md#stránkování-dotazů-typu-list)
-- [`query` dotazy - `recordPage`](requirements/paging.md#page-recordpage)
-- [`query` dotazy - `recordStrip`](requirements/paging.md#page-recordpage)
-- [gap](requirements/paging.md#gap)
-- [spacing](requirements/paging.md#spacing)
+- [dotazy typu `list`](requirements/paging.md#stránkování-dotazů-typu-list)
+- [dotazy typu `query` s `recordPage`](requirements/paging.md#stránka-recordpage)
+- [dotazy typu `query` s `recordStrip`](requirements/paging.md#stránka-recordpage)
+- [gap](requirements/paging.md#mezera)
+- [spacing](requirements/paging.md#mezery-na-stránkách)
 </LS>
 
 ### Načítání (úplnost)
 
-Požadavky na načítání určují úplnost vrácených entit. <LS to="e,j,r,c">Ve výchozím nastavení je ve
-<LS to="e,j,r"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/structure/EntityReference.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/Structure/EntityReference.cs</SourceClass></LS>
-odpovědi na dotaz vrácen pouze odkaz na entitu.</LS> Aby bylo vráceno tělo entity, musí být součástí dotazu některý z následujících požadavků:
+Požadavky na načítání určují, jaká data dotaz u každé entity vrátí. <LS to="e,j,r,c">Ve výchozím nastavení
+obsahuje výsledek jen odkazy na entity typu
+<LS to="e,j,r"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/structure/EntityReference.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/Structure/EntityReference.cs</SourceClass></LS>.</LS>
+Pokud chcete načíst tělo entity, přidejte do dotazu některý z následujících požadavků:
 
-- [entity fetch](requirements/fetching.md#načtení-entity)
-- [entity group fetch](requirements/fetching.md#načtení-skupiny-entit)
+- [entity fetch](requirements/fetching.md#entity-fetch)
+- [entity group fetch](requirements/fetching.md#entity-group-fetch)
 - [attribute content](requirements/fetching.md#obsah-atributů)
-- [associated data content](requirements/fetching.md#obsah-souvisejících-dat)
+- [associated data content](requirements/fetching.md#obsah-asociovaných-dat)
 - [price content](requirements/fetching.md#obsah-cen)
-- [accompanying price content](requirements/fetching.md#doprovodný-obsah-ceny)
-- [reference content](requirements/fetching.md#referenční-obsah)
-- [hierarchy content](requirements/fetching.md#hierarchický-obsah)
+- [accompanying price content](requirements/fetching.md#načítání-doprovodných-cen)
+- [reference content](requirements/fetching.md#obsah-referencí)
+- [hierarchy content](requirements/fetching.md#obsah-hierarchie)
 <LS to="e,j,r,c">
 - [data v lokalizacích](requirements/fetching.md#data-v-lokalizacích)
 </LS>
 
 ### Hierarchie
 
-Požadavky na hierarchii spouštějí výpočet dodatečné datové struktury, kterou lze použít k vykreslení menu,
-které organizuje entity do srozumitelnější stromové kategorizace:
+Požadavky na hierarchii nechají databázi sestavit datovou strukturu, ze které můžete vykreslit nabídku
+s entitami přehledně uspořádanými do stromu:
 
-- [hierarchy of self](requirements/hierarchy.md#hierarchie-sebe-sama)
+- [hierarchy of self](requirements/hierarchy.md#hierarchie-dotazované-entity)
 - [hierarchy of reference](requirements/hierarchy.md#hierarchie-reference)
-- [from root](requirements/hierarchy.md#from-root)
-- [from node](requirements/hierarchy.md#from-node)
-- [children](requirements/hierarchy.md#children)
-- [siblings](requirements/hierarchy.md#siblings)
-- [parents](requirements/hierarchy.md#parents)
-- [stop at](requirements/hierarchy.md#stop-at)
-- [distance](requirements/hierarchy.md#distance)
-- [level](requirements/hierarchy.md#level)
-- [node](requirements/hierarchy.md#node)
-- [statistics](requirements/hierarchy.md#statistics)
+- [from root](requirements/hierarchy.md#od-kořene)
+- [from node](requirements/hierarchy.md#od-uzlu)
+- [children](requirements/hierarchy.md#potomci)
+- [siblings](requirements/hierarchy.md#sourozenci)
+- [parents](requirements/hierarchy.md#předci)
+- [stop at](requirements/hierarchy.md#zastavení-průchodu)
+- [distance](requirements/hierarchy.md#vzdálenost)
+- [level](requirements/hierarchy.md#úroveň)
+- [node](requirements/hierarchy.md#uzel)
+- [statistics](requirements/hierarchy.md#statistiky)
 
 ### Reference
 
-Požadavky na souhrn referencí spouštějí výpočet dodatečné datové struktury, která vypisuje všechny fasetované
-reference na entitě, uspořádané do skupin s vypočteným počtem všech entit, které odpovídají každé možnosti.
-Alternativně může souhrn obsahovat predikci, kolik entit zbude, když bude daná možnost přidána do filtru,
-plus volitelné číselné histogramy na skupinu pro filtry ovládané posuvníkem:
+Na základě těchto požadavků sestaví evitaDB souhrn všech fasetovaných referencí entity. Reference rozdělí do skupin
+a u každé volby spočítá, kolik entit jí odpovídá. Souhrn může také ukázat odhad, kolik entit zbude po přidání
+dané volby do filtru, a volitelně i číselné histogramy pro jednotlivé skupiny, například pro filtry s posuvníkem:
 
-- [reference summary](requirements/reference.md#referenční-souhrn)
+- [reference summary](requirements/reference.md#souhrn-referencí)
 <LS to="e,j,r,c">
-- [reference summary of reference](requirements/reference.md#souhrn-referenčního-souhrnu)
+- [reference summary of reference](requirements/reference.md#souhrn-pro-konkrétní-referenci)
 </LS>
 - [histogram statistics](requirements/reference.md#histogramové-statistiky)
-- [facet groups conjunction](requirements/reference.md#konjunkce-skupin-facet)
-- [facet groups disjunction](requirements/reference.md#disjunkce-skupin-facet)
-- [facet groups negation](requirements/reference.md#negace-skupin-facet)
+- [facet groups conjunction](requirements/reference.md#konjunkce-skupin-faset)
+- [facet groups disjunction](requirements/reference.md#disjunkce-skupin-faset)
+- [facet groups negation](requirements/reference.md#negace-skupin-faset)
 
 ### Histogram
 
-Požadavky na histogram spouštějí výpočet dodatečné datové struktury, která obsahuje histogram entit
-agregovaných podle jejich číselné hodnoty v konkrétním atributu nebo podle jejich prodejní ceny:
+Požadavky na histogram umožňují získat rozložení entit podle číselné hodnoty konkrétního atributu
+nebo podle prodejní ceny:
 
 - [attribute histogram](requirements/histogram.md#histogram-atributu)
-- [price histogram](requirements/histogram.md#histogram-cen)
+- [price histogram](requirements/histogram.md#cenový-histogram)
 
 ### Cena
 
-Požadavek na cenu určuje, která forma prodejní ceny se bere v úvahu při filtrování, řazení
+Požadavek na cenu určuje, kterou podobu prodejní ceny má evitaDB použít při filtrování, řazení
 nebo výpočtu histogramů entit:
 
 - [price type](requirements/price.md#typ-ceny)
@@ -588,7 +566,6 @@ nebo výpočtu histogramů entit:
 
 ### Telemetrie
 
-Požadavky na telemetrii spouštějí výpočet dodatečných telemetrických dat pro nahlédnutí pod pokličku
-databázového enginu:
+Pomocí požadavků na telemetrii získáte dodatečné údaje o tom, jak databázový stroj dotaz zpracoval:
 
 - [query telemetry](requirements/telemetry.md#telemetrie-dotazu)

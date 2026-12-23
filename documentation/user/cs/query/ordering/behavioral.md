@@ -1,7 +1,7 @@
 ---
-title: Kontejnery pro pořadí chování
+title: Kontejnery pro behaviorální řazení
 date: '29.11.2024'
-perex: Speciální kontejnery pro omezení pořadí chování se používají k definování rozsahu omezení pořadí.
+perex: Speciální kontejnery pro behaviorální řazení určují rozsah platnosti podmínek řazení.
 author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
@@ -20,54 +20,52 @@ inScope(
 <dl>
     <dt>argument:enum(LIVE|ARCHIVED)</dt>
     <dd>
-        povinný enum argument představující rozsah, na který se vztahují pořadové podmínky ve druhém a dalších
+        povinný argument výčtového typu, který určuje rozsah, v němž platí omezení řazení zadaná ve druhém a dalších
         argumentech
     </dd>
     <dt>orderConstraint:any+</dt>
     <dd>
-        jedna nebo více povinných pořadových podmínek, kombinovaných logickým spojením, používaných k řazení entit pouze v
-        konkrétním rozsahu
+        jedno nebo více povinných omezení řazení spojených logickou spojkou, podle nichž se entity řadí pouze
+        v daném rozsahu
     </dd>
 </dl>
 
 Kontejner pro řazení `inScope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/order/OrderInScope.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/Queries/Ordering/OrderInScope.cs</SourceClass></LS>) se používá
-k omezení pořadových podmínek tak, aby se vztahovaly pouze na konkrétní rozsah.
+<LS to="c"><SourceClass>EvitaDB.Client/Queries/Ordering/OrderInScope.cs</SourceClass></LS>) omezuje platnost
+zadaných omezení řazení na konkrétní rozsah.
 
-Dotazovací engine evitaDB je přísný ohledně indexů a neumožňuje řadit nebo třídit podle dat (atributů, referencí
-atd.), pro která nebyl předem připraven index (snaží se vyhnout situacím, kdy by úplné prohledání zhoršilo výkon dotazu).
-Rozsahy nám naopak umožňují zbavit se zbytečných indexů, pokud víme, že je nebudeme potřebovat
-(archivovaná data se neočekávají, že budou dotazována tak často jako živá data), a uvolnit tak prostředky pro důležitější
-úkoly.
+evitaDB při řazení podle atributů, referencí a dalších dat vyžaduje předem vytvořený index, aby dotaz nezpomalovalo
+procházení všech dat. Díky rozsahům můžeme vynechat indexy, které nebudeme potřebovat. U archivovaných dat například
+počítáme s tím, že se na ně budeme dotazovat méně často než na živá data. Uvolníme tak prostředky pro důležitější úkoly.
 
-Pořadová podmínka [inScope](#in-scope) nám umožňuje dotazovat entity v obou rozsazích najednou,
-což by nebylo možné, pokud bychom nemohli určit, kterou pořadovou podmínku použít pro který rozsah. Kontejner `inScope`
-je navržen právě pro tuto situaci.
+Omezení řazení [inScope](#in-scope) umožňuje dotazovat se na entity v obou rozsazích najednou.
+Do kontejneru `inScope` vložíte omezení řazení určená pro daný rozsah.
 
-Uvnitř [`referenceContent`](../requirements/fetching.md#řazení-referencí) používá `inScope` rozsah entity,
-která vlastní reference. Reference vlastníků mimo tento rozsah přecházejí na další řazení ve stejném `orderBy`.
-Výchozí řazení, vzestupně podle primárního klíče reference, se použije nakonec. Při kombinaci `entityGroupProperty` a
-`entityProperty` dejte `entityGroupProperty` na první místo. Pokud použijete `inScope`, vložte oba do stejného kontejneru.
+Uvnitř [`referenceContent`](../requirements/fetching.md#řazení-referencí) se `inScope` řídí rozsahem entity,
+která reference vlastní. Pro reference vlastníků mimo tento rozsah se použije další omezení řazení ve stejném `orderBy`.
+Nakonec se použije výchozí řazení vzestupně podle primárního klíče referencované entity. Při kombinaci
+`entityGroupProperty` a `entityProperty` dejte `entityGroupProperty` na první místo. Pokud použijete `inScope`,
+vložte oba do stejného kontejneru.
 
 <Note type="info">
 
-Je zřejmé, že kontejner `inScope` není nutný, pokud dotazujeme entity pouze v jednom rozsahu. Pokud jej však
-použijete v tomto případě, musí odpovídat rozsahu dotazu. Pokud použijete kontejner `inScope` s rozsahem `LIVE`,
-ale dotaz je proveden v rozsahu `ARCHIVED`, engine vrátí chybu.
+Pokud se dotazujete na entity jen v jednom rozsahu, kontejner `inScope` nepotřebujete. Jestliže ho přesto použijete,
+musí odpovídat rozsahu dotazu. Pokud v kontejneru `inScope` zadáte rozsah `LIVE`
+a dotaz spustíte v rozsahu `ARCHIVED`, evitaDB vrátí chybu.
 
-Kontejner `inScope` nelze vnořit do jiného kontejneru `inScope`, který řadí stejné entity. S
-odlišným rozsahem by vnitřní podmínky platily pouze pro entity, které jsou najednou v obou rozsazích, což žádné nejsou,
-a se stejným rozsahem by byl vnitřní kontejner zbytečný – proto je dotaz v obou případech odmítnut s chybou.
-Umístěte kontejnery vedle sebe. To platí i pro tělo `referenceProperty`, jehož referenční atributy
+Kontejner `inScope` nelze vnořit do jiného kontejneru `inScope`, který řadí stejné entity. Při různých rozsazích
+by vnitřní omezení neplatila pro žádnou entitu, protože žádná nemůže být v obou rozsazích současně.
+Při stejném rozsahu by byl vnitřní kontejner zbytečný. V obou případech evitaDB dotaz odmítne a vrátí chybu.
+Umístěte kontejnery vedle sebe. To platí i pro tělo `referenceProperty`, jehož atributy referencí
 patří k dotazovaným entitám. Kontejner, který řadí podle vlastností jiné entity – `entityProperty`,
-`entityGroupProperty`, `pickFirstByEntityProperty` nebo `traverseByEntityProperty` – může obsahovat svůj vlastní `inScope`.
+`entityGroupProperty`, `pickFirstByEntityProperty` nebo `traverseByEntityProperty` – může obsahovat vlastní `inScope`.
 
 </Note>
 
-Například v našem demo datasetu máme v archivu indexováno jen několik atributů – konkrétně `url` a `code` a
-několik dalších. Žádný atribut nemá v archivu sort index. Pokud bychom tedy chtěli vybrat několik entit z obou
-rozsahů a pokusili se je seřadit podle `name`, dostali bychom chybu. Pokud však použijeme kontejner `inScope`, můžeme
-entity v živém rozsahu seřadit podle `name` a archivované entity nechat seřadit podle pořadí v zadání dotazu.
+V ukázkových datech máme v archivu index jen pro několik atributů, například `url` a `code`.
+Žádný atribut v archivu nemá index pro řazení. Kdybychom vybrali několik entit z obou rozsahů a pokusili
+se je seřadit podle `name`, dotaz by skončil chybou. S kontejnerem `inScope` můžeme entity v živém rozsahu
+seřadit podle `name` a pro archivované entity použít další řazení v pořadí uvedeném v dotazu.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -79,27 +77,27 @@ entity v živém rozsahu seřadit podle `name` a archivované entity nechat seř
 
 <NoteTitle toggles="true">
 
-##### Výsledek seřazených entit při filtrování z více rozsahů
+##### Pořadí entit při filtrování ve více rozsazích
 </NoteTitle>
 
 Výsledek obsahuje dvě živé entity seřazené podle atributu `code`. Ostatní entity pocházejí z rozsahu `ARCHIVED`,
-který neobsahuje sort index, a jsou seřazeny podle svých primárních klíčů.
+kde není index pro řazení, a řadí se podle primárních klíčů.
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="recordPage">[##### Výsledek seřazených entit při filtrování z více rozsahů
+<MDInclude sourceVariable="recordPage">[##### Pořadí entit při filtrování ve více rozsazích
 ](/documentation/user/en/query/ordering/examples/behavioral/archived-entities-ordering.evitaql.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[##### Výsledek seřazených entit při filtrování z více rozsahů
+<MDInclude sourceVariable="data.queryProduct.recordPage">[##### Pořadí entit při filtrování ve více rozsazích
 ](/documentation/user/en/query/ordering/examples/behavioral/archived-entities-ordering.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="recordPage">[##### Výsledek seřazených entit při filtrování z více rozsahů
+<MDInclude sourceVariable="recordPage">[##### Pořadí entit při filtrování ve více rozsazích
 ](/documentation/user/en/query/ordering/examples/behavioral/archived-entities-ordering.rest.json.md)</MDInclude>
 
 </LS>
@@ -108,7 +106,7 @@ který neobsahuje sort index, a jsou seřazeny podle svých primárních klíč�
 
 <Note type="info">
 
-Podobné kontejnery `inScope` jsou k dispozici pro [filtrační podmínky](../filtering/behavioral.md#in-scope)
-a [požadavkové podmínky](../requirements/behavioral.md#v-rozsahu) se stejným účelem a významem.
+Kontejnery `inScope` mají stejný účel a význam i u [omezení filtrování](../filtering/behavioral.md#v-rozsahu)
+a [omezení požadavků](../requirements/behavioral.md#požadavky-v-určitém-rozsahu).
 
 </Note>

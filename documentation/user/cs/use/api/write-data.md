@@ -1,16 +1,17 @@
 ---
 title: Zápis dat
-perex: Tento článek obsahuje hlavní principy pro vytváření dat v evitaDB, popis datového API týkajícího se vkládání a mazání entit a související doporučení.
+perex: Tento článek obsahuje hlavní principy pro vytváření dat v evitaDB, popis datového API týkajícího se vkládání, aktualizace a mazání entit a související doporučení.
 date: '31.10.2023'
 author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: a5770aa82b3fd870e35cecd84d9243fd87cc77e3
+commit: 'ad00e64ae5b203bcf5c3a31344a69471da94f734'
 ---
+
 <LS to="e">
 
-Bohužel v současné době není možné zapisovat data pomocí EvitaQL. Tato rozšíření také nejsou v nejbližší době plánována k implementaci, protože se domníváme, že jsou k dispozici dostatečné možnosti (Java, GraphQL, REST API, gRPC a C#).
+Pomocí EvitaQL zatím data zapisovat nelze. V nejbližší době tuto možnost přidat neplánujeme, protože zápis už podporují Java, GraphQL, REST API, gRPC a C#.
 
 </LS>
 
@@ -18,26 +19,28 @@ Bohužel v současné době není možné zapisovat data pomocí EvitaQL. Tato r
 
 ## Indexační režimy
 
-evitaDB předpokládá, že nebude primárním úložištěm vašich dat. Protože evitaDB je relativně nová implementace databáze, je rozumné uchovávat primární data v osvědčené, časem prověřené a spolehlivé technologii, jako je relační databáze. evitaDB vám přináší potřebné funkce s nízkou latencí a optimalizované pro e-commerce jako sekundární rychlý index pro čtení, kde zrcadlíte/transformujete data z vašeho primárního úložiště. Rádi bychom se jednou stali vaším primárním úložištěm dat, ale buďme upřímní – zatím tam nejsme.
+evitaDB je navržená jako doplněk k primárnímu úložišti. Protože jde o poměrně novou databázi, doporučujeme primární data uchovávat v osvědčené technologii, například v relační databázi. evitaDB pak slouží jako sekundární index pro rychlé čtení. Data z primárního úložiště do něj můžete kopírovat nebo je při přenosu upravit a využít funkce optimalizované pro e-commerce s krátkou odezvou. Rádi bychom jednou sloužili i jako vaše primární úložiště, ale zatím na to nejsme připraveni.
 
-Tato úvaha nás vedla k návrhu dvou různých typů ingestování [dat entity](../data-model.md) a odpovídajících stavů katalogu:
+Proto evitaDB nabízí dva způsoby načítání [dat entity](../data-model.md). Každému odpovídá jeden stav katalogu:
 
 - [hromadné indexování](#hromadné-indexování), stav: <LS to="j,g,r">`WARMUP`</LS><LS to="c">`Warmup`</LS>
 - [inkrementální indexování](#inkrementální-indexování), stav: <LS to="j,g,r">`ALIVE`</LS><LS to="c">`Alive`</LS>
 
 ### Hromadné indexování
 
-Hromadné indexování se používá pro rychlé indexování velkého množství zdrojových dat. Používá se pro počáteční vytvoření katalogu z externích (primárních) úložišť dat. Nepotřebuje podporovat transakce a umožňuje otevřít pouze jednu relaci (jeden vlákno) ze strany klienta. Katalog je v takzvaném stavu <LS to="j,g,r">`WARMUP`</LS><LS to="c">`Warmup`</LS> (<LS to="j,g,r"><SourceClass>evita_api/src/main/java/io/evitadb/api/CatalogState.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Session/CatalogState.cs</SourceClass></LS>). Klient může data zapisovat i dotazovat se na zapsaná data, ale žádný jiný klient nemůže otevřít další relaci, protože by pro něj nemohla být zaručena konzistence dat. Cílem je zde indexovat stovky nebo tisíce entit za sekundu.
+Hromadné indexování slouží k rychlému načtení velkého množství zdrojových dat při prvním plnění katalogu z externího (primárního) úložiště. Transakce v této fázi nejsou potřeba a klient může otevřít jen jednu relaci (v jednom vlákně). Katalog je ve stavu <LS to="j,g,r">`WARMUP`</LS><LS to="c">`Warmup`</LS>
+(<LS to="j,g,r"><SourceClass>evita_api/src/main/java/io/evitadb/api/CatalogState.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Session/CatalogState.cs</SourceClass></LS>).
+Klient může zapisovat data i nad nimi spouštět dotazy. Další relaci evitaDB neotevře, protože by v ní nemohla zaručit konzistenci dat. Cílem je indexovat stovky až tisíce entit za sekundu.
 
-Pokud databáze během tohoto počátečního hromadného indexování havaruje, je třeba považovat stav a konzistenci dat za poškozené a celý katalog by měl být zcela vyprázdněn a znovu sestaven od začátku. Protože neexistuje žádný jiný klient než ten, který data zapisuje, můžeme si to dovolit.
+Pokud databáze při počátečním hromadném indexování havaruje nebo dojde k chybě, jejíž změny v této fázi nedokáže vrátit, katalog se vrátí do posledního zveřejněného stavu, tedy do nejnovějšího stavu uloženého na disku. Všechny zápisy provedené od té doby musíte zopakovat. Katalog v této fázi používá jediný klient, který do něj zapisuje, takže je tento způsob obnovy možný. Kterých chyb se to týká, co se stane s katalogem a proč se obnova provádí v takovém rozsahu, popisuje oddíl [Failures that cannot be reverted](../../deep-dive/bulk-vs-incremental-indexing.md#selhání-která-vyžadují-obnovu-katalogu).
 
-Totéž platí pro *jednotlivý* neúspěšný zápis: hromadné indexování **nepodporuje zpětné vrácení na úrovni entity** (rollback), takže pokud operace `upsertEntity` / `deleteEntity` selže v průběhu, může zanechat indexové záznamy entity pouze částečně aplikované. Obnova je odpovědností klienta — buď kompenzovat částečný zápis, nebo (doporučeno) znovu sestavit katalog. Podrobnosti a rozdíly oproti transakční fázi (`ALIVE`) najdete v [Atomicita jednotlivých zápisů](../../deep-dive/bulk-vs-incremental-indexing.md#atomicita-jednotlivých-zápisů).
+Každá jednotlivá operace `upsertEntity` / `deleteEntity` je i při hromadném indexování **atomická**. Pokud *jednotlivý* zápis selže v průběhu operace, evitaDB vrátí všechny jeho změny a v indexech po něm nezůstanou žádné částečné změny. Relaci můžete dál používat. Entitu přeskočte nebo zápis zopakujte a pokračujte v importu. Podrobnosti najdete v oddílu [Atomicita jednotlivých zápisů](../../deep-dive/bulk-vs-incremental-indexing.md#atomicita-jednotlivých-zápisů).
 
 </LS>
 
 <LS to="j,c">
 
-Každý nově vytvořený katalog začíná ve stavu <LS to="j">`WARMUP`</LS><LS to="c">`Warmup`</LS> a musí být ručně přepnut do *transakčního* režimu provedením:
+Nový katalog začíná ve stavu <LS to="j">`WARMUP`</LS><LS to="c">`Warmup`</LS>. Do *transakčního* režimu ho přepnete ručně následujícím voláním:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
 
@@ -45,12 +48,15 @@ Každý nově vytvořený katalog začíná ve stavu <LS to="j">`WARMUP`</LS><LS
 
 </SourceCodeTabs>
 
-Metoda <LS to="j">`goLiveAndClose`</LS><LS to="c">`GoLiveAndClose`</LS> nastaví katalog do stavu <LS to="j">`ALIVE`</LS><LS to="c">`Alive`</LS> (transakčního) a uzavře aktuální relaci. Od tohoto okamžiku mohou k tomuto konkrétnímu katalogu paralelně otevírat relace pro čtení i zápis více klientů.
+Metoda <LS to="j">`goLiveAndClose`</LS><LS to="c">`GoLiveAndClose`</LS> nastaví katalog do stavu <LS to="j">`ALIVE`</LS><LS to="c">`Alive`</LS> (transakčního) a uzavře aktuální relaci. Od té chvíle může více klientů souběžně otevírat relace pro čtení i pro zápis do téhož katalogu.
 
 </LS>
 <LS to="g,r">
 
-Každý nově vytvořený katalog začíná ve stavu `WARMUP` a musí být ručně přepnut do *transakčního* režimu pomocí <LS to="g">[system API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS><LS to="r">[system API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS> provedením:
+Nový katalog začíná ve stavu `WARMUP`. Do *transakčního* režimu ho přepnete ručně přes
+<LS to="g">[system API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS>
+<LS to="r">[system API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS>
+následujícím voláním:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
 
@@ -58,7 +64,8 @@ Každý nově vytvořený katalog začíná ve stavu `WARMUP` a musí být ručn
 
 </SourceCodeTabs>
 
-<LS to="g">Mutace `switchCatalogToAliveState`</LS><LS to="r">Endpoint `/catalogs/{catalog-name}` s metodou `PATCH`</LS> nastaví katalog do stavu `ALIVE` (transakčního). Od tohoto okamžiku mohou k tomuto konkrétnímu katalogu paralelně posílat dotazy nebo mutace více klientů.
+<LS to="g">Mutace `makeCatalogAlive`</LS><LS to="r">Volání endpointu `/catalogs/{catalog-name}` metodou `PATCH`, při kterém nastavíte `state` na `ALIVE`,</LS>
+přepne katalog do transakčního stavu `ALIVE`. Od té chvíle může více klientů posílat do téhož katalogu dotazy i mutace souběžně.
 
 </LS>
 
@@ -66,25 +73,26 @@ Každý nově vytvořený katalog začíná ve stavu `WARMUP` a musí být ručn
 
 ### Inkrementální indexování
 
-Režim inkrementálního indexování se používá k udržení aktuálnosti indexu vůči primárnímu úložišti dat během jeho životnosti. Očekáváme, že v primárním úložišti dat bude implementován nějaký proces [zachycení změn dat](https://en.wikipedia.org/wiki/Change_data_capture). Jedním z nejzajímavějších nedávných vývojů v této oblasti je [projekt Debezium](https://debezium.io/), který umožňuje snadné streamování změn z primárních úložišť do sekundárních indexů.
+Inkrementální indexování udržuje index v souladu s primárním úložištěm po celou dobu jeho provozu. Předpokládáme, že v primárním úložišti funguje nějaký mechanismus [zachycení změn dat](https://en.wikipedia.org/wiki/Change_data_capture). K zajímavým nástrojům v této oblasti patří [projekt Debezium](https://debezium.io/), který usnadňuje průběžný přenos změn z primárních úložišť do sekundárních indexů.
 
-Ve stavu <LS to="j">`ALIVE`</LS><LS to="c">`Alive`</LS> může ke stejnému katalogu číst a zapisovat data více klientů. Každá aktualizace katalogu je zabalena do *transakce*, která splňuje [úroveň izolace snapshot](https://en.wikipedia.org/wiki/Snapshot_isolation). Více informací o práci s transakcemi najdete v [samostatné kapitole](../../deep-dive/transactions.md).
+Ve stavu <LS to="j">`ALIVE`</LS><LS to="c">`Alive`</LS> může ze stejného katalogu číst a do něj zapisovat více klientů. Každá aktualizace katalogu probíhá v *transakci*, která zaručuje [úroveň izolace snapshot](https://en.wikipedia.org/wiki/Snapshot_isolation). Více informací o práci s transakcemi najdete v [samostatné kapitole](../../deep-dive/transactions.md).
 
-V této fázi je každý zápis entity navíc **atomický sám o sobě**: pokud operace `upsertEntity` / `deleteEntity` selže v průběhu (například kvůli porušení unikátního omezení), pouze částečné změny této entity jsou vráceny zpět a zbytek transakce zůstává platný, takže klient může zachytit chybu a pokračovat v zápisu před potvrzením. Viz [Atomicita jednotlivých mutací entity](../../deep-dive/transactions.md#atomicita-jednotlivých-mutací-entit).
+V této fázi je navíc každý běžný zápis entity **sám o sobě atomický**. Pokud operace `upsertEntity` / `deleteEntity` selže v průběhu zápisu (například kvůli porušení omezení jedinečnosti), evitaDB vrátí pouze změny dané entity. Zbytek transakce zůstane platný, takže klient může chybu zachytit a pokračovat v zápisu až do commitu. Zápis entity může také automaticky vytvořit kolekci nebo implicitně upravit její schéma. Pokud tato změna selže, transakci už nemusí být možné potvrdit. Když `isRollbackOnly()` vrátí `true`, při zavření relace evitaDB vrátí všechny změny transakce a vyvolá výjimku `RollbackException` s původní chybou jako příčinou. Klient pak musí celou transakci zopakovat v nové relaci.
+Editor, který jste už uložili v transakci, jež nedospěla ke commitu, nelze znovu uložit. Podrobnosti najdete v oddílu [Atomicita jednotlivých mutací entity](../../deep-dive/transactions.md#atomicita-jednotlivých-mutací-entit).
 
 ## Charakteristiky modelu
 
-Náš model má několik vlastností, které byste měli mít na paměti a využít je ve svůj prospěch:
+Při práci s modelem můžete využít následující vlastnosti.
 
 ### Neměnnost
 
-Všechny modelové třídy jsou **navrženy jako neměnné**. Důvodem je jednoduchost, implicitně správné chování při souběžném přístupu (jinými slovy, entity lze cachovat bez obav z race conditions) a snadné ověřování identity (kde stačí pouze primární klíč a verze, abychom mohli tvrdit, že dva datové objekty stejného typu jsou identické).
+Všechny třídy modelu jsou **neměnné**. Tím se model zjednodušuje a entity můžete ukládat do cache i při souběžném přístupu bez rizika chyb při souběhu. Snadno také ověříte, zda jsou dva objekty stejného typu totožné. Stačí porovnat jejich primární klíč a verzi.
 
 </LS>
 
 <LS to="j,c">
 
-Všechny modelové třídy jsou popsány pomocí rozhraní a neměl by být důvod používat nebo instancovat přímo třídy. Rozhraní mají tuto strukturu:
+Všechny třídy modelu popisují rozhraní. S třídami ani jejich konstruktory proto obvykle nemusíte pracovat přímo. Rozhraní mají tuto strukturu:
 
 <dl>
     <dt>ModelNameContract</dt>
@@ -95,7 +103,7 @@ Všechny modelové třídy jsou popsány pomocí rozhraní a neměl by být dův
     <dd>kombinuje rozhraní **Contract** a **Editor** a slouží k vytvoření instance</dd>
 </dl>
 
-Při vytváření nové entity pomocí evitaDB API získáte builder, a můžete ihned začít nastavovat data pro entitu a poté ji uložit do databáze:
+Při vytváření entity přes API evitaDB získáte builder. V něm můžete rovnou nastavit data entity a pak ji uložit do databáze:
 
 <SourceCodeTabs setup="/documentation/user/en/use/api/example/finalization-of-warmup-mode.java,/documentation/user/en/use/api/example/open-session-manually.java" langSpecificTabOnly local>
 
@@ -103,7 +111,7 @@ Při vytváření nové entity pomocí evitaDB API získáte builder, a můžete
 
 </SourceCodeTabs>
 
-Při čtení existující entity z katalogu získáte pouze pro čtení <LS to="java>"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass></LS><LS to="csharp>"><SourceClass>EvitaDB.Client/Models/Data/ISealedEntity.cs</SourceClass></LS>, což je v podstatě kontraktové rozhraní s několika metodami umožňujícími převést ho na builder, který lze použít pro aktualizaci dat:
+Při načtení existující entity z katalogu získáte objekt typu <LS to="java>"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass></LS><LS to="csharp>"><SourceClass>EvitaDB.Client/Models/Data/ISealedEntity.cs</SourceClass></LS> určený pouze ke čtení. Jeho rozhraní nabízí i metody, kterými získáte builder pro úpravu dat:
 
 <LS to="j,c">
 <SourceCodeTabs setup="/documentation/user/en/use/api/example/finalization-of-warmup-mode.java,/documentation/user/en/get-started/example/create-small-dataset.java,/documentation/user/en/use/api/example/open-session-manually.java" langSpecificTabOnly local>
@@ -117,7 +125,7 @@ Při čtení existující entity z katalogu získáte pouze pro čtení <LS to="
 
 <LS to="g,r">
 
-V <LS to="g">GraphQL</LS><LS to="r">REST</LS> API je neměnnost implicitní díky návrhu. Můžete sice v klientské aplikaci upravit vrácené objekty entit, ale tyto změny nelze propagovat na server evitaDB, proto doporučujeme, aby byl i váš klientský model neměnný (inspirujte se Java API). Jediný způsob, jak upravit data, je použít <LS to="g">[catalog data API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS><LS to="r">[catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS> a ručně posílat evitaDB mutace s jednotlivými změnami pomocí <LS to="g">`updateCollectionName` GraphQL mutací specifických pro</LS><LS to="r">REST endpointů pro úpravu dat</LS> vaší vybrané [entity kolekce](/documentation/user/en/use/data-model.md#collection).
+V <LS to="g">GraphQL</LS><LS to="r">REST</LS> API vyplývá neměnnost z jeho návrhu. Objekty vrácené serverem můžete v klientské aplikaci upravit, ale tyto změny se na serveru neprojeví. Doporučujeme proto používat neměnný model i v klientovi, podobně jako v Java API. Data na serveru upravíte přes <LS to="g">[catalog data API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS><LS to="r">[catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS> ručním odesláním mutací s jednotlivými změnami. Použijte <LS to="g">mutaci GraphQL `updateCollectionName`</LS><LS to="r">endpoint REST pro úpravu dat</LS> vybrané [entity kolekce](/documentation/user/en/use/data-model.md#collection).
 
 </LS>
 
@@ -125,13 +133,13 @@ V <LS to="g">GraphQL</LS><LS to="r">REST</LS> API je neměnnost implicitní dík
 
 ### Verzování
 
-Všechny modelové třídy jsou verzované — jinými slovy, když je instance modelu upravena, číslo verze nové instance vytvořené z upraveného stavu se zvýší o jedna.
+Všechny třídy modelu mají verzi. Při úpravě vznikne nová instance s číslem verze o jedna vyšším.
 
 </LS>
 
 <LS to="j,c">
 
-Informace o verzi jsou dostupné nejen na úrovni <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IEntity.cs</SourceClass></LS>, ale také na jemnějších úrovních (například <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/AttributesContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IAttributes.cs</SourceClass></LS>, <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/ReferenceContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IReference.cs</SourceClass></LS> nebo <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/AssociatedDataContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IAssociatedData.cs</SourceClass></LS>). Všechny modelové třídy, které podporují verzování, implementují rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/Versioned.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IVersioned.cs</SourceClass></LS>.
+Informace o verzi jsou dostupné nejen na úrovni <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IEntity.cs</SourceClass></LS>, ale také u jednotlivých částí entity (například <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/AttributesContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IAttributes.cs</SourceClass></LS>, <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/ReferenceContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IReference.cs</SourceClass></LS> nebo <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/AssociatedDataContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IAssociatedData.cs</SourceClass></LS>). Všechny modelové třídy, které podporují verzování, implementují rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/Versioned.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IVersioned.cs</SourceClass></LS>.
 
 </LS>
 
@@ -145,8 +153,8 @@ Informace o verzi jsou dostupné na úrovni entity.
 
 Informace o verzi slouží dvěma účelům:
 
-1. **rychlé hashování & kontrola rovnosti:** pouze informace o primaryKey + verzi stačí k určení, zda jsou dvě instance stejné, a to i v situaci, kdy byla z persistentního úložiště načtena pouze [část entity](query-data.md#líné-načítání-obohacení)
-2. **optimistické zamykání:** pokud dojde ke konkurenční aktualizaci stejné entity, můžeme konflikt automaticky vyřešit, pokud se samotné změny nepřekrývají.
+1. **rychlé hashování a porovnání rovnosti**. Z primárního klíče a verze poznáte, zda jsou dvě instance stejné, i když jste z trvalého úložiště načetli jen [část entity](query-data.md#líné-načítání-obohacení)
+2. **optimistické zamykání**. Pokud více klientů upravuje stejnou entitu souběžně, evitaDB může konflikt vyřešit automaticky, pokud se změny nepřekrývají.
 
 </LS>
 
@@ -159,7 +167,7 @@ Protože je entita *neměnná* a *verzovaná*, výchozí implementace metod `has
 2. primární klíč
 3. verze
 
-Pokud potřebujete důkladné porovnání, které porovná všechna data modelu, musíte použít metodu <LS to="j">`differsFrom`</LS><LS to="c">`DiffersFrom`</LS> definovanou v rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/ContentComparator.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IContentComparator.cs</SourceClass></LS> a implementovanou třídou <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityContract.java</SourceClass></LS><LS to="c"><SourceClass><SourceClass>EvitaDB.Client/Models/Data/IEntity.cs</SourceClass></SourceClass></LS>.
+Pokud potřebujete porovnat všechna data modelu, použijte metodu <LS to="j">`differsFrom`</LS><LS to="c">`DiffersFrom`</LS> definovanou v rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/ContentComparator.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IContentComparator.cs</SourceClass></LS> a dostupnou přes <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityContract.java</SourceClass></LS><LS to="c"><SourceClass><SourceClass>EvitaDB.Client/Models/Data/IEntity.cs</SourceClass></SourceClass></LS>.
 
 </Note>
 
@@ -175,30 +183,31 @@ Pokud potřebujete důkladné porovnání, které porovná všechna data modelu,
 
 Komunikace s instancí evitaDB vždy probíhá prostřednictvím rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass></LS>. Relace je jednovláknový komunikační kanál identifikovaný unikátním [náhodným UUID](https://en.wikipedia.org/wiki/Universally_unique_identifier).
 
-Ve webovém prostředí je dobré mít jednu relaci na požadavek, při dávkovém zpracování je doporučeno udržovat jednu relaci pro celou dávku.
+Ve webové aplikaci doporučujeme jednu relaci na požadavek. Při dávkovém zpracování použijte jednu relaci na celou dávku.
 
 <Note type="warning">
-Pro úsporu prostředků server automaticky uzavírá relace po určité době nečinnosti. Interval je ve výchozím nastavení nastaven na `60 sekund`, ale [lze jej změnit](https://evitadb.io/documentation/operate/configure#server-configuration) na jinou hodnotu. Nečinnost znamená, že na rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass></LS> není zaznamenána žádná aktivita. Pokud potřebujete relaci uměle udržet aktivní, musíte pravidelně volat některou metodu bez vedlejších účinků na rozhraní relace, například:
+Pro úsporu prostředků server automaticky uzavírá relace po určité době nečinnosti. Výchozí interval je `60 seconds` a [lze jej změnit](https://evitadb.io/documentation/operate/configure#server-configuration). Za nečinnou server považuje relaci, na jejímž rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass></LS> nezaznamená žádnou aktivitu. Pokud chcete relaci udržet aktivní, pravidelně na ní volejte metodu bez vedlejších účinků.
 
 <dl>
     <dt>`isActive`</dt>
-    <dd>V případě použití embedded evitaDB.</dd>
+    <dd>Pro evitaDB vestavěnou do aplikace.</dd>
     <dt>`getEntityCollectionSize`</dt>
     <dd>
-    V případě vzdáleného použití evitaDB. V tomto případě je opravdu nutné zavolat metodu, která vyvolá síťovou komunikaci. Mnoho metod v <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass></LS> vrací pouze lokálně cachované výsledky, aby se zabránilo drahým a zbytečným síťovým voláním.
+    Při připojení ke vzdálenému serveru evitaDB potřebujete metodu, která se serverem skutečně komunikuje. Řada metod rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass></LS> vrací výsledky z místní cache, aby se vyhnula zbytečným a nákladným síťovým voláním.
     </dd>
 </dl>
 </Note>
 
-<LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/TransactionContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientTransaction.cs</SourceClass></LS> je obálka pro "jednotku práce" s evitaDB. Transakce existuje v rámci relace a je zaručeno, že má [úroveň izolace snapshot](https://en.wikipedia.org/wiki/Snapshot_isolation) pro čtení. Změny v transakci jsou vždy izolované od ostatních transakcí a stávají se viditelnými až po potvrzení transakce. Pokud je transakce označena jako *pouze pro rollback*, všechny změny budou při uzavření transakce zahozeny a nikdy se nedostanou do sdíleného stavu databáze. V relaci může být aktivní vždy pouze jedna transakce, ale během životnosti relace může být více po sobě jdoucích transakcí.
+<LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/TransactionContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientTransaction.cs</SourceClass></LS> sdružuje operace, které v evitaDB tvoří jeden celek. Transakce běží v rámci relace a pro čtení zaručuje [úroveň izolace snapshot](https://en.wikipedia.org/wiki/Snapshot_isolation). Ostatní transakce uvidí její změny až po commitu. Pokud má transakce příznak *pouze pro rollback*, evitaDB při jejím uzavření zahodí všechny změny. Sdílený stav databáze se tím nezmění. V relaci může běžet jen jedna transakce najednou, ale postupně jich můžete spustit víc.
 
 </LS>
 
 <LS to="g,r">
 
-Komunikace s instancí evitaDB pomocí <LS to="g">GraphQL</LS><LS to="r">REST</LS> API vždy používá nějaký typ relace. V případě <LS to="g">GraphQL</LS><LS to="r">REST</LS> API je relace komunikační kanál na úrovni požadavku, který je používán na pozadí.
+Při komunikaci s evitaDB přes <LS to="g">GraphQL</LS><LS to="r">REST</LS> API se vždy používá relace. <LS to="g">GraphQL</LS><LS to="r">REST</LS> API ji spravuje na pozadí a každý požadavek má vlastní relaci.
 
-Transakce je obálka pro "jednotku práce" s evitaDB. V <LS to="g">GraphQL</LS><LS to="r">REST</LS> API existuje transakce po dobu trvání relace, přesněji řečeno po dobu požadavku na <LS to="g">GraphQL</LS><LS to="r">REST</LS> API, a je zaručeno, že má [úroveň izolace snapshot](https://en.wikipedia.org/wiki/Snapshot_isolation) pro čtení. Změny v transakci jsou vždy izolované od ostatních transakcí a stávají se viditelnými až po potvrzení transakce, tj. po úspěšném zpracování požadavku na <LS to="g">GraphQL</LS><LS to="r">REST</LS> API. Pokud požadavek na <LS to="g">GraphQL</LS><LS to="r">REST</LS> API skončí chybou, transakce je automaticky vrácena zpět.
+Transakce sdružuje operace, které v evitaDB tvoří jeden celek. V <LS to="g">GraphQL</LS><LS to="r">REST</LS> API trvá stejně dlouho jako relace, tedy po dobu jednoho požadavku na <LS to="g">GraphQL</LS><LS to="r">REST</LS> API. Pro čtení zaručuje [úroveň izolace snapshot](https://en.wikipedia.org/wiki/Snapshot_isolation). Ostatní transakce uvidí její změny až po commitu, tedy po úspěšném zpracování požadavku na <LS to="g">GraphQL</LS><LS to="r">REST</LS> API. Pokud požadavek na <LS to="g">GraphQL</LS><LS to="r">REST</LS> API skončí chybou, evitaDB transakci automaticky vrátí zpět.
+<LS to="g">Tím se vrátí všechny mutace v požadavku, včetně těch, které před chybou proběhly úspěšně.</LS>
 
 </LS>
 
@@ -214,9 +223,9 @@ evitaDB rozlišuje dva typy relací:
 
 <dl>
     <dt>pouze pro čtení (výchozí)</dt>
-	<dd>Relace pouze pro čtení se otevírají voláním metody <LS to="j">`queryCatalog`</LS><LS to="c">`QueryCatalog`</LS>. V relaci pouze pro čtení nejsou povoleny žádné zápisové operace. To také umožňuje evitaDB optimalizovat své chování při práci s databází.</dd>
+	<dd>Relaci pouze pro čtení otevřete metodou <LS to="j">`queryCatalog`</LS><LS to="c">`QueryCatalog`</LS>. V takové relaci nelze zapisovat, takže evitaDB může práci s databází optimalizovat.</dd>
     <dt>pro čtení a zápis</dt>
-    <dd>Relace pro čtení a zápis se otevírají voláním metody <LS to="j">`updateCatalog`</LS><LS to="c">`UpdateCatalog`</LS></dd>
+    <dd>Relaci pro čtení a zápis otevřete metodou <LS to="j">`updateCatalog`</LS><LS to="c">`UpdateCatalog`</LS></dd>
 </dl>
 
 </LS>
@@ -224,9 +233,9 @@ evitaDB rozlišuje dva typy relací:
 
 <dl>
     <dt>pouze pro čtení</dt>
-    <dd>Relace pouze pro čtení se otevírají voláním GraphQL dotazů, tj. `getCollectionName`, `listCollectionName`, `queryCollectionName` atd. V relaci pouze pro čtení nejsou povoleny žádné zápisové operace, což umožňuje evitaDB optimalizovat své chování při práci s databází.</dd>
+    <dd>Relaci pouze pro čtení otevřete dotazem GraphQL, například `getCollectionName`, `listCollectionName`, nebo `queryCollectionName`. V takové relaci nelze zapisovat, takže evitaDB může práci s databází optimalizovat.</dd>
     <dt>pro čtení a zápis</dt>
-    <dd>Relace pro čtení a zápis se otevírají voláním GraphQL mutací, tj. `upsertCollectionName`, `deleteCollectionName` atd.</dd>
+    <dd>Relaci pro čtení a zápis otevřete mutací GraphQL, například `upsertCollectionName` nebo `deleteCollectionName`.</dd>
 </dl>
 
 </LS>
@@ -234,16 +243,16 @@ evitaDB rozlišuje dva typy relací:
 
 <dl>
     <dt>pouze pro čtení</dt>
-    <dd>Relace pouze pro čtení se otevírají voláním endpointů, které pouze vracejí data, typicky endpointy končící na `/get`, `/list`, `/query` atd. V relaci pouze pro čtení nejsou povoleny žádné zápisové operace, což umožňuje evitaDB optimalizovat své chování při práci s databází.</dd>
+    <dd>Relaci pouze pro čtení otevřete voláním endpointu, který jen vrací data. Jeho cesta typicky končí na `/get`, `/list` nebo `/query`. V takové relaci nelze zapisovat, takže evitaDB může práci s databází optimalizovat.</dd>
     <dt>pro čtení a zápis</dt>
-    <dd>Relace pro čtení a zápis se otevírají voláním endpointů, které upravují jakákoli data.</dd>
+    <dd>Relaci pro čtení a zápis otevřete voláním endpointu, který mění data.</dd>
 </dl>
 
 </LS>
 
 <LS to="j,g,r,c">
 
-Do budoucna bude možné relace pouze pro čtení distribuovat na více uzlů pro čtení, zatímco relace pro čtení a zápis musí komunikovat s hlavním uzlem.
+Do budoucna bude možné rozložit relace pouze pro čtení mezi více uzlů. Relace pro čtení a zápis budou dál komunikovat s hlavním uzlem.
 
 </LS>
 
@@ -251,11 +260,12 @@ Do budoucna bude možné relace pouze pro čtení distribuovat na více uzlů pr
 
 #### Nebezpečný životní cyklus relace
 
-Doporučujeme otevírat relace pomocí metod <LS to="j">`queryCatalog` / `updateCatalog`</LS><LS to="c">`QueryCatalog` / `UpdateCatalog`</LS>, které přijímají lambda funkci pro provedení vaší business logiky. Tímto způsobem může evitaDB bezpečně spravovat životní cyklus *relací* a *transakcí*. Pokud je použita metoda `updateCatalog`, transakce se automaticky otevře při startu relace a uzavře na konci lambda funkce. Pokud během provádění lamdy dojde k výjimce a není zachycena uvnitř lamdy (tj. je znovu vyhozena mimo rozsah lamdy), transakce je automaticky vrácena zpět. Pokud lambda skončí úspěšně, transakce je automaticky potvrzena.
+Doporučujeme otevírat relace metodami <LS to="j">`queryCatalog` / `updateCatalog`</LS>
+<LS to="c">`QueryCatalog` / `UpdateCatalog`</LS>, kterým předáte aplikační logiku jako lambda výraz. evitaDB pak může bezpečně spravovat životní cyklus *relací* a *transakcí*. Metoda `updateCatalog` automaticky otevře transakci na začátku relace a zavře ji po skončení lambda výrazu. Pokud z něj unikne nezachycená výjimka, evitaDB transakci automaticky vrátí zpět. Po úspěšném dokončení lambda výrazu ji automaticky potvrdí.
 
-Tento přístup není vždy přijatelný — například pokud vaše aplikace potřebuje být integrována do existujícího frameworku, který poskytuje pouze callback metody životního cyklu, není možné "obalit" celou business logiku do lambda funkce.
+Někdy se tento postup použít nedá. Pokud například aplikaci integrujete do existujícího frameworku, který poskytuje jen callbacky životního cyklu, veškerou aplikační logiku do jednoho lambda výrazu nedostanete.
 
-Proto existuje alternativa – ne tak bezpečný – přístup ke správě relací a transakcí:
+V takovém případě můžete životní cyklus relací a transakcí řídit ručně, což je méně bezpečné:
 
 <SourceCodeTabs setup="/documentation/user/en/use/api/example/finalization-of-warmup-mode.java" langSpecificTabOnly local>
 
@@ -264,10 +274,10 @@ Proto existuje alternativa – ne tak bezpečný – přístup ke správě relac
 </SourceCodeTabs>
 
 <Note type="warning">
-Pokud používáte ruční správu *relací*, musíte zajistit, že pro každé otevření rozsahu existuje odpovídající uzavření (i když během volání vaší business logiky dojde k výjimce).
+Pokud *relace* spravujete ručně, musíte je vždy také zavřít, i když aplikační logika vyvolá výjimku.
 </Note>
 
-Obě rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass></LS> a <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/TransactionContract.java</SourceClass> implementují Java `Autocloseable`</LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientTransaction.cs</SourceClass> implementuje C# `IDisposable`</LS> rozhraní, takže je můžete použít tímto způsobem:
+Typy <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass></LS> a <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/TransactionContract.java</SourceClass> implementují rozhraní `Autocloseable` v Javě</LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientTransaction.cs</SourceClass> implementují rozhraní `IDisposable` v C#</LS>. Můžete je tedy použít takto:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
 
@@ -275,11 +285,11 @@ Obě rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/Ev
 
 </SourceCodeTabs>
 
-Tento přístup je bezpečný, ale má stejnou nevýhodu jako použití metod <LS to="j">`queryCatalog` / `updateCatalog`</LS><LS to="c">`QueryCatalog` / `UpdateCatalog`</LS> – musíte mít veškerou business logiku proveditelnou v jednom bloku.
+Tento přístup je bezpečný, ale má stejnou nevýhodu jako použití metod <LS to="j">`queryCatalog` / `updateCatalog`</LS><LS to="c">`QueryCatalog` / `UpdateCatalog`</LS> – veškerou aplikační logiku musíte spustit v jednom bloku.
 
 #### Relace pro suchý běh (dry-run)
 
-Pro účely testování existuje speciální příznak, který lze použít při otevírání nové relace – příznak **dry run**:
+Pro testování můžete při otevírání relace nastavit příznak **dry run**:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
 
@@ -287,7 +297,7 @@ Pro účely testování existuje speciální příznak, který lze použít při
 
 </SourceCodeTabs>
 
-V této relaci budou všechny transakce automaticky mít při otevření nastaven příznak *rollback*, aniž by bylo nutné jej nastavovat ručně. To výrazně zjednodušuje [pattern rollback transakce při ukončení testu](http://xunitpatterns.com/Transaction%20Rollback%20Teardown.html) při implementaci vašich testů, nebo se může hodit, pokud chcete zajistit, že změny nebudou v konkrétní relaci potvrzeny a nemáte snadný přístup k místům, kde se transakce otevírá.
+Každá transakce v takové relaci dostane příznak *rollback* hned při otevření. Tím se výrazně zjednoduší [pattern rollback transakce při ukončení testu](http://xunitpatterns.com/Transaction%20Rollback%20Teardown.html). Příznak se hodí i tehdy, když chcete u celé relace zabránit potvrzení změn a nemáte snadný přístup k místům, kde se transakce otevírají.
 
 </LS>
 
@@ -299,7 +309,7 @@ V této relaci budou všechny transakce automaticky mít při otevření nastave
 
 <LS to="j,c">
 
-Očekává se, že většina instancí entit bude vytvářena službami evitaDB – například <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass></LS>. Každopádně existuje také [možnost jejich přímého vytvoření](#vytváření-entit-v-odděleném-režimu).
+Instance entit obvykle vytváříte pomocí služeb evitaDB, například přes <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass></LS>. Máte také [možnost jejich přímého vytvoření](#vytváření-entit-v-odděleném-režimu).
 
 Obvykle bude vytvoření entity vypadat takto:
 
@@ -309,7 +319,7 @@ Obvykle bude vytvoření entity vypadat takto:
 
 </SourceCodeTabs>
 
-Tímto způsobem lze vytvořenou entitu ihned ověřit vůči schématu. Tato forma kódu je zhuštěná verze a může být rozdělena do několika částí, což odhalí použitý "builder".
+Při tomto postupu můžete novou entitu rovnou ověřit vůči schématu. Příklad je zapsaný zkráceně. Když ho rozdělíte do několika kroků, uvidíte, kde se používá builder.
 
 Pokud potřebujete upravit existující entitu, nejprve ji načtete ze serveru, otevřete ji pro zápis (což ji převede na builder), upravíte ji a nakonec shromáždíte změny a odešlete je na server.
 
@@ -327,9 +337,9 @@ Metoda <LS to="j">`upsertVia`</LS><LS to="c">`UpsertVia`</LS> je zkratka pro vol
 
 <dl>
     <dt>`buildChangeSet`</dt>
-    <dd>Vytvoří proud *mutací*, které reprezentují změny, které jste provedli na neměnném objektu.</dd>
+    <dd>Vytvoří proud *mutací* odpovídajících úpravám neměnného objektu.</dd>
     <dt>`toInstance`</dt>
-    <dd>Vytvoří novou verzi neměnného objektu entity se všemi aplikovanými změnami. To vám umožní vytvořit novou instanci objektu lokálně bez odeslání změn na server. Když stejnou instanci znovu načtete ze serveru, uvidíte, že žádné změny nebyly na databázovou entitu aplikovány.</dd>
+    <dd>Vytvoří novou verzi neměnné entity se všemi úpravami. Tato nová instance vznikne lokálně a změny se na server neodešlou. Když entitu načtete ze serveru znovu, dostanete ji v původním stavu.</dd>
 </dl>
 
 </LS>
@@ -337,9 +347,9 @@ Metoda <LS to="j">`upsertVia`</LS><LS to="c">`UpsertVia`</LS> je zkratka pro vol
 
 <dl>
 	<dt>`BuildChangeSet`</dt>
-	<dd>Vytvoří proud *mutací*, které reprezentují změny, které jste provedli na neměnném objektu.</dd>
+	<dd>Vytvoří proud *mutací* odpovídajících úpravám neměnného objektu.</dd>
 	<dt>`ToInstance`</dt>
-	<dd>Vytvoří novou verzi neměnného objektu entity se všemi aplikovanými změnami. To vám umožní vytvořit novou instanci objektu lokálně bez odeslání změn na server. Když stejnou instanci znovu načtete ze serveru, uvidíte, že žádné změny nebyly na databázovou entitu aplikovány.</dd>
+	<dd>Vytvoří novou verzi neměnné entity se všemi úpravami. Tato nová instance vznikne lokálně a změny se na server neodešlou. Když entitu načtete ze serveru znovu, dostanete ji v původním stavu.</dd>
 </dl>
 
 </LS>
@@ -348,11 +358,11 @@ Metoda <LS to="j">`upsertVia`</LS><LS to="c">`UpsertVia`</LS> je zkratka pro vol
 
 <LS to="j">
 
-<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/mutation/EntityMutation.java</SourceClass> nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/BuilderContract.java</SourceClass> lze předat metodě `upsert` rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass>, která vrací <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/structure/EntityReference.java</SourceClass> obsahující pouze typ entity a (případně přidělený) primární klíč. Můžete také použít metodu `upsertAndFetchEntity`, která vloží nebo vytvoří entitu a vrátí její tělo ve formě a velikosti, kterou určíte v argumentu `require`.
+<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/mutation/EntityMutation.java</SourceClass> nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/BuilderContract.java</SourceClass> lze předat metodě `upsert` rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass>, která vrací <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/structure/EntityReference.java</SourceClass> obsahující pouze typ entity a (případně přidělený) primární klíč. Můžete také použít metodu `upsertAndFetchEntity`, která entitu vytvoří nebo aktualizuje a vrátí její tělo v podobě a rozsahu podle argumentu `require`.
 
 </LS>
 <LS to="c">
-<SourceClass>EvitaDB.Client/Models/Data/Mutations/IEntityMutation.cs</SourceClass> nebo <SourceClass>EvitaDB.Client/Models/Data/IBuilder.cs</SourceClass> lze předat metodě `Upsert` rozhraní <SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass>, která vrací <SourceClass>EvitaDB.Client/Models/Data/Structure/EntityReference.cs</SourceClass> obsahující pouze typ entity a (případně přidělený) primární klíč. Můžete také použít metodu `UpsertAndFetchEntity`, která vloží nebo vytvoří entitu a vrátí její tělo ve formě a velikosti, kterou určíte v argumentu `Require`.
+<SourceClass>EvitaDB.Client/Models/Data/Mutations/IEntityMutation.cs</SourceClass> nebo <SourceClass>EvitaDB.Client/Models/Data/IBuilder.cs</SourceClass> lze předat metodě `Upsert` rozhraní <SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass>, která vrací <SourceClass>EvitaDB.Client/Models/Data/Structure/EntityReference.cs</SourceClass> obsahující pouze typ entity a (případně přidělený) primární klíč. Můžete také použít metodu `UpsertAndFetchEntity`, která entitu vytvoří nebo aktualizuje a vrátí její tělo v podobě a rozsahu podle argumentu `Require`.
 </LS>
 
 </LS>
@@ -367,9 +377,9 @@ Instance entit lze vytvářet i v případě, že není k dispozici žádná ins
 [Příklad oddělené (detached) instance](/documentation/user/en/use/api/example/detached-instantiation.java)
 </SourceCodeTabs>
 
-Ačkoli tuto možnost pravděpodobně využijete pouze při psaní testovacích případů, stále vám umožňuje vytvořit proud mutací, které lze odeslat a zpracovat serverem evitaDB, jakmile se vám podaří získat jeho instanci.
+Tento postup nejspíš využijete hlavně při psaní testů. I bez spuštěné evitaDB tak můžete sestavit proud mutací a odeslat ho ke zpracování, jakmile bude server k dispozici.
 
-Existuje analogický builder, který přijímá existující entitu a sleduje provedené změny.
+Podobný builder můžete vytvořit z existující entity. Builder pak zaznamenává její změny.
 
 <SourceCodeTabs setup="/documentation/user/en/use/api/example/detached-existing-entity-preparation.java" langSpecificTabOnly>
 
@@ -381,7 +391,7 @@ Existuje analogický builder, který přijímá existující entitu a sleduje pr
 
 <LS to="g,r">
 
-V <LS to="g">GraphQL</LS><LS to="r">REST</LS> API není možné odeslat na server celý objekt entity k uložení. Místo toho odesíláte kolekci mutací, které přidávají, mění nebo odstraňují jednotlivá data z entity (nové nebo existující), podobně jako je schéma definováno v <LS to="g">GraphQL</LS><LS to="r">REST</LS> API.
+Přes <LS to="g">GraphQL</LS><LS to="r">REST</LS> API uložíte entitu pomocí sady mutací. Ty přidávají, mění nebo odebírají jednotlivé údaje nové nebo existující entity. Stejným způsobem se v <LS to="g">GraphQL</LS><LS to="r">REST</LS> API definuje schéma.
 
 <Note type="question">
 
@@ -390,18 +400,18 @@ V <LS to="g">GraphQL</LS><LS to="r">REST</LS> API není možné odeslat na serve
 ##### Proč používáme přístup s mutacemi pro definici entity?
 </NoteTitle>
 
-Víme, že tento přístup není příliš uživatelsky přívětivý. Myšlenkou tohoto přístupu je však poskytnout jednoduchý a univerzální způsob, jak programově sestavit entitu s ohledem na transakce (ve skutečnosti takto funguje evitaDB interně, takže kolekce mutací je předána přímo enginu na serveru). Očekává se, že vývojáři používající <LS to="g">GraphQL</LS><LS to="r">REST</LS> API vytvoří knihovnu např. s entity buildery, které budou generovat kolekci mutací pro definici entity (inspirujte se Java API).
+Víme, že práce s mutacemi vyžaduje od klienta více úsilí. Mutace ale nabízejí jednoduchý a univerzální způsob, jak sestavovat entity programově a v rámci transakcí. Stejně pracuje i samotná evitaDB, takže server předává sadu mutací přímo databázovému stroji. Předpokládáme, že vývojáři používající <LS to="g">GraphQL</LS><LS to="r">REST</LS> API si vytvoří například knihovnu s buildery entit, které potřebné mutace vygenerují. Jako inspirace může posloužit Java API.
 
 </Note>
 
 <LS to="g">
 
-Novou entitu můžete vytvořit nebo aktualizovat existující pomocí [catalog data API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) na adrese `https://your-server:5555/gql/evita`. Toto API obsahuje GraphQL mutace `upsertCollectionName` pro každou [kolekci entit](/documentation/user/en/use/data-model.md#collection), které jsou přizpůsobeny schématům kolekcí ([schemas](/documentation/user/en/use/schema.md#entity)). Tyto mutace přijímají kolekci evitaDB mutací, které definují změny, které mají být na entitě aplikovány. V jednom kroku můžete také získat entitu se změnami, pokud definujete návratová data.
+Novou entitu můžete vytvořit nebo aktualizovat existující pomocí [catalog data API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) na adrese `https://your-server:5555/gql/evita`. Toto API obsahuje GraphQL mutace `upsertCollectionName` pro každou [kolekci entit](/documentation/user/en/use/data-model.md#collection), přizpůsobené jejímu schématu ([schemas](/documentation/user/en/use/schema.md#entity)). Mutaci GraphQL předáte sadu mutací evitaDB, které určují změny entity. Pokud určíte, která data má API vrátit, můžete v témže požadavku získat i upravenou entitu.
 
 </LS>
 <LS to="r">
 
-Novou entitu můžete vytvořit nebo aktualizovat existující pomocí [catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances) na endpointu kolekce, například `https://your-server:5555/test/evita/product` s HTTP metodou `PUT`. Tyto endpointy jsou přizpůsobeny schématům kolekcí ([schemas](/documentation/user/en/use/schema.md#entity)). Endpointy přijímají kolekci evitaDB mutací, které definují změny, které mají být na entitě aplikovány. V jednom kroku můžete také získat entitu se změnami, pokud definujete požadavky (requirements).
+Novou entitu můžete vytvořit nebo aktualizovat existující pomocí [catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances) na endpointu kolekce, například `https://your-server:5555/test/evita/product` s HTTP metodou `PUT`. Endpoint odpovídá schématu dané kolekce ([schemas](/documentation/user/en/use/schema.md#entity)). Předáte mu sadu mutací evitaDB, které určují změny entity. Pokud přidáte požadavky na vrácená data, můžete v témže volání získat i upravenou entitu.
 
 </LS>
 
@@ -433,7 +443,7 @@ Kromě použití builderů můžete také ručně vytvořit seznam mutací a ode
 
 </SourceCodeTabs>
 
-Entity builder můžete také inicializovat pomocí seznamu mutací:
+Ze seznamu mutací můžete také inicializovat builder entity:
 
 <SourceCodeTabs setup="/documentation/user/en/use/api/example/detached-existing-entity-preparation.java" langSpecificTabOnly local>
 
@@ -451,12 +461,12 @@ Entity builder můžete také inicializovat pomocí seznamu mutací:
 
 <LS to="j,r,c">
 
-Nejjednodušší způsob, jak odstranit entitu, je podle *primárního klíče*. Pokud však potřebujete odstranit více entit najednou, musíte definovat dotaz, který odpovídá všem entitám k odstranění:
+Entitu nejsnáze odstraníte podle *primárního klíče*. Chcete-li odstranit více entit najednou, použijte dotaz, který je všechny vybere:
 
 </LS>
 <LS to="g">
 
-Pro odstranění jedné nebo více entit musíte definovat dotaz, který odpovídá všem entitám k odstranění:
+Jednu nebo více entit odstraníte pomocí dotazu, který je vybere:
 
 </LS>
 
@@ -478,7 +488,7 @@ Metoda <LS to="j">`deleteEntities`</LS><LS to="c">`DeleteEntities`</LS> vrací p
 
 <LS to="g,r">
 
-<LS to="g">Mutace pro odstranění</LS><LS to="r">Oba endpointy pro mazání</LS> mohou vracet těla entit, takže si můžete definovat návratovou strukturu dat podle potřeby, stejně jako při běžném načítání entit.
+<LS to="g">Mutace pro odstranění</LS><LS to="r">Oba endpointy pro mazání</LS> mohou vrátit těla entit. Strukturu výsledku určíte stejně jako při běžném načítání entit.
 
 </LS>
 
@@ -486,9 +496,9 @@ Metoda <LS to="j">`deleteEntities`</LS><LS to="c">`DeleteEntities`</LS> vrací p
 
 <Note type="warning">
 
-evitaDB nemusí odstranit všechny entity odpovídající filtru v dotazu. Odstranění entit podléhá logice <LS to="j,r">podmínek `require` [`page` nebo `strip`](../../query/requirements/paging.md)</LS><LS to="c">podmínek `Require` [`Page` nebo `Strip`](../../query/requirements/paging.md)</LS><LS to="g">p paginačních argumentů [`offset` a `limit`](../../query/requirements/paging.md)</LS>. I když je zcela vynecháte, implicitně se použije stránkování <LS to="j,r">(`page(1, 20)`)</LS><LS to="c">(`Page(1, 20)`)</LS><LS to="g">(`offset: 1, limit: 20`)</LS>. Pokud je počet odstraněných entit roven velikosti definovaného stránkování, měli byste příkaz pro odstranění zopakovat.
+evitaDB nemusí odstranit všechny entity, které odpovídají filtru dotazu. Počet odstraněných entit omezují <LS to="j,r">podmínky `require` [`page` nebo `strip`](../../query/requirements/paging.md)</LS><LS to="c">podmínky `Require` [`Page` nebo `Strip`](../../query/requirements/paging.md)</LS><LS to="g">argumenty stránkování [`offset` a `limit`](../../query/requirements/paging.md)</LS>. Pokud je vynecháte, použije se výchozí stránkování <LS to="j,r">(`page(1, 20)`)</LS><LS to="c">(`Page(1, 20)`)</LS><LS to="g">(`offset: 1, limit: 20`)</LS>. Pokud počet odstraněných entit dosáhne nastavené velikosti stránky, příkaz zopakujte.
 
-Hromadné odstraňování entit je lepší provádět v několika transakčních kolech než v jedné velké transakci<LS to="g,r">, tj. v několika požadavcích</LS>. Je to minimálně dobrá praxe, protože velké a dlouhotrvající transakce zvyšují pravděpodobnost konfliktů, které vedou k rollbackům ostatních transakcí.
+Hromadné odstraňování entit je lepší provádět v několika transakčních kolech než v jedné velké transakci<LS to="g,r">, tj. v několika požadavcích</LS>. Velké a dlouhé transakce zvyšují riziko konfliktů, kvůli kterým může evitaDB vrátit změny jiných transakcí.
 
 </Note>
 
@@ -496,7 +506,7 @@ Hromadné odstraňování entit je lepší provádět v několika transakčních
 
 <LS to="j,c">
 
-Pokud odstraňujete hierarchickou entitu a potřebujete odstranit nejen samotnou entitu, ale i celou její podstrom, můžete využít metodu <LS to="j">`deleteEntityAndItsHierarchy`</LS><LS to="c">`DeleteEntityAndItsHierarchy`</LS>. Ve výchozím nastavení metoda vrací počet odstraněných entit, ale alternativně může vrátit tělo odstraněné kořenové entity ve velikosti a formě, kterou určíte v jejím argumentu <LS to="j">`require`</LS><LS to="c">`Require`</LS>. Pokud odstraníte pouze kořenový uzel bez jeho potomků, potomci se stanou [sirotky](../schema.md#osiřelé-uzly-hierarchie) a budete je muset znovu připojit k jinému existujícímu rodiči.
+Pokud potřebujete odstranit hierarchickou entitu s celým jejím podstromem, použijte metodu <LS to="j">`deleteEntityAndItsHierarchy`</LS><LS to="c">`DeleteEntityAndItsHierarchy`</LS>. Ve výchozím nastavení metoda vrací počet odstraněných entit, ale alternativně může vrátit tělo odstraněné kořenové entity v rozsahu a podobě podle argumentu <LS to="j">`require`</LS><LS to="c">`Require`</LS>. Pokud odstraníte pouze kořenový uzel, jeho potomci se stanou [sirotky](../schema.md#osiřelé-uzly-hierarchie) a budete je muset znovu připojit k jinému existujícímu rodiči.
 
 </LS>
 
@@ -509,13 +519,13 @@ Pokud odstraňujete hierarchickou entitu a potřebujete odstranit nejen samotnou
 ##### Jak evitaDB interně zpracovává odstraňování?
 </NoteTitle>
 
-Žádná data nejsou po vytvoření a uložení skutečně odstraněna. Pokud odstraníte referenci/atribut/cokoli, zůstává v entitě a je pouze označena jako `dropped`. Viz implementace rozhraní <LS to="j,g,r"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/Droppable.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IDroppable.cs</SourceClass></LS>.
+evitaDB zapsaná data fyzicky nemaže. Když odstraníte například referenci nebo atribut, evitaDB danou položku ponechá v entitě a označí ji jako `dropped`. Viz implementace rozhraní <LS to="j,g,r"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/Droppable.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IDroppable.cs</SourceClass></LS>.
 
-Existuje několik důvodů pro toto rozhodnutí:
+Tento způsob ukládání má několik důvodů.
 
-1. je dobré mít poslední známou verzi dat k dispozici, když se něco pokazí, abychom se mohli vrátit do předchozího stavu.
-2. umožňuje nám sledovat změny v entitě během jejího životního cyklu pro účely ladění
-3. je to v souladu s naším *pouze přidávacím* přístupem ke storage, kde musíme v případě odstranění entity nebo jiného objektu zapisovat [tombstones](https://en.wikipedia.org/wiki/Tombstone_(data_store))
+1. Poslední známá verze dat umožňuje při problémech obnovit předchozí stav.
+2. Při ladění můžeme sledovat změny entity během celého jejího životního cyklu.
+3. Do úložiště typu *append-only* data pouze připisujeme, takže při odstranění entity nebo jiného objektu zapisujeme značky odstranění ([tombstones](https://en.wikipedia.org/wiki/Tombstone_(data_store))).
 
 </Note>
 
@@ -525,47 +535,46 @@ Existuje několik důvodů pro toto rozhodnutí:
 
 ## Vlastní kontrakty
 
-Podobně jako při [dotazování na data pomocí vlastních kontraktů](query-data.md#vlastní-kontrakty) můžete také vytvářet nové entity a upravovat existující pomocí vlastních kontraktů. To vám umožňuje zcela obejít práci s interním modelem evitaDB a držet se vlastního – doménově specifického – modelu. Při modelování vašich read/write kontraktů doporučujeme držet se [principu sealed/open](../connectors/java.md#doporučení-pro-modelování-dat).
+Podobně jako při [dotazování na data pomocí vlastních kontraktů](query-data.md#vlastní-kontrakty) můžete vlastní kontrakty použít i při vytváření a úpravách entit. Můžete tak pracovat přímo se svým doménovým modelem bez interního modelu evitaDB. Při návrhu kontraktů pro čtení a zápis doporučujeme držet se [principu sealed/open](../connectors/java.md#doporučení-pro-modelování-dat).
 
-Váš zápisový kontrakt pravděpodobně rozšíří read kontrakty pomocí anotací popsaných v [schema API](schema-api.md#anotace-pro-řízení-schématu) a/nebo [query data API](query-data.md#vlastní-kontrakty). Pokud dodržujete konvenci pojmenování JavaBeans, nemusíte používat anotace na zápisových metodách, ale pokud chcete použít jiná jména nebo upřesnit svůj zápisový kontrakt, stačí použít [anotace query data](query-data.md#vlastní-kontrakty) na zápisových metodách. V některých případech můžete chtít použít následující dodatečné anotace:
+Kontrakt pro zápis obvykle rozšiřuje kontrakt pro čtení pomocí anotací popsaných v dokumentaci schématu ([schema API](schema-api.md#anotace-pro-definici-schématu)) a čtení dat ([query data API](query-data.md#vlastní-kontrakty)). Pokud dodržíte konvenci pojmenování JavaBeans, zápisové metody anotovat nemusíte. Chcete-li použít jiné názvy nebo kontrakt upřesnit, přidejte k nim [anotace query data](query-data.md#vlastní-kontrakty). V některých případech se hodí také následující anotace:
 
 <dl>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/CreateWhenMissing.java</SourceClass></dt>
     <dd>
-        Tato anotace může být použita na metodách přijímajících typ [Consumer](/https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Consumer.html)
-        nebo na metodách, které vracejí/přijímají váš vlastní kontrakt. Když je metoda zavolána, automatická implementační logika vytvoří novou instanci tohoto kontraktu, se kterou můžete pracovat. Nová instance je uložena spolu s entitou, která byla zodpovědná za její vytvoření (podrobnosti viz následující odstavce).
+        Tuto anotaci můžete použít na metodách, které přijímají [Consumer](/https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Consumer.html)
+        nebo přijímají či vracejí vlastní kontrakt. Po zavolání metody pro vás evitaDB vytvoří novou instanci tohoto kontraktu a uloží ji spolu s entitou, která ji vytvořila (podrobnosti najdete níže).
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/RemoveWhenExists.java</SourceClass></dt>
     <dd>
-        Tato anotace může být použita na metodách a spustí odstranění konkrétních dat entity – atributu, asociovaných dat, reference na rodiče, reference na entitu nebo ceny. Odstranění ovlivní pouze samotnou entitu, nikdy cílovou entitu. Fyzické odstranění je provedeno pouze tehdy, když je samotná entita upsertována do databáze.
+        Touto anotací můžete označit metodu, která odebere konkrétní údaj entity, například atribut, asociovaná data, referenci na rodiče či jinou entitu nebo cenu. Odebrání reference se týká jen entity, která ji obsahuje. Do databáze se odebrání promítne až při uložení entity.
     </dd>
 </dl>
 
-Zápisové metody mohou vracet několik typů (v některých případech je podporovaný seznam ještě delší – tyto případy jsou popsány v příslušných sekcích):
+Zápisové metody podporují následující návratové typy. Další možnosti najdete u konkrétních metod.
 
 - `void` – metoda provede úpravu a nevrací žádnou hodnotu
-- `selfType` – metoda provede úpravu a vrací referenci na samotný kontrakt, což umožňuje řetězit více zápisových volání dohromady ([builder pattern](https://blogs.oracle.com/javamagazine/post/exploring-joshua-blochs-builder-design-pattern-in-java))
+- `selfType` – metoda provede úpravu a vrací referenci na samotný kontrakt, takže můžete řetězit volání zápisových metod ([builder pattern](https://blogs.oracle.com/javamagazine/post/exploring-joshua-blochs-builder-design-pattern-in-java))
 
-V následujících sekcích podrobně popíšeme chování automatické implementační logiky a uvedeme příklady:
+Následující příklady ukazují, jak se chovají metody, které evitaDB implementuje automaticky.
 
 <Note type="info">
 
-Příklady obsahují pouze definice rozhraní/tříd, protože Java records jsou pouze pro čtení. Příklady popisují read/write kontrakt ve stejné třídě, což je jednodušší přístup, ale není zcela bezpečný z hlediska paralelního přístupu k datům. Pokud chcete dodržet doporučený [princip sealed/open](../connectors/java.md#doporučení-pro-modelování-dat), měli byste deklarovat `extends SealedEntity<MyEntity, MyEntityEditor>` v kontraktu pro čtení a `extends InstanceEditor<MyEntity>` v kontraktu pro zápis.
+Příklady používají jen rozhraní a třídy, protože záznamy v Javě (records) slouží pouze ke čtení. Pro jednoduchost příklady spojují kontrakty pro čtení a zápis do jedné třídy, což přináší rizika při souběžném přístupu k datům. Pokud chcete dodržet doporučený [princip sealed/open](../connectors/java.md#doporučení-pro-modelování-dat), měli byste deklarovat `extends SealedEntity<MyEntity, MyEntityEditor>` v kontraktu pro čtení a `extends InstanceEditor<MyEntity>` v kontraktu pro zápis.
 
 </Note>
 
 <Note type="warning">
 
-Když vytváříte nové (neexistující) entity pomocí metod anotovaných `@CreateWhenMissing`, tyto entity jsou drženy v lokální paměti a jejich uložení je odloženo, dokud entita, která je vytvořila, není uložena pomocí metody `upsertDeeply`. Pokud tuto metodu nezavoláte, nebo pokud zavoláte pouze jednoduchou metodu `upsert`, vytvořené entity a reference na ně budou ztraceny. Možná je také budete chtít uložit samostatně nebo před hlavní entitou, která je vytvořila. V tomto případě můžete zavolat metodu `upsert` přímo na nich.
+Nové entity vytvořené metodami s anotací `@CreateWhenMissing` zůstávají v lokální paměti, dokud entitu, která je vytvořila, neuložíte metodou `upsertDeeply`. Když tuto metodu nezavoláte nebo použijete jen metodu `upsert`, nově vytvořené entity a reference na ně se ztratí. Můžete je také uložit samostatně nebo dřív než entitu, která je vytvořila. V takovém případě na nich zavolejte přímo metodu `upsert`.
 
-API vám umožňuje vytvořit řetězec závislých entit do nekonečné hloubky a logika `upsertDeeply` / `upsert` bude fungovat správně na všech úrovních. Pokud vytvoříte entitu `A`, ve které jste vytvořili referenci na entitu `B`, ve které jste vytvořili další referenci na entitu `C`, metoda `upsertDeeply` zavolaná na entitě `A` uloží všechny tři entity ve správném pořadí (`C`, `B`, `A`). Pokud zavoláte metodu `upsertDeeply` na entitě `B`, uloží pouze podřízené entity ve správném pořadí (`C`, `B`). Můžete také ručně zavolat metodu `upsert` na entitě `C`, poté na `B` a nakonec na `A`. Pokud však uložíte entitu `A` bez předchozího uložení entit `B` a `C`, reference mezi `A` a `B` bude ztracena. Stále však můžete zavolat `upsertDeeply` na entitě `B`, což zachová referenci mezi `B` a `C`.
+API umožňuje vytvářet libovolně dlouhé řetězce závislých entit. Metody `upsertDeeply` / `upsert` fungují na všech úrovních. Pokud entita `A` odkazuje na entitu `B` a ta odkazuje na entitu `C`, volání `upsertDeeply` na entitě `A` uloží všechny tři entity ve správném pořadí (`C`, `B`, `A`). Pokud zavoláte `upsertDeeply` na entitě `B`, uloží jen tuto entitu a její závislé entity ve správném pořadí (`C`, `B`). Metodu `upsert` můžete také zavolat ručně nejdřív na entitě `C`, potom na `B` a nakonec na `A`. Pokud ale uložíte entitu `A` dřív než entity `B` a `C`, zahodí se reference mezi `A` a `B`. Metodu `upsertDeeply` stále můžete zavolat na entitě `B` a zachovat tak referenci mezi `B` a `C`. Tato metoda při ukládání řetězce odmítne cyklické reference.
 
 </Note>
 
 ### Primární klíč
 
-Primární klíč může být přiřazen evitaDB, ale může být také nastaven zvenčí. Aby bylo možné nastavit primární klíč, musíte deklarovat metodu přijímající číselný datový typ (obvykle
-[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)) a anotovat ji anotací `@PrimaryKey` nebo `@PrimaryKeyRef`:
+Primární klíč může přidělit evitaDB nebo ho můžete zadat sami. Pro vlastní klíč deklarujte setter, který přijímá `int`, `Integer`, `long` nebo `Long`, a označte ho anotací `@PrimaryKey` nebo `@PrimaryKeyRef`. U kontraktů definovaných třídou můžete anotací označit i pole. Konečný klíč nastavte dřív, než entitu uložíte nebo ji propojíte s jiným editorem. Metoda může vracet `void` nebo samotný editor:
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/primary-key-read-interface.java" variants="interface|class">
 
@@ -575,14 +584,13 @@ Primární klíč může být přiřazen evitaDB, ale může být také nastaven
 
 ### Atributy
 
-Pro nastavení atributu entity nebo reference musíte použít odpovídající datový typ a anotovat jej
+Pro nastavení atributu entity nebo reference použijte odpovídající datový typ a setter označte anotací
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Attribute.java</SourceClass>
-nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AttributeRef.java</SourceClass>
-anotací, případně mít odpovídající getter (nebo pole) s touto anotací ve stejné třídě.
+nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AttributeRef.java</SourceClass>. Stejnou anotaci může mít místo setteru odpovídající getter nebo pole v téže třídě.
 
-Pokud atribut představuje vícenásobný typ (pole), můžete jej také zabalit do [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
-(nebo jeho specializací [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
-nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)), nebo jej předat jako jednoduché pole hodnot. Pravidla platí jak pro atributy entity, tak pro atributy reference:
+Pokud má atribut více hodnot, můžete je předat jako [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
+(nebo její specializaci [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
+nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)) nebo jako pole. Stejné pravidlo platí pro atributy entit i referencí:
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/attribute-read-interface.java" variants="interface|class">
 
@@ -592,20 +600,19 @@ nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/uti
 
 <Note type="info">
 
-Datové typy Java enum jsou automaticky převáděny na stringový datový typ evitaDB pomocí metody `name()` a zpět pomocí metody `valueOf()`.
+Výčtové typy Javy převádí evitaDB automaticky na řetězce metodou `name()` a zpět metodou `valueOf()`.
 
 </Note>
 
 ### Asociovaná data
 
-Pro nastavení asociovaných dat entity musíte použít odpovídající datový typ a anotovat jej
+Pro nastavení asociovaných dat entity použijte odpovídající datový typ a setter označte anotací
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AssociatedData.java</SourceClass>
-nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AssociatedDataRef.java</SourceClass>
-anotací, případně mít odpovídající getter (nebo pole) s touto anotací ve stejné třídě.
+nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AssociatedDataRef.java</SourceClass>. Stejnou anotaci může mít místo setteru odpovídající getter nebo pole v téže třídě.
 
-Pokud asociovaná data představují vícenásobný typ (pole), můžete je také zabalit do [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
-(nebo jeho specializací [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
-nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)), nebo je předat jako jednoduché pole hodnot.
+Pokud mají asociovaná data více hodnot, můžete je předat jako [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
+(nebo její specializaci [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
+nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)) nebo jako pole.
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/associated-data-read-interface.java" variants="interface|class">
 
@@ -617,18 +624,18 @@ Pokud metoda přijímá ["nepodporovaný datový typ"](../data-types.md#jednoduc
 
 ### Ceny
 
-Pro nastavení cen entity můžete pracovat s datovým typem
+Při nastavování cen entity můžete použít typ
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceContract.java</SourceClass>
-nebo předat všechna potřebná data v parametrech metody a anotovat metody anotací
+nebo předat všechny potřebné údaje v parametrech metody, kterou označíte anotací
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Price.java</SourceClass>.
-Můžete nastavit (vytvořit nebo aktualizovat) jednu cenu podle jejího business klíče, který se skládá z:
+Jednotlivou cenu můžete vytvořit nebo upravit podle jejího obchodního klíče. Ten tvoří tyto údaje.
 
 - **`priceId`** – číselný datový typ s externím identifikátorem ceny
-- **`currency`** – [Currency](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Currency.html) nebo [string](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html) datový typ akceptující 3písmenný měnový ISO kód
+- **`currency`** – [Currency](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Currency.html) nebo [string](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html) s třípísmenným kódem měny podle ISO
 - **`priceList`** – [String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html) datový typ s názvem ceníku
 
-nebo můžete nastavit všechny ceny pomocí metody, která přijímá pole, [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html), [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html) nebo
-[Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html) parametr se všemi cenami entity.
+Všechny ceny entity také můžete nastavit najednou. Metoda je přijímá jako pole, [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html), [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html) nebo
+[Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html).
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/price-read-interface.java" variants="interface|class">
 
@@ -638,10 +645,10 @@ nebo můžete nastavit všechny ceny pomocí metody, která přijímá pole, [Co
 
 ### Hierarchie
 
-Pro nastavení informací o umístění entity v hierarchii (tj. jejího rodiče) musíte použít buď číselný datový typ, vlastní typ rozhraní, <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass>
-nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/structure/EntityReference.java</SourceClass>
-datový typ a anotovat jej anotací <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/ParentEntity.java</SourceClass>
-nebo mít odpovídající getter (nebo pole) s touto anotací ve stejné třídě.
+Rodiče entity v hierarchii můžete nastavit číselnou hodnotou, vlastním typem rozhraní nebo typem <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass>
+nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/structure/EntityReference.java</SourceClass>.
+Setter označte anotací <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/ParentEntity.java</SourceClass>
+nebo stejnou anotací označte odpovídající getter či pole v téže třídě.
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/parent-read-interface.java" variants="interface|class">
 
@@ -653,16 +660,15 @@ Pokud nastavíte hodnotu na `NULL`, entita se stane kořenovou entitou.
 
 ### Reference
 
-Pro nastavení referencí entity musíte použít buď číselný datový typ, vlastní typ rozhraní,
-<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityReferenceContract.java</SourceClass>
-nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/ReferenceContract.java</SourceClass>
-datový typ a anotovat jej anotací <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Reference.java</SourceClass>
+Referenci na entitu nastavíte pomocí číselného primárního klíče, vlastního typu rozhraní nebo
+<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityReferenceContract.java</SourceClass>.
+Anotací <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Reference.java</SourceClass>
 nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/ReferenceRef.java</SourceClass>
-anotací, případně mít odpovídající getter (nebo pole) s touto anotací ve stejné třídě.
+označte setter, případně odpovídající getter nebo pole v téže třídě.
 
-Pokud má reference kardinalitu `ZERO_OR_MORE` nebo `ONE_OR_MORE`, můžete ji také zabalit do [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
-(nebo jeho specializací [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
-nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)), nebo ji předat jako jednoduché pole pro přepsání všech hodnot najednou. Pokud má reference kardinalitu `ZERO_OR_ONE` a předáte hodnotu `NULL`, reference je automaticky odstraněna.
+Pokud má reference kardinalitu `ZERO_OR_MORE` nebo `ONE_OR_MORE`, můžete všechny její hodnoty nahradit najednou. Předejte je jako [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
+(nebo její specializaci [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
+či [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)) nebo jako pole. Reference na klíče, které v nové sadě zůstanou, si ponechají své atributy a skupiny. Prázdné pole nebo prázdná kolekce odstraní všechny reference daného názvu. Před nahrazením referencí u uložené entity načtěte úplnou kolekci těchto referencí. Pokud má reference kardinalitu `ZERO_OR_ONE` a předáte hodnotu `NULL`, evitaDB referenci automaticky odstraní.
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/reference-read-interface.java" variants="interface|class">
 

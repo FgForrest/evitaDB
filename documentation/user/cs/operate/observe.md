@@ -1,6 +1,6 @@
 ---
-title: Observe
-perex: Nástroje pro sledovatelnost v evitaDB jsou navrženy tak, aby vám pomohly monitorovat běžící instance evitaDB a zároveň optimalizovat vaši aplikaci během vývoje. Všechny monitorovací nástroje vycházejí z našich provozních zkušeností a vývoje e-commerce projektů.
+title: Pozorovatelnost
+perex: Nástroje pro pozorovatelnost v evitaDB jsou navrženy tak, aby vám pomohly monitorovat běžící instance evitaDB a zároveň optimalizovat vaši aplikaci během vývoje. Všechny monitorovací nástroje vycházejí z našich provozních zkušeností a vývoje projektů elektronického obchodu.
 date: '17.1.2023'
 author: Ing. Jan Novotný
 proofreading: done
@@ -8,48 +8,45 @@ preferredLang: java
 translated: 'true'
 commit: '5d3e6c74d0eddd9cd8fa1c2ed9f71f5dd2be8588'
 ---
-**Práce na dokumentu probíhá**
+**Funkce se stále vyvíjejí**
 
-Funkcionalita není finální – [viz issue #18](https://github.com/FgForrest/evitaDB/issues/18) 
-a [issue #628](https://github.com/FgForrest/evitaDB/issues/628).
+Průběh vývoje můžete sledovat v [úloze č. 18](https://github.com/FgForrest/evitaDB/issues/18)
+a [úloze č. 628](https://github.com/FgForrest/evitaDB/issues/628).
 
 ## Logování
 
-evitaDB používá pro logování jak aplikačních, tak přístupových logovacích zpráv logovací fasádu [SLF4J](https://www.slf4j.org/). Ve výchozím nastavení
-jsou povoleny pouze aplikační logovací zprávy, přístupové logovací zprávy je nutné [povolit v konfiguraci](#přístupový-log).
+evitaDB zapisuje aplikační i přístupové logy přes rozhraní [SLF4J](https://www.slf4j.org/). Ve výchozím nastavení
+zapisuje jen aplikační zprávy. Přístupový log musíte [povolit v konfiguraci](#přístupový-log).
 
-Naši výchozí konfiguraci logbacku můžete přepsat tím, že poskytnete vlastní `logback.xml` a nakonfigurujete jej standardním
-způsobem, jak je [zdokumentováno na stránkách Logbacku](https://logback.qos.ch/manual/configuration.html#auto_configuration). Například předáním
-`logback.configurationFile=/path/to/logback.xml` jako argument JVM.
+Výchozí konfiguraci Logbacku můžete nahradit vlastním souborem `logback.xml` podle
+[dokumentace Logbacku](https://logback.qos.ch/manual/configuration.html#auto_configuration). Cestu k souboru
+můžete například předat jako argument JVM `logback.configurationFile=/path/to/logback.xml`.
 
-Naši výchozí konfiguraci Logbacku najdete v GitHub repozitáři:
+Výchozí konfiguraci Logbacku najdete v repozitáři na GitHubu:
 <SourceClass>https://github.com/FgForrest/evitaDB/blob/dev/evita_server/src/main/resources/META-INF/logback.xml</SourceClass>
 
 ### Přístupový log
 
-Pokud je vlastnost `accessLog` nastavena na `true` v [konfiguraci](configure.md#konfigurace-api), server bude logovat
-přístupové logovací zprávy pro všechna API pomocí
-logovací fasády [Slf4j](https://www.slf4j.org/). Tyto zprávy jsou logovány na úrovni `INFO` a obsahují marker `ACCESS_LOG`,
-který můžete použít k oddělení standardních zpráv od přístupových logovacích zpráv. Přístupové logovací zprávy jsou logovány
-loggerem `com.linecorp.armeria.logging.access` (viz [dokumentace Armeria](https://armeria.dev/docs/server-access-log)).
+Pokud v [konfiguraci](configure.md#konfigurace-api) nastavíte `accessLog` na `true`, server bude přes
+[SLF4J](https://www.slf4j.org/) zapisovat přístupové zprávy pro všechna API. Zapisuje je na úrovni `INFO`
+a označuje je značkou `ACCESS_LOG`, podle které je můžete odlišit od běžných zpráv. Přístupové zprávy zapisuje
+logger `com.linecorp.armeria.logging.access` (viz [dokumentace Armerie](https://armeria.dev/docs/server-access-log)).
 
-### Serverové Logback utility
+### Nástroje pro Logback na serveru
 
-evitaDB server je připraven s několika vlastními utilitami pro snadnější konfiguraci vlastních logovaných dat.
+Server evitaDB nabízí několik nástrojů, které usnadňují nastavení vlastního výstupu logů.
 
-*Poznámka:* Tyto utility jsou dostupné pouze v serveru evitaDB, protože zbytek kódu evitaDB
-není závislý na konkrétní implementaci logovací fasády [Slf4j](https://www.slf4j.org/).
-Pokud je evitaDB použita jako embedded instance, následující nástroje nejsou dostupné, ale mohou sloužit jako reference pro
-vlastní implementaci ve zvoleném frameworku.
+*Poznámka:* Tyto nástroje jsou k dispozici jen na serveru evitaDB, protože zbytek kódu evitaDB nezávisí
+na konkrétní implementaci rozhraní [SLF4J](https://www.slf4j.org/). Pokud máte evitaDB vestavěnou v aplikaci,
+můžete tyto nástroje použít jako vzor pro vlastní implementaci ve zvoleném frameworku.
 
-#### Nástroje pro logovací agregátory
+#### Nástroje pro agregátory logů
 
-Pokud je použit logovací agregátor pro konzumaci logovacích zpráv evitaDB, je často užitečné logovat aplikační zprávy jako jednorázové JSON objekty.
-Proto je připraven [Logback](https://logback.qos.ch/) layout pro snadné logování aplikačních zpráv jako JSON objektů.
-Tento layout loguje zprávy jako JSON objekty a zajišťuje, že vše je správně escapováno, včetně znaků nového řádku
-v logovacích zprávách (např. stack traces).
+Pokud logy evitaDB zpracovává agregátor, často se hodí zapisovat každou aplikační zprávu jako objekt JSON na jeden
+řádek. Pro tento výstup máme připravený layout pro [Logback](https://logback.qos.ch/). Layout správně escapuje
+i znaky nového řádku ve zprávách, například ve výpisech zásobníku.
 
-Layout je `io.evitadb.server.log.AppLogJsonLayout` pro logování aplikačních zpráv a může být použit následovně:
+Layout `io.evitadb.server.log.AppLogJsonLayout` pro aplikační zprávy můžete nastavit takto:
 ```xml
 <configuration>
     <!-- ... -->
@@ -77,13 +74,12 @@ Každý řádek, který layout zapíše, je JSON objekt s těmito poli:
 | `trace_id` | je povoleno trasování a je aktivní span | identifikátor trace, pro korelaci s distribuovaným trasováním |
 | `duration_ms` | řádek patří k požadavku, jehož začátek je znám | milisekundy od začátku požadavku |
 
-`duration_ms` je měřeno od okamžiku zahájení požadavku do okamžiku, kdy byl řádek zapsán. Na řádku, který
-přístupový log zapíše po dokončení požadavku, je to celková doba trvání požadavku; na řádku zapsaném během
-zpracování požadavku je to, jak daleko v požadavku byl řádek zapsán. Rozlišení je podle toho,
-do jakého appenderu řádek šel — layout nevypisuje název loggeru, takže logovací agregátor, který slučuje aplikační
-log a přístupový log do jednoho indexu, je nemůže rozlišit pouze podle polí.
+`duration_ms` udává čas od začátku požadavku do zápisu řádku. V přístupovém logu, který zapíše řádek po dokončení
+požadavku, jde o celkovou dobu trvání. U řádku zapsaného během zpracování jde o dobu, která do zápisu uplynula.
+Oba druhy řádků rozlišíte podle appenderu, do kterého míří. Layout nevypisuje název loggeru, takže pokud agregátor
+sloučí aplikační a přístupové logy do jednoho indexu, podle samotných polí je nerozliší.
 
-Řádky, které nepatří k žádnému požadavku — údržba na pozadí, start a vypnutí — nenesou `duration_ms`.
+Řádky mimo požadavky, například při údržbě na pozadí, startu nebo vypnutí, pole `duration_ms` neobsahují.
 
 <Note type="info">
 
@@ -92,9 +88,9 @@ log a přístupový log do jednoho indexu, je nemůže rozlišit pouze podle pol
 ##### Vytvoření vlastního layoutu
 </NoteTitle>
 
-Výše uvedený layout vypisuje záměrně malou sadu polí. Pokud potřebujete jiná, kontext požadavku je publikován do
-[MDC SLF4J](https://www.slf4j.org/manual.html#mdc) a jakýkoli vlastní layout jej může číst. Tyto klíče jsou
-naplněny pro vlákno zpracovávající požadavek a jsou přenášeny i do pracovních vláken, na kterých evitaDB požadavek zpracovává:
+Výše uvedený layout vypisuje záměrně jen několik polí. Pokud potřebujete další, můžete ve vlastním layoutu číst
+kontext požadavku z [MDC v SLF4J](https://www.slf4j.org/manual.html#mdc). Následující klíče mají hodnoty ve vlákně,
+které obsluhuje požadavek, a přenášejí se i do pracovních vláken, ve kterých evitaDB požadavek zpracovává:
 
 | MDC klíč | Význam |
 |---|---|
@@ -104,17 +100,17 @@ naplněny pro vlákno zpracovávající požadavek a jsou přenášeny i do prac
 | `clientUri` | URI požadavku, převzato z nastavené hlavičky forwarded-URI |
 | `requestStart` | epochální milisekundy, kdy požadavek začal |
 
-`requestStart` je textový a je třeba jej parsovat; odečtěte jej od timestampu události, která se renderuje, abyste získali
-uplynulý čas, a výsledek omezte na nulu, protože oba jsou měření reálného času.
+`requestStart` nejprve převeďte z textu na číslo. Uplynulou dobu získáte odečtením této hodnoty od časového
+razítka právě zapisované události. Obě hodnoty pocházejí ze systémových hodin, takže záporný výsledek nahraďte nulou.
 
 </Note>
 
-## Readiness a liveness probe
+## Sondy připravenosti a živosti
 
-Server evitaDB poskytuje endpointy pro Kubernetes [readiness a liveness probe](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/). Liveness probe je také 
-ve výchozím nastavení nakonfigurována jako [healthcheck](https://docs.docker.com/reference/dockerfile/#healthcheck) v našem Docker image.
-Healthcheck má startovací periodu pět minut, během které se nezapočítávají neúspěšné kontroly. Startovací perioda je
-součástí image a nelze ji změnit pomocí environmentální proměnné – přepište ji při startu kontejneru pomocí
+Server evitaDB poskytuje endpointy pro [sondy připravenosti a živosti](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
+v Kubernetes. V našem Docker image slouží sonda živosti standardně také jako [healthcheck](https://docs.docker.com/reference/dockerfile/#healthcheck).
+Během prvních pěti minut se neúspěšné kontroly nepočítají. Tuto dobu určuje image a proměnnou prostředí ji nezměníte.
+Při spuštění kontejneru ji můžete přepsat pomocí
 `docker run --health-start-period=10m ...` nebo pomocí `healthcheck.start_period` v Docker Compose.
 
 <Note type="warning">
@@ -124,34 +120,39 @@ součástí image a nelze ji změnit pomocí environmentální proměnné – p�
 ##### Pokud změníte port systémového API, nezapomeňte nastavit proměnnou prostředí `SYSTEM_API_PORT`
 </NoteTitle>
 
-Healthcheck v Docker image je nakonfigurován pro výchozí port systémového API, což je `5555`. Pokud port změníte,
-healthcheck okamžitě nahlásí nezdravý kontejner, protože se nebude moci připojit k endpointu probe. Musíte zadat nový port
-pomocí proměnné prostředí `SYSTEM_API_PORT` v Docker kontejneru.
+Healthcheck v Docker image používá výchozí port systémového API `5555`. Pokud port změníte a healthcheck se na
+endpoint sondy nedostane, hned nahlásí problém s kontejnerem. Nový port zadejte v proměnné prostředí
+`SYSTEM_API_PORT` kontejneru.
 
 </Note>
 
-Obě probe jsou dostupné v `system` API a jsou přístupné na následujících endpointech:
+Obě sondy mají vlastní endpoint v API `system`:
 
-### Readiness probe
+### Sonda připravenosti
 
 ```shell
 curl -k "http://localhost:5555/system/readiness" \
      -H 'Content-Type: application/json'
 ```
 
-Probe vrátí `200 OK`, pokud je server připraven přijímat provoz, jinak vrátí `503 Service Unavailable`.
-Probe interně volá všechna povolená API přes HTTP volání na straně serveru, aby ověřila, zda jsou připravena obsluhovat provoz.
+Pokud je server připraven přijímat požadavky, sonda vrátí `200 OK`, jinak vrátí `503 Service Unavailable`.
+Připravenost jednotlivých povolených API ověřuje interními požadavky HTTP na serveru.
 
-Po startu serveru probe také čeká na katalogy. Katalog přestane probe blokovat, když:
+Po startu serveru sonda čeká také na katalogy. Na katalog přestane čekat, když:
 
-- je aktivní a každé povolené API, které obsluhuje katalogy (GraphQL a REST), jej dokončilo aktivovat,
-- se jej nepodařilo načíst – je označen jako poškozený a důvod je zapsán do logu,
-- je neaktivní nebo chybí, takže nemá být načten.
+- je aktivní a každé povolené API, které obsluhuje katalogy (GraphQL a REST), dokončilo jeho aktivaci,
+- ho server nedokáže načíst, označí ho za poškozený a zapíše příčinu do logu,
+- je neaktivní nebo chybí, takže ho server nemá načítat.
 
-Aktivace katalogu má dvě části: načtení z disku a sestavení jeho GraphQL a REST API. Načítání není časově omezeno – velký katalog udrží probe na `503` tak dlouho, jak se načítá. Sestavení API je omezeno nastavením
-[`readinessCatalogActivationTimeoutInMillis`](configure.md#konfigurace-observability) (výchozí je pět minut). Limit platí pro každý katalog zvlášť, od okamžiku, kdy se načte, takže při více katalozích se limity nesčítají: katalogy blokují probe maximálně tuto dobu po načtení posledního z nich.
-API, které se nepodaří katalog aktivovat, nebo nestihne včas, je zalogováno jako chyba a přestane probe blokovat, takže server se vždy stane připraveným. Probe kontroluje katalogy pouze do chvíle, kdy jej žádný z nich neblokuje – poté už vytváření, aktivace, deaktivace nebo přejmenování katalogu výsledek probe neovlivní.
-Stav serveru reportovaný gRPC API se řídí stejným pravidlem.
+Při aktivaci se katalog nejdřív načte z disku a pak se sestaví jeho GraphQL a REST API. Načítání nemá časový limit.
+Sonda proto vrací `503` po celou dobu načítání velkého katalogu. Čas na sestavení API omezuje nastavení
+[`readinessCatalogActivationTimeoutInMillis`](configure.md#konfigurace-observability), standardně na pět minut.
+Limit běží pro každý katalog zvlášť od jeho načtení, takže se limity nesčítají. Po načtení posledního katalogu
+čeká sonda na katalogy nejvýše po dobu nastaveného limitu. Pokud některé API katalog neaktivuje nebo překročí
+limit, server zapíše chybu do logu a sonda na toto API přestane čekat. Chyba aktivace tedy serveru nezabrání přejít
+do stavu připravenosti. Jakmile sonda přestane čekat na všechny katalogy, už je nekontroluje.
+Pozdější vytvoření, aktivace, deaktivace nebo přejmenování katalogu tedy její výsledek nezmění.
+Stejné pravidlo platí pro stav serveru, který vrací gRPC API.
 
 Ukázka odpovědi:
 
@@ -173,7 +174,7 @@ Celkový stav může být jednou z následujících konstant:
 
 <dl>
     <dt>STARTING</dt>
-    <dd>Alespoň jedno API ještě není připraveno, nebo alespoň jeden katalog stále blokuje probe.</dd>
+    <dd>Alespoň jedno API ještě není připravené nebo sonda stále čeká na některý katalog.</dd>
     <dt>READY</dt>
     <dd>Server je připraven obsluhovat provoz.</dd>
     <dt>STALLING</dt>
@@ -182,8 +183,8 @@ Celkový stav může být jednou z následujících konstant:
     <dd>Server se vypíná. Žádné z API není připraveno.</dd>
 </dl>
 
-Každé z povolených API má svůj vlastní stav, abyste mohli vidět, které konkrétní API není připraveno v případě stavu `STARTING`
-nebo `STALLING`. Dokud probe čeká na katalogy, odpověď také obsahuje `catalogsPending` – počet katalogů, které jej stále blokují:
+Odpověď uvádí stav každého povoleného API. Při stavu `STARTING` nebo `STALLING` tak zjistíte, které API není
+připravené. Dokud sonda čeká na katalogy, pole `catalogsPending` v odpovědi udává, na kolik katalogů ještě čeká:
 
 ```json
 {
@@ -200,15 +201,15 @@ nebo `STALLING`. Dokud probe čeká na katalogy, odpověď také obsahuje `catal
 }
 ```
 
-### Liveness probe
+### Sonda živosti
 
 ```shell
 curl -k "http://localhost:5555/system/liveness" \
      -H 'Content-Type: application/json'
 ```
 
-Pokud je server zdravý, probe vrátí `200 OK`. Jinak vrátí `503 Service Unavailable`.
-Na rozdíl od readiness probe nečeká na aktivaci katalogů.
+Pokud je server v pořádku, sonda vrátí `200 OK`. Jinak vrátí `503 Service Unavailable`.
+Sonda živosti na aktivaci katalogů nečeká.
 Ukázka odpovědi:
 
 ```json
@@ -218,45 +219,55 @@ Ukázka odpovědi:
 }
 ```
 
-Pokud je server nezdravý, odpověď vypíše seznam problémů.
+Pokud sonda zjistí problémy, vypíše je v odpovědi.
 
 <dl>
     <dt>MEMORY_SHORTAGE</dt>
-    <dd>Signalizováno, když spotřebovaná paměť nikdy neklesne pod 85 % maximální velikosti heapu a GC se alespoň jednou pokusí uvolnit old generation. To vede k opakovaným pokusům o náročné GC old generation a zátěži CPU hostitele.</dd>
+    <dd>Využitá paměť neklesá pod 85 % maximální velikosti heapu a garbage collector se alespoň jednou pokusil
+    uvolnit paměť ve staré generaci. To vede k opakovaným náročným pokusům o úklid staré generace a zatěžuje
+    procesory hostitele.</dd>
     <dt>INPUT_QUEUES_OVERLOADED</dt>
-    <dd>Signalizováno, když jsou vstupní fronty plné a server není schopen zpracovávat příchozí požadavky. Problém je hlášen, když je poměr odmítnutých úloh k přijatým >= 2. Tato vlajka je odstraněna, když poměr klesne pod stanovený práh, což signalizuje, že server je opět schopen zpracovávat požadavky.</dd>
+    <dd>Vstupní fronty jsou plné a server nedokáže zpracovávat příchozí požadavky. Stav se hlásí, když poměr
+    odmítnutých úloh k přijatým dosáhne alespoň 2. Po poklesu pod tuto hranici příznak zmizí, protože server
+    opět zvládá příchozí požadavky.</dd>
     <dt>JAVA_INTERNAL_ERRORS</dt>
-    <dd>Signalizováno při výskytu interních chyb Javy. Tyto chyby jsou obvykle způsobeny samotným serverem a nesouvisí s požadavky klienta. Java chyby signalizují fatální problémy uvnitř JVM.</dd>
+    <dd>Došlo k interním chybám Javy, které signalizují závažné problémy uvnitř JVM. Obvykle vznikají na serveru
+    a nesouvisejí s požadavky klienta.</dd>
     <dt>EXTERNAL_API_UNAVAILABLE</dt>
-    <dd>Signalizováno, když readiness probe signalizuje, že alespoň jedno externí API, které je nakonfigurováno jako povolené, neodpovídá na interní HTTP kontrolní volání.</dd>
+    <dd>Sonda připravenosti zjistila, že alespoň jedno povolené externí API neodpovídá na interní kontrolní
+    požadavek HTTP.</dd>
 </dl>
 
 ## Metriky
 
 Server evitaDB může publikovat [metriky](https://en.wikipedia.org/wiki/Observability_(software)#Metrics).
-Jako populární řešení pro jejich zpřístupnění mimo aplikaci byla zvolena možnost použití [Prometheus](https://prometheus.io/).
-evitaDB vystavuje scraping endpoint, na který aplikace v pravidelných intervalech publikuje nasbírané metriky, které lze následně vizualizovat v libovolném nástroji, například [Grafana](https://grafana.com/).
+Mimo aplikaci jsou metriky dostupné přes běžně používaný systém [Prometheus](https://prometheus.io/). evitaDB má
+endpoint, na kterém pravidelně zpřístupňuje nasbírané metriky. Zobrazit je můžete například v nástroji [Grafana](https://grafana.com/).
 
-Prometheus nabízí 4 typy metrik, které lze z aplikací publikovat, více v oficiální [dokumentaci](https://prometheus.io/docs/concepts/metric_types/):
+Prometheus nabízí čtyři typy metrik, které mohou aplikace publikovat. Podrobnosti najdete v oficiální
+[dokumentaci](https://prometheus.io/docs/concepts/metric_types/).
 
-- Counter: kumulativní metrika, která reprezentuje monotónně rostoucí čítač, jehož hodnota může pouze růst nebo být při startu resetována na nulu.
-- Gauge: reprezentuje jednu číselnou hodnotu, která může libovolně růst i klesat.
-- Histogram: vzorkuje pozorování (obvykle např. dobu trvání požadavků nebo velikosti odpovědí) a počítá je do konfigurovatelných bucketů. Také poskytuje součet všech pozorovaných hodnot.
-- Summary: Podobně jako histogram, summary vzorkuje pozorování (obvykle např. dobu trvání požadavků a velikosti odpovědí). Kromě celkového počtu pozorování a součtu všech hodnot počítá konfigurovatelné kvantily v klouzavém časovém okně.
+- Counter je kumulativní čítač, jehož hodnota může jen růst. Při startu se může vynulovat.
+- Gauge udává jednu číselnou hodnotu, která může růst i klesat.
+- Histogram sleduje naměřené hodnoty, například dobu trvání požadavků nebo velikost odpovědí. Počítá je
+  v nastavitelných bucketech a uvádí i součet všech hodnot.
+- Summary podobně jako histogram sleduje naměřené hodnoty. Kromě jejich celkového počtu a součtu počítá
+  nastavitelné kvantily v klouzavém časovém okně.
 
-Databázový server vystavuje dva typy metrik:
+Databázový server zpřístupňuje dvě skupiny metrik:
 
-- Metriky týkající se JVM: umožňují vizualizovat důležité systémové informace, které nám mohou dát přehled např. o stavu JVM, jako je využití CPU a paměti databází, počet vláken nebo aktuální stav Garbage Collectoru.
-- Interní metriky evitaDB: mají přímou vazbu na stav databáze, její data, indexy, rychlost zpracování dotazů atd.
+- Metriky JVM ukazují například, kolik procesorového času, paměti a vláken databáze využívá a v jakém stavu
+  je garbage collector.
+- Interní metriky evitaDB popisují stav databáze, její data, indexy nebo rychlost zpracování dotazů.
 
-### Nastavení Prometheus endpointu
+### Nastavení endpointu pro Prometheus
 
-Pro sběr metrik a jejich publikování na scrape endpoint není třeba dělat nic jiného, než mít v konfiguraci evitaDB povolené
-API *observability* – toto je výchozí chování. Lze také nastavit cestu k YAML souboru, kterým lze omezit, jaké metriky se skutečně sbírají. Bez jeho specifikace (nebo s prázdným souborem)
-jsou automaticky sbírány všechny metriky z obou skupin. Metriky jsou pak dostupné na URL: 
+Ke sběru a zpřístupnění metrik na endpointu stačí povolené API *observability*, které je ve výchozí konfiguraci
+evitaDB zapnuté. Sběr můžete omezit zadáním cesty k souboru YAML. Pokud soubor nezadáte nebo ho necháte prázdný,
+evitaDB sbírá všechny metriky z obou skupin. Metriky pak najdete na adrese
 *http://[evita-server-name]:5555/observability/metrics*.
 
-Níže je ukázka relevantní části konfiguračního souboru týkající se metrik.
+Ukázka obsahuje část konfigurace potřebnou pro metriky.
 
 ```yaml
 api:
@@ -269,9 +280,8 @@ api:
       allowedEvents: !include ${api.endpoints.observability.allowedEvents:null}
 ```
 
-Jak bylo zmíněno výše, lze z obou skupin metrik (systémové – JVM, interní – databázové) určit samostatné skupiny pro omezení sbíraných dat. U JVM kategorie (
-více [zde](https://prometheus.github.io/client_java/instrumentation/jvm/)), lze publikované metriky omezit
-výběrem názvů v YAML poli:
+Sběr můžete omezit výběrem podskupin systémových i interních databázových metrik. U
+[metrik JVM](https://prometheus.github.io/client_java/instrumentation/jvm/) stačí uvést vybrané názvy v poli YAML:
 
 - `AllMetrics`
 - `JvmThreadsMetrics`
@@ -284,18 +294,18 @@ výběrem názvů v YAML poli:
 - `JvmRuntimeInfoMetric`
 - `ProcessMetrics`
 
-Z interní sekce metrik lze metriky také omezit pomocí *wildcard* vzoru ve spojení s Java package. Lze tedy zadat název balíčku, který obsahuje metriky, které chceme povolit, se sufixem ".*",
-což povolí sběr všech událostí v této kategorii (balíčku). Je také možné určit jednotlivé metriky zadáním plného názvu jejich třídy (*package_path.class_name*).
+U interních metrik můžete použít název balíčku Javy se zástupnou příponou „.*“. Tím zapnete sběr všech metrik
+v daném balíčku. Jednotlivé metriky můžete vybrat pomocí plně kvalifikovaného názvu jejich tříd (*package_path.class_name*).
 
-Interní metriky jsou zdokumentovány v sekci [Reference metrik](#referenční-dokumentace).
+Interní metriky popisuje [referenční dokumentace](#referenční-dokumentace).
 
-### Exportování query labelů do Promethea
+### Export štítků dotazů do Promethea
 
-Query [labely](../query/header/label.md) jsou ve výchozím stavu viditelné pouze ve tracech, záznamech provozu a JFR událostech –
-ne v Prometheu – protože hodnoty labelů jsou libovolná data dodaná klientem a často neomezená (viz
-[poznámky o bezpečnosti kardinality labelů](../query/header/label.md#kardinalita-labelů-a-export-do-promethea)). Můžete povolit
-export jednotlivých názvů labelů jako dimenze Promethea u query metrik tím, že je uvedete v konfiguraci `exportedQueryLabels`
-(`job_name` a `rest_method` níže jsou pouze příklady – názvy jsou zcela na vás):
+[Štítky](../query/header/label.md) dotazů jsou standardně vidět jen ve stopách, v záznamech provozu a v událostech
+JFR. Klient totiž může posílat libovolné hodnoty štítků, často bez omezení jejich počtu (viz
+[poznámky ke kardinalitě štítků](../query/header/label.md#kardinalita-štítků-a-export-do-promethea)). Pokud chcete
+některé štítky zpřístupnit jako dimenze metrik dotazů v Prometheu, uveďte jejich názvy v nastavení
+`exportedQueryLabels`. Názvy `job_name` a `rest_method` v ukázce jsou jen příklady:
 
 ```yaml
 api:
@@ -310,46 +320,47 @@ api:
         - rest_method
 ```
 
-evitaDB nerezervuje žádné názvy labelů – každý zadaný název je pouze porovnán s tím, jaké labely dotaz nese, a stává se dimenzí metriky pojmenovanou podle Prometheus-sanitizované podoby (znaky mimo `[a-zA-Z0-9_]` se změní na `_`). Dotaz, který nenese zadaný label, vykreslí tuto dimenzi jako `N/A`.
+Názvy vlastních štítků si můžete zvolit. evitaDB hledá každý nastavený název mezi štítky dotazu a vytvoří dimenzi
+metriky s názvem upraveným pro Prometheus (znaky mimo `[a-zA-Z0-9_]` nahradí znakem `_`). Pokud dotaz daný
+štítek nemá, použije pro tuto dimenzi hodnotu `N/A`.
 
-Na rozdíl od `allowedEvents` znamená nenastavené nebo prázdné `exportedQueryLabels`, že se *nic* neexportuje – toto je bezpečné výchozí nastavení,
-protože neomezený label povýšený na dimenzi by způsobil explozi kardinality časových řad v Prometheu. Uvedení názvu zde je vaším výslovným potvrzením, že jeho hodnoty jsou omezené. Několik systémem automaticky připojovaných labelů s inherentně vysokou kardinalitou – `trace-id`, `client-id`, `ip-address` a `uri` – je rezervováno a nikdy je nelze exportovat;
-server se nespustí s jasnou chybou, pokud se některý z nich (nebo dva názvy, které se sanitizují na stejnou dimenzi) objeví v seznamu.
+U `exportedQueryLabels` se prázdný nebo nezadaný seznam chová jinak než u `allowedEvents`. Neexportuje se žádný
+štítek. Tím se předchází prudkému růstu počtu časových řad v Prometheu, k němuž by vedl export štítku s neomezeným
+počtem hodnot. Uvedením názvu výslovně potvrzujete, že počet jeho hodnot je omezený. Systém automaticky přidává
+vyhrazené štítky `trace-id`, `client-id`, `ip-address` a `uri`, které mají vysokou kardinalitu a nelze je
+exportovat. Pokud seznam obsahuje některý z nich nebo dva názvy, které po úpravě vedou ke stejné dimenzi, server
+při startu skončí s chybou, která uvede příčinu.
 
-Dvě další poznámky k exportovaným query labelům:
-- Zadaný název, jehož sanitizovaná podoba koliduje s vestavěnou dimenzí metriky (pro query metriky
-  `entityType` nebo `prefetched`), je odmítnut při registraci metrik krátce po startu – toto je zalogováno a
-  inicializace sběru metrik selže, místo aby se přerušil start serveru jako v případě dvou výše uvedených kontrol konfigurace.
-- Hodnoty se čtou z čárkou/rovnítkem odděleného pytle, proto se vyhněte čárkám (`,`) nebo rovnítkům (`=`) uvnitř hodnot
-  exportovaných labelů; udržujte je omezené a jednoduché, jak vyžaduje bezpečnost jejich kardinality.
+Při exportu štítků platí ještě dvě pravidla:
+- Pokud se upravený název shoduje s vestavěnou dimenzí metriky (u metrik dotazů `entityType` nebo `prefetched`),
+  server ho odmítne při registraci metrik krátce po startu. Chybu zapíše do logu a sběr metrik se nespustí.
+  Server přitom zůstane v provozu.
+- Hodnoty se čtou ze seznamu dvojic klíč a hodnota oddělených čárkami a rovnítky. Čárky (`,`) ani rovnítka (`=`)
+  proto v hodnotách exportovaných štítků nepoužívejte. Hodnoty udržujte jednoduché a jejich počet omezený.
 
-### JFR události
+### Události JFR
 
-[JFR události](https://docs.oracle.com/javacomponents/jmc-5-4/jfr-runtime-guide/about.htm#JFRUH170) mohou být také
-spojeny s metrikami, které slouží pro lokální diagnostiku Java aplikací a mohou poskytnout hlubší pohled na jejich fungování. Na rozdíl od metrik, které publikují různé typy dat (counter, gauge, ...), JFR (Java Flight Recorder) 
-reaguje na vyvolání jakékoli z událostí cílených aktuálním záznamem. Obvykle je žádoucí
-spustit streamovací záznam, který sbírá data o všech registrovaných událostech po dobu svého běhu, a lze jej uložit do souboru
-po zastavení záznamu, pokud si to přejete. Pomocí JFR lze také zjistit, jak dlouho trvalo zpracování sledovaných událostí nebo
-kolikrát byla každá událost během sledovaného času vyvolána. Tyto interní události, které v případě evitaDB
-sdílí třídu s Prometheus metrikami, nesou pomocné informace (název katalogu, parametry dotazu atd.), které mohou pomoci
-při řešení složitějších problémů a hledání výkonových úzkých míst. Mimo jiné jsou samozřejmě v souvislosti s těmito daty
-ukládány i případné stack traces.
+[Události JFR](https://docs.oracle.com/javacomponents/jmc-5-4/jfr-runtime-guide/about.htm#JFRUH170) lze propojit s
+metrikami. Události slouží k místní diagnostice aplikací v Javě a umožňují podrobněji zkoumat jejich chování.
+Metriky publikují různé typy hodnot (counter, gauge apod.), zatímco JFR (Java Flight Recorder) reaguje na každý
+výskyt události zahrnuté do záznamu. Obvykle spustíte průběžný záznam, který za běhu sbírá data o všech
+registrovaných událostech. Po zastavení ho můžete uložit do souboru. V JFR zjistíte například dobu zpracování
+sledovaných událostí nebo počet jejich výskytů. Interní události v evitaDB sdílejí třídu s metrikami pro Prometheus
+a nesou údaje jako název katalogu nebo parametry dotazu. Ty pomáhají při řešení složitějších problémů a hledání
+míst, která zpomalují aplikaci. Spolu s těmito údaji se ukládají i případné výpisy zásobníku.
 
-V evitaDB je tento koncept integrován do zmíněného Observability API (URL: */observability/*), na kterém
-existují tyto endpointy pro ovládání JFR:
+V evitaDB můžete JFR ovládat přes následující endpointy API *observability* na adrese */observability/*.
 
 #### Kontrola, zda běží záznam
 
-Protože může běžet pouze jeden záznam najednou, je nutné ověřit, zda je záznam aktuálně spuštěn.
-To lze ověřit zavoláním následujícího endpointu:
+Současně může běžet jen jeden záznam. Jestli už nějaký běží, zjistíte voláním tohoto endpointu:
 
 ```shell
 curl -k "http://localhost:5555/observability/checkRecording" \
      -H 'Content-Type: application/json'
 ```
 
-Odpověď bude prázdná, pokud není aktivní žádný JFR záznam. Pokud je aktivní záznam, odpověď
-vrátí JSON objekt reprezentující úlohu:
+Pokud žádný záznam JFR neběží, dostanete prázdnou odpověď. Jinak dostanete objekt JSON s údaji o úloze:
 
 ```json
 {
@@ -377,7 +388,7 @@ vrátí JSON objekt reprezentující úlohu:
 
 #### Výpis skupin událostí pro záznam
 
-Pro spuštění záznamu JFR událostí musíte určit, které skupiny JFR událostí chcete do záznamu zahrnout.
+Při spuštění záznamu JFR musíte určit, které skupiny událostí chcete zaznamenávat.
 Všechny dostupné skupiny událostí vypíšete zavoláním následujícího endpointu:
 
 ```shell
@@ -385,7 +396,7 @@ curl -k "http://localhost:5555/observability/getRecordingEventTypes" \
      -H 'Content-Type: application/json'
 ```
 
-A získáte seznam všech dostupných skupin událostí:
+Odpověď obsahuje seznam všech dostupných skupin událostí:
 
 ```json
 [
@@ -403,12 +414,12 @@ A získáte seznam všech dostupných skupin událostí:
 ]
 ```
 
-Vlastnost `id` je identifikátor skupiny, který musíte zadat při spuštění záznamu. 
+Vlastnost `id` obsahuje identifikátor skupiny, který zadáte při spuštění záznamu.
 Ostatní vlastnosti pouze skupinu popisují.
 
 #### Spuštění záznamu
 
-Záznam se spouští zavoláním následujícího endpointu:
+Záznam spustíte voláním následujícího endpointu:
 
 ```shell
 curl -k -X POST "http://localhost:5555/observability/startRecording" \
@@ -425,21 +436,21 @@ Vlastnost `allowedEvents` je pole ID skupin událostí, které chcete do záznam
 
 <Note type="info">
 
-Najednou může běžet pouze jeden záznam. Pokud se pokusíte spustit nový záznam, když už jeden běží, 
+Najednou může běžet pouze jeden záznam. Pokud se pokusíte spustit nový záznam, když už jeden běží,
 server vrátí chybu.
 
 </Note>
 
 #### Zastavení záznamu
 
-Záznam lze zastavit zavoláním následujícího endpointu:
+Záznam zastavíte voláním následujícího endpointu:
 
 ```shell
 curl -k -X POST "http://localhost:5555/observability/stopRecording" \
      -H 'Content-Type: application/json'
 ```
 
-A získáte podobnou odpověď jako při kontrole, zda záznam běží:
+Odpověď se podobá odpovědi při kontrole, zda záznam běží:
 
 ```json
 {
@@ -475,43 +486,41 @@ A získáte podobnou odpověď jako při kontrole, zda záznam běží:
 }
 ```
 
-Hlavní rozdíl je v tom, že výsledek úlohy JFR záznamu obsahuje soubor, který si můžete stáhnout ze serveru nebo
-najít přímo ve složce exportu serveru. Soubor je automaticky odstraněn po uplynutí nastavené doby. Soubor
-se musí vejít do exportního úložiště, jehož celková velikost je omezena nastavením `sizeLimitBytes` v
-[file system](configure.md#konfigurace-exportu-do-souborového-systému) nebo [S3](configure.md#konfigurace-exportu-do-s3) exportní konfiguraci. Záznam, který by překročil limit, se zastaví hned po jeho překročení: nic neuloží a úloha
-selže s chybou, která pojmenuje nastavení, které je třeba zvýšit.
+Výsledek úlohy obsahuje soubor se záznamem JFR. Můžete si ho stáhnout ze serveru nebo ho najít přímo ve složce
+exportů. Po nastavené době ho server automaticky odstraní. Soubor se musí vejít do úložiště exportů, jehož
+celkovou velikost omezuje nastavení `sizeLimitBytes` v konfiguraci exportu do
+[souborového systému](configure.md#konfigurace-exportu-do-souborového-systému) nebo
+[S3](configure.md#konfigurace-exportu-do-s3). Jakmile záznam překročí limit, zastaví se. Úloha nic neuloží a vrátí
+chybu, která uvede, jaké nastavení je třeba zvýšit.
 
 <Note type="info">
 
-Protože vzniklé JFR soubory jsou binární a tedy přímo nečitelné (JDK nabízí terminálový nástroj *JMC*,
-ale ten není ideální z hlediska čitelnosti a orientace ve výstupu), plánujeme přidat vizualizér do evitaLab.
+Soubory JFR jsou binární a nelze je číst přímo. Výstup terminálového nástroje *JMC*, který nabízí JDK, není
+moc přehledný. Do evitaLab proto plánujeme přidat vizualizaci záznamů JFR.
 
 </Note>
 
 ## Trasování
 
-Jako další nástroj pro podporu observability nabízí evitaDB podporu trasování, která je zde implementována
-pomocí [OpenTelemetry](https://opentelemetry.io/).
-Umožňuje sbírat užitečné informace o všech dotazech do databáze v rámci požadavku provedeného přes libovolné externí
-API. Tato data jsou z databáze exportována pomocí
-[OTLP exporteru](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) a následně předávána
-[OpenTelemetry collectoru](https://opentelemetry.io/docs/collector/). Ten může data třídit, redukovat a předávat
-dalším aplikacím, které je mohou vizualizovat, například (nástroje jako [Grafana](https://grafana.com/)
-s modulem [Tempo](https://grafana.com/oss/tempo/), [Jaeger](https://www.jaegertracing.io/), ...). Pro maximalizaci
-efektu trasování je také možné použít tzv. distribuované trasování, kdy se v rámci publikovaných dat dotazu sbírají a předávají nejen data z evitaDB
-týkající se provedených požadavků, ale také data z konzumních aplikací, které s databází komunikují přes API.
+Pro trasování používá evitaDB [OpenTelemetry](https://opentelemetry.io/). U každého požadavku přes externí API
+lze zaznamenat údaje o všech databázových dotazech, které při jeho zpracování proběhly. Databáze je přes
+[exportér OTLP](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) posílá do
+[kolektoru OpenTelemetry](https://opentelemetry.io/docs/collector/). Ten je může roztřídit, omezit a předat dál,
+například k vizualizaci v nástroji [Grafana](https://grafana.com/) s modulem [Tempo](https://grafana.com/oss/tempo/)
+nebo v nástroji [Jaeger](https://www.jaegertracing.io/). Při distribuovaném trasování můžete údaje o požadavku
+z evitaDB doplnit údaji z aplikací, které s databází komunikují přes API.
 
-Publikované informace (`spans` pomocí jejich `spanId`) lze agregovat podle stejného `traceId`, kde span je
-v terminologii [OpenTelemetry](https://opentelemetry.io/) jeden konkrétní zaznamenaný údaj z
-libovolné aplikace s metadaty o jeho zpracování, jako je délka provádění dané akce a další vlastní atributy. `Span` může volitelně mít rodičovský span (`parent span`), který se stará o zpracování (
-rozhodovací procesy o zachování či zahazování částí stromu `span`) a propagaci výsledných rozhodnutí z
-rodičovských `span` na jejich potomky (`child spans`).
+Publikované záznamy (`spans`) mají vlastní `spanId` a můžete je seskupit podle společného `traceId`. Span je v
+terminologii [OpenTelemetry](https://opentelemetry.io/) záznam o jedné operaci v aplikaci. Nese metadata o jejím
+provedení, například dobu trvání nebo vlastní atributy. `Span` může mít nadřazený span (`parent span`).
+Rozhodnutí o zachování či zahození částí stromu `span` se předává z nadřazených záznamů (`spans`) na jejich
+potomky (`child spans`).
 
 ### Nastavení trasování v evitaDB
 
-Stejně jako u metrik vyžaduje trasování povolené a nakonfigurované API *observability* v konfiguraci evitaDB a je ve výchozím stavu povoleno. Pro konfiguraci je třeba zadat URL
-[OpenTelemetry collectoru](https://opentelemetry.io/docs/collector/) a také protokol (HTTP, GRPC), přes který budou data
-odesílána.
+Stejně jako metriky využívá trasování API *observability*, které je ve výchozím nastavení povolené. Pro trasování
+zadejte URL [kolektoru OpenTelemetry](https://opentelemetry.io/docs/collector/) a protokol, kterým mu bude
+evitaDB posílat data (HTTP nebo gRPC).
 
 ```yaml
 Observability:
@@ -527,79 +536,79 @@ Observability:
 
 <LS to="j,c">
 
-Při použití driverů evitaDB je možné předat instanci [OpenTelemetry](https://opentelemetry.io/), která je
-v konzumní aplikaci použita, do konfigurační třídy driveru. Tato instance může být v aplikaci pouze jedna
-a protože drivery jsou pouze knihovny určené pro použití z aplikací, byla zvolena tato cesta místo
-rekonfigurace endpointu [OpenTelemetry collectoru](https://opentelemetry.io/docs/collector/), což je v souladu
-s přístupem ostatních autoinstrumentačních knihoven.
+Při použití ovladačů evitaDB můžete do konfigurace ovladače předat instanci
+[OpenTelemetry](https://opentelemetry.io/), kterou už používá vaše aplikace. V aplikaci může být jen jedna taková
+instance. Ovladače jsou knihovny určené pro použití v aplikacích, proto převezmou jejich instanci i s nastavením
+endpointu [kolektoru OpenTelemetry](https://opentelemetry.io/docs/collector/), podobně jako jiné knihovny pro
+automatickou instrumentaci.
 
 </LS>
 
-### Propojení konzumních aplikací
+### Zapojení klientských aplikací do trasování
 
-[OpenTelemetry](https://opentelemetry.io/) nabízí oficiální knihovny (pro vybrané technologie s možností
-autoinstrumentace v konzumních aplikacích) pro trasování relevantních částí, jako je HTTP komunikace nebo
-databázové operace. Pro většinu aplikací využívajících implicitní podporu nebo doplňkové knihovny není třeba žádná další
-konfigurace pro povolení trasování, včetně automatického předávání do dalších služeb. Výše zmíněný
-automatizovaný přístup však omezuje možnosti přidání vlastních trace, pro které je třeba použít tracing SDK k ručnímu vytvoření a integraci s dalšími informacemi do stromu trace. Pro evitaDB zatím taková knihovna není, proto je nutné ručně nakonfigurovat [OpenTelemetry](https://opentelemetry.io/) včetně
-zmíněného [OTLP exporteru](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) a nastavit
-[propagaci kontextu](https://opentelemetry.io/docs/concepts/context-propagation/) – pro podporované technologie najdete návod na oficiálním webu [OpenTelemetry](https://opentelemetry.io/).
+[OpenTelemetry](https://opentelemetry.io/) nabízí pro vybrané technologie oficiální knihovny pro automatickou
+instrumentaci v klientských aplikacích. Umí trasovat například komunikaci přes HTTP a databázové operace.
+Většina aplikací s vestavěnou podporou nebo doplňkovou knihovnou může trasovat požadavky a automaticky předávat
+kontext dalším službám bez další konfigurace. Pokud chcete přidat vlastní záznamy, musíte je vytvořit pomocí SDK
+pro trasování a ručně je s doplňujícími údaji zařadit do stromu. Pro evitaDB zatím knihovna pro automatickou
+instrumentaci není. Nakonfigurujte proto ručně [OpenTelemetry](https://opentelemetry.io/) včetně
+[exportéru OTLP](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) a nastavte
+[předávání kontextu](https://opentelemetry.io/docs/concepts/context-propagation/). Návody pro podporované technologie
+najdete na webu [OpenTelemetry](https://opentelemetry.io/).
 
-Oficiální knihovny nabízejí metody `inject` a `extract`
-na [Context](https://opentelemetry.io/docs/specs/otel/context/), které lze použít k nastavení (nebo extrakci) identifikátorů aktuálního kontextu do otevřeného spojení transportní vrstvy (HTTP, gRPC, ...). Tento přístup je úzce
-integrován do [OpenTelemetry](https://opentelemetry.io/) a je kompatibilní napříč všemi podporovanými technologiemi,
-kde je použití této knihovny velmi podobné a tedy není obtížné ji integrovat do více služeb.
+Oficiální knihovny nabízejí metody `inject` a `extract` pro práci s
+[Context](https://opentelemetry.io/docs/specs/otel/context/). Těmito metodami můžete předat identifikátory aktuálního
+kontextu přes otevřené spojení (HTTP, gRPC apod.) nebo je z něj načíst. [OpenTelemetry](https://opentelemetry.io/)
+používá tento postup ve všech podporovaných technologiích, takže ho snadno zapojíte do více služeb.
 
-Interně [OpenTelemetry](https://opentelemetry.io/) používá hodnotu `traceparent` pro propagaci kontextu napříč službami, která může vypadat 
-například takto: `00-d4cda95b652f4a1592b449d5929fda1b-6e0c63257de34c92-01`.
+[OpenTelemetry](https://opentelemetry.io/) si mezi službami předává kontext pomocí hodnoty `traceparent`, například
+`00-d4cda95b652f4a1592b449d5929fda1b-6e0c63257de34c92-01`.
 
 Ta se skládá ze čtyř částí:
 
-- **00:** reprezentuje verzi `TraceContext`, dnes je tato hodnota neměnná,
+- **00:** verze `TraceContext`, v současnosti pevná hodnota,
 - **d4cda95b652f4a1592b449d5929fda1b:** `traceId`,
-- **6e0c63257de34c92:** `spanId` – případně může reprezentovat `parent-span-id`,
+- **6e0c63257de34c92:** `spanId`, případně `parent-span-id`,
 - **01:** rozhodnutí o vzorkování, tedy zda má být tento span a jeho potomci publikováni (`01` znamená, že span bude
   publikován, `00` znamená, že nebude publikován).
 
-Dostupné SDK poskytují možnosti získání aktuálního tracing kontextu obsahujícího `traceId` a `spanId` napříč
-aplikací, často mají metody na třídě Context název `current` nebo `active`.
+Dostupné sady SDK umožňují získat aktuální kontext trasování s hodnotami `traceId` a `spanId` v celé aplikaci.
+Příslušné metody třídy Context se často jmenují `current` nebo `active`.
 
 <LS to="r,g">
 
-Pro propojení aplikací používajících REST a GraphQL API je třeba poslat HTTP hlavičku `traceparent` přes nějakou formu otevřeného
-HTTP spojení do evitaDB. Zmíněné metody `inject` a `extract` vloží hodnotu `traceparent` do HTTP hlavičky (nebo ji z hlavičky extrahují z aktuálního kontextu).
+Aplikace používající REST nebo GraphQL API posílají do evitaDB hlavičku HTTP `traceparent`. Metoda `inject` zapíše
+hodnotu `traceparent` z aktuálního kontextu do hlavičky, metoda `extract` ji z hlavičky načte.
 
 </LS>
 
 <LS to="j,c">
 
-Pro propojení aplikací využívajících gRPC API je třeba poslat v metadatech zasílaných s dotazy přes gRPC kanál do
-evitaDB. Naší doporučenou metodou je v tuto chvíli použití gRPC [Interceptoru](https://grpc.io/docs/guides/interceptors/).
-Zmíněné metody `inject` a `extract` vloží hodnotu `traceparent` do gRPC Metadata (nebo ji extrahují z hlavičky aktuálního kontextu).
+Aplikace používající gRPC API předávají kontext v metadatech dotazů posílaných po kanálu gRPC do evitaDB.
+Doporučujeme k tomu použít [interceptor gRPC](https://grpc.io/docs/guides/interceptors/). Metoda `inject` zapíše
+hodnotu `traceparent` do metadat gRPC a metoda `extract` ji z nich načte.
 
 </LS>
 
 <LS to="j">
 
-evitaDB poskytuje dvě základní metody pro účely trasování na rozhraní `TracingContext`, které se používá jak
-interně, tak z externích API. Tyto metody zahrnují:
+Rozhraní `TracingContext`, které evitaDB používá interně i v externích API, má dvě základní metody pro trasování:
 
-- executeWithinBlock: vytvoří rodičovský `span`, který včetně všech dalších exportovaných trace uvnitř předané lambda
-  funkce bude implicitně zalogován a odeslán do
-  [OpenTelemetry collectoru](https://opentelemetry.io/docs/collector/),
-- executeWithinBlockIfParentContextAvailable: metoda pro trasování, pokud je aktuálně otevřen rodičovský kontext (záměrně
-  jsou tímto způsobem potlačeny některé interní trace, které nepocházejí z externích API).
+- executeWithinBlock vytvoří nadřazený `span`. Ten se spolu s dalšími exportovanými záznamy z předané funkce
+  lambda automaticky zaznamená a odešle do [kolektoru OpenTelemetry](https://opentelemetry.io/docs/collector/).
+- executeWithinBlockIfParentContextAvailable trasuje pouze v otevřeném nadřazeném kontextu. Tím se záměrně vynechají
+  některé interní záznamy, které nevznikly v externích API.
 
 </LS>
 
 #### Zahrnutí `traceId` do logů
 
-Identifikátory trace lze také použít ke skupinování aplikačních logovacích zpráv podle trace a span pro snadnější ladění
-chyb, které nastaly během konkrétního požadavku. To je zajištěno pomocí podpory [MDC](https://www.slf4j.org/manual.html#mdc).
-evitaDB předává identifikátory trace a span do MDC kontextu pod názvy `traceId` a `spanId`.
+Při ladění konkrétního požadavku můžete pomocí identifikátorů seskupovat zprávy aplikačního logu podle stop a spanů.
+evitaDB předává oba identifikátory do kontextu [MDC](https://www.slf4j.org/manual.html#mdc) pod názvy
+`traceId` a `spanId`.
 
-Konkrétní použití závisí na použité implementaci logovací fasády [SLF4J](https://www.slf4j.org/). Například
-v [Logback](https://logback.qos.ch/index.html) lze použít vzory `%X{traceId}` a `%X{spanId}` v logovacím patternu:
+Způsob zápisu závisí na implementaci rozhraní [SLF4J](https://www.slf4j.org/). Například v
+[Logbacku](https://logback.qos.ch/index.html) můžete do vzoru logu přidat `%X{traceId}` a `%X{spanId}`:
 
 ```xml
 <encoder>
@@ -609,9 +618,9 @@ v [Logback](https://logback.qos.ch/index.html) lze použít vzory `%X{traceId}` 
 
 ## Záznam provozu
 
-Kromě výše zmíněných nástrojů pro pozorovatelnost nabízí evitaDB také možnost zaznamenávat veškerý příchozí provoz 
-na server. Tato funkce je užitečná pro ladění a vývoj, protože umožňuje přehrávat zaznamenaný provoz a podrobně analyzovat 
-chování serveru. Funkce záznamu provozu je ve výchozím nastavení vypnuta a je nutné ji povolit v [konfiguraci](configure.md#konfigurace-záznamu-provozu) serveru.
+evitaDB může zaznamenávat veškerý provoz, který přichází na server. Při vývoji a ladění můžete záznam přehrát
+a podrobně prozkoumat chování serveru. Záznam provozu je ve výchozím nastavení vypnutý. Zapnout ho můžete v
+[konfiguraci serveru](configure.md#konfigurace-záznamu-provozu).
 
 Pro lokální vývoj se doporučují tato nastavení:
 
@@ -622,37 +631,51 @@ Pro lokální vývoj se doporučují tato nastavení:
     trafficFlushIntervalInMilliseconds: 0
 ```
 
-Pro testovací/staging prostředí vynechte `trafficFlushIntervalInMilliseconds` a ponechte výchozí hodnotu. Pokud povolíte 
-záznam provozu v produkci, zakažte `sourceQueryTracking`, protože obvykle nebudete potřebovat přístup ke zdrojovému kódu 
-dotazu v produkci. V produkci pravděpodobně budete chtít nastavit míru vzorkování pomocí `trafficSamplingPercentage`.
+V testovacím a předprodukčním prostředí ponechte výchozí hodnotu a `trafficFlushIntervalInMilliseconds` neuvádějte.
+Pokud zapnete záznam provozu v produkci, vypněte `sourceQueryTracking`. V produkci obvykle nepotřebujete původní
+text dotazu. Četnost vzorkování tam můžete nastavit pomocí `trafficSamplingPercentage`.
 
-Kromě přístupu na záložku `Active Traffic Recording` v evitaLab, kde můžete procházet všechny relace, dotazy, mutace a načítání entit, můžete také spustit úlohu pro export provozu, která uloží data o provozu do ZIP souboru a zpřístupní jej ke stažení. Tento soubor lze použít pro další analýzu nebo pro přehrání provozu na jiných instancích evitaDB. Soubor se musí vejít do exportního úložiště, jehož celková velikost je omezena nastavením `sizeLimitBytes` v [konfiguraci souborového systému](configure.md#konfigurace-exportu-do-souborového-systému) nebo 
-[S3](configure.md#konfigurace-exportu-do-s3) exportu. Záznam, který by překročil tento limit, se zastaví okamžitě po jeho překročení: neuloží se nic a úloha skončí chybou, která pojmenuje nastavení, které je třeba navýšit. Totéž platí i pro export na vyžádání popsaný níže.
+Na záložce `Active Traffic Recording` v evitaLab můžete procházet všechny relace, dotazy, mutace i načítání entit.
+Můžete také spustit úlohu, která záznam provozu uloží do archivu ZIP a nabídne ho ke stažení. Soubor můžete dál
+analyzovat nebo záznam přehrát na jiné instanci evitaDB. Soubor se musí vejít do úložiště exportů, jehož celkovou
+velikost omezuje nastavení `sizeLimitBytes` v konfiguraci exportu do
+[souborového systému](configure.md#konfigurace-exportu-do-souborového-systému) nebo
+[S3](configure.md#konfigurace-exportu-do-s3). Při překročení limitu se záznam okamžitě zastaví. Úloha nic neuloží
+a skončí chybou, která uvede, jaké nastavení je třeba zvýšit. Totéž platí pro export na vyžádání.
 
-Zaznamenaný provoz lze procházet a filtrovat v evitaLab a jakýkoli dotaz lze snadno spustit v příslušném konzoli dotazů na aktuální datové sadě. Záznamy lze také filtrovat podle vlastních [štítků](../query/header/label.md#label), 
-traceId nebo typů protokolů. Snadno tak můžete izolovat sady záznamů provozu, které souvisejí s jedním obchodním případem, například s jedním vykreslením stránky nebo jedním voláním API.
+V evitaLab můžete zaznamenaný provoz procházet a filtrovat. Každý dotaz můžete znovu spustit nad aktuálními daty
+v příslušné konzoli. Záznamy můžete filtrovat i podle vlastních [štítků](../query/header/label.md#label),
+identifikátoru stopy nebo typu protokolu. Snadno tak vyberete záznamy, které patří k jedné operaci, například
+k vykreslení stránky nebo k jednomu volání API.
 
 ### Export záznamu provozu na vyžádání
 
-Výše popsaná úloha exportu provozu *zahájí* nový záznam a průběžně jej ukládá do ZIP souboru. Pokud však potřebujete provoz, který je *již* uložen v mezipaměti — tedy aktuální okno, které server uchovává na disku bez ohledu na to, zda běží exportní úloha — použijte export na vyžádání. Ten pořídí konzistentní, jednorázový snímek aktuálního okna mezipaměti a zapíše jej do stažitelného ZIP souboru bez zahájení, zastavení nebo jiného přerušení živého záznamu.
+Výše popsaná úloha *spustí* nový záznam provozu a průběžně ho zapisuje do archivu ZIP. Pokud potřebujete provoz,
+který už server uložil do vyrovnávací paměti na disku, použijte export na vyžádání. Server tam uchovává záznamy
+za poslední období bez ohledu na běh exportní úlohy. Export na vyžádání pořídí jednorázový konzistentní snapshot
+aktuálního obsahu vyrovnávací paměti a uloží ho do archivu ZIP ke stažení, aniž by spouštěl, zastavoval nebo
+jinak přerušoval probíhající záznam.
 
-Export se spouští přes gRPC API pro záznam provozu (`ExportTrafficRecording` na `GrpcEvitaTrafficRecordingService`), 
-případně s volitelným zadáním cílové velikosti chunk-souboru v bajtech; uložené relace jsou rozděleny do několika souborů `traffic_recording_*.bin` 
-přibližně této velikosti v rámci archivu. Výsledný ZIP soubor se získává stejně jako jakýkoli jiný exportní soubor serveru, 
-prostřednictvím API pro stahování souborů (`ListFilesToFetch` pro jeho nalezení, `FetchFile` pro stažení), a je automaticky odstraněn 
-ze složky exportů serveru po uplynutí nastavené doby uchování.
+Export spustíte přes gRPC API pro záznam provozu (`ExportTrafficRecording` služby `GrpcEvitaTrafficRecordingService`).
+Volitelně můžete zadat cílovou velikost dílčích souborů v bajtech. Uložené relace se v archivu rozdělí do několika
+souborů `traffic_recording_*.bin` přibližně této velikosti. Výsledný archiv získáte stejně jako ostatní exporty
+serveru přes API pro stahování souborů (`ListFilesToFetch` pro nalezení, `FetchFile` pro stažení). Po nastavené
+době uchování server soubor ze složky exportů automaticky odstraní.
 
-Každý `.bin` chunk obsahuje surové, doslovné záznamy relací, které lze přehrát na jiné instanci evitaDB. Archiv 
-také obsahuje soubor `metadata.txt` shrnující běh; kromě časových a bajtových souhrnů sdílených se streamovaným exportem 
-navíc export na vyžádání uvádí, kolik relací bylo `skipped` (vysunuto z mezipaměti nebo uzamčeno pro zápis živým rekordérem během pořizování snímku — takové relace jsou pouze započítány, nikdy částečně exportovány) a kolik relací obsahoval zmrazený `snapshot contained` celkem. Vygenerovaný soubor je označen původem exportní úlohy 
-(`TrafficRecordingExportTask`, na rozdíl od streamovaného exportu `TrafficRecorderTask`), takže klient, který vypisuje soubory přes 
-`ListFilesToFetch`, může snadno rozlišit exporty na vyžádání od streamovaných záznamů.
+Každý dílčí soubor `.bin` obsahuje původní záznamy relací, které lze přehrát na jiné instanci evitaDB. Soubor
+`metadata.txt` v archivu shrnuje průběh exportu. Kromě časových údajů a počtů bajtů, které uvádí i průběžný záznam,
+obsahuje počet přeskočených relací (`skipped`) a celkový počet relací ve snapshotu (`snapshot contained`).
+K přeskočení dojde, pokud se relace během čtení snapshotu vyřadí z vyrovnávací paměti nebo si ji běžící záznam
+uzamkne pro zápis. Taková relace se pouze započte a do archivu se vůbec nezapíše. Soubor nese údaj o původu
+(`TrafficRecordingExportTask` pro export na vyžádání a `TrafficRecorderTask` pro průběžný záznam), podle kterého
+může klient výsledky v `ListFilesToFetch` rozlišit.
 
 ## Snímání změn dat (Change data capture)
 
-Snímání změn dat umožňuje sledovat změny probíhající v databázi téměř v reálném čase. Můžete se přihlásit k odběru změn 
-schématu katalogu nebo změn dat u entit v konkrétních katalozích. Můžete také sledovat nejvyšší úrovně mutací enginu, jako je vytvoření nebo odstranění katalogu. Funkce je podporována ve všech vašich API — včetně webových, 
-jako jsou gRPC, REST a GraphQL. Více informací o této funkci najdete v kapitole [Snímání změn dat](../use/api/capture-changes.md).
+Snímání změn dat umožňuje sledovat změny v databázi téměř v reálném čase. Můžete odebírat změny schématu katalogu
+nebo změny dat entit v konkrétních katalozích. Sledovat můžete i mutace na úrovni databázového stroje, například
+vytvoření nebo odstranění katalogu. Funkce je dostupná ve všech API včetně gRPC, REST a GraphQL. Podrobnosti najdete
+v kapitole [Snímání změn dat](../use/api/capture-changes.md).
 
 ## Referenční dokumentace
 

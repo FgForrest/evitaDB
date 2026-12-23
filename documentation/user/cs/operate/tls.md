@@ -1,6 +1,6 @@
 ---
 title: Nastavení TLS
-perex: Všechny API evitaDB podporují zabezpečenou vrstvu (HTTPS). gRPC je zcela založeno na protokolu HTTP/2, který je binární a vyžaduje šifrování. Z tohoto důvodu všechny externí API evitaDB ve výchozím nastavení fungují na zabezpečeném protokolu, aby byla zajištěna jednotná úroveň bezpečnosti.
+perex: Všechna API evitaDB podporují zabezpečenou vrstvu (HTTPS). gRPC je zcela založeno na protokolu HTTP/2, který je binární a vyžaduje šifrování. Z tohoto důvodu všechna externí API evitaDB ve výchozím nastavení fungují na zabezpečeném protokolu, aby byla zajištěna jednotná úroveň bezpečnosti.
 date: '1.3.2023'
 author: Bc. Tomáš Pozler
 proofreading: done
@@ -12,27 +12,27 @@ commit: '5b3889243f9c6cc88c5bc7360875a72804d1126e'
    <dl>
       <dt>certificate authority</dt>
       <dd>
-         certifikační autorita je entita, která uchovává, podepisuje a vydává digitální certifikáty. Digitální certifikát
-         potvrzuje vlastnictví veřejného klíče jmenovaným subjektem certifikátu. To umožňuje ostatním (důvěřujícím stranám)
-         spoléhat se na podpisy nebo na tvrzení týkající se soukromého klíče, který odpovídá certifikovanému veřejnému klíči.
-         CA funguje jako důvěryhodná třetí strana—důvěryhodná jak pro subjekt (vlastníka) certifikátu, tak pro stranu,
-         která se na certifikát spoléhá. [zdroj](https://en.wikipedia.org/wiki/Certificate_authority)
+         certifikační autorita uchovává, podepisuje a vydává digitální certifikáty. Digitální certifikát potvrzuje, že
+         veřejný klíč patří subjektu uvedenému v certifikátu. Ostatní strany se díky tomu mohou spolehnout na podpisy
+         nebo na tvrzení o soukromém klíči, který odpovídá certifikovanému veřejnému klíči. Certifikační autorita je
+         důvěryhodná třetí strana, které důvěřuje jak držitel certifikátu, tak strana, která se na certifikát spoléhá.
+         [zdroj](https://en.wikipedia.org/wiki/Certificate_authority)
       </dd>
       <dt>certificate</dt>
       <dd>
-         certifikát je elektronický dokument používaný k prokázání platnosti veřejného klíče a obsahuje veřejný klíč
-         spolu s mnoha dalšími informacemi [zdroj](https://en.wikipedia.org/wiki/Public_key_certificate)
+         certifikát je elektronický dokument, který prokazuje platnost veřejného klíče. Obsahuje veřejný klíč
+         a další údaje. [zdroj](https://en.wikipedia.org/wiki/Public_key_certificate)
       </dd>
       <dt>private key</dt>
       <dd>
-         soukromý klíč je utajovaná část páru veřejný/soukromý klíč – nikdy nesmí opustit zabezpečený perimetr.
-         Entita, která se prokazuje soukromým klíčem, je považována za autentickou – soukromý klíč je podobný občanskému průkazu
+         soukromý klíč je tajná část páru klíčů a musí zůstat v zabezpečeném prostředí.
+         Kdo prokáže, že má soukromý klíč, prokazuje tím svou totožnost podobně jako občanským průkazem.
          [více zde](https://en.wikipedia.org/wiki/Public-key_cryptography)
       </dd>
       <dt>public key</dt>
       <dd>
-         veřejný klíč je druhou částí páru veřejný/soukromý klíč – může být volně distribuován a jeho vlastnictví
-         nezakládá žádný nárok, slouží pouze k ověření pravosti soukromého klíče
+         veřejný klíč je druhou částí páru klíčů a můžete ho volně šířit. Sám o sobě nedává držiteli žádná
+         oprávnění a slouží k ověření, že protistrana má odpovídající soukromý klíč.
          [více zde](https://en.wikipedia.org/wiki/Public-key_cryptography)
       </dd>
    </dl>
@@ -45,43 +45,41 @@ commit: '5b3889243f9c6cc88c5bc7360875a72804d1126e'
 ##### Jak je možné, že jsem nemusel konfigurovat žádný certifikát a vše „prostě“ funguje hned po spuštění?
 </NoteTitle>
 
-Nechceme zbytečně komplikovat situaci vývojářům a nováčkům, ale to neznamená, že výchozí chování je bezpečné, protože být nemůže.
+Výchozí nastavení má vývojářům a novým uživatelům usnadnit začátky a hodí se jen pro vývoj.
 Server evitaDB automaticky generuje samopodepsaný <Term name="certificate">serverový certifikát</Term>.
-Tento certifikát nebude klienty považován za důvěryhodný, pokud je k tomu nedonutíte. Obvykle stačí jen přepnout několik přepínačů
-a pro vývojové účely to stačí. Pro produkční prostředí důrazně doporučujeme vydat vlastní <Term>certifikát</Term>
-pomocí autority [Let's Encrypt](https://letsencrypt.org), což lze automatizovat a je to dnes součástí všech důvěryhodných řetězců certifikátů.
+Klienti tomuto certifikátu důvěřují, jen když je k tomu výslovně nastavíte. Pro vývoj obvykle stačí změnit
+několik voleb. V produkci důrazně doporučujeme nechat si vystavit vlastní <Term>certifikát</Term>
+u autority [Let's Encrypt](https://letsencrypt.org). Vystavení lze automatizovat a certifikát má důvěryhodný řetězec.
 
 </Note>
 
-Pokud se v práci s certifikáty vyznáte, můžete přeskočit celou kapitolu [vytvoření certifikátu](#vytvoření-certifikátu)
-a přejít na [konfiguraci](configure.md#konfigurace-tls) nebo si přečíst o podpoře [mTLS](#vzájemné-tls) pro
-protokol gRPC.
+Pokud se v certifikátech vyznáte, můžete přeskočit [vytvoření certifikátu](#vytvoření-certifikátu)
+a přejít rovnou na [konfiguraci](configure.md#konfigurace-tls) nebo na popis podpory [mTLS](#vzájemné-tls)
+v protokolu gRPC.
 
 ## Vytvoření certifikátu
 
-Potřebujete <Term>certifikát</Term> k prokázání své identity, ať už jste server nebo klient.
+Server i klient potřebují k prokázání své identity <Term>certifikát</Term>.
 
-Certifikáty lze rozdělit do dvou skupin podle podpisu certifikátu:
+Certifikáty lze rozdělit do dvou skupin podle toho, kdo je podepsal:
 
 - Certifikáty podepsané veřejně důvěryhodnou kořenovou certifikační autoritou
 - Certifikáty podepsané soukromou certifikační autoritou
 
 ### Veřejně důvěryhodná certifikační autorita
 
-<Term>Certifikát</Term> si můžete koupit od komerčních <Term name="certificate authority">certifikačních autorit</Term>,
-nebo si jej můžete zdarma vygenerovat pomocí [Let's Encrypt](https://letsencrypt.org). O tomto procesu najdete na webu
-spoustu informací, takže jej zde nebudeme duplikovat. Pro vygenerování bezplatného serverového certifikátu postupujte
-podle instrukcí na [stránkách Certbot](https://certbot.eff.org/).
+<Term>Certifikát</Term> si můžete koupit od komerčních <Term name="certificate authority">certifikačních autorit</Term>
+nebo si ho nechat zdarma vystavit od [Let's Encrypt](https://letsencrypt.org). Podrobné návody už jsou dostupné
+na webu. Bezplatný serverový certifikát získáte podle postupu na [stránkách Certbotu](https://certbot.eff.org/).
 
 ### Samopodepsaná certifikační autorita
 
-V tomto průvodci se zaměříme na druhou skupinu: samopodepsané certifikáty. Při použití [mTLS](#vzájemné-tls) je
-nutné, aby měl server přístup k <Term>certifikační autoritě</Term>, která mu důvěřuje, a aby klienti, kteří
-prokazují svou identitu <Term>certifikátem</Term> vydaným touto autoritou, umožnili komunikaci.
+V tomto průvodci se zaměříme na certifikáty podepsané vlastní autoritou. Při použití [mTLS](#vzájemné-tls)
+server potřebuje přístup k <Term>certifikační autoritě</Term>, které důvěřuje, aby mohl přijmout klienty,
+kteří svou identitu prokážou <Term>certifikátem</Term> vydaným touto autoritou.
 
-Pro vygenerování certifikátu použijeme nástroj [OpenSSL](https://www.openssl.org/). Je předinstalován na mnoha
-distribucích Linuxu, stejně jako na novějších verzích systému MacOS. Na operačních systémech Windows je potřeba
-nástroj stáhnout a nainstalovat.
+Certifikát vytvoříme nástrojem [OpenSSL](https://www.openssl.org/). Najdete ho předinstalovaný v mnoha
+distribucích Linuxu i v novějších verzích macOS. Ve Windows ho musíte stáhnout a nainstalovat.
 
 <LS to="jscript">
 
@@ -110,11 +108,11 @@ openssl req -x509 \
         -days 365
 ```
 
-Vygeneruje se <Term>certifikát</Term> `rootCA.crt` a <Term>soukromý klíč</Term> `rootCA.key` pro
-<Term>certifikační autoritu</Term> (po potvrzení budete muset zadat heslo).
+Příkaz vytvoří <Term>certifikát</Term> `rootCA.crt` a <Term>soukromý klíč</Term> `rootCA.key` pro
+<Term>certifikační autoritu</Term>. Po potvrzení budete muset zadat heslo.
 
 <Note type="warning">
-Po spuštění příkazů v krocích 1 a 2 musíte zadat heslo – pokud chcete nešifrovaný certifikát bez hesla,
+Po spuštění příkazů v krocích 1 a 2 musíte zadat heslo. Pokud chcete uložit soukromý klíč bez šifrování,
 uveďte v příkazu parametr `-nodes`.
 </Note>
 
@@ -135,21 +133,21 @@ uveďte v příkazu parametr `-nodes`.
     <Tbody>
         <Tr>
             <Td>`-x509`</Td>
-            <Td>vytvoří x509 certifikát – dle standardu, který definuje formát digitálních
-                certifikátů používaných v SSL/TLS spojeních</Td>
+            <Td>vytvoří certifikát X.509, tedy podle standardu pro formát digitálních
+                certifikátů používaných v připojeních přes SSL/TLS</Td>
         </Tr>
         <Tr>
             <Td>`-newkey cipher:bits`</Td>
             <Td>
-                určuje použitý [šifrovací algoritmus](https://en.wikipedia.org/wiki/RSA_(cryptosystem)) a jeho složitost,
-                všechny podporované šifry lze vypsat příkazem `openssl ciphers`
+                určuje [algoritmus](https://en.wikipedia.org/wiki/RSA_(cryptosystem)) a délku klíče v bitech.
+                Podporované šifry vypíšete příkazem `openssl ciphers`.
             </Td>
         </Tr>
         <Tr>
             <Td>`-days`</Td>
             <Td>
-                určuje počet dní, po které je certifikát platný; po uplynutí této doby je certifikát
-                považován za neplatný a server i klient s ním odmítnou pracovat
+                určuje počet dní platnosti certifikátu. Po uplynutí této doby certifikát vyprší a server
+                ani klient ho nepřijmou.
             </Td>
         </Tr>
         <Tr>
@@ -170,9 +168,8 @@ uveďte v příkazu parametr `-nodes`.
 
 #### Žádost o podepsání certifikátu
 
-Nyní je třeba vytvořit textový soubor s názvem `domain.ext` s následujícím obsahem. V sekci DNS nahraďte `[domain]`
-názvem domény (nebo [více doménami](https://easyengine.io/wordpress-nginx/tutorials/ssl/multidomain-ssl-subject-alternative-names/)),
-na kterých budete provozovat server evitaDB:
+Vytvořte textový soubor `domain.ext` s následujícím obsahem. V části DNS nahraďte `[domain]` doménou,
+na které poběží server evitaDB. Můžete uvést také [více domén](https://easyengine.io/wordpress-nginx/tutorials/ssl/multidomain-ssl-subject-alternative-names/):
 
 ```plain
 authorityKeyIdentifier=keyid,issuer
@@ -182,7 +179,7 @@ subjectAltName = @alt_names
 DNS.1 = [domain]
 ```
 
-Poté je nutné vytvořit žádost o podepsání certifikátu `domain.csr` pomocí následujícího příkazu:
+Pak následujícím příkazem vytvořte žádost o podepsání certifikátu `domain.csr`:
 
 ```shell
 openssl req -newkey rsa:2048 \
@@ -190,18 +187,17 @@ openssl req -newkey rsa:2048 \
         -out domain.csr
 ```
 
-Vygeneruje se <Term>soukromý klíč</Term> `domain.key` pro klienta a žádost `domain.csr` k podepsání
-<Term>certifikační autoritou</Term> (po potvrzení budete muset zadat heslo)
+Příkaz vytvoří klientský <Term>soukromý klíč</Term> `domain.key` a žádost `domain.csr`, kterou podepíše
+<Term>certifikační autorita</Term>. Po potvrzení budete muset zadat heslo.
 
-Nyní jste připraveni na poslední krok.
+Zbývá certifikát podepsat.
 
 #### Vydání podepsaného certifikátu
 
-Nakonec jste připraveni vygenerovat podepsaný certifikát, který můžete použít pro server evitaDB nebo pro některého z klientů,
-pokud je povolen [mTLS](#vzájemné-tls).
+Podepsaný certifikát můžete použít pro server evitaDB nebo při zapnutém [mTLS](#vzájemné-tls) pro klienta.
 
-Vygenerujte nový <Term>certifikát</Term> podepsaný [certifikační autoritou](#vytvoření-certifikační-autority)
-reprezentovanou `rootCA.crt` a jejím <Term>soukromým klíčem</Term> `rootCA.key` pomocí následujícího příkazu:
+Následující příkaz vytvoří nový <Term>certifikát</Term> podepsaný [certifikační autoritou](#vytvoření-certifikační-autority),
+jejíž certifikát je v souboru `rootCA.crt` a <Term>soukromý klíč</Term> v souboru `rootCA.key`:
 
 ```shell
 openssl x509 -req -CA rootCA.crt -CAkey rootCA.key \
@@ -209,19 +205,19 @@ openssl x509 -req -CA rootCA.crt -CAkey rootCA.key \
         -extfile domain.ext
 ```
 
-Tento příkaz můžete opakovat vícekrát pro vygenerování různých certifikátů jak pro server, tak pro každého z klientů.
+Příkaz můžete spustit opakovaně a vystavit samostatný certifikát pro server i pro každého klienta.
 
 <Note type="warning">
 Nepoužívejte stejný podepsaný certifikát pro server i klienta! Nepoužívejte stejný certifikát pro různé klienty!
-Každá entita v komunikaci musí být reprezentována (identifikována) jiným certifikátem.
+Každý účastník komunikace se musí prokazovat vlastním certifikátem.
 
-Pokud se budete řídit těmito doporučeními, budete moci odmítnutí každého klienta řídit zvlášť. Pokud vydáte certifikát
-pro klienta třetí strany a vaše smlouva s ním skončí, můžete jednoduše jeho certifikát odstranit ze seznamu povolených
-klientských certifikátů a efektivně tak zastavit komunikaci s jeho klientskou aplikací.
+Přístup pak můžete zakázat každému klientovi zvlášť. Když například vystavíte certifikát pro klienta třetí
+strany a smlouva s touto stranou skončí, odeberte její certifikát ze seznamu povolených klientských certifikátů.
+Server pak spojení s její klientskou aplikací nepřijme.
 </Note>
 
 <Note type="info">
-Jak server, tak klient mohou být vybaveni:
+Server i klient mohou používat:
 
 - certifikátem ve formátu `.crt`, `.cer` nebo `.pem`
 - soukromým klíčem ve formátu `.key` nebo `.pem`
@@ -244,26 +240,26 @@ Jak server, tak klient mohou být vybaveni:
     <Tbody>
         <Tr>
             <Td>`-CA`</Td>
-            <Td>identifikuje veřejnou část <Term>certifikační autority</Term></Td>
+            <Td>určuje soubor s certifikátem <Term>certifikační autority</Term></Td>
         </Tr>
         <Tr>
             <Td>`-CAkey`</Td>
-            <Td>identifikuje <Term>soukromý klíč</Term> <Term>certifikační autority</Term></Td>
+            <Td>určuje soubor se <Term>soukromým klíčem</Term> <Term>certifikační autority</Term></Td>
         </Tr>
         <Tr>
             <Td>`-in`</Td>
-            <Td>identifikuje [žádost o podepsání](#preparing-certificate-signing-request), která řídí operaci</Td>
+            <Td>určuje soubor se [žádostí o podepsání](#žádost-o-podepsání-certifikátu)</Td>
         </Tr>
         <Tr>
             <Td>`-days`</Td>
             <Td>
-                určuje počet dní, po které je certifikát platný; po uplynutí této doby je certifikát
-                považován za neplatný a server i klient s ním odmítnou pracovat
+                určuje počet dní platnosti certifikátu. Po uplynutí této doby certifikát vyprší a server
+                ani klient ho nepřijmou.
             </Td>
         </Tr>
         <Tr>
             <Td>`-extfile`</Td>
-            <Td>identifikuje soubor s popisem domény</Td>
+            <Td>určuje soubor s popisem domény</Td>
         </Tr>
         <Tr>
             <Td>`-out`</Td>
@@ -277,47 +273,47 @@ Jak server, tak klient mohou být vybaveni:
 
 ## Vzájemné TLS
 
-Všechny API – včetně gRPC, a tedy i <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>,
-nabízí také možnost autentizace pomocí [vzájemného TLS](https://en.wikipedia.org/wiki/Mutual_authentication), při kterém
-si klient a server ověřují svou identitu výměnou certifikátů.
+Všechna API včetně gRPC (a tedy i <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>)
+podporují autentizaci pomocí [vzájemného TLS](https://en.wikipedia.org/wiki/Mutual_authentication).
+Klient a server si při něm vymění certifikáty a navzájem si ověří identitu.
 
-mTLS lze ovládat v konfiguračním souboru <SourceClass>evita_server/src/main/resources/evita-configuration.yaml</SourceClass>
-v sekci `api.endpointDefaults.mTLS` (nebo v konkrétní sekci pro každý protokol zvlášť). Na stejném místě lze
-nastavit seznam klientských certifikátů, které mají povolenou komunikaci s gRPC serverem.
-Klient, který se neprokáže akceptovaným certifikátem, bude serverem odmítnut.
+mTLS nastavíte v konfiguračním souboru <SourceClass>evita_server/src/main/resources/evita-configuration.yaml</SourceClass>
+v sekci `api.endpointDefaults.mTLS` nebo v sekci pro konkrétní protokol. Na stejném místě můžete uvést
+seznam klientských certifikátů, které server gRPC přijímá. Pokud se klient neprokáže některým z těchto
+certifikátů, server jeho spojení odmítne.
 
-Klient musí v [konfiguraci](../use/connectors/java.md) nastavit cestu ke svému <Term>certifikátu</Term>,
-<Term>soukromému klíči</Term> a případně heslu k soukromému klíči.
+V [konfiguraci klienta](../use/connectors/java.md) nastavte cesty k <Term>certifikátu</Term> a
+<Term>soukromému klíči</Term>, případně i heslo k soukromému klíči.
 
-Doporučujeme používat `mTLS`, pokud je komunikace povolena z veřejné domény, alespoň do doby, než bude v evitaDB
-implementována plnohodnotná autentizace a autorizace (viz issue [#25](https://github.com/FgForrest/evitaDB/issues/25)).
-mTLS zabraňuje velkému množství útoků a tím zvyšuje bezpečnost komunikace.
+Pokud server přijímá spojení z veřejné sítě, doporučujeme používat `mTLS` alespoň do doby, než evitaDB
+získá plnohodnotnou autentizaci a autorizaci (viz [#25](https://github.com/FgForrest/evitaDB/issues/25)).
+mTLS zvyšuje bezpečnost komunikace ochranou proti řadě útoků.
 
 Příklady útoků, kterým mTLS brání:
 
-- [on-path attack](https://www.wallarm.com/what/what-is-an-on-path-attacker)
-- [man in the middle](https://en.wikipedia.org/wiki/Man-in-the-middle_attack)
-- [spoofing](https://en.wikipedia.org/wiki/Spoofing_attack)
+- [útok na komunikační trase (on-path attack)](https://www.wallarm.com/what/what-is-an-on-path-attacker)
+- [útok prostředníka (man-in-the-middle)](https://en.wikipedia.org/wiki/Man-in-the-middle_attack)
+- [podvržení identity (spoofing)](https://en.wikipedia.org/wiki/Spoofing_attack)
 - [credential stuffing](https://en.wikipedia.org/wiki/Credential_stuffing)
-- [brute force attack](https://en.wikipedia.org/wiki/Brute-force_attack)
+- [útok hrubou silou](https://en.wikipedia.org/wiki/Brute-force_attack)
 - [phishing](https://www.cloudflare.com/learning/access-management/phishing-attack/)
 
-### Výchozí chování mTLS (nebezpečné)
+### mTLS s výchozími certifikáty pro vývoj
 
-mTLS není ve výchozím stavu povoleno. Pokud jej povolíte, potřebné certifikáty budou vygenerovány automaticky, ale stále
-to **není bezpečné** a mělo by být použito pouze při vývoji. Když je evitaDB spuštěna a `generateAndUseSelfSigned` je
-nastaveno na `true` (výchozí), vygenerují se dva páry veřejného/soukromého klíče:
+mTLS je ve výchozím nastavení vypnuté. Pokud ho zapnete, server potřebné certifikáty ve výchozím nastavení
+vygeneruje automaticky. Tato varianta je **vhodná pouze pro vývoj**. Pokud je `generateAndUseSelfSigned`
+nastavené na `true` (výchozí hodnota), evitaDB při spuštění vygeneruje dva páry klíčů:
 
 1. serverový <Term>certifikát</Term> v souboru `server.crt` a jeho <Term>soukromý klíč</Term> v souboru `server.key`
 2. klientský <Term>certifikát</Term> v souboru `client.crt` a jeho <Term>soukromý klíč</Term> v souboru `client.key`
 
-Kdykoli alespoň jeden endpoint vyžaduje TLS, veřejný serverový certifikát je dostupný na `/system/server.crt` a
-jeho URL je vypsána při startu. To platí jak pro generované certifikáty, tak pro vlastní certifikát nastavený
-pomocí `certificate.custom.certificate`, když je `generateAndUseSelfSigned` nastaveno na `false`.
+Pokud alespoň jeden endpoint vyžaduje TLS, server zpřístupní veřejný serverový certifikát na `/system/server.crt`
+a při startu vypíše jeho URL. Platí to pro vygenerovaný certifikát i pro vlastní certifikát zadaný v nastavení
+`certificate.custom.certificate`, když je `generateAndUseSelfSigned` nastavené na `false`.
 
-`client.crt` je automaticky přidán do seznamu důvěryhodných klientských certifikátů. Pouze v generovaném režimu jsou
-`client.crt` a `client.key` dostupné ke stažení pomocí endpointu `system`. Jejich URL jsou vypsány při povolení mTLS.
-Uvidíte je při startu serveru evitaDB:
+Server automaticky přidá `client.crt` do seznamu důvěryhodných klientských certifikátů. Pokud používá
+automaticky generované certifikáty, jsou `client.crt` a `client.key` dostupné přes endpoint `system`.
+Pokud je zapnuté mTLS, server při startu vypíše jejich URL:
 
 ```plain
 API `system` listening on               http://your-domain:5555/system/
@@ -327,31 +323,31 @@ API `system` listening on               http://your-domain:5555/system/
    - client private key served at:      http://your-domain:5555/system/client.key
 ```
 
-Když klient gRPC startuje a má následující nastavení:
+Při spuštění klienta gRPC rozhodují tato nastavení:
 
 - `useGeneratedCertificate`: `true` (výchozí)
 - `mtlsEnabled`: `true` (výchozí je `false`)
 
-Automaticky stáhne výchozí klientský certifikát spolu se soukromým klíčem a použije jej pro komunikaci. Jsme si vědomi,
-že toto **není bezpečné** a popírá logiku `mTLS`, ale umožňuje nám to otestovat celý proces a předejít problémům
-v testovacím/produkčním prostředí. Pro lokální vývojové prostředí je to však dostačující a umožňuje testovat funkčnost mTLS.
+Při tomto nastavení klient automaticky stáhne výchozí klientský certifikát i soukromý klíč a použije je
+ke komunikaci. Tím se ztrácí bezpečnostní přínos `mTLS`. Automatické nastavení slouží k tomu, abyste mohli
+celý proces vyzkoušet při lokálním vývoji a odhalit problémy dřív, než se projeví v testovacím nebo produkčním prostředí.
 
 <Note type="warning">
 
 <NoteTitle toggles="true">
 
-##### Jak můžeme ověřit integritu komunikace?
+##### Jak ověřit identitu serveru?
 </NoteTitle>
 
-Pokud potřebujete ověřit, že klient komunikuje se serverem přímo bez jakéhokoli
-[man-in-the-middle](https://en.wikipedia.org/wiki/Man-in-the-middle_attack), můžete zkontrolovat otisky
-serverového <Term>certifikátu</Term> jak na straně serveru, tak na straně klienta.
-Pokud klient stahuje serverový certifikát přes prostý HTTP, musí ověřit stažený certifikát proti
-otisku vypsanému serverem při startu, než mu začne důvěřovat.
+Porovnáním otisku serverového <Term>certifikátu</Term> na serveru a na klientovi ověříte, zda klient
+komunikuje se správným serverem a zda jeho certifikát nepodvrhl
+[prostředník](https://en.wikipedia.org/wiki/Man-in-the-middle_attack).
+Pokud klient stáhne certifikát přes nešifrované HTTP, musí jeho otisk porovnat s otiskem z výpisu při startu
+serveru, než začne staženému certifikátu důvěřovat.
 
 **Otisk na straně serveru**
 
-Otisk je vypsán do konzole při startu serveru – vypadá takto:
+Server při startu vypíše otisk do konzole:
 
 ```plain
 Server certificate fingerprint: 84:F0:29:87:D8:F5:F6:92:B4:7B:AA:AE:F3:5A:29:A1:C1:86:C4:B2:4D:44:63:6B:2D:F2:AD:75:B7:C6:F2:7E
@@ -359,21 +355,21 @@ Server certificate fingerprint: 84:F0:29:87:D8:F5:F6:92:B4:7B:AA:AE:F3:5A:29:A1:
 
 **Otisk na straně klienta**
 
-Klient vypíše otisk pomocí [nastavené knihovny pro logování](run.md#řízení-logování) na úrovni `INFO` v tomto tvaru:
+Klient zapíše otisk přes [nastavenou knihovnu pro logování](run.md#řízení-logování) na úrovni `INFO`:
 
 ```plain
 16:11:18.712 INFO  i.e.d.EvitaClient - Server's certificate fingerprint: 04:B0:9C:00:FB:32:D8:8A:7A:C9:34:19:5D:90:48:8A:BF:BF:E8:22:32:53:4C:4F:14:E1:EC:FA:C2:99:C3:DD
 ```
 </Note>
 
-### Doporučené použití mTLS (bezpečné)
+### Doporučené nastavení mTLS
 
-Pro každého klienta gRPC vygenerujte vlastní <Term>certifikát</Term> pomocí důvěryhodné <Term>certifikační autority</Term>
-(například [Let's Encrypt](https://letsencrypt.org)), nebo vlastní [samopodepsané autority](#vytvoření-certifikační-autority).
-Vypněte `generateAndUseSelfSigned` a nastavte serverový certifikát i každý z klientských certifikátů v
-[konfiguraci](configure.md#konfigurace-tls). Veřejný serverový certifikát je poskytován a inzerován na
-`/system/server.crt`; název vlastního certifikátu nevytváří další URL ke stažení. Klientské certifikáty
-a soukromé klíče se v tomto režimu nerozšiřují a musí být nastaveny na každém klientovi zvlášť.
+Pro každého klienta gRPC nechte vystavit samostatný <Term>certifikát</Term> od důvěryhodné <Term>certifikační autority</Term>
+(například [Let's Encrypt](https://letsencrypt.org)) nebo ho vystavte vlastní [samopodepsanou autoritou](#vytvoření-certifikační-autority).
+Vypněte `generateAndUseSelfSigned` a v [konfiguraci](configure.md#konfigurace-tls) nastavte serverový
+certifikát i jednotlivé klientské certifikáty. Server zpřístupní veřejný serverový certifikát na
+`/system/server.crt` a tuto adresu vypíše při startu. Název souboru s vlastním certifikátem adresu nemění.
+V tomto režimu server klientské certifikáty ani soukromé klíče neposkytuje. Nastavte je u každého klienta zvlášť.
 
 <Note type="question">
 
@@ -382,9 +378,8 @@ a soukromé klíče se v tomto režimu nerozšiřují a musí být nastaveny na 
 ##### Lze serverový certifikát a povolené klientské certifikáty změnit bez restartu serveru?
 </NoteTitle>
 
-Ano, můžete změnit serverový certifikát i platné klientské certifikáty bez restartu serveru. Server
-pravidelně kontroluje časové značky posledních změn serverového certifikátu a seznamu cest nastavených pro
-klientské certifikáty. Pokud se některý z těchto souborů změní, server automaticky načte novou konfiguraci.
-To vám umožní měnit serverový i klientské certifikáty bez nutnosti server zastavovat.
+Ano. Server pravidelně kontroluje čas poslední změny souboru se serverovým certifikátem a souborů na cestách
+nastavených pro klientské certifikáty. Pokud se některý ze souborů změní, server automaticky načte novou
+konfiguraci. Serverový i povolené klientské certifikáty tak můžete měnit za provozu.
 
 </Note>

@@ -1,6 +1,6 @@
 ---
 title: Model ukládání dat
-perex: Pokud vás zajímá interní model ukládání dat systému, je tento článek určen právě vám. Z pohledu uživatele není znalost tohoto modelu nutná, ale může vám pomoci pochopit určité aspekty systému a jeho chování. Na rozdíl od mnoha jiných systémů používá evitaDB vlastní model ukládání dat postavený na principu key-value úložiště s proměnnou délkou hodnoty. Zároveň je ukládání dat striktně pouze přírůstkové, což znamená, že jednou zapsaná data se již nikdy nemění.
+perex: Pokud vás zajímá interní model ukládání dat systému, je tento článek určen právě vám. Z pohledu uživatele není znalost tohoto modelu nutná, ale může vám pomoci pochopit určité aspekty systému a jeho chování. Na rozdíl od mnoha jiných systémů používá evitaDB vlastní model ukládání dat postavený na principu úložiště typu klíč–hodnota s proměnnou délkou hodnoty. Zároveň je ukládání dat výhradně přírůstkové, což znamená, že jednou zapsaná data se již nikdy nemění.
 date: '5.4.2024'
 author: Ing. Jan Novotný
 translated: 'true'
@@ -8,16 +8,16 @@ commit: '5d2897bb2aa2a86057444c13cf3ffc671ffa4927'
 ---
 ## Základní typy souborů a jejich vztahy
 
-evitaDB ukládá data do souborů na disku ve složce s daty, která je určena v konfiguraci. Nejvyšší úroveň této složky obsahuje vlastní zaváděcí soubor enginu (`evitaDB.boot`) a write-ahead log (`evitaDB_{index}.wal`), které zaznamenávají změny na úrovni enginu, jako je vytvoření, přejmenování nebo odstranění katalogu, a podsložku pro každý katalog. evitaDB pojmenovává složku katalogu jako `{catalogName}_{generation}` při jejím vytvoření a stav enginu zaznamenává, ve které složce se každý katalog nachází, takže složka si ponechává své jméno i při přejmenování katalogu. Každá složka katalogu obsahuje všechna data svého katalogu (k načtení katalogu není potřeba žádný datový soubor mimo tuto složku). Soubory v ní sdílejí společný *storage prefix*, obvykle název katalogu, který se při pozdějším přejmenování také nemění. Složka obsahuje:
+evitaDB ukládá data na disk do adresáře určeného v konfiguraci. Přímo v něm leží zaváděcí soubor databázového stroje (`evitaDB.boot`), jeho write-ahead log (`evitaDB_{index}.wal`) a podadresář pro každý katalog. Zaváděcí soubor a log zaznamenávají změny na úrovni databázového stroje, například vytvoření, přejmenování nebo odstranění katalogu. Při vytvoření katalogu pojmenuje evitaDB jeho podadresář `{catalogName}_{generation}` a uloží tuto vazbu do stavu databázového stroje. Podadresář si tak ponechá jméno i po přejmenování katalogu. Obsahuje všechna data potřebná k načtení katalogu. Názvy souborů v něm mají společný *storage prefix*, obvykle původní název katalogu. Ani ten se při přejmenování nemění. V adresáři najdete:
 
-1. **[Zaváděcí soubor](#zaváděcí-soubor)** – soubor pojmenovaný `{storagePrefix}.boot`, který obsahuje kritické ukazatele na ostatní soubory
-2. **[Write-ahead log (WAL)](#write-ahead-log-wal)** – soubory pojmenované `{storagePrefix}_{index}.wal`, kde `index` je vzestupné číslo začínající od nuly; soubory obsahují posloupnost změn katalogu v čase. První WAL soubor je vytvořen při zápisu první transakce do katalogu, takže katalog v režimu *warm-up* jej ještě nemá.
-3. **[Datový soubor katalogu](#datové-soubory)** – soubor pojmenovaný `{storagePrefix}_{index}.catalog`, kde `index` je vzestupné číslo začínající od nuly; soubor obsahuje data spojená s katalogem, jako je schéma katalogu a globální indexy
-4. **[Datové soubory kolekcí entit](#datové-soubory)** – soubory pojmenované `{EntityType}-{entityTypePrimaryKey}_{index}.collection`, kde `EntityType` je název typu entity v camel case, `entityTypePrimaryKey` je číslo, které katalog přiřadil kolekci, a `index` je vzestupné číslo začínající od nuly; tyto soubory obsahují všechna data spojená s danou kolekcí entit—její schéma, indexy a data entit
+1. **[Zaváděcí soubor](#zaváděcí-soubor)** – soubor `{storagePrefix}.boot` s klíčovými ukazateli na ostatní soubory.
+2. **[Write-ahead log (WAL)](#write-ahead-log-wal)** – soubory `{storagePrefix}_{index}.wal`, kde `index` roste od nuly. Zaznamenávají posloupnost změn katalogu. První soubor WAL vznikne při zápisu první transakce, takže v režimu *warm-up* katalog ještě žádný nemá.
+3. **[Datový soubor katalogu](#datové-soubory)** – soubor `{storagePrefix}_{index}.catalog`, kde `index` roste od nuly. Obsahuje data katalogu, například jeho schéma a globální indexy.
+4. **[Datové soubory kolekcí entit](#datové-soubory)** – soubory `{EntityType}-{entityTypePrimaryKey}_{index}.collection`, kde `EntityType` je název typu entity v camel case, `entityTypePrimaryKey` je číslo přiřazené kolekci a `index` roste od nuly. Obsahují všechna data příslušné kolekce včetně schématu, indexů a dat entit.
 
-Kromě těchto může složka katalogu obsahovat malé značkovací soubory, například `.catalogname`, který obsahuje název katalogu, ke kterému složka patří.
+V adresáři katalogu mohou být i malé značkovací soubory. Například `.catalogname` uvádí, kterému katalogu adresář patří.
 
-Soubory obsahují vzájemné odkazy ve formě ukazatelů na klíčové pozice v rámci souboru. Zaváděcí soubor obsahuje ukazatel na umístění [offset indexu](#offset-index) v datovém souboru katalogu. Datový soubor katalogu obsahuje hlavičku katalogu, která obsahuje odkaz na WAL (WAL soubor a poslední transakci již promítnutou do datových souborů) a ukazatele na offset indexy jednotlivých datových souborů kolekcí entit. Princip ukazatelů je znázorněn na následujícím diagramu:
+Soubory na sebe odkazují ukazateli na konkrétní pozice. Zaváděcí soubor ukazuje na [offset index](#offset-index) v datovém souboru katalogu. V něm je mimo jiné hlavička katalogu s odkazem na WAL (soubor WAL a poslední transakci, která se už promítla do datových souborů) a s ukazateli na offset indexy datových souborů jednotlivých kolekcí. Vztahy ukazuje následující diagram:
 
 ```mermaid
 flowchart TD
@@ -37,7 +37,7 @@ C -->|"Catalog header\n(contains reference to WAL)"| B["WAL file\n(catalog_{inde
 
 Obsah jednotlivých typů souborů je podrobněji popsán v následujících sekcích.
 
-### Struktura záznamů ve storage
+### Struktura záznamů v úložišti
 
 Všechny záznamy v zaváděcím souboru, WAL a všech datových souborech jsou uloženy v binárním formátu založeném na knihovně [Kryo](https://github.com/EsotericSoftware/kryo) a mají následující strukturu:
 
@@ -53,11 +53,11 @@ Níže je vysvětlení jednotlivých položek:
 
 <dl>
     <dt>Délka záznamu v bajtech</dt>
-    <dd>Délka záznamu v bajtech, včetně této hlavičky a kontrolního součtu. Záznam, jehož payload pokračuje v následujících záznamech (viz řídicí bit č. 2), je adresován jediným ukazatelem na záznam, jehož délka pokrývá všechny, a při čtení se ověřuje, že délky navazujících záznamů dávají dohromady tuto hodnotu; jinak byla narušena integrita dat.</dd>
+    <dd>Délka záznamu v bajtech včetně této hlavičky a kontrolního součtu. Pokud payload pokračuje v dalších záznamech (viz řídicí bit č. 2), ukazatel na záznam obsahuje jejich celkovou délku. Při čtení se součet délek jednotlivých záznamů porovná s touto hodnotou. Neshoda znamená porušení integrity dat.</dd>
     <dt>Řídicí bajt</dt>
     <dd>Jeden bajt, jehož jednotlivé bity jsou příznaky s klíčovými informacemi o povaze záznamu. Bity jsou číslovány od nejméně významného, začínají na nule; bit č. 0 se nepoužívá:<br/><Table><Thead><Tr><Th>Bit č.</Th><Th>Maska</Th><Th>Význam</Th></Tr></Thead><Tbody><Tr><Td>1</Td><Td>`0x02`</Td><Td>záznam uzavírá generaci – v datových souborech ukončuje blok záznamů zapsaných pod jedním generation id a generation id se může změnit až po takovém záznamu</Td></Tr><Tr><Td>2</Td><Td>`0x04`</Td><Td>navazující záznam, jehož payload pokračuje v bezprostředně následujícím záznamu</Td></Tr><Tr><Td>3</Td><Td>`0x08`</Td><Td>pro záznam je k dispozici vypočítaný kontrolní součet</Td></Tr><Tr><Td>4</Td><Td>`0x10`</Td><Td>záznam je komprimovaný</Td></Tr></Tbody></Table></dd>
     <dt>Generation Id</dt>
-    <dd>Číslo generace přiřazené každému záznamu: verze katalogu, pod kterou byl záznam zapsán. Kompakce označí kopírované záznamy verzí katalogu, pod kterou běží. Záznamy se tímto číslem nikdy nevyhledávají—jsou lokalizovány pomocí <a href="#offset-index">offset indexu</a>—ale při načítání offset indexu se ověřuje, že generation id jeho fragmentů se nikdy nezvyšují směrem ke starším fragmentům, a číslo lze použít pro případnou rekonstrukci dat.</dd>
+    <dd>Číslo generace označuje verzi katalogu při zápisu záznamu. Kompakce označuje kopírované záznamy verzí katalogu, nad kterou běží. Záznamy se vyhledávají pomocí <a href="#offset-index">offset indexu</a>. Při jeho načítání se ověřuje, že čísla generací směrem ke starším fragmentům nikdy nerostou. Číslo lze využít také při případné rekonstrukci dat.</dd>
     <dt>Payload</dt>
     <dd>Vlastní data záznamu. Tato sekce může mít proměnnou délku a obsahuje konkrétní informace odpovídající typu záznamu. Velikost výstupního bufferu (viz <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">outputBufferSize</a>) omezuje payload jednoho záznamu (jednoho rámce) a jakékoli jednotlivé řetězcové nebo binární hodnoty v něm. Větší payload pokračuje v bezprostředně následujících záznamech (řídicí bit č. 2), takže velikost uložených dat jako celku není bufferem omezena.</dd>
     <dt>Kontrolní součet - CRC32C</dt>
@@ -66,25 +66,25 @@ Níže je vysvětlení jednotlivých položek:
 
 #### Důvod omezení maximální velikosti záznamu
 
-Velikost jednoho záznamu je omezena tím, že data jsou na disk zapisována výhradně přírůstkově (append-only). První informace v záznamu je jeho velikost, která není známa, dokud není záznam kompletně vytvořen. Prakticky to znamená, že záznam je sestaven v paměťovém bufferu, konečná velikost je poté zapsána na první pozici záznamu a teprve poté je záznam zapsán na disk.
+evitaDB při zápisu na disk data pouze připojuje (append-only). Na začátku každého záznamu je přitom jeho délka, kterou databáze zná až po sestavení celého záznamu. Proto záznam nejdřív sestaví v paměťovém bufferu, na jeho začátek doplní výslednou délku a teprve pak ho zapíše na disk.
 
-#### Rozdělení payload do více záznamů
+#### Rozdělení payloadu do více záznamů
 
-Kdykoli serializovaná data nevejdou do výstupního bufferu, payload je při serializaci rozdělen do více záznamů, které jsou uloženy za sebou. Každý z těchto záznamů je komprimován samostatně a má svůj vlastní kontrolní součet. Propojení mezi záznamy je zajištěno nastavením řídicího bitu č. 2 u každého záznamu kromě posledního, což deserializačnímu mechanismu říká, že musí načíst další záznam, aby mohl pokračovat ve čtení payload. Pouze jeden řetězec nebo binární hodnota nemůže být tímto způsobem rozdělena—musí se vejít do jednoho záznamu.
+Pokud se serializovaná data nevejdou do výstupního bufferu, evitaDB payload rozdělí do několika po sobě jdoucích záznamů. Každý se komprimuje samostatně a má vlastní kontrolní součet. Řídicí bit č. 2 je nastavený u všech záznamů kromě posledního. Při deserializaci signalizuje, že payload pokračuje v dalším záznamu. Jednotlivý řetězec nebo binární hodnotu takto rozdělit nelze. Musí se vejít do jednoho záznamu.
 
 #### Náklady na kontrolní součty a kompresi
 
-Pro výpočet kontrolních součtů je použita optimalizovaná varianta CRC32 (konkrétně <a href="https://www.ietf.org/rfc/rfc3720.txt" target="_blank">CRC32C</a>) obsažená v JDK. Režie výpočtu a ověřování kontrolních součtů je minimální, proto doporučujeme je vždy ponechat zapnuté (což je výchozí nastavení). Přesto je lze vypnout pomocí nastavení `computeCRC32C` v <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">konfigurace úložiště</a>. Pokud jsou vypnuty, existující kontrolní součty v záznamech se při čtení ignorují a nové se při zápisu nepočítají.
+Kontrolní součty počítá optimalizovaná varianta CRC32 z JDK, konkrétně <a href="https://www.ietf.org/rfc/rfc3720.txt" target="_blank">CRC32C</a>. Výpočet i ověřování mají minimální režii, takže doporučujeme ponechat kontrolní součty zapnuté, jak je tomu ve výchozím nastavení. Vypnout je můžete volbou `computeCRC32C` v <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">konfiguraci úložiště</a>. Pak evitaDB při čtení existující součty ignoruje a při zápisu nové nepočítá.
 
-Zapnutí komprese zvyšuje paměťové nároky, protože při kompresi záznamu je potřeba druhý buffer o velikosti výstupního bufferu—jeden obsahuje nekomprimovaná data, druhý komprimovanou verzi. Pokud jsou data špatně komprimovatelná, může se stát, že komprimovaná data budou stejně velká nebo dokonce větší než původní. V takovém případě se uloží původní nekomprimovaná data, i když režie pokusu o kompresi zůstává. Při čtení se toto určuje kontrolou řídicího bitu č. 4—je tedy předem jasné, zda je nutné záznam před deserializací dekomprimovat. Kromě nákladů na CPU při dekompresi nevzniká při čtení žádná další režie. Stručně řečeno, většina nákladů spojených s kompresí vzniká při zápisu dat. Kompresi dat lze zapnout pomocí nastavení `compress` v <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">konfigurace úložiště</a>. Ve výchozím nastavení je komprese vypnuta. Pokud se pokusíte číst komprimovaná data, zatímco je komprese vypnutá, dojde k chybě při čtení.
+Komprese zvyšuje nároky na paměť, protože při ní databáze potřebuje dva stejně velké buffery. Ve výstupním bufferu jsou nekomprimovaná data, ve druhém jejich komprimovaná podoba. Pokud se data kompresí nezmenší, databáze uloží původní verzi, i když pokus o kompresi už něco stál. Při čtení určuje řídicí bit č. 4, zda je před deserializací potřeba dekomprese. Kromě procesorového času na dekompresi čtení žádnou další režii nemá. Většina nákladů na kompresi tedy vzniká při zápisu. Kompresi zapnete volbou `compress` v <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">konfiguraci úložiště</a>. Ve výchozím nastavení je vypnutá. Pokud se při vypnuté kompresi pokusíte načíst komprimovaná data, čtení selže.
 
 ### Zaváděcí soubor
 
-Zaváděcí soubor je vytvořen při inicializaci katalogu. Je to jediný soubor s pevnou velikostí záznamu, kde jsou jeho záznamy (řádky) uloženy za sebou. Každý záznam je zapsán, když je publikován nový stav katalogu—zápis je jediný akt, který způsobí, že se tento stav načte po restartu—takže soubor obsahuje jeden záznam na publikaci, ne na transakci.
+Zaváděcí soubor vzniká při inicializaci katalogu. Jako jediný má záznamy pevné délky, uložené jeden za druhým. Při zveřejnění nového stavu katalogu zapíše evitaDB jeden záznam. Právě jeho zápis rozhoduje, který stav katalog načte po restartu. Záznam tedy odpovídá zveřejnění stavu, nikoli jednotlivé transakci.
 
-Na rozdíl od datových souborů není zaváděcí soubor striktně pouze přírůstkový. Pokud je katalog v režimu *warm-up*, každý nový záznam nahradí celý soubor, takže soubor obsahuje pouze nejnovější záznam. A když je opuštěna uchovávaná historie (viz <a href="#how-far-back-you-can-travel">jak daleko zpět lze cestovat</a>), záznamy starší než nový horizont jsou z něj odstraněny. V obou případech je nový obsah zapsán do dočasného souboru, který je pak přejmenován přes původní v jediném atomickém kroku.
+Zaváděcí soubor se na rozdíl od datových souborů může přepsat. V režimu *warm-up* každý nový záznam nahradí celý soubor, takže v něm zůstane jen nejnovější záznam. Při zkrácení historie (viz <a href="#jak-daleko-do-minulosti-lze-cestovat">jak daleko do minulosti lze cestovat</a>) z něj evitaDB odstraní záznamy starší než nová hranice. V obou případech zapíše nový obsah do dočasného souboru a přejmenováním jím v jediném atomickém kroku nahradí původní soubor.
 
-Tyto záznamy jsou vždy nekomprimované (jinak by nebylo možné udržet pevnou velikost), jsou zapsány pomocí <a href="#record-structure-in-the-storage">sjednoceného formátu</a>, obsahují kontrolní součet a jsou uloženy v pořadí, v jakém byly vytvořeny. Datová část každého záznamu obsahuje následující:
+Tyto záznamy jsou vždy nekomprimované (jinak by nebylo možné udržet pevnou velikost), jsou zapsány pomocí <a href="#struktura-záznamů-v-úložišti">sjednoceného formátu</a>, obsahují kontrolní součet a jsou uloženy v pořadí, v jakém byly vytvořeny. Datová část každého záznamu obsahuje následující:
 
 | Informace                              | Datový typ | Délka v bajtech |
 |----------------------------------------|------------|-----------------|
@@ -101,11 +101,11 @@ Níže je vysvětlení jednotlivých položek:
     <dt>Verze storage protokolu</dt>
     <dd>Verze datového formátu, ve kterém jsou data katalogu uložena. Tato verze se mění pouze v případě zásadních úprav pojmenování nebo struktury datových souborů, nebo změn obecné struktury záznamů ve storage. Tato informace umožňuje detekovat, kdy běžící instance evitaDB očekává data v novějším formátu, než jaký je skutečně na disku. Pokud taková situace nastane, evitaDB obsahuje konverzní mechanismus pro migraci dat ze starého formátu na aktuální.<br/>Aktuálně je verze datového formátu `9`.</dd>
     <dt>Verze katalogu</dt>
-    <dd>Verze katalogu se zvyšuje po dokončení každé potvrzené transakce, která posune katalog na další verzi. Není nutně jeden bootstrap záznam na transakci. Pokud systém zvládne zpracovat více transakcí v určitém časovém rámci, skoky mezi po sobě jdoucími verzemi katalogu v zaváděcím souboru mohou být větší než 1.<br/>Pokud je katalog v režimu *warm-up*, jeho verze katalogu je `0` a soubor obsahuje pouze nejnovější záznam.</dd>
+    <dd>Každá dokončená potvrzená transakce posune katalog na další verzi. Jeden zaváděcí záznam přitom může pokrývat několik transakcí. Pokud je systém zpracuje v jednom časovém okně, mohou se verze mezi dvěma po sobě jdoucími záznamy v zaváděcím souboru lišit o více než jedna.<br/>V režimu *warm-up* má katalog verzi `0` a soubor obsahuje jen nejnovější záznam.</dd>
     <dt>Index datového souboru katalogu</dt>
-    <dd>Obsahuje index datového souboru katalogu. Pomocí této informace lze sestavit název souboru odpovídající datovému souboru katalogu ve formátu *storagePrefix_&lbrace;index&rbrace;.catalog*. Více datových souborů pro stejný katalog může koexistovat ve složce s různými indexy—starší zůstává na disku po <a href="#cleaning-up-the-clutter">kompakci</a>, dokud jej ještě něco potřebuje, například funkce <a href="#time-travel">cestování časem</a>.</dd>
+    <dd>Obsahuje index datového souboru katalogu. Pomocí této informace lze sestavit název souboru odpovídající datovému souboru katalogu ve formátu *storagePrefix_&lbrace;index&rbrace;.catalog*. Více datových souborů pro stejný katalog může koexistovat ve složce s různými indexy—starší zůstává na disku po <a href="#kompakce-datových-souborů">kompakci</a>, dokud jej ještě něco potřebuje, například funkce <a href="#cestování-v-čase">cestování časem</a>.</dd>
     <dt>Časové razítko</dt>
-    <dd>Časové razítko nastavené na čas vytvoření bootstrap záznamu, měřené v milisekundách od `1970-01-01 00:00:00 UTC`. Používá se k nalezení správného bootstrap záznamu při provádění <a href="#time-travel">cestování časem</a>.</dd>
+    <dd>Čas vytvoření zaváděcího záznamu v milisekundách od `1970-01-01 00:00:00 UTC`. Při <a href="#cestování-v-čase">cestování v čase</a> podle něj evitaDB najde správný zaváděcí záznam.</dd>
     <dt>Ukazatel offset indexu: počáteční pozice</dt>
     <dd>Ukazatel na první bajt zahajovacího záznamu <a href="#offset-index">offset indexu</a> v datovém souboru katalogu.</dd>
     <dt>Ukazatel offset indexu: délka</dt>
@@ -114,11 +114,11 @@ Níže je vysvětlení jednotlivých položek:
 
 ### Datové soubory
 
-Všechny datové soubory mají záznamy proměnné délky a postrádají jakoukoli vnitřní organizaci. Data jsou zapisována sekvenčně jako jednotlivé <a href="#data-records">datové záznamy</a> ve <a href="#record-structure-in-the-storage">definované struktuře</a>. Pro pozdější přístup k těmto záznamům je udržován tzv. <a href="#offset-index">index posunu</a>, který obsahuje informace o pozici každého záznamu v datovém souboru. Tento index je zapisován přírůstkově v předem určených časech, připojen za samotné datové záznamy. Ukazatel na zahajovací (poslední) záznam offset indexu musí být uložen na nějakém externím místě—pro datové soubory kolekcí entit je tímto místem hlavička katalogu; pro datový soubor katalogu (včetně zmíněné hlavičky) je to zaváděcí soubor.
+Datové soubory obsahují záznamy proměnné délky bez další vnitřní organizace. Jednotlivé <a href="#datové-záznamy">datové záznamy</a> přibývají za sebou v <a href="#struktura-záznamů-v-úložišti">předepsaném formátu</a>. Pozici každého záznamu v souboru eviduje <a href="#offset-index">offset index</a>. Jeho přírůstky evitaDB zapisuje ve stanovených okamžicích za datové záznamy. Ukazatel na výchozí záznam offset indexu (poslední zapsaný) musí ležet mimo datový soubor. U kolekcí entit je v hlavičce katalogu, u datového souboru katalogu je v zaváděcím souboru.
 
 #### Offset index
 
-<SourceClass>evita_store/evita_store_key_value/src/main/java/io/evitadb/store/offsetIndex/OffsetIndex.java</SourceClass> je jednoduchá datová struktura zapsaná jako řetězec fragmentů. Každý fragment je záznam ve <a href="#record-structure-in-the-storage">standardizovaném formátu</a>, jehož payload začíná touto hlavičkou:
+<SourceClass>evita_store/evita_store_key_value/src/main/java/io/evitadb/store/offsetIndex/OffsetIndex.java</SourceClass> je jednoduchá datová struktura zapsaná jako řetězec fragmentů. Každý fragment je záznam ve <a href="#struktura-záznamů-v-úložišti">standardizovaném formátu</a>, jehož payload začíná touto hlavičkou:
 
 | Informace                                  | Datový typ | Délka v bajtech |
 |--------------------------------------------|------------|-----------------|
@@ -126,7 +126,7 @@ Všechny datové soubory mají záznamy proměnné délky a postrádají jakouko
 | Ukazatel předchozího fragmentu: délka      | int32      | 4B              |
 | Počet položek                              | int32      | 4B              |
 
-Následuje jednoduchá kolekce položek:
+Za hlavičkou následují položky:
 
 | Informace                     | Datový typ | Délka v bajtech |
 |------------------------------|------------|-----------------|
@@ -135,7 +135,7 @@ Následuje jednoduchá kolekce položek:
 | Ukazatel záznamu: pozice     | int64      | 8B              |
 | Ukazatel záznamu: délka      | int32      | 4B              |
 
-*Ukazatel předchozího fragmentu* označuje pozici předchozího fragmentu offset indexu zapsaného v datovém souboru; úplně první fragment nese v obou polích hodnotu `-1`. Všechny fragmenty offset indexu jsou vždy umístěny ve stejném souboru. *Počet položek* udává, kolik položek načíst z payload—pokud je záznam komprimovaný, velikost záznamu na disku nelze použít k jeho odvození.
+*Ukazatel předchozího fragmentu* určuje pozici předchozího fragmentu offset indexu v datovém souboru. Úplně první fragment má v obou polích hodnotu `-1`. Všechny fragmenty offset indexu leží v témže souboru. *Počet položek* udává, kolik položek se má načíst z payloadu. U komprimovaného záznamu to z jeho velikosti na disku určit nelze.
 
 Konkrétní položky offset indexu mají následující význam:
 
@@ -159,15 +159,15 @@ Načtení všech dostupných informací o záznamech v datovém souboru probíh�
     - pokud položka fragmentu odkazuje na záznam, který je v hash tabulce odstraněných záznamů, nebo na záznam, na který již novější fragment poskytl ukazatel, informace o tomto záznamu se při načítání ignorují.
 4. Toto se opakuje, dokud se nedojde k úplně prvnímu fragmentu offset indexu, který již neobsahuje ukazatel na předchozí fragment.
 
-Fragmenty offset indexu jsou obvykle zapisovány na konci zpracování transakce (nebo sady po sobě jdoucích transakcí, pokud jsou zpracovány v dedikovaném časovém okně). Ve fragmentu jsou uloženy pouze nové/upravené/odstraněné záznamy z této sady transakcí. Pokud se tyto položky nevejdou do jednoho záznamu, je zapsáno několik po sobě jdoucích fragmentů a pouze poslední z nich uzavírá generaci (řídicí bit č. 1).
+evitaDB obvykle zapisuje fragmenty offset indexu na konci zpracování transakce nebo několika po sobě jdoucích transakcí z jednoho časového okna. Fragment obsahuje pouze nové, změněné nebo odstraněné záznamy z těchto transakcí. Pokud se položky nevejdou do jednoho záznamu, zapíše evitaDB několik fragmentů za sebou. Generaci uzavírá jen poslední z nich (řídicí bit č. 1).
 
 #### Datové záznamy
 
-Datové záznamy obsahují skutečný datový payload pro každý typ záznamu a slouží k ukládání schémat, entit a všech ostatních infrastrukturních datových struktur, jako jsou vyhledávací indexy atd. Samotný záznam neoznačuje, zda je platný či nikoli—tato informace je dostupná pouze na úrovni offset indexu.
+Datové záznamy obsahují vlastní data, například schémata, entity a podpůrné struktury, jako jsou vyhledávací indexy. Zda je záznam platný, poznáte pouze z offset indexu.
 
 ### Write-Ahead Log (WAL)
 
-Write-ahead log je samostatná datová struktura, do které jsou všechny transakční změny zapisovány ve formě serializovaných „mutací“ při potvrzení transakce. Jednotlivé mutace jsou zapisovány pomocí <a href="#record-structure-in-the-storage">standardní struktury</a>, jedna za druhou, v pořadí, v jakém byly v transakci provedeny. Transakce jsou odděleny hlavičkou, která obsahuje celkovou délku transakce v bajtech (`int32`). Na začátku každé transakce je také zapsán záznam <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/mutation/infrastructure/TransactionMutation.java</SourceClass>, který obsahuje základní informace o samotné transakci pro snadnější orientaci. Poté následuje seznam jednotlivých mutací. Hlavička délky transakce umožňuje rychlou navigaci mezi transakcemi v souboru WAL bez deserializace každé mutace.
+Write-ahead log je samostatná datová struktura, do které evitaDB při přijetí commitu zapisuje všechny změny transakce jako serializované mutace. Používá <a href="#struktura-záznamů-v-úložišti">standardní strukturu záznamu</a> a zapisuje mutace v pořadí, v jakém v transakci proběhly. Každá transakce začíná hlavičkou s celkovou délkou v bajtech (`int32`). Za ní následuje záznam <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/mutation/infrastructure/TransactionMutation.java</SourceClass> se základními údaji o transakci a poté jednotlivé mutace. Podle délky v hlavičce můžete rychle přeskočit na další transakci v souboru WAL bez deserializace jednotlivých mutací.
 
 Za každou transakcí ve WAL následuje kumulativní kontrolní součet CRC32C (8 bajtů jako `int64`). Tento kontrolní součet je vypočítán přes všechny bajty zapsané do souboru WAL od začátku až po (ale ne včetně) samotný kontrolní součet. To zahrnuje hlavičky délek transakcí, záznamy TransactionMutation a všechny payloady mutací. Pokud je při ověření nejnovějšího WAL souboru při startu zjištěna neshoda kontrolního součtu, databáze WAL zkrátí na místo poškození a obnoví pouze platné předchozí transakce.
 
@@ -185,10 +185,10 @@ Kontrolní součet za transakcí je vypočítán ze všech bajtů před ním a t
 
 Vaše data jsou tedy stále chráněna, jen dvěma mechanismy místo jednoho:
 
-- **Napůl zapsaná nebo poškozená transakce je odhalena kontrolním součtem.** To je selhání, které skutečně nastává—server ztratí napájení uprostřed commitu, nebo disk vrátí špatné bajty. Poškozená transakce neprojde kontrolou a vše zapsané před ní zůstává platné. Je to také důvod, proč vypnutí `computeCRC32C` zápisy zpomaluje: bez kontrolního součtu musí evitaDB poškození předcházet jinak, například flushováním každého zápisu na zařízení v pořadí (viz <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">konfigurace úložiště</a>).
+- **Kontrolní součet odhalí neúplně zapsanou nebo poškozenou transakci.** K tomu může dojít například při výpadku napájení uprostřed commitu nebo když disk vrátí nesprávné bajty. Poškozená transakce kontrolou neprojde a vše zapsané před ní zůstane platné. Proto také vypnutí `computeCRC32C` zpomaluje zápis. Bez kontrolních součtů musí evitaDB poškození předcházet tím, že každý zápis v daném pořadí dokončí přímo na zařízení (viz <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">konfigurace úložiště</a>).
 - **Transakce, které jsou přeskládané, opakované nebo chybí, jsou odhaleny verzí katalogu.** Každá transakce je označena verzí katalogu, kterou vytváří, a tato čísla rostou přesně o jedna. Když evitaDB přehrává log, trvá na tom, aby je viděla v tomto pořadí bez vynechání, takže log, jehož transakce byly přeuspořádány, duplikovány nebo zkopírovány odjinud, je odmítnut dříve, než se cokoli z něj použije.
 
-Ani jeden mechanismus není určen k ochraně před úmyslnou editací WAL a chytřejší kontrolní součet by na tom nic nezměnil—kdokoli, kdo může data změnit, může i přepočítat kontrolní součty. Kontrolní součty zachytí nehody, ne sabotáž.
+Oba mechanismy slouží k odhalení neúmyslného poškození. Proti úmyslným změnám WAL nepomůže ani jiný kontrolní součet, protože ten, kdo může změnit data, může změnit i jejich kontrolní součty.
 
 </Note>
 
@@ -196,11 +196,11 @@ Ani jeden mechanismus není určen k ochraně před úmyslnou editací WAL a chy
 
 <NoteTitle toggles="true">
 
-##### Co se stane, když se na disku přepíše bit
+##### Co se stane, když se na disku změní hodnota bitu
 
 </NoteTitle>
 
-Úložiště někdy vrátí něco jiného, než co do něj bylo zapsáno—bit přepsaný vadnou buňkou, chyba firmwaru řadiče, problém s kabelem. Žádná databáze tomu nemůže zabránit. Co evitaDB zaručuje, je, že takový výsledek *neaplikuje potichu*: poškozené transakce jsou rozpoznány jako poškozené a nejsou aplikovány, jako by byly skutečnými změnami vašich dat.
+Úložiště někdy vrátí jiná data, než jaká na ně databáze zapsala. Příčinou může být vadná paměťová buňka, chyba ve firmwaru řadiče nebo problém s kabelem. Tomu žádná databáze nezabrání. evitaDB ale poškozenou transakci rozpozná a při přehrávání ji neuplatní jako platnou změnu dat.
 
 Přepsaný bit kdekoli uvnitř transakce změní bajty, ze kterých byl kontrolní součet vypočítán, takže hodnota na disku už neodpovídá tomu, co se znovu vypočítá při načítání. To platí, ať už se změna týká payloadu mutace, hlaviček záznamů, prefixu délky transakce nebo dokonce samotného uloženého kontrolního součtu. Každý z těchto případů způsobí neshodu.
 
@@ -210,13 +210,13 @@ CRC32C je zvolen proto, že jeho detekční záruky jsou v nejdůležitějších
 - sekvence poškozených bitů až do délky 32 bitů—typický tvar hardwarové chyby čtení—je **vždy** detekována;
 - u širšího nebo rozptýlenějšího poškození je šance, že poškození projde, asi jedna ku čtyřem miliardám.
 
-Transakce také prochází druhou, nezávislou kontrolou. Každý záznam v ní nese svůj vlastní CRC32C jako součást <a href="#record-structure-in-the-storage">standardní struktury záznamu</a>, který je ověřen při deserializaci záznamu během přehrávání. Poškození tedy musí projít dvěma nezávislými kontrolními součty, aby se dostalo k vašim datům.
+Transakce prochází ještě druhou kontrolou. Každý její záznam má vlastní kontrolní součet CRC32C jako součást <a href="#struktura-záznamů-v-úložišti">standardní struktury záznamu</a>. Při přehrávání ho evitaDB ověřuje při deserializaci. Aby se poškození promítlo do dat, musí uniknout oběma kontrolám.
 
 Při startu evitaDB ověřuje každou transakci v nejnovějším WAL souboru—tom, do kterého se zapisovalo, když byl server zastaven. Pokud je zde nalezena neshoda, evitaDB uloží původní soubor jako `_damaged_wal.bck` před tím, než WAL zkrátí na poslední transakci, která prošla ověřením, takže nezkrácené bajty zůstávají k dispozici k inspekci. Identické zálohy jsou znovu použity a různé kopie mají číslovaná jména jako `_damaged_wal_1.bck`. Všimněte si, že tímto se odstraní poškozená transakce *a vše zaznamenané po ní*—log je sekvence a není možné bezpečně aplikovat pozdější změny přes vzniklou mezeru. Vše před poškozenou transakcí je zachováno a přehráno jako obvykle.
 
 S kontrolními součty zapnutými start ověřuje trailery starších WAL souborů, které byly uzavřeny při přechodu logu na další soubor. Pokud trailer neprojde ověřením, evitaDB soubor prohledá a opraví trailer pouze pokud transakce projdou ověřením. Když délka traileru a rozsah verzí odpovídají ověřeným transakcím, evitaDB aktualizuje kontrolní součet traileru. Špatná délka traileru nebo rozsah verzí vyžaduje uložení zálohy původního souboru před přestavbou traileru. Pokud selžou obě kontroly, evitaDB ponechá soubor nezměněný a přestane log otevírat, protože nemůže určit rozsah verzí. Pokud je trailer platný, poškození uvnitř staršího WAL souboru je detekováno při čtení příslušné transakce, například během přehrávání, a čtení skončí chybou.
 
-Jedna důležitá poznámka pro plánování: **vše toto závisí na tom, že `computeCRC32C` je zapnuté** (což je výchozí stav). Pokud jej vypnete, obě vrstvy kontroly se stanou no-op, které vždy odpoví „odpovídá“, takže poškozená data budou přehrána, jako by byla skutečná. Transakce zapsané při vypnuté volbě nenesou kontrolní součet, takže poškození v nich zůstane neodhaleno i poté, co jej znovu zapnete. Režim zápisu, který jej nahrazuje, chrání pouze před pádem během zápisu transakce; neřeší disk, který vrací špatné bajty. Kontrolní součty ponechte zapnuté, pokud výslovně nechcete vyšší propustnost zápisu a jste ochotni kvůli tomu přijít o detekci tiché korupce.
+**Obě kontroly vyžadují zapnutou volbu `computeCRC32C`**, která je ve výchozím nastavení aktivní. Když ji vypnete, kontroly vždy ohlásí shodu a evitaDB může přehrát i poškozená data. Transakce zapsané s vypnutou volbou nemají kontrolní součet, takže případné poškození neodhalíte ani po jejím opětovném zapnutí. Náhradní režim se spoléhá na pořadí zápisů. Chrání před neúplným zápisem transakce při pádu, ale neodhalí nesprávné bajty vrácené diskem. Kontrolní součty vypínejte jen tehdy, když cíleně upřednostňujete propustnost zápisu a počítáte se ztrátou detekce skrytého poškození dat.
 
 </Note>
 
@@ -254,59 +254,59 @@ Kumulativní CRC32C je počítán při zápisu bajtů do WAL souboru a znovu ov�
 
 Pokud nejnovější WAL soubor končí částečně zapsaným záznamem nebo transakcí (tj. jeho velikost neodpovídá velikosti uvedené v hlavičce transakce nebo v mutaci transakce), při startu se uloží záloha a soubor se zkrátí na poslední platný WAL záznam.
 
-## Mechanika dat
+## Zápis a správa dat
 
-Zápisy dat v evitaDB jsou striktně pouze přidávací (append-only), což znamená, že jednou zapsaná data nejsou nikdy přepsána. To má jak pozitivní, tak negativní důsledky.
+evitaDB data výhradně připojuje (append-only). Jakmile je jednou zapíše, už je nepřepisuje. Tento přístup má výhody i nevýhody.
 
-Na pozitivní straně nemusíte řešit zamykání souborů při souběžném čtení a zápisu, ani spravovat informace o volném místě nebo optimalizovat rozložení dat kvůli defragmentaci. Záznamy mohou mít proměnlivou délku, což poskytuje flexibilitu v ukládaných datech (například můžeme povolit kompresi). Skutečnost, že starší (přepsané) verze logických záznamů zůstávají v souboru, také umožňuje <a href="#time-travel">cestování v čase</a> a obnovení ze zálohy k určitému bodu v čase (<a href="#backup-and-restore">zálohování a obnovení</a>).
+Na pozitivní straně nemusíte řešit zamykání souborů při souběžném čtení a zápisu, ani spravovat informace o volném místě nebo optimalizovat rozložení dat kvůli defragmentaci. Záznamy mohou mít proměnlivou délku, což poskytuje flexibilitu v ukládaných datech (například můžeme povolit kompresi). Skutečnost, že starší (přepsané) verze logických záznamů zůstávají v souboru, také umožňuje <a href="#cestování-v-čase">cestování v čase</a> a obnovení ze zálohy k určitému bodu v čase (<a href="#zálohování-a-obnovení">zálohování a obnovení</a>).
 
-Na negativní straně dochází k postupnému hromadění „zastaralých“ dat v souborech. Tato data je nutné pravidelně čistit, aby nezpomalovala start databáze (nepoužívané záznamy se stále objevují v <a href="#offset-index">offset indexu</a>) a nezabírala místo v cache souborového systému, které by jinak mohlo být využito pro relevantní data. Toto čištění zajišťuje proces <a href="#cleaning-up-the-clutter">čištění nepořádku</a>, který spočívá v kopírování aktuálních záznamů do nového souboru (stále pouze přidávacího). Dále je nutné udržovat <a href="#offset-index">index posunu</a> obsahující poziční informace pro každý záznam, protože proměnlivá délka záznamů znemožňuje jednoduchý výpočet jejich pozic.
+V souborech se postupně hromadí zastaralá data. Je třeba je pravidelně odstraňovat, aby nezpomalovala start databáze (nepoužívané záznamy stále figurují v <a href="#offset-index">offset indexu</a>) a nezabírala v cache souborového systému místo pro potřebná data. Při <a href="#kompakce-datových-souborů">kompakci</a> databáze kopíruje aktuální záznamy do nového souboru, opět výhradně přidáváním. Protože jsou záznamy různě dlouhé a jejich pozice nelze jednoduše vypočítat, databáze je eviduje v <a href="#offset-index">offset indexu</a>.
 
-Pro kompresi dat v sekci payload se používá Deflate komprese (součást JDK). Výstupní buffer stále omezuje nekomprimovaný payload každého záznamu v řetězci, nikoli uložená data jako celek—komprese probíhá pouze tehdy, když je buffer zaplněn nebo když je payload kompletně zapsán. Pokud je komprimovaný payload stejně velký nebo větší, použije se místo něj nekomprimovaná verze.
+Ke kompresi payloadu používá evitaDB algoritmus Deflate z JDK. Výstupní buffer omezuje nekomprimovaný payload jednotlivých záznamů v řetězci. Komprese proběhne až po zaplnění bufferu nebo po zapsání celého payloadu. Pokud komprese payload nezmenší, uloží se nekomprimovaná verze.
 
-### Čištění nepořádku
+### Kompakce datových souborů
 
-Čištění nepořádku je proces, který brání nadměrnému hromadění „zastaralých“ dat v datových souborech. Velké množství zastaralých dat zpomaluje start databáze (protože je musí projít a ignorovat) a také zabírá místo v cache operačního systému, čímž snižuje pravděpodobnost, že budou v cache skutečně potřebná data. Proto evitaDB obsahuje automatický proces *kompaktace*, který pravidelně čistí tato data podle nastavených <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">prahových hodnot</a>: datový soubor je zkompaktován, když je větší než `fileSizeCompactionThresholdBytes` a podíl aktivních záznamů v něm klesne pod `minimalActiveRecordShare`. Aby se zabránilo opakovanému přepisování téhož souboru, je znovu zkompaktován nejdříve po uplynutí `minCompactionIntervalMilliseconds` od předchozí kompaktace—pokud však podíl aktivních záznamů klesne pod `maxWasteActiveShare`, je zkompaktován okamžitě.
+Kompakce brání hromadění zastaralých dat v datových souborech. Taková data zpomalují start databáze, protože je musí při čtení projít a přeskočit, a zabírají místo v cache souborového systému, kde by jinak mohla být potřebná data. evitaDB je proto pravidelně odstraňuje podle nastavených <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">prahových hodnot</a>. Kompakce proběhne, když je soubor větší než `fileSizeCompactionThresholdBytes` a podíl aktivních záznamů klesne pod `minimalActiveRecordShare`. Aby evitaDB tentýž soubor nepřepisovala příliš často, čeká od předchozí kompakce alespoň `minCompactionIntervalMilliseconds`. Pokud však podíl aktivních záznamů klesne pod `maxWasteActiveShare`, provede kompakci okamžitě.
 
-Tento proces probíhá při flushnutí datového souboru po zpracování transakce (nebo během hromadného načítání v režimu *warm-up*), pokud jsou v daný okamžik splněny podmínky. Na jedné straně to brání hromadění a přerůstání dat v souboru. Na druhé straně to znamená, že zpracování může trvat déle než obvykle, protože zahrnuje i práci s kompaktací.
+Pokud jsou podmínky splněné, kompakce se spustí při dokončování zápisu datového souboru po zpracování transakce nebo při hromadném plnění v režimu *warm-up*. Soubor se tak zbytečně nezvětšuje, ale zpracování může kvůli kompakci trvat déle.
 
-Samotná kompaktace je poměrně rychlá. Vytvoří se nový datový soubor s o jedno vyšším indexem a všechny aktuální záznamy, na které odkazuje in-memory <a href="#offset-index">index posunu</a> pro aktuální verzi, jsou do něj zkopírovány. Nakonec je celý offset index připojen do nového souboru jako sekvence po sobě jdoucích fragmentů. Poté je do nadřazeného souboru zapsán nový ukazatel na nový soubor—nová hlavička entity kolekce do katalogového datového souboru, nebo nový záznam do bootstrap souboru pro samotný katalogový datový soubor. Protože kopírování probíhá na úrovni bloků, obsah záznamů není třeba deserializovat a znovu serializovat, což celý proces urychluje. Pokud jsou v konfiguraci povoleny kontrolní součty, ověřují se v této fázi také kontrolní součty.
+Kompakce je poměrně rychlá. evitaDB vytvoří nový datový soubor s indexem o jedna vyšším a zkopíruje do něj všechny záznamy, na které odkazuje <a href="#offset-index">offset index</a> aktuální verze v paměti. Na konec souboru připíše celý offset index jako řadu navazujících fragmentů. Pak do nadřazeného souboru zapíše ukazatel na nový soubor. U dat kolekce jde o novou hlavičku kolekce v datovém souboru katalogu, u dat katalogu o nový záznam v zaváděcím souboru. Kopírování probíhá po blocích, takže evitaDB záznamy nemusí deserializovat a znovu serializovat. Pokud jsou zapnuté kontrolní součty, zároveň je ověří.
 
-Původní datový soubor není ihned odstraněn. Dokud není zveřejněn bootstrap záznam ukazující na nový soubor, předchozí bootstrap záznam stále odkazuje na původní soubor a čtenáři s ním mohou stále pracovat. Soubor je tedy smazán až poté, co je nový bootstrap záznam zveřejněn a žádný čtenář jej již nepoužívá—pokud ovšem není povoleno <a href="#time-travel">cestování v čase</a>, v takovém případě zůstává na disku jako historie v rámci níže popsaných limitů.
+Dokud evitaDB nezveřejní zaváděcí záznam s ukazatelem na nový soubor, platí předchozí zaváděcí záznam a čtenáři dál mohou pracovat s původním souborem. evitaDB ho může smazat až po zveřejnění nového záznamu, pokud ho už žádný čtenář nepoužívá. Při zapnutém <a href="#cestování-v-čase">cestování v čase</a> soubor zůstává na disku jako součást historie v mezích popsaných níže.
 
 ### Cestování v čase
 
-Protože jsou data ukládána pouze přidávacím způsobem, je možné přistupovat k datům, která byla v aktuální verzi změněna nebo dokonce odstraněna, pokud původní datový soubor stále existuje. Celý princip cestování v čase je založen na nalezení odpovídajícího záznamu v bootstrap souboru, načtení příslušného offset indexu v relevantním datovém souboru (ať už aktivně používaném nebo ponechaném na disku po <a href="#cleaning-up-the-clutter">kompaktaci</a>), nalezení příslušného záznamu v offset indexu a nakonec načtení datového záznamu z datového souboru.
+Protože evitaDB data jen přidává, můžete se vrátit i k datům, která se v aktuální verzi změnila nebo už v ní nejsou. Původní datový soubor ovšem musí stále existovat. evitaDB vyhledá příslušný zaváděcí záznam a načte offset index z odpovídajícího datového souboru, ať jde o aktivní soubor, nebo o soubor ponechaný na disku po <a href="#kompakce-datových-souborů">kompakci</a>. Podle položky v indexu pak načte příslušný datový záznam.
 
-Datové soubory, které zůstanou po kompaktaci, jsou uchovávány pouze tehdy, když je v <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">konfiguraci úložiště</a> zapnuta volba `timeTravelEnabled`—ve výchozím nastavení je vypnuta. Bez ní sahá historie pouze k poslední kompaktaci libovolného datového souboru katalogu.
+evitaDB uchovává datové soubory po kompakci jen tehdy, když v <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">konfiguraci úložiště</a> zapnete volbu `timeTravelEnabled`. Ve výchozím nastavení je vypnutá. Bez ní sahá historie jen k poslední kompakci kteréhokoli datového souboru katalogu.
 
 Tento proces není výrazně optimalizován na rychlost—spíše pouze využívá přidávací povahu dat pro vyhledávání historických záznamů (tato funkce sama o sobě z evitaDB nedělá plně temporální databázi specializovanou na časové dotazy). Umožňuje však zpětně sledovat historii záznamu (nebo sady záznamů) a také provádět zálohy databáze k určitému bodu v čase.
 
 #### Jak daleko do minulosti lze cestovat
 
-Bootstrap záznam lze přečíst pouze tehdy, když platí *všechny tři* podmínky: záznam je stále přítomen v bootstrap souboru, katalogový datový soubor, na který ukazuje, je stále na disku a každá kolekce entit, která v dané verzi existovala, má svůj kolekční datový soubor také na disku. Tuto trojici nazýváme **generace**—právě generace, nikoli jednotlivý bootstrap záznam, je tím, co retention skutečně uchovává nebo uvolňuje, protože po sobě jdoucí záznamy běžně sdílejí jednu generaci.
+Historickou verzi lze načíst, jen pokud platí *všechny tři* podmínky. Příslušný záznam musí stále existovat v zaváděcím souboru, datový soubor katalogu, na který ukazuje, musí být stále na disku a totéž platí pro datový soubor každé kolekce, která v dané verzi existovala. Této trojici říkáme **generace**. Limity uchovávání se uplatňují na celé generace, protože po sobě jdoucí zaváděcí záznamy běžně sdílejí jednu generaci.
 
-Každý index souboru, který záznam fixuje, se pouze zvyšuje, takže historie má přesně jeden *horizont*: smazání souboru s nejnižším indexem u libovolné komponenty odstraní prefix záznamů a to, co zůstane dosažitelné, je vždy sufix. Kompaktace jednotlivých kolekcí v různých okamžicích tedy nikdy nezanechá „zubatou“ hranici—znamená to pouze, že posun horizontu uvolní různý objem dat podle komponenty, někdy žádný.
+Indexy souborů, na které zaváděcí záznamy odkazují, mohou jen růst. Historie má proto jedinou hranici. Smazáním souboru s nejnižším indexem u kterékoli součásti přijdete o souvislý úsek nejstarších záznamů a novější zůstanou dostupné. Ani kompakce kolekcí v různých časech nevytvoří v historii mezery. Posun hranice jen uvolní u každé součásti různé množství dat, někdy žádná.
 
-Dva nezávislé limity posouvají tento horizont a vítězí ten vyšší:
+Dostupnou historii vymezují dva nezávislé limity. Platí ten, který posouvá její hranici blíže k současnosti:
 
 - **Retence write-ahead logu** (`transaction.walFileSizeBytes` × `transaction.walFileCountKept`) omezuje, jak daleko sahá historie mutací.
-- **[`storage.timeTravelSizeLimitBytes`](../operate/configure.md#konfigurace-úložiště)** omezuje, kolik místa na disku mohou uchovávané generace zabírat nad rámec aktivní datové sady. Záporná hodnota tento limit vypíná, takže retention je omezena pouze write-ahead logem—ten však omezuje bajty WAL, nikoli bajty na disku, takže historické datové soubory pak mohou růst bez omezení.
+- **[`storage.timeTravelSizeLimitBytes`](../operate/configure.md#konfigurace-úložiště)** omezuje, kolik místa na disku mohou uchovávané generace zabírat nad rámec aktivních dat. Záporná hodnota tento limit vypne. Pak platí jen omezení podle write-ahead logu, které se týká velikosti WAL. Historické datové soubory tedy mohou růst bez omezení.
 
-Ani jeden z těchto limitů nemůže odstranit data pod aktivní relací, která je stále čte: oba jsou omezeny nejstarší verzí katalogu, na kterou stále odkazuje otevřená relace nebo zapisovač.
+Ani jeden limit nemůže odstranit data, která ještě někdo čte. Hranice se může posunout nejvýš k nejstarší verzi katalogu, na kterou ještě odkazuje otevřená relace nebo zapisovač.
 
 ### Zálohování a obnovení
 
-Práce se soubory umožňuje i naivní způsob zálohování—prostým kopírováním souborů v tomto pořadí:
+Katalog lze zálohovat prostým kopírováním souborů v tomto pořadí:
 
-1. Bootstrap soubor
-2. Katalogové datové soubory
+1. Zaváděcí soubor
+2. Datové soubory katalogu
 3. Datové soubory kolekcí entit
-4. WAL soubory
+4. Soubory WAL
 
 I když databáze běží, kopírování dat na disku tímto způsobem zachytí aktuální stav konzistentně, pokud během kopírování nedojde ke smazání žádného souboru. Je to proto, že pokud je bootstrap soubor zkopírován jako první, nutně obsahuje správný ukazatel na plně zapsaná data na příslušném místě, na které odkazuje. Databáze zapisuje bootstrap záznam jako poslední—tedy až poté, co jsou všechna data, na která odkazuje, kompletně zapsána. Pokud existují další data, na která nic neukazuje, databázi to při dalším startu nevadí. Navíc pokud jsou WAL soubory kopírovány jako poslední, zachytíte i nejnovější změny. Při obnově se je evitaDB pokusí přehrát. Při startu uloží zálohu nejnovějšího WAL souboru před tím, než zahodí částečně zapsanou transakci na jeho konci, takže přerušený zápis nebrání spuštění databáze z těchto zkopírovaných datových souborů.
 
-Podmínka ohledně smazaných souborů je důležitá kvůli <a href="#cleaning-up-the-clutter">kompaktaci</a>: jakmile je zveřejněn bootstrap záznam ukazující na zkompaktovaný soubor, může být nahrazený soubor smazán—a kopie, která pořídila bootstrap soubor před tímto okamžikem, potřebuje právě tento soubor. Vlastní úplná záloha evitaDB drží katalogový adresář proti smazání během kopírování; prosté kopírování souborů běžící databáze takovou ochranu nemá.
+Soubory může během kopírování odstranit <a href="#kompakce-datových-souborů">kompakce</a>. Jakmile evitaDB zveřejní zaváděcí záznam s ukazatelem na nový soubor, může původní datový soubor smazat. Pokud jste zaváděcí soubor zkopírovali před tímto okamžikem, potřebujete ještě původní datový soubor. Při vytváření úplné zálohy evitaDB po dobu kopírování chrání adresář katalogu před mazáním. Při samotném kopírování souborů běžící databáze tato ochrana chybí.
 
 Existují dva způsoby, jak zálohy řešit:
 
@@ -315,4 +315,4 @@ Existují dva způsoby, jak zálohy řešit:
 
 Úplná záloha využívá výše popsaný naivní přístup, ale může být poměrně velká, pokud existuje významné množství historických dat. Na druhou stranu ji lze provádět za běhu databáze, protože jde čistě o kopírování souborů, během kterého není žádný katalogový soubor smazán.
 
-Aktivní záloha se více podobá <a href="#cleaning-up-the-clutter">čištění nepořádku</a>. Pro každý datový soubor je vytvořen nový soubor, který obsahuje pouze sadu záznamů jedné verze <a href="#offset-index">offset indexu</a>—nejnovější, nebo starší, pokud je záloha požadována pro minulý okamžik nebo katalogovou verzi, která je stále <a href="#how-far-back-you-can-travel">dosažitelná</a>. Nejprve se to provede pro soubory kolekcí entit, poté pro katalogový datový soubor a nakonec je vytvořen nový bootstrap soubor obsahující pouze jeden záznam. Systém během zálohování běží normálně (transakce se stále zpracovávají). Díky neměnnosti záloha reprezentuje data k dané verzi a ignoruje jakékoli pozdější změny. Pokud je to požadováno, jsou zahrnuty také WAL soubory—všechny WAL soubory přítomné v katalogovém adresáři při zahájení zálohy, zkopírované po katalogovém datovém souboru. Při obnově jsou transakce, které obsahují data nad rámec zálohované verze, přehrány, takže taková záloha zachytí i změny zapsané do těchto souborů až do okamžiku jejich zkopírování.
+Aktivní záloha se podobá <a href="#kompakce-datových-souborů">kompakci</a>. Pro každý datový soubor vytvoří evitaDB nový soubor jen se záznamy z jedné verze <a href="#offset-index">offset indexu</a>. Použije nejnovější verzi nebo starší, pokud zálohujete k minulému okamžiku nebo k verzi katalogu, která je stále <a href="#jak-daleko-do-minulosti-lze-cestovat">dostupná</a>. Nejdřív zálohuje soubory kolekcí, potom datový soubor katalogu a nakonec vytvoří nový zaváděcí soubor s jediným záznamem. Během zálohování dál zpracovává transakce. Protože už zapsané záznamy nemění, záloha odpovídá zvolené verzi i při pozdějších změnách. Na vyžádání přidá po datovém souboru katalogu také všechny soubory WAL, které byly v adresáři katalogu při zahájení zálohy. Při obnově přehraje transakce novější než zálohovaná verze. Taková záloha tedy zachytí i změny zapsané do těchto souborů do okamžiku jejich zkopírování.

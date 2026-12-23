@@ -20,62 +20,63 @@ label(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        povinný řetězcový argument představující název labelu
+        povinný řetězcový argument s názvem štítku
     </dd>
     <dt>argument:any!</dt>
     <dd>
-        povinný argument libovolného typu představující hodnotu labelu,
+        povinný argument s hodnotou štítku,
         lze použít jakýkoli [podporovaný typ](../../use/data-types.md#jednoduché-datové-typy)
     </dd>
 </dl>
 
-Tato podmínka `label` umožňuje zadat v hlavičce dotazu jeden název labelu s přiřazenou hodnotou a
-propagovat jej do trace generovaného pro daný dotaz. Dotaz může být označen více labely.
+Omezení `label` přidá do hlavičky dotazu jeden štítek s názvem a hodnotou. Štítek se přenese i do stopy dotazu.
+Dotazu můžete přiřadit více štítků.
 
-Labely jsou také zaznamenány spolu s dotazem v [záznamu provozu](../../operate/observe.md#záznam-provozu) a lze je
-použít k vyhledání dotazu v inspekci nebo přehrávání provozu. Labely jsou také připojeny k JFR událostem souvisejícím
+Štítky se spolu s dotazem ukládají do [záznamu provozu](../../operate/observe.md#záznam-provozu). Podle štítku
+můžete dotaz dohledat při prohlížení nebo přehrávání provozu. Štítky najdete také v událostech JFR souvisejících
 s dotazem.
 
-Každý label je dvojice klíč-hodnota připojená k hlavičce dotazu, jak je ukázáno v následujícím příkladu:
+Každý štítek je dvojice klíče a hodnoty v hlavičce dotazu, jak ukazuje následující příklad:
 
 <SourceCodeTabs requires="/evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Přiřazení labelů k dotazu](/documentation/user/en/query/header/examples/labels.evitaql)
+[Přiřazení štítků k dotazu](/documentation/user/en/query/header/examples/labels.evitaql)
 
 </SourceCodeTabs>
 
 <Note type="info">
 
-Labely můžete také zadat pomocí HTTP hlaviček ve formátu `X-EvitaDB-Label: <label-name>=<label-value>`.
-Více labelů lze nastavit zadáním více hlaviček `X-EvitaDB-Label` v jednom požadavku.
+Štítky můžete zadat i v hlavičkách HTTP ve formátu `X-EvitaDB-Label: <label-name>=<label-value>`.
+V jednom požadavku můžete poslat více hlaviček `X-EvitaDB-Label`, a tím nastavit více štítků.
 
-Systém také automaticky přidává některé labely k dotazu, například:
+Některé štítky přidává k dotazu automaticky systém, například:
 
-- `ip-address`: IP adresa klienta, který odeslal dotaz (skutečná IP adresa klienta může být propagována pomocí
-  hlavičky [X-Forwarded-For](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Forwarded-For))
-- `uri`: URI klienta, který odeslal dotaz, přítomno pouze pokud je přítomna hlavička [X-Forwarded-Uri](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Forwarded-Uri)
-- `client-id`: identifikace klienta – viz [clientId](../../use/connectors/java.md#konfigurace)
-- `trace-id`: aktuální trace ID, pokud je povoleno [trasování](../../operate/observe.md#trasování)
+- `ip-address`: IP adresa klienta, který odeslal dotaz (skutečnou IP adresu klienta lze předat v hlavičce
+  [X-Forwarded-For](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Forwarded-For))
+- `uri`: URI klienta, který odeslal dotaz, pokud požadavek obsahuje hlavičku [X-Forwarded-Uri](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/X-Forwarded-Uri)
+- `client-id`: identifikátor klienta – viz [clientId](../../use/connectors/java.md#konfigurace)
+- `trace-id`: identifikátor aktuální stopy, pokud je zapnuté [trasování](../../operate/observe.md#trasování)
 
-<LS to="g">Pokud používáte GraphQL API, je zde také label `graphql-operation-name` odvozený z názvu dotazu (pokud je nějaký název definován).</LS>
+<LS to="g">Pokud používáte API GraphQL a dotaz má název, systém z něj odvodí štítek `graphql-operation-name`.</LS>
 
 </Note>
 
-### Kardinalita labelů a export do Promethea
+### Kardinalita štítků a export do Promethea
 
-Labely jsou navrženy pro označení dotazu za účelem pozdější identifikace ve tracech a záznamech provozu, kde se očekává a nevadí neomezený
-počet různých hodnot – každý trace nebo zaznamenaný dotaz je stejně uložen samostatně.
-To však **neplatí** pro [Prometheus metriky](../../operate/observe.md#metriky): každá odlišná kombinace hodnot labelů se stává vlastní časovou řadou,
-takže label s neomezenými nebo per-request hodnotami (uživatelské ID, ID relace, časové razítko, celá URL, volný text) by neustále vytvářel nové časové řady a mohl by přetížit Prometheus
-a jakýkoli dashboard nad ním postavený.
+Štítky slouží k pozdějšímu dohledání dotazu ve stopách a záznamech provozu. Počet různých hodnot tu může být
+neomezený, protože každá stopa i každý zaznamenaný dotaz se ukládají samostatně.
+To však **neplatí** pro [metriky Promethea](../../operate/observe.md#metriky). Každá kombinace hodnot štítků tvoří
+samostatnou časovou řadu. Hodnoty z neomezené množiny nebo specifické pro každý požadavek (ID uživatele či relace,
+časové razítko, celá URL, volný text) by stále vytvářely nové řady a mohly přetížit Prometheus i jeho přehledy.
 
-Z tohoto důvodu se žádný label ve výchozím nastavení do Promethea neexportuje. Operátor může jednotlivé názvy labelů povolit prostřednictvím
-nastavení `exportedQueryLabels` v observability API (viz
-[Konfigurace observability](../../operate/configure.md#konfigurace-observability)) – názvy labelů jsou libovolné
-a volí je operátor, který tím přebírá odpovědnost za udržení jejich hodnot v rozumných mezích. Dokud není název
-nakonfigurován, jeho hodnoty jsou viditelné pouze v tracech, záznamech provozu a JFR událostech, nikdy v Prometheu.
+Proto se ve výchozím nastavení do Promethea neexportuje žádný štítek. Správce může povolit export jednotlivých
+štítků podle názvu v nastavení `exportedQueryLabels` v API pro monitoring (viz
+[Konfigurace observability](../../operate/configure.md#konfigurace-observability)). Názvy si správce volí sám
+a odpovídá za to, že počet jejich různých hodnot zůstane omezený. Dokud název nepovolí, hodnoty štítku najde jen
+ve stopách, záznamech provozu a událostech JFR.
 
-Několik systémem automaticky připojovaných labelů s vysokou kardinalitou – `trace-id`, `client-id`, `ip-address`
-a `uri` – je rezervováno a nikdy je nelze exportovat do Promethea bez ohledu na konfiguraci. Při výběru labelů k exportu
-(nebo při rozhodování, zda je hodnota bezpečná k připojení k dotazu vůbec) udržujte jejich hodnoty omezené a
-podobné výčtovým hodnotám – například identifikátor batch úlohy, název REST endpointu nebo metody kontroleru – a nikoli cokoli odvozeného od uživatelského vstupu, identifikátorů požadavků nebo časových razítek.
+Automatické štítky s vysokou kardinalitou `trace-id`, `client-id`, `ip-address` a `uri` jsou rezervované.
+Do Promethea je nelze exportovat bez ohledu na konfiguraci. Při výběru štítků k exportu i při rozhodování,
+zda hodnotu vůbec připojit k dotazu, volte hodnoty z omezeného výčtu, například identifikátor dávkové úlohy,
+název endpointu REST nebo metody kontroleru. Vyhněte se hodnotám odvozeným z uživatelského vstupu,
+identifikátorů požadavků nebo časových razítek.

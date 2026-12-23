@@ -8,7 +8,7 @@ preferredLang: evitaql
 translated: 'true'
 commit: e8e06af7e9b2183c73ba8a77c6bc034e39ac6129
 ---
-## Entity primary key in set
+## Primární klíč entity v množině
 
 ```evitaql-syntax
 entityPrimaryKeyInSet(
@@ -19,11 +19,11 @@ entityPrimaryKeyInSet(
 <dl>
     <dt>argument:int+</dt>
     <dd>
-        povinná množina primárních klíčů entit reprezentující entity, které mají být vráceny
+        povinná množina primárních klíčů entit, které má dotaz vrátit
     </dd>
 </dl>
 
-Omezení omezuje seznam vrácených entit přesným určením jejich primárních klíčů.
+Ve výsledku budou jen entity s uvedenými primárními klíči.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -32,13 +32,13 @@ Omezení omezuje seznam vrácených entit přesným určením jejich primárníc
 </SourceCodeTabs>
 
 Ukázkový dotaz vrací produkty, jejichž primární klíče jsou uvedeny v omezení `entityPrimaryKeyInSet`. Na pořadí
-primárních klíčů v omezení nezáleží. Vrácené entity jsou vždy vráceny ve vzestupném pořadí
-jejich primárních klíčů, pokud v dotazu není použita klauzule `orderBy`.
+primárních klíčů v omezení nezáleží. Pokud dotaz neobsahuje klauzuli `orderBy`, vrátí entity seřazené vzestupně
+podle primárních klíčů.
 
 <Note type="info">
 
-Pokud chcete, aby byly entity vráceny v přesném pořadí primárních klíčů použitých v argumentu
-omezení `entityPrimaryKeyInSet`, použijte
+Pokud chcete entity seřadit přesně v tom pořadí, v jakém jsou primární klíče uvedené v omezení
+`entityPrimaryKeyInSet`, použijte
 [omezení řazení `entityPrimaryKeyInFilter`](../ordering/constant.md#přesné-pořadí-primárních-klíčů-entit-použité-ve-filtru).
 
 </Note>
@@ -70,7 +70,7 @@ omezení `entityPrimaryKeyInSet`, použijte
 
 </Note>
 
-## Scope
+## Rozsah
 
 ```evitaql-syntax
 scope(
@@ -81,85 +81,82 @@ scope(
 <dl>
     <dt>argument:enum(LIVE|ARCHIVED)+</dt>
     <dd>
-        povinný jeden nebo více enum argumentů reprezentujících rozsah, ve kterém má být výsledek hledán
+        alespoň jedna hodnota výčtu určující, ve kterém rozsahu dotaz hledá
     </dd>
 </dl>
 
-Filtrace `scope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/EntityScope.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/Queries/Filtering/Scope.cs</SourceClass></LS>) vám umožňuje určit,
-v jakém rozsahu se má výsledek hledat. K dispozici jsou dva rozsahy:
+Omezení `scope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/EntityScope.java</SourceClass></LS>
+<LS to="c"><SourceClass>EvitaDB.Client/Queries/Filtering/Scope.cs</SourceClass></LS>) určuje, ve kterém rozsahu dotaz
+hledá. K dispozici jsou dva rozsahy:
 
-- `LIVE` - výchozí rozsah, který hledá výsledek v živých datech
-- `ARCHIVED` - rozsah, který hledá výsledek v archivovaných datech.
+- `LIVE` – výchozí rozsah, dotaz hledá v živých datech
+- `ARCHIVED` – dotaz hledá v archivovaných datech
 
-Rozsahy představují způsob, jakým evitaDB řeší tzv. "měkké mazání" (soft deletes). Aplikace si může vybrat mezi tvrdým
-mazáním a archivací entity, což jednoduše přesune entitu do archivního rozsahu. Podrobnosti o procesu archivace
-jsou popsány v kapitole [scopes](../../use/schema.md#scopy) a důvody, proč tato funkce existuje, jsou vysvětleny
-ve [speciálním blogovém příspěvku](https://evitadb.io/blog/15-soft-delete).
+Pomocí rozsahů řeší evitaDB takzvané „měkké mazání“ (soft deletes). Aplikace může entitu buď smazat natrvalo, nebo
+ji archivovat, čímž ji přesune do archivního rozsahu. Podrobnosti o archivaci najdete v kapitole
+o [rozsazích](../../use/schema.md#rozsahy). Proč tato funkce vznikla, vysvětluje
+[článek na blogu](https://evitadb.io/blog/15-soft-delete).
 
-Ve výchozím nastavení se všechny dotazy chovají, jako by byl ve filtru přítomen `scope(LIVE)`, pokud sami explicitně
-neurčíte omezení rozsahu. To znamená, že žádná entita z archivního rozsahu nebude vrácena. Pokud má entita
-odkaz na entitu v archivním rozsahu, [`referenceHaving`](references.md#reference-having)
-nebude splněno, pokud jsou dotazovány pouze entity v rozsahu `LIVE`. Pokud změníte rozsah na `scope(ARCHIVE)`, získáte
-pouze entity z archivního rozsahu. Můžete také kombinovat entity z obou rozsahů zadáním
-`scope(LIVE, ARCHIVE)`, a v takovém případě může [`referenceHaving`](references.md#reference-having)
-také odpovídat entitám z jiných rozsahů, než je ten, který je dotazován.
+Pokud v dotazu rozsah výslovně neurčíte, chová se, jako by filtr obsahoval `scope(LIVE)`. Dotaz tedy nevrátí žádnou
+entitu z archivního rozsahu. Reference na entitu v archivním rozsahu omezení
+[`referenceHaving`](references.md#reference-having) nesplní, pokud dotaz hledá jen v rozsahu `LIVE`.
+S omezením `scope(ARCHIVE)` získáte pouze entity z archivního rozsahu. Zadáním
+`scope(LIVE, ARCHIVE)` můžete hledat v obou rozsazích. V takovém případě může omezení
+[`referenceHaving`](references.md#reference-having) najít i referencovanou entitu v jiném rozsahu, než je entita
+vybíraná dotazem.
 
-Omezení vybírá rozsahy na celé úrovni entity: kořen filtru nebo tělo `entityHaving` /
-`groupHaving`. Může se objevit jednou na úroveň, přímo v kořeni nebo pod řetězcem kontejnerů `and`. `or`
-s jedním potomkem je transparentní. Druhý `scope` na stejné úrovni je odmítnut, i když je identický; všechny rozsahy
-uveďte v jednom omezení, v pořadí, které preferujete. Opakované hodnoty v rámci jednoho omezení jsou povoleny.
-Uvnitř `not`, `or` s několika potomky, `inScope`, `userFilter` nebo jakéhokoli jiného kontejneru mimo tuto kořenovou cestu,
-je `scope` odmítnut. Výběr rozsahu ponechte v kořeni stejné úrovně a pro podmínky specifické pro jeden rozsah použijte `inScope`.
-Filtr hierarchie `node` a `entityHaving` segmentu ověřují svůj kořenový rozsah, ale neaplikují jej. Viz [behaviorální filtrování](behavioral.md#in-scope)
-pro hranice úrovní, doporučení a výjimky.
+Omezení vybírá rozsahy pro celou úroveň entity, tedy pro kořen filtru nebo tělo `entityHaving` či
+`groupHaving`. Na každé úrovni smí být jednou, přímo v kořeni nebo pod řetězcem kontejnerů `and`. Kontejner `or`
+s jediným potomkem na této cestě nevadí. Druhý `scope` na stejné úrovni databáze odmítne, i když je totožný. Všechny
+rozsahy uveďte v jediném omezení v požadovaném pořadí. V jeho argumentech můžete hodnoty opakovat.
+Uvnitř `not`, `or` s více potomky, `inScope`, `userFilter` ani jiného kontejneru mimo povolenou cestu z kořene
+nesmí být `scope`. Rozsah vybírejte u kořene téže úrovně a pro podmínky platné jen v jednom rozsahu použijte `inScope`.
+Filtr hierarchie `node` a `entityHaving` v omezení `segment` rozsah ve svém kořeni ověří, ale nepoužijí ho.
+Hranice úrovní, doporučení a výjimky popisuje kapitola o [behaviorálním filtrování](behavioral.md#v-rozsahu).
 
-Hierarchické filtry [`hierarchyWithin`](hierarchy.md#hierarchy-within) a
-[`hierarchyWithinRoot`](hierarchy.md#hierarchy-within-root) čtou hierarchický strom každého dotazovaného
-rozsahu. Každý strom je prohledáván přesně jako v dotazu nad jeho vlastním rozsahem a entita z jakéhokoli dotazovaného
-rozsahu odpovídá, pokud odkazuje na uzel vybraný v kterémkoli z těchto stromů – takže `scope(LIVE, ARCHIVED)` vrací jak archivovaný produkt
-umístěný v živé kategorii, tak archivovaný produkt umístěný v archivní kategorii.
+Hierarchické filtry [`hierarchyWithin`](hierarchy.md#hierarchywithin) a
+[`hierarchyWithinRoot`](hierarchy.md#hierarchywithinroot) čtou hierarchický strom každého rozsahu uvedeného
+v dotazu. Každý strom prohledají stejně jako při dotazu omezeném na jeho rozsah. Filtru vyhoví entita z libovolného
+dotazovaného rozsahu, pokud odkazuje na uzel vybraný v některém z těchto stromů. Dotaz se `scope(LIVE, ARCHIVED)` proto
+vrátí jak archivovaný produkt v živé kategorii, tak archivovaný produkt v archivní kategorii.
 
 <Note type="warning">
 
 <NoteTitle toggles="true">
 
-##### Specifické chování týkající se unikátních klíčů
+##### Unikátní klíče v různých rozsazích
 
 </NoteTitle>
 
-Unikátní omezení jsou vynucována pouze v rámci stejného rozsahu. To znamená, že dvě entity v různých rozsazích mohou mít
-stejnou hodnotu unikátního atributu. Když přesunete entitu z jednoho rozsahu do druhého, unikátní omezení v rámci
-cílového rozsahu jsou zkontrolována a pokud entita poruší unikátní omezení, přesun je odmítnut.
+Omezení unikátnosti platí jen uvnitř jednoho rozsahu. Dvě entity v různých rozsazích tedy mohou mít stejnou hodnotu
+unikátního atributu. Při přesunu entity do jiného rozsahu zkontroluje evitaDB omezení unikátnosti v cílovém rozsahu.
+Pokud je entita poruší, databáze přesun odmítne.
 
-Pokud dotazujete entity ve více rozsazích a použijete filtrační omezení, které přesně odpovídá unikátnímu atributu
-([attribute equals](comparable.md#atribut-rovný),
-[attribute in set](comparable.md#atribut-v-množině)), evitaDB upřednostní entitu z prvního rozsahu
-uvedeného v omezení `scope` před entitami v rozsazích uvedených později. To znamená, že pokud dotazujete
-jednu entitu podle hodnoty jejího unikátního atributu (např. `URL`) a hledáte entitu v obou rozsazích, vždy získáte
-entitu z prvního rozsahu, který uvedete ve svém dotazu: `scope(LIVE, ARCHIVED)` vrátí živou entitu,
-`scope(ARCHIVED, LIVE)` archivovanou. Totéž platí pro globálně unikátní atributy a pro unikátní referenční
-atributy uvnitř [`referenceHaving`](references.md#reference-having), kde vítězí vlastník odpovídající
-reference v prvním uvedeném rozsahu.
+Pokud hledáte ve více rozsazích a filtrační omezení hledá přesnou shodu hodnoty unikátního atributu
+([rovnost atributu](comparable.md#shoda-hodnoty-atributu),
+[hodnota atributu v množině](comparable.md#hodnota-atributu-v-množině)), evitaDB dá přednost entitě z prvního rozsahu
+uvedeného v omezení `scope`. Pokud tedy hledáte v obou rozsazích entitu podle hodnoty unikátního atributu
+(např. `URL`) a oba rozsahy obsahují shodu, rozhodne jejich pořadí v dotazu. Omezení
+`scope(LIVE, ARCHIVED)` vrátí živou entitu, `scope(ARCHIVED, LIVE)` archivovanou. Totéž platí pro globálně
+unikátní atributy a pro unikátní atributy referencí uvnitř [`referenceHaving`](references.md#reference-having).
+Databáze v takovém případě upřednostní vlastníka odpovídající reference v prvním uvedeném rozsahu.
 
-Negace takového omezení (např. `not(attributeEquals('code', 'ABC-123'))`) je doplňkem preferované odpovědi.
-Vrací tedy entitu z pozdějšího rozsahu, i když tato entita nese právě tuto hodnotu.
+Negace takového omezení (např. `not(attributeEquals('code', 'ABC-123'))`) vrací doplněk upřednostněného výsledku.
+Vrátí tedy i entitu z později uvedeného rozsahu, přestože má právě tuto hodnotu.
 
-Nadřazený filtr [`hierarchyWithin`](hierarchy.md#hierarchy-within) je řešen v každém dotazovaném rozsahu
-zvlášť, v hierarchickém stromu tohoto rozsahu, a stejně tak jsou řešeny filtry `having`, `anyHaving` a `excluding` u
-[`hierarchyWithin`](hierarchy.md#hierarchy-within) a
-[`hierarchyWithinRoot`](hierarchy.md#hierarchy-within-root). Unikátní hodnotu drženou jednou kategorií
-v živém rozsahu a jinou v archivním rozsahu tedy vyberou obě kategorie, každou ve stromu jejího vlastního rozsahu.
+Filtr rodičovského uzlu v [`hierarchyWithin`](hierarchy.md#hierarchywithin) se vyhodnocuje v každém dotazovaném
+rozsahu zvlášť, v jeho vlastním stromu. Totéž platí pro filtry `having`, `anyHaving` a `excluding` v omezeních
+[`hierarchyWithin`](hierarchy.md#hierarchywithin) a [`hierarchyWithinRoot`](hierarchy.md#hierarchywithinroot).
+Pokud má stejnou unikátní hodnotu jedna kategorie v živém rozsahu a druhá v archivním, filtr vybere obě kategorie,
+každou ve stromu jejího rozsahu.
 
-Toto chování se neuplatní, pokud je použito pouze částečné shody (např.
-[attribute starts with](string.md#attribut-začíná-na), atd.), ani na
-[attribute is](comparable.md#atribut-existuje), který zohledňuje všechny požadované rozsahy.
+Toto chování se neuplatní při částečné shodě (např. když [hodnota atributu začíná zadaným textem](string.md#atribut-začíná-řetězcem))
+ani při [testu existence atributu](comparable.md#atribut-existuje), který zohledňuje všechny požadované rozsahy.
 
 </Note>
 
-V naší demo datové sadě je několik archivovaných entit. Naše schéma je nakonfigurováno tak, aby indexovalo pouze atributy
-`URL` a `code` v archivním rozsahu, takže můžeme vyhledávat archivované entity pouze pomocí těchto atributů a samozřejmě
-primárního klíče.
+V ukázkových datech je několik archivovaných entit. V archivním rozsahu se podle schématu indexují jen atributy
+`URL` a `code`. Archivované entity proto můžeme hledat podle těchto atributů a podle primárního klíče.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -192,7 +189,6 @@ primárního klíče.
 
 </Note>
 
-Pokud potřebujeme vyhledávat podle atributu `URL`, který je obvykle unikátní, existuje důležitý rozdíl, a tím je,
-že `URL` je unikátní pouze v rámci svého rozsahu. To znamená, že stejná URL může být použita pro různé entity v
-různých rozsazích. To je případ některých našich entit v demo datové sadě. Konflikt unikátního klíče
-mezi různými entitami je v evitaDB řešen upřednostněním živé entity před archivovanou.
+Při hledání podle obvykle unikátního atributu `URL` záleží na rozsahu. Hodnota `URL` je unikátní jen v rámci jednoho
+rozsahu, takže stejnou URL mohou mít různé entity v různých rozsazích. Takové entity máme i v ukázkových datech.
+Při shodě unikátního klíče v tomto příkladu upřednostní evitaDB živou entitu před archivovanou.

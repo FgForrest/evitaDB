@@ -1,86 +1,86 @@
 ---
 title: Algoritmus výpočtu prodejní ceny
 date: '7.11.2023'
-perex: Zjistěte, jak evitaDB vybírá prodejní ceny podle měny, času vyhodnocení a priority ceníku. Příklady ukazují, jak engine používá ceny pro běžné produkty, produkty s variantami a balíčky.
+perex: Zjistěte, jak evitaDB vybírá prodejní ceny podle měny, času vyhodnocení a priorit ceníků. Příklady ukazují, jak databázový stroj používá ceny při vyhledávání běžných produktů, produktů s variantami a balíčků.
 author: Ing. Jan Novotný
 proofreading: needed
 translated: 'true'
 commit: '0ab841a7baabfd773b73979fa8915b23035fc2bc'
 ---
 <UsedTerms>
-    <h4>Použité pojmy v tomto dokumentu</h4>
+    <h4>Pojmy použité v tomto dokumentu</h4>
     <dl>
         <dt>ERP</dt>
         <dd>
-            Enterprise Resource Planning (ERP) je typ softwarového systému, který pomáhá organizacím automatizovat a spravovat
-            klíčové obchodní procesy pro optimální výkon. ERP software koordinuje tok dat mezi
-            obchodními procesy organizace, poskytuje jediný zdroj pravdy a zefektivňuje provoz napříč
-            celým podnikem. Je schopen propojit finanční, dodavatelský řetězec, provoz, obchodování, reporting,
-            výrobu a personální činnosti firmy na jedné platformě.
+            Systémy pro plánování podnikových zdrojů (ERP) pomáhají organizacím automatizovat a řídit klíčové podnikové
+            procesy, aby fungovaly co nejefektivněji. Koordinují tok dat mezi těmito procesy, slouží jako jednotný zdroj
+            dat a zefektivňují provoz celého podniku. Na jedné platformě mohou propojit finance, dodavatelské řetězce,
+            provoz, obchod, reporting, výrobu a personalistiku.
 
             [Více zde](https://en.wikipedia.org/wiki/Enterprise_resource_planning)
         </dd>
         <dt>produkt</dt>
-		<dd>Produkt je entita, která reprezentuje položku prodávanou v e-commerce obchodě. Produkty představují samotné jádro každé e-commerce
-			aplikace.</dd>
+		<dd>Produkt je entita, která představuje položku prodávanou v e-shopu. Produkty jsou základem každé aplikace
+			pro elektronický obchod.</dd>
 		<dt>produkt s variantami</dt>
-		<dd>Produkt s variantou je „virtuální produkt“, který nelze zakoupit přímo. Zákazník si musí vybrat jednu z jeho variant.
-			Produkty s variantami jsou velmi často k vidění v e-commerce obchodech s módou, kde se oblečení prodává v různých velikostech
-			a barvách. Jeden produkt může mít desítky kombinací velikostí a barev. Pokud by každá kombinace představovala standardní
-			produkt, výpis produktů v kategorii a na dalších místech by se stal nepoužitelným.
-			V této situaci se produkty s variantami velmi hodí. Tento „virtuální produkt“ může být uveden místo variant
-			a výběr varianty probíhá při vkládání zboží do košíku. Uveďme příklad:
+		<dd>Produkt s variantami je „virtuální produkt“, který nelze koupit přímo. Zákazník si musí vybrat jednu z jeho variant.
+			Produkty s variantami se často používají v e-shopech s módou, kde se oblečení prodává v různých velikostech
+			a barvách. Jeden produkt může mít desítky kombinací velikostí a barev. Kdyby každá kombinace tvořila samostatný
+			produkt, výpisy produktů v kategorii i jinde by byly nepoužitelné.
+			Proto se tu hodí produkty s variantami. Ve výpisu stačí zobrazit „virtuální produkt“ a konkrétní variantu si
+			zákazník vybere při vkládání zboží do košíku. Uveďme příklad:
 			Máme tričko s obrázkem jednorožce. Tričko se vyrábí v různých velikostech a barvách – konkrétně:<br/><br/>
 			&ndash; velikost: S, M, L, XL, XXL<br/>
 			&ndash; barva: modrá, růžová, fialová<br/><br/>
-			To představuje 15 možných kombinací (variant). Protože chceme mít ve výpisech pouze jedno tričko s jednorožcem,
-			vytvoříme produkt s variantami a všechny kombinace variant zahrneme do tohoto virtuálního produktu.</dd>
+			Celkem je to 15 kombinací (variant). Protože chceme mít ve výpisech pouze jedno tričko s jednorožcem,
+			vytvoříme jeden virtuální produkt se všemi variantami.</dd>
 		<dt>produktová sada</dt>
-		<dd>Produktová sada je produkt, který se skládá z několika podproduktů, ale nakupuje se jako celek. Skutečným příkladem takové
-			produktové sady je zásuvka – skládá se z těla, dvířek a úchytek. Zákazník si může dokonce vybrat, jaký typ dvířek
-			nebo úchytek chce v sadě – ale vždy budou nějaké výchozí.<br/>
-			Při zobrazování a filtrování podle produktové sady ve výpisech na e-commerce stránce potřebujeme mít přiřazenou nějakou cenu,
-			ale může se stát, že není přiřazena přesná cena a vlastník e-shopu očekává, že cena bude vypočtena
-			jako agregace cen podproduktů. Nastavte
-			[vnitřní zpracování záznamů sady na `SUM`](#rozšíření-pro-produktové-sady) pro výpočet ceny ze zvolených komponent.</dd>
+		<dd>Produktová sada se skládá z několika dílů, které zákazník kupuje jako celek. Příkladem je zásuvka, která se skládá
+			z korpusu, dvířek a úchytek. Zákazník si může vybrat typ dvířek nebo úchytek, vždy ale existuje výchozí
+			varianta.<br/>
+			Abychom mohli sadu ve výpisu e-shopu zobrazit a filtrovat podle ceny, potřebujeme znát její cenu. Pokud sada
+			nemá pevně danou cenu, může ji provozovatel e-shopu chtít spočítat z cen jednotlivých dílů. Chcete-li cenu
+			spočítat ze zvolených dílů, nastavte
+			[zpracování vnitřních záznamů cen sady na `SUM`](#rozšíření-pro-produktové-sady).</dd>
     </dl>
 
 </UsedTerms>
 
-Hlavním zdrojem informací o cenách je obvykle firemní systém <Term>ERP</Term>. Existuje široká škála
-takových systémů <Term>ERP</Term>, často specifických pro zemi, ve které e-commerce podnikání působí. Tyto systémy
-mají své vlastní způsoby modelování a výpočtu cen a B2B cenové strategie jsou někdy velmi „kreativní“.
+Hlavním zdrojem informací o cenách je obvykle firemní systém <Term>ERP</Term>. Systémů <Term>ERP</Term> je mnoho a často
+se liší podle země, ve které e-shop působí. Každý z nich modeluje a počítá ceny po svém a cenové strategie v B2B bývají
+někdy velmi „kreativní“.
 
-Logika výpočtu cen v evitaDB je navržena velmi jednoduše tak, aby podporovala běžné cenové mechanismy a
-umožňovala přizpůsobení i pro neobvyklé případy.
+Výpočet cen v evitaDB je jednoduchý. Podporuje běžné způsoby tvorby cen a lze ho přizpůsobit i neobvyklým případům.
 
-Struktura jednotlivé ceny je definována rozhraním
+Strukturu jednotlivé ceny definuje rozhraní
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceContract.java</SourceClass>.
 
-[Dotaz](../query/basics.md) vám umožní vyhledávat ceny:
+V [dotazu](../query/basics.md) můžete vyhledávat ceny:
 
 - v konkrétní měně ([`priceInCurrency`](../query/filtering/price.md#cena-v-měně))
-- které jsou platné v určitém čase ([`priceValidIn`](../query/filtering/price.md#cena-platná-v-čase))
-- které patří do některých definovaných sad nebo ceníků, ke kterým má koncový uživatel
-  přístup ([`priceInPriceLists`](../query/filtering/price.md#cena-v-cenových-seznamech))
+- platné v určitém čase ([`priceValidIn`](../query/filtering/price.md#cena-platná-v-čase))
+- z určených sad nebo ceníků, ke kterým má koncový uživatel
+  přístup ([`priceInPriceLists`](../query/filtering/price.md#cena-v-ceníku))
 
-Dotaz na produkt vybírá produkty a může také načítat jejich uložené ceny. Výběr prodejní ceny zohledňuje
-indexované ceny v požadované měně a cenících. Pokud dotaz zadá čas vyhodnocení, cena je způsobilá, pokud její okno platnosti tento čas pokrývá, nebo nemá žádné okno platnosti. Engine zohledňuje
-[`priceInPriceLists`](../query/filtering/price.md#cena-v-cenových-seznamech) v zadaném pořadí. První způsobilý
-ceník poskytuje jednu prodejní cenu pro produkt s `NONE` zpracováním, bez ohledu na vnitřní ID záznamu. Pro
-`LOWEST_PRICE` a `SUM` má každá varianta nebo komponenta svůj vlastní výběr prodejní ceny.
+Dotaz na produkty může kromě samotných produktů načíst i jejich uložené ceny. Prodejní cenu vybírá z indexovaných
+cen v zadané měně a cenících. Zadáte-li v dotazu čas vyhodnocení, vyhovují ceny platné v tomto čase i ceny bez
+omezené platnosti. Databázový stroj prochází ceníky z [`priceInPriceLists`](../query/filtering/price.md#cena-v-ceníku)
+v zadaném pořadí. V režimu `NONE` vybere jednu prodejní cenu z prvního ceníku s vyhovující cenou bez ohledu na ID
+vnitřního záznamu. V režimech `LOWEST_PRICE` a `SUM` vybírá prodejní cenu pro každý díl či variantu zvlášť.
 
 <Note type="warning">
 
-Entita může mít několik cen v jednom ceníku a měně s oddělenými okny platnosti, například aktuální cenu a naplánovanou změnu ceny. Bez [`priceValidIn`](../query/filtering/price.md#cena-platná-v-čase)
-všechny jinak způsobilé ceny v prvním způsobilém ceníku soutěží v rámci každé varianty nebo komponenty, nebo napříč entitou pro `NONE`. V každém [typu ceny](../query/requirements/price.md#typ-ceny) vítězí nejnižší čistá částka,
-při shodě vítězí nižší ID ceny. Entita porovnává uložené částky a engine porovnává indexované částky.
-Zadejte datum a čas vyhodnocení, pokud záleží na platnosti požadované ceny.
+Entita může mít v témže ceníku a měně několik cen s různými obdobími platnosti, například současnou cenu a cenu platnou
+od plánované změny. Bez [`priceValidIn`](../query/filtering/price.md#cena-platná-v-čase) se porovnají všechny jinak
+vyhovující ceny z prvního ceníku, který je obsahuje. Porovnání probíhá pro každou variantu nebo každý díl zvlášť,
+v režimu `NONE` pro celou entitu. U obou [typů ceny](../query/requirements/price.md#typ-ceny) rozhoduje nejnižší
+částka bez daně a při shodě nižší ID ceny. Entita porovnává uložené částky, databázový stroj indexované částky.
+Pokud výběr ceny závisí na její platnosti, zadejte datum a čas vyhodnocení.
 
 </Note>
 
-Ceník pojmenovaný vícekrát v omezení [`priceInPriceLists`](../query/filtering/price.md#cena-v-cenových-seznamech)
-si zachovává prioritu své první pozice.
+Pokud v omezení [`priceInPriceLists`](../query/filtering/price.md#cena-v-ceníku) uvedete ceník vícekrát,
+jeho prioritu určuje první výskyt.
 
 <Note type="info">
 
@@ -90,43 +90,49 @@ si zachovává prioritu své první pozice.
 
 </NoteTitle>
 
-Modelujte platnost ceníku na samostatných entitách ceníků s filtrovatelným atributem platnosti `DateTimeRange` a
-řaditelným atributem priority. Vyhledejte ceníky zákazníka pomocí
-[`attributeInRange`](../query/filtering/range.md#atribut-v-rozsahu) na jejich atributu platnosti v čase vyhodnocení
-a seřaďte je podle priority pomocí `attributeNatural`. Předávejte názvy ceníků v tomto pořadí do
-[`priceInPriceLists`](../query/filtering/price.md#cena-v-cenových-seznamech) a použijte stejný čas vyhodnocení pro
-[`priceValidIn`](../query/filtering/price.md#cena-platná-v-čase), pokud dotaz na produkt také kontroluje platnost ceny.
+Pro ceníky vytvořte samostatné entity s atributem platnosti typu `DateTimeRange`, podle kterého lze filtrovat,
+a s atributem priority, podle kterého lze řadit. Z ceníků zákazníka pomocí
+[`attributeInRange`](../query/filtering/range.md#atribut-v-rozsahu) vyberte ty, jejichž atribut platnosti zahrnuje čas
+vyhodnocení, a pomocí `attributeNatural` je seřaďte podle priority. V tomto pořadí předejte názvy ceníků do
+[`priceInPriceLists`](../query/filtering/price.md#cena-v-ceníku). Pokud dotaz na produkty kontroluje
+i platnost cen, použijte v [`priceValidIn`](../query/filtering/price.md#cena-platná-v-čase) stejný čas vyhodnocení.
 
-Chcete-li ceníky cachovat na hodinu, vyhledejte ceníky, jejichž platnost tuto hodinu překrývá, a uložte je v prioritním pořadí.
-Před každým dotazem na produkt použijte `isValidFor(OffsetDateTime)` na cachovaných intervalech pro výběr ceníků, které pokrývají čas vyhodnocení.
+Chcete-li ceníky uložit na hodinu do mezipaměti, vyhledejte ty, jejichž platnost se s touto hodinou překrývá,
+a uložte je v pořadí podle priority. Před každým dotazem na produkty pomocí `isValidFor(OffsetDateTime)` vyberte
+z uložených intervalů ty, které zahrnují čas vyhodnocení, a použijte jejich ceníky.
 
 </Note>
 
-Můžete přímo importovat existující ceníky z <Term>ERP</Term>. Pokud vaše <Term>ERP</Term> počítá individuální nabídky
-pomocí cenových pravidel, vyhodnoťte pravidla při importu cen a výsledky uložte do ceníků. Engine pak může
-vybírat tyto uložené nabídky pomocí svých cenových indexů. Skupiny zákazníků tvořte podle sdílených cenových pravidel, pokud je to možné.
+Existující ceníky můžete importovat přímo z <Term>ERP</Term>. Pokud váš systém <Term>ERP</Term> počítá individuální nabídky
+podle cenových pravidel, vyhodnoťte pravidla při importu cen a výsledky uložte do ceníků. Databázový stroj pak může
+uložené nabídky vybírat přes cenové indexy. Pokud je to možné, seskupte zákazníky, pro které platí stejná cenová pravidla.
 
 <Note type="warning">
 
 [Kartézský součin](https://en.wikipedia.org/wiki/Cartesian_product) jednoho milionu zákazníků a jednoho milionu
-produktů dává bilion dvojic. Uložení jedné nabídky na každou dvojici by vyžadovalo bilion cen. Pokud mohou zákazníci sdílet
-čtyři slevové úrovně, například 1 %, 2,5 %, 5 % a 10 %, katalog potřebuje čtyři miliony úrovňových cen, plus případné samostatné
-základní ceny.
+produktů dává bilion dvojic. Uložení jedné nabídky na každou dvojici by vyžadovalo bilion cen. Pokud zákazníkům stačí
+čtyři společné úrovně slev, například 1 %, 2,5 %, 5 % a 10 %, katalog potřebuje čtyři miliony cen pro tyto úrovně
+a případně samostatné základní ceny.
 
 </Note>
 
 ## Uložené a indexované ceny
 
-Entita porovnává částky v plné uložené přesnosti při reportování prodejní ceny, doprovodných cen a
-cenového rozpětí. [Typ ceny v dotazu](../query/requirements/price.md#typ-ceny), ve výchozím nastavení s daní, určuje,
-které částky se porovnávají napříč variantami, které částky určují reportované hranice rozpětí a podle kterých částek
-dotaz filtruje a řadí. Filtrování, řazení a cenové histogramy používají částky zaokrouhlené na počet
-`indexedPricePlaces` ve schématu. [`priceBetween`](../query/filtering/price.md#cena-v-rozmezí) zaokrouhluje oba limity matematicky na tuto přesnost a porovnává je včetně hranic. Například uložených 10,004 € může projít stropem 10,00 € při dvou indexovaných desetinných místech. Pokud se částky liší pouze pod touto přesností, filtrování a řazení může použít jinou cenu, než kterou entita reportuje. Nastavte `indexedPricePlaces` dostatečně vysoko pro cenová porovnání a rozpětí, která vaše aplikace potřebuje.
+Při určování prodejní ceny, doprovodných cen a cenového rozpětí porovnává entita uložené částky v plné přesnosti.
+[Typ ceny v dotazu](../query/requirements/price.md#typ-ceny), standardně cena s daní, určuje, které částky se porovnávají
+mezi variantami, ze kterých se určí hranice vráceného rozpětí a podle kterých dotaz filtruje a řadí. Filtrování,
+řazení a cenové histogramy používají částky zaokrouhlené na počet desetinných míst daný hodnotou
+`indexedPricePlaces` ve schématu. [`priceBetween`](../query/filtering/price.md#cena-v-rozmezí) na tuto přesnost
+zaokrouhlí obě meze na nejbližší hodnotu (při přesné polovině směrem od nuly) a počítá je do intervalu. Při
+indexování na dvě desetinná místa tedy může uložená cena 10,004 € projít filtrem s horní mezí 10,00 €.
+Pokud se částky liší až na dalších desetinných místech, může
+filtrování a řazení použít jinou cenu, než jakou entita vrátí. Hodnotu `indexedPricePlaces` nastavte podle toho,
+jakou přesnost vaše aplikace potřebuje při porovnávání cen a při určování hranic rozpětí.
 
-## Modelové příklady pro standardní případy
+## Příklady pro běžné produkty
 
-Všechny příklady používají indexované ceny v EUR zobrazené s daní, dvě indexovaná desetinná místa a UTC časy vyhodnocení. Ceny
-bez uvedeného okna platnosti lze použít v libovolném čase vyhodnocení.
+Ve všech příkladech uvádíme indexované ceny v eurech s daní. Ceny indexujeme na dvě desetinná místa a časy
+vyhodnocení jsou v UTC. Ceny bez uvedeného období platnosti lze použít v libovolném čase vyhodnocení.
 
 | Produkt        | Základní cena | Ceník A      | Ceník B                                                | Ceník C      |
 |---------------|---------------|--------------|--------------------------------------------------------|--------------|
@@ -149,8 +155,8 @@ Očekávané výsledky pro následující dotazy:
 | HUAWEI 20 Pro | €14000        |
 | iPhone Xs Max | €23000        |
 
-Engine vybírá nejprve z `A`, protože má nejvyšší prioritu. Honor 10 nemá cenu v `A`, takže engine
-vybere jeho cenu ze `Baseline`.
+Databázový stroj vybírá nejprve z ceníku `A`, protože má nejvyšší prioritu. Honor 10 v ceníku `A` cenu nemá,
+proto ji databázový stroj vybere z ceníku `Baseline`.
 
 #### Druhý dotaz
 
@@ -165,8 +171,9 @@ vybere jeho cenu ze `Baseline`.
 | HUAWEI 20 Pro | €14000        |
 | iPhone Xs Max | €23000        |
 
-Ceník `B` má nejvyšší prioritu, ale žádná jeho cena není v listopadu platná. Honor 10 bere cenu z
-`Baseline` a ostatní dva produkty z `A`. Každý produkt najde cenu dříve, než engine dojde k `C`, takže výsledek je stejný jako v prvním dotazu.
+Ceník `B` má nejvyšší prioritu, ale žádná jeho cena není v listopadu platná. Databázový stroj proto vezme cenu
+Honor 10 z ceníku `Baseline` a ceny ostatních dvou produktů z ceníku `A`. Cenu všech produktů najde, ještě než
+dojde k ceníku `C`, takže výsledek je stejný jako v prvním dotazu.
 
 #### Třetí dotaz
 
@@ -181,8 +188,8 @@ Ceník `B` má nejvyšší prioritu, ale žádná jeho cena není v listopadu pl
 | HUAWEI 20 Pro | €14000        |
 | iPhone Xs Max | €19000        |
 
-Ceník `B` má nejvyšší prioritu a jeho ceny jsou v lednu platné. Honor 10 a iPhone Xs Max berou své
-ceny z `B`. HUAWEI 20 Pro nemá cenu v `B` a bere cenu z `A`. Žádný produkt nepotřebuje `Baseline` ani `C`.
+Ceník `B` má nejvyšší prioritu a jeho ceny jsou v lednu platné. Ceny produktů Honor 10 a iPhone Xs Max jsou tedy z `B`.
+HUAWEI 20 Pro v ceníku `B` cenu nemá, proto ji databázový stroj vezme z ceníku `A`. Ceníky `Baseline` a `C` nepotřebuje.
 
 #### Čtvrtý dotaz
 
@@ -196,8 +203,9 @@ ceny z `B`. HUAWEI 20 Pro nemá cenu v `B` a bere cenu z `A`. Žádný produkt n
 |-----------|---------------|
 | Honor 10  | €9000         |
 
-Čtvrtý dotaz přidává k třetímu dotazu rozsah. Projde pouze Honor 10 se svou prodejní cenou €9000 z `B`.
-HUAWEI 20 Pro má nabídku €8500 v `C`, ale `A` dodává jeho prodejní cenu €14000. iPhone Xs Max nemá v intervalu žádnou nabídku.
+Čtvrtý dotaz přidává ke třetímu omezení cenového rozpětí. Vyhoví jen Honor 10 s prodejní cenou 9 000 € z ceníku `B`.
+HUAWEI 20 Pro stojí v ceníku `C` 8 500 €, jeho prodejní cena je však 14 000 € z ceníku `A`. iPhone Xs Max nemá
+v tomto intervalu žádnou cenu.
 
 ## Rozšíření pro produktové varianty
 
@@ -208,14 +216,17 @@ Nastavte hlavnímu produktu způsob zpracování vnitřních záznamů cen
 (<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceInnerRecordHandling.java</SourceClass>)
 na `LOWEST_PRICE`.
 
-Entita reportuje nejlevnější způsobilou variantu v plné uložené přesnosti v typu ceny dotazu. Při shodě vítězí nižší ID ceny, poté nižší ID vnitřního záznamu. Produkt splňuje
-[`priceBetween`](../query/filtering/price.md#cena-v-rozmezí), pokud se indexovaná prodejní částka některé varianty nachází v rozsahu. Entita stále reportuje nejlevnější způsobilou variantu
-a řazení podle prodejní ceny stále používá nejnižší indexovanou prodejní částku, i když do rozsahu spadá jen dražší varianta.
+Entita vrací nejlevnější vyhovující variantu podle typu ceny v dotazu a porovnává ceny v plné uložené přesnosti.
+Při shodě rozhoduje nižší ID ceny a potom nižší ID vnitřního záznamu. Produkt splňuje
+[`priceBetween`](../query/filtering/price.md#cena-v-rozmezí), když do rozpětí spadá indexovaná prodejní cena některé
+varianty. I když do něj spadá jen dražší varianta, entita dál vrací nejlevnější vyhovující variantu a k řazení
+podle prodejní ceny se použije nejnižší indexovaná prodejní cena.
 
-Entita vybírá jednu prodejní cenu na každou způsobilou variantu podle výše uvedených pravidel pro ceníky.
-`getAllPricesForSale()` vrací tyto jednotlivé ceny, které můžete použít pro výpočet průměru.
-`getPriceRangeForSale()` vám dá nejnižší a nejvyšší způsobilou cenu varianty v typu ceny dotazu, i když do `priceBetween` spadá jen jedna varianta. Tyto hranice můžete zobrazit ve výpisech produktů, například jako
-„€5 až €6,50“.
+Entita vybírá pro každou vyhovující variantu jednu prodejní cenu podle výše uvedených pravidel pro ceníky.
+`getAllPricesForSale()` vrací jednotlivé ceny, ze kterých můžete spočítat průměr.
+`getPriceRangeForSale()` vrací nejnižší a nejvyšší cenu vyhovujících variant v typu ceny určeném dotazem, i když
+omezení `priceBetween` splňuje jen jedna varianta. Tyto hranice můžete zobrazit ve výpisu produktů například jako
+„5 € až 6,50 €“.
 
 ### Modelový příklad
 
@@ -244,7 +255,8 @@ Očekávané výsledky pro následující dotazy:
 | T-Shirt I Rock    | €10           | €10 až €21          |
 | Jumper X-Mas Deer | €26           | €26 až €26          |
 
-V `Baseline` mají všechny tři varianty Jumper X-Mas Deer cenu €26. T-Shirt I Rock se prodává od €10 a jeho nejdražší varianta je za €21.
+V ceníku `Baseline` stojí všechny tři varianty svetru Jumper X-Mas Deer 26 €. Tričko T-Shirt I Rock se prodává od 10 €
+a jeho nejdražší varianta stojí 21 €.
 
 #### Druhý dotaz
 
@@ -258,8 +270,8 @@ V `Baseline` mají všechny tři varianty Jumper X-Mas Deer cenu €26. T-Shirt 
 | T-Shirt I Rock    | €10           | €10 až €21          |
 | Jumper X-Mas Deer | €26           | €26 až €26          |
 
-Žádná cena v `B` není v listopadu platná. Engine najde cenu v `Baseline` dříve, než zvažuje `C` pro každou
-variantu, takže prodejní ceny a rozpětí odpovídají prvnímu dotazu.
+Žádná cena v ceníku `B` není v listopadu platná. Pro každou variantu databázový stroj najde cenu v ceníku `Baseline`,
+ještě než dojde k ceníku `C`. Prodejní ceny i rozpětí proto odpovídají prvnímu dotazu.
 
 #### Třetí dotaz
 
@@ -273,13 +285,14 @@ variantu, takže prodejní ceny a rozpětí odpovídají prvnímu dotazu.
 | T-Shirt I Rock    | €9            | €9 až €19           |
 | Jumper X-Mas Deer | €18           | €18 až €22          |
 
-Engine vybírá lednové ceny v `B` pro modrou a zelenou variantu a padá zpět na `A` pro každou červenou variantu. Každá varianta najde svou prodejní cenu dříve, než engine dojde k `Baseline` nebo `C`.
+Databázový stroj vybere pro modré a zelené varianty lednové ceny z ceníku `B` a pro červené varianty použije ceník
+`A`. Prodejní cenu všech variant najde ještě před ceníky `Baseline` a `C`.
 
 #### Čtvrtý dotaz
 
 - **ceníky:** `B`, `A`, `Baseline`, `C` (pořadí argumentů určuje prioritu ceníků)
 - **platné v:** `2.1.2020 13:00:00`
-- **rozpětí ceny mezi:** `€8` a `€11` (včetně obou hranic)
+- **cena od** `€8` **do** `€11` (včetně obou hranic)
 
 **Očekávaný výsledek:**
 
@@ -287,29 +300,31 @@ Engine vybírá lednové ceny v `B` pro modrou a zelenou variantu a padá zpět 
 |----------------|---------------|---------------------|
 | T-Shirt I Rock | €9            | €9 až €19           |
 
-Čtvrtý dotaz přidává k třetímu dotazu rozsah. Modrá varianta trička projde za €9. Engine vybírá
-ceny s vyšší prioritou pro modrou a červenou variantu Jumperu, takže jejich nabídky €9 v `C` nejsou pro srovnání v rozsahu způsobilé.
+Čtvrtý dotaz přidává ke třetímu omezení cenového rozpětí. Modrá varianta trička vyhoví cenou 9 €. Pro modrou a
+červenou variantu svetru databázový stroj vybere ceny z ceníků s vyšší prioritou, takže jejich ceny 9 € z ceníku
+`C` při porovnání s rozpětím nepoužije.
 
-Se stejnými ceníky a časem vyhodnocení a rozsahem €13 až €15 včetně projde červená varianta trička za €14.
-Tričko stále reportuje €9 s rozsahem €9 až €19. Všechny tři ceny variant Jumperu jsou nad €15.
+Pokud ponecháte stejné ceníky i čas vyhodnocení a zadáte rozpětí od 13 € do 15 € včetně, vyhoví červená varianta
+trička s cenou 14 €. Tričko dál vrací prodejní cenu 9 € a rozpětí 9 € až 19 €. Všechny tři varianty svetru stojí
+víc než 15 €.
 
 ## Rozšíření pro produktové sady
 
-U <Term name="product set">produktové sady</Term> ukládejte ceny komponent do balíčku a každé komponentě přiřaďte jedinečné
+U <Term name="product set">produktové sady</Term> ukládejte ceny dílů k sadě a každému z nich přiřaďte jedinečné
 `innerRecordId` (viz
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceContract.java</SourceClass>).
-Nastavte způsob zpracování vnitřních záznamů cen balíčku
+Nastavte způsob zpracování vnitřních záznamů cen sady
 (<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceInnerRecordHandling.java</SourceClass>)
-na `SUM`. Entita vybírá jednu prodejní cenu na každou způsobilou komponentu podle výše uvedených pravidel pro ceníky.
+na `SUM`. Entita vybírá pro každý vyhovující díl jednu prodejní cenu podle výše uvedených pravidel pro ceníky.
 
-Entita vypočítá prodejní cenu balíčku sečtením uložených částek vybraných cen jeho komponent.
-Filtrování, řazení a cenové histogramy používají součet jednotlivých indexovaných částek komponent.
-V `getPriceRangeForSale()` jsou hranice nejlevnější a nejdražší vybraná komponenta v typu ceny dotazu a prodejní cena je celková cena balíčku.
+Entita vypočítá prodejní cenu sady jako součet vybraných uložených cen dílů. Filtrování, řazení a cenové histogramy
+používají součet indexovaných cen jednotlivých dílů. Hranice rozpětí v `getPriceRangeForSale()` tvoří ceny
+nejlevnějšího a nejdražšího z vybraných dílů podle typu ceny v dotazu. Prodejní cenou je celková cena sady.
 
 <Note type="warning">
 
-Celková cena vynechá jakoukoli komponentu, která nemá způsobilou prodejní cenu. Pro nabídku kompletního balíčku se ujistěte, že každá
-povinná komponenta má způsobilou indexovanou cenu pro měny, ceníky a časy, které nabízíte.
+Do celkové ceny se nezapočítá díl bez vyhovující prodejní ceny. Aby nabídka zahrnovala celou sadu, zkontrolujte,
+že každý povinný díl má vyhovující indexovanou cenu v měnách, cenících a obdobích, pro které sadu nabízíte.
 
 </Note>
 
@@ -340,7 +355,7 @@ Očekávané výsledky pro následující dotazy:
 | Drawer  | €430 (€100 + €120 + €210)  |
 | Bed     | €780 (€260 + €260 + €260)  |
 
-Produktové sady mají prodejní cenu, která je součtem prodejních cen jejich částí.
+Prodejní cena sady je součtem prodejních cen jejích dílů.
 
 #### Druhý dotaz
 
@@ -354,8 +369,8 @@ Produktové sady mají prodejní cenu, která je součtem prodejních cen jejich
 | Drawer  | €470 (€100 + €140 + €230)  |
 | Bed     | €690 (€260 + €220 + €210)  |
 
-Žádná cena v `B` není v listopadu platná. Rám a lamelový rošt čelo/noha berou cenu z `Baseline` a
-ostatní části berou cenu z `A`. Každá část najde cenu dříve, než engine dojde k `C`.
+Žádná cena v ceníku `B` není v listopadu platná. Databázový stroj vezme cenu rámu a lamely čela postele z ceníku
+`Baseline` a ceny ostatních dílů z ceníku `A`. Všechny ceny najde dřív, než dojde k ceníku `C`.
 
 #### Třetí dotaz
 
@@ -369,7 +384,7 @@ ostatní části berou cenu z `A`. Každá část najde cenu dříve, než engin
 | Drawer  | €420 (€90 + €140 + €190)   |
 | Bed     | €590 (€190 + €220 + €180)  |
 
-Lednové vyhodnocení použije platné ceny v `B` a padá zpět na `A` pro úchytky a korpus.
+Při lednovém vyhodnocení se použijí platné ceny z ceníku `B`. Pro úchytky a korpus se použijí ceny z ceníku `A`.
 
 #### Čtvrtý dotaz
 
@@ -383,4 +398,6 @@ Lednové vyhodnocení použije platné ceny v `B` a padá zpět na `A` pro úchy
 |---------|---------------------------|
 | Drawer  | €420 (€90 + €140 + €190)  |
 
-Čtvrtý dotaz přidává k třetímu dotazu rozsah. Indexované částky komponent dávají pro Drawer €420 a pro Bed €590, takže pouze Drawer projde rozsahem €0 až €500 včetně. Drawer také reportuje €420, protože jeho ceny komponent jsou celé eurové částky.
+Čtvrtý dotaz přidává ke třetímu omezení cenového rozpětí. Součet indexovaných cen dílů je u sady Drawer 420 €
+a u sady Bed 590 €, takže rozpětí od 0 € do 500 € včetně vyhoví jen Drawer. Entita u ní také vrátí prodejní cenu
+420 €, protože ceny jednotlivých dílů jsou v celých eurech.

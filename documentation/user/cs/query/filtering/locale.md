@@ -19,13 +19,14 @@ entityLocaleEquals(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        povinná specifikace [locale](https://en.wikipedia.org/wiki/IETF_language_tag), ke které musí všechny lokalizované atributy cílené dotazem odpovídat; příklady platných jazykových tagů jsou: `en-US` nebo
+        povinné [jazykové nastavení](https://en.wikipedia.org/wiki/IETF_language_tag), kterému musí odpovídat všechny
+        lokalizované atributy, na které se dotaz odkazuje. Platné jazykové tagy jsou například `en-US` nebo
         `en-GB`, `cs` nebo `cs-CZ`, `de` nebo `de-AT`, `de-CH`, `fr` nebo `fr-CA` atd.
     </dd>
 </dl>
 
-Pokud pracujete s evitaDB v Javě, můžete použít <LS to="j">[`Locale`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html)</LS><LS to="c">[`CultureInfo`](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.cultureinfo)</LS>
-místo jazykového tagu. Toto je přirozený způsob práce s daty specifickými pro lokalitu na dané platformě.
+Místo jazykového tagu můžete použít <LS to="j">[`Locale`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html)</LS><LS to="c">[`CultureInfo`](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.cultureinfo)</LS>,
+jak je na dané platformě při práci s lokalizovanými daty obvyklé.
 
 <Note type="question">
 
@@ -34,62 +35,59 @@ místo jazykového tagu. Toto je přirozený způsob práce s daty specifickými
 ##### Co je jazykový tag?
 </NoteTitle>
 
-Jazykový tag, známý také jako locale nebo jazykový identifikátor, je standardizovaný formát používaný k reprezentaci konkrétního
-jazyka nebo lokality v počítačových systémech a softwaru. Poskytuje způsob, jak identifikovat a rozlišovat jazyky,
-dialekty a regionální varianty.
+Jazykový tag, označovaný také jako locale nebo jazykový identifikátor, je standardizovaný zápis konkrétního jazyka či
+jazykového nastavení v počítačových systémech. Umožňuje rozlišovat jazyky, dialekty a regionální varianty.
 
 Nejčastěji používaným formátem pro jazykové tagy je standard [BCP 47](https://www.rfc-editor.org/info/bcp47) (IETF Best
 Current Practice 47). BCP 47 definuje syntaxi a sadu pravidel pro sestavování jazykových tagů.
 
-Jazykový tag je obvykle sestaven pomocí kombinace subtágů, které reprezentují různé komponenty. Zde je
-příklad rozložení jazykového tagu: `en-US`.
+Jazykový tag se obvykle skládá z několika částí (subtagů), které označují různé vlastnosti. Ukážeme si je na
+příkladu `en-US`.
 
-1. **Primární jazykový subtag:** V uvedeném příkladu *en* představuje primární jazykový subtag, který označuje
-   angličtinu jako primární jazyk.
+1. **Subtag primárního jazyka.** Část *en* označuje angličtinu jako primární jazyk.
 
-2. **Regionální subtag:** Regionální subtag je volitelný a představuje konkrétní region nebo zemi spojenou s
-   jazykem. V příkladu *US* představuje Spojené státy.
+2. **Regionální subtag.** Tato volitelná část určuje region nebo zemi spojenou s jazykem. V příkladu označuje *US*
+   Spojené státy.
 
-Jazykové tagy mohou také obsahovat další subtagy pro specifikaci variant, jako je písmo, varianta a rozšíření,
-což umožňuje detailnější identifikaci jazyka.
+Jazykové tagy mohou obsahovat i další subtagy pro písmo, variantu nebo rozšíření, které umožňují určit jazyk přesněji.
 
 <LS to="g">
 
-V GraphQL API, pro snadnější použití, převádíme všechny lokality definované v uložených datech na enum pro lepší doplňování kódu.
-GraphQL však nepodporuje pomlčky v enum položkách, a proto místo nich používáme podtržítka. Jinak je syntaxe
-stejná.
+V GraphQL API převádíme všechna jazyková nastavení z uložených dat na hodnoty výčtu, aby fungovalo doplňování kódu.
+GraphQL v položkách výčtu nepodporuje spojovníky, proto místo nich používáme podtržítka. Jinak je syntaxe stejná.
 
 </LS>
 
 </Note>
 
-Pokud jakákoli filtrační podmínka dotazu cílí na lokalizovaný atribut, musí být také zadán `entityLocaleEquals`,
-jinak interpret dotazu vrátí chybu. Lokalizované atributy **musí** být identifikovány jak svým názvem,
-tak jazykovým tagem, aby mohly být použity.
+Pokud některé filtrační omezení pracuje s lokalizovaným atributem, musíte zadat také `entityLocaleEquals`,
+jinak interpret dotazu vrátí chybu. K použití lokalizovaného atributu **musíte** uvést jeho název i jazykový tag.
 
 <Note type="warning">
 
-Na úrovni entity může být více podmínek `entityLocaleEquals`, pokud všechny uvádějí stejnou lokalitu.
-Různé lokality na jedné úrovni jsou odmítnuty, včetně alternativ spojených pomocí `or`.
+Na úrovni entity může být více omezení `entityLocaleEquals`, pokud všechna uvádějí stejné jazykové nastavení.
+Různá jazyková nastavení na stejné úrovni evitaDB odmítne i v alternativách spojených pomocí `or`.
 
 Potomci `entityHaving`, `groupHaving`, `hierarchyWithin` a `hierarchyWithinRoot` tvoří samostatnou úroveň entity.
-Každá úroveň používá svou vlastní lokalitu, pokud je zadána, jinak dědí vyřešenou lokalitu obklopující úrovně.
-Lokalita zadaná pouze uvnitř vnořené úrovně entity nenastavuje lokalitu hlavního dotazu. Přímí potomci
-`referenceHaving` a `facetHaving` používají lokalitu vlastníka, včetně jejich lokalizovaných referenčních atributů.
+Každá úroveň používá vlastní jazykové nastavení, pokud ho zadáte. Jinak převezme nastavení platné na nadřazené úrovni.
+Nastavení uvedené jen na vnořené úrovni entity se na hlavní dotaz nevztahuje. Přímí potomci omezení
+`referenceHaving` a `facetHaving` používají jazykové nastavení vlastníka i pro lokalizované atributy reference.
 
-Ve filtru `referenceContent` přímí potomci používají lokalitu referenčního filtru, v případě potřeby přebírají lokalitu vlastníka.
-Těla referencovaných entit a jejich řazení používají lokalitu `entityHaving`, kterou neuzavírá žádné `or`, `not` ani `inScope`
-referenčního filtru, jinak lokalitu referenčního filtru, jinak lokalitu vlastníka. Těla skupin řeší svou úroveň
-`groupHaving` stejným způsobem a skupinový filtr používá svou vlastní lokalitu `groupHaving`. Referenční úroveň `cs` a vnořená úroveň entity `en` tedy mohou koexistovat. Souhrnné filtry entit a skupin také poskytují lokalitu pro svá získaná těla a řazení.
+Přímí potomci filtru v `referenceContent` používají jazykové nastavení filtru reference, případně přebírají nastavení
+vlastníka. Pro těla referencovaných entit a jejich řazení platí nastavení z `entityHaving`, pokud toto omezení není
+ve filtru reference vnořené do žádného `or`, `not` ani `inScope`. Jinak platí nastavení filtru reference, a pokud
+chybí, nastavení vlastníka. Pro těla skupin se stejně vyhodnocuje úroveň `groupHaving`. Filtr skupiny používá vlastní
+nastavení z `groupHaving`. Na úrovni reference tedy může platit `cs` a na vnořené úrovni entity `en`. Také filtry
+entit a skupin v souhrnu určují jazykové nastavení pro načtená těla a jejich řazení.
 
-Není možné vynechat specifikaci jazyka pro lokalizovaný atribut a pokládat dotazy typu: *najdi
-produkt, jehož název v jakémkoli jazyce je "šroubovák"*.
+U lokalizovaného atributu musíte jazyk určit. Nemůžete se tedy ptát například *najdi produkt, který se v některém
+jazyce jmenuje „šroubovák“*.
 
 </Note>
 
-Pro otestování dotazu specifického pro lokalitu se musíme zaměřit na kategorii *Vouchers for shareholders* v našem
-[ukázkovém datasetu](../../get-started/query-our-dataset.md). Víme, že existují produkty, které mají pouze anglickou
-(*en_US*) lokalizaci. Pro výběr produktů s anglickou lokalizací můžeme použít tento dotaz:
+Filtrování podle jazykového nastavení si vyzkoušíme na kategorii *Vouchers for shareholders* v naší
+[ukázkové datové sadě](../../get-started/query-our-dataset.md). V ní jsou produkty, které mají jen anglickou
+lokalizaci (*en_US*). Produkty s anglickou lokalizací vyberete tímto dotazem:
 
 <SourceCodeTabs requires="/evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -97,7 +95,7 @@ Pro otestování dotazu specifického pro lokalitu se musíme zaměřit na kateg
 
 </SourceCodeTabs>
 
-... a získáme seznam s jejich počtem.
+Dotaz vrátí seznam produktů i jejich počet.
 
 <Note type="info">
 
@@ -124,25 +122,25 @@ Pro otestování dotazu specifického pro lokalitu se musíme zaměřit na kateg
 
 </LS>
 
-Všimnete si, že výstup obsahuje dva sloupce: *code* a *name*. *code* není lokalizovaný atribut, zatímco
-*name* ano. Názvy uvedené v odpovědi odrážejí anglickou lokalitu, která je součástí filtrační podmínky.
+Výstup obsahuje dva sloupce, *code* a *name*. Atribut *code* není lokalizovaný, atribut *name* ano. Názvy v odpovědi
+jsou proto v angličtině, kterou jsme zadali ve filtru.
 
-Pokud použijete `entityLocaleEquals` ve svém filtru, všechna vrácená lokalizovaná data (jak
+Pokud ve filtru použijete `entityLocaleEquals`, všechna vrácená lokalizovaná data (jak
 [atributy](../../use/data-model.md#lokalizované-atributy), tak [asociovaná data](../../use/data-model.md#lokalizovaná-asociovaná-data))
-budou respektovat filtrovanou lokalitu. Pokud potřebujete data pro jiné lokality než tu použitou ve filtrační podmínce,
+budou odpovídat jazykovému nastavení z filtru. Pokud potřebujete data pro jiné jazykové nastavení,
 můžete použít požadavek [`data-in-locale`](../requirements/fetching.md#data-v-lokalizacích).
 
 </Note>
 
-Ale když požádáme o produkty v české lokalitě:
+Zkusme ale vyhledat produkty s českou lokalizací:
 
 <SourceCodeTabs requires="/evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Výpis produktů s anglickou lokalizací](/documentation/user/en/query/filtering/examples/locale/locale_missing.evitaql)
+[Výpis produktů s českou lokalizací](/documentation/user/en/query/filtering/examples/locale/locale_missing.evitaql)
 
 </SourceCodeTabs>
 
-... dotaz nevrátí žádný z nich, i když víme, že v této kategorii produkty jsou.
+Dotaz nevrátí žádný produkt, i když v této kategorii produkty jsou.
 
 <Note type="info">
 

@@ -7,18 +7,29 @@ proofreading: done
 translated: 'true'
 commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
 ---
-Očekáváme, že entity, které jsou dosažitelné přes URL, budou mít atribut typu [String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html), který obsahuje buď úplnou absolutní URL, nebo relativní. Rozhodnutí, zda použít absolutní nebo relativní URL, má své důsledky a mělo by být dobře promyšleno. Ukládání absolutních URL do databáze obvykle není dobrý nápad, protože to ztěžuje použití stejného záznamu v různých prostředích (produkce/testování/vývoj), která mají různá doménová jména. Obecně doporučujeme ukládat do databáze relativní URL bez protokolu a domény a úplné absolutní URL sestavovat až v aplikaci.
+U entit dostupných přes URL předpokládáme atribut typu [String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)
+s úplnou absolutní nebo relativní URL. Dobře si rozmyslete, kterou variantu zvolíte. Když do databáze uložíte
+absolutní URL, hůř se vám stejný záznam použije v různých prostředích (produkčním, testovacím a vývojovém), pokud
+mají různá doménová jména. Obecně doporučujeme ukládat do databáze relativní URL bez protokolu a domény a úplné
+absolutní URL sestavovat až v aplikaci.
 
 ## Jedinečnost URL
 
-Podle [URL](https://en.wikipedia.org/wiki/URL) standardu je URL jedinečný identifikátor zdroje. Proto by měl být v databázi označen jako jedinečný. Jelikož pracujeme s více typy entit, pravděpodobně potřebujeme definovat atribut URL platný v rámci celého katalogu, který bude použit u každé entity. Tento atribut pak musí být označen buď jako `UNIQUE_WITHIN_CATALOG`, nebo `UNIQUE_WITHIN_CATALOG_LOCALE`, v závislosti na tom, zda je katalog vícejazyčný a zda je součástí URL také lokalizace. V praxi jsme se setkali s oběma těmito scénáři:
+Podle [standardu URL](https://en.wikipedia.org/wiki/URL) je URL jedinečný identifikátor zdroje. Atribut URL by proto
+měl být v databázi označený jako jedinečný. Protože pracujeme s více typy entit, nejspíš budeme potřebovat atribut URL
+definovaný pro celý katalog, aby ho mohla používat každá entita. Atribut označíme buď jako `UNIQUE_WITHIN_CATALOG`,
+nebo jako `UNIQUE_WITHIN_CATALOG_LOCALE` podle toho, zda je katalog vícejazyčný a zda URL obsahuje i lokalizaci.
+V praxi jsme se setkali se dvěma variantami:
 
 1. lokalizace je zakódována v relativní části URL, např. `/en/product-name` nebo `/cs/product-name`
 2. lokalizace je zakódována v doménové části URL, např. `https://example.com/product-name` nebo `https://example.cz/product-name`
 
-V prvním scénáři můžeme použít typ jedinečnosti `UNIQUE_WITHIN_CATALOG`, protože relativní URL jsou jedinečné napříč všemi lokalizacemi. Ve druhém scénáři musíme použít typ jedinečnosti `UNIQUE_WITHIN_CATALOG_LOCALE`, protože můžeme mít stejnou relativní URL pro různé lokalizace, ale při vyhledávání cílové entity podle URL musíme také určit lokalizaci odvozenou z názvu domény.
+V první variantě můžeme použít `UNIQUE_WITHIN_CATALOG`, protože relativní URL jsou jedinečné napříč všemi
+lokalizacemi. Ve druhé variantě musíme použít `UNIQUE_WITHIN_CATALOG_LOCALE`, protože se stejná relativní URL může
+objevit ve více lokalizacích. Když podle ní hledáme entitu, musíme uvést i lokalizaci odvozenou z názvu domény.
 
-Pokud je atribut označen jako jedinečný, můžeme jednoduše vyhledat vlastnickou entitu podle hodnoty atributu. Následující dotaz vrátí entitu podle kódu, což je jednoduchý jedinečný atribut entity (nikoli v rámci celého katalogu):
+Pokud je atribut jedinečný, entitu snadno najdeme podle jeho hodnoty. Následující dotaz vrátí entitu podle kódu,
+který je jedinečný v rámci kolekce:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -53,7 +64,8 @@ Pokud je atribut označen jako jedinečný, můžeme jednoduše vyhledat vlastni
 
 </Note>
 
-Jak můžete vidět, pro získání entity podle kódu musíme specifikovat název kolekce. Protože je však URL jedinečná v rámci celého katalogu, můžeme entitu vyhledat bez zadání názvu kolekce:
+Při hledání entity podle kódu musíme uvést název kolekce. Pokud je URL jedinečná v celém katalogu, můžeme podle ní
+entitu najít i bez názvu kolekce:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly ignoreTest>
 
@@ -63,7 +75,9 @@ Jak můžete vidět, pro získání entity podle kódu musíme specifikovat náz
 
 <Note type="warning">
 
-Tento dotaz selže na demo datasetu evitaDB, protože URL je označena jako `UNIQUE_WITHIN_CATALOG_LOCALE`, což vyžaduje při vyhledávání entity podle URL také specifikaci lokalizace. Tento dotaz je však správný, pokud váš dataset používá místo toho `UNIQUE_WITHIN_CATALOG`. Viz následující příklad.
+Na ukázkových datech evitaDB dotaz selže. Atribut URL má nastavenou jedinečnost `UNIQUE_WITHIN_CATALOG_LOCALE`, a proto
+musíte při hledání podle URL uvést i lokalizaci, jak ukazuje následující příklad. Pokud atribut používá
+`UNIQUE_WITHIN_CATALOG`, dotaz funguje i bez lokalizace.
 
 </Note>
 
@@ -102,87 +116,81 @@ Pokud je URL jedinečná pouze v rámci lokalizace, je potřeba také zadat <LS 
 
 </Note>
 
-## Načítání neznámých entit podle URL
+## Načítání entit neznámého typu podle URL
 
-Další problém souvisí s tím, že před načtením entity z databáze neznáme její typ, a tedy nevíme, jaká data (atributy/přidružená data atd.) máme načíst. V různých protokolech evitaDB máme různé možnosti.
+Před načtením entity z databáze neznáme její typ, a tedy ani to, která data (atributy, asociovaná data atd.)
+máme načíst. Možnosti se liší podle toho, který protokol evitaDB používáte.
 
 <LS to="e,j,c">
 
-V čistém evitaQL můžete buď použít "zástupný znak" pro načtení všech dostupných dat, nebo můžete přesně určit,
-která data (atributy / přidružená data atd.) chcete načíst. Při dotazování na entitu podle globálně jedinečného
-atributu parser dotazu neověřuje existenci atributu ve schématu a vrátí pouze ta data,
-která pro danou entitu najde.
+V čistém evitaQL můžete použít „zástupný znak“ a načíst všechna dostupná data nebo přesně určit, která data (atributy,
+asociovaná data atd.) chcete načíst. Při hledání entity podle globálně jedinečného atributu parser dotazu neověřuje,
+zda požadované atributy existují ve schématu. Dotaz vrátí jen data, která pro nalezenou entitu existují.
 
 <Note type="warning">
 
-Můžete dokonce zadat atribut, který nikde neexistuje, a evitaDB si nebude stěžovat. Buďte tedy opatrní,
-protože bezpečnostní síť validátoru dotazu u tohoto typu dotazu není k dispozici.
+Pozor, u tohoto typu dotazu vás validátor neupozorní ani na atribut, který nikde neexistuje.
 
 </Note>
 
-Pro demonstraci chování takového dotazu si definujme dotaz, který kombinuje jedinečná data z kolekcí `Product` a
-`Category` do jednoho dotazu, který nemusí dávat smysl pro žádnou z kolekcí samostatně, ale úspěšně se provede
-pro dotaz na globálně jedinečný atribut:
+Následující dotaz kombinuje data specifická pro kolekce `Product` a `Category`. Pro žádnou z kolekcí nemusí sám o sobě
+dávat smysl, při vyhledávání podle globálně jedinečného atributu ale funguje:
 
 </LS>
 <LS to="g">
 
-V GraphQL neexistuje "zástupný znak" pro načtení všech dostupných dat, na druhou stranu však můžete přesně určit,
-jaká data (atributy/přidružená data atd.) chcete pro každý typ entity načíst zvlášť pomocí
+V GraphQL nelze načíst všechna dostupná data pomocí „zástupného znaku“. Pro každý typ entity ale můžete přesně určit,
+která data (atributy, asociovaná data atd.) chcete načíst, pomocí
 [inline fragmentů](https://graphql.org/learn/queries/#inline-fragments).
 
-Pro demonstraci chování takového dotazu si definujme dotaz, který kombinuje jedinečná data z kolekcí `Product` a
-`Category` do jednoho dotazu, aby pro každý typ entity vrátil odlišná data:
+Ukázkový dotaz kombinuje data specifická pro kolekce `Product` a `Category`, aby pro každý typ entity vrátil jiná data:
 
 </LS>
 <LS to="r">
 
-V REST můžete buď použít "zástupný znak" pro načtení všech dostupných dat, nebo použít "zástupný znak"
-pro každou část entity (atributy/přidružená data atd.), kterou chcete načíst.
-V tomto typu dotazu však aktuálně nemůžete určit jednotlivá data, která mají být načtena v REST. Typicky byste
-museli provést další dotaz, jakmile znáte typ entity, abyste získali detailní data.
+V REST můžete použít „zástupný znak“ pro všechna dostupná data nebo zvlášť pro každou část entity, kterou chcete načíst
+(atributy, asociovaná data atd.). U tohoto typu dotazu zatím v REST nemůžete vybírat jednotlivé položky. Pokud
+potřebujete podrobnosti, obvykle budete muset po zjištění typu entity poslat další dotaz.
 
-Pro demonstraci chování takového dotazu si definujme dotaz, který vyžaduje všechna data z kolekcí `Product` a
-`Category`, ale vrací odlišná data pro každý typ entity:
+Ukázkový dotaz si vyžádá všechna data z kolekcí `Product` a `Category` a pro každý typ entity vrátí jiná data:
 
 </LS>
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Retrieve product with data by globally unique locale specific attribute](/documentation/user/en/solve/examples/routing/get-product-with-data.evitaql)
+[Načtení produktu včetně dat podle globálně jedinečného lokalizovaného atributu](/documentation/user/en/solve/examples/routing/get-product-with-data.evitaql)
 </SourceCodeTabs>
 
 <LS to="e,j,c">
 
-Všimněte si, že dotaz obsahuje odkaz na atribut `level`, který určitě není definován ve schématu entity `Product`.
-Tento dotaz by selhal, pokud bychom zadali název kolekce, ale protože jej neuvádíme, je název akceptován a
-v výsledku se pouze nevrátí. Totéž platí pro požadavek `hierarchyContent`, který nedává smysl pro entitu
-`Product`, protože není hierarchická. Podívejte se na výsledek dotazu:
+Všimněte si, že dotaz požaduje atribut `level`, který ve schématu entity `Product` chybí. Kdybychom uvedli název
+kolekce, dotaz by selhal. Bez něj dotaz projde a atribut se ve výsledku neobjeví. Totéž platí pro požadavek
+`hierarchyContent`, protože entita `Product` není hierarchická. Podívejte se na výsledek dotazu:
 
 </LS>
 <LS to="g">
 
-Tento dotaz definuje, že pokud URL patří `Product`, vrátí atributy `code`, `available` a `brandCode`.
-Pokud URL patří `Category`, vrátí atribut `level`. Tímto způsobem můžete mít zcela odlišné
-datové struktury pro každý typ entity a přesto získat správná data pro neznámou entitu, i když to vyžaduje více práce.
+Pokud URL patří entitě typu `Product`, dotaz vrátí atributy `code`, `available` a `brandCode`.
+Pro entitu typu `Category` vrátí atribut `level`. Příprava dotazu dá víc práce, ale získáte správná data, i když
+typ entity předem neznáte a jednotlivé typy mají zcela odlišnou strukturu.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Zjednodušení výčtu fragmentů v reálných případech použití
+##### Jak v praxi zjednodušit výčet fragmentů
 </NoteTitle>
 
-Obvykle nebudete muset definovat alternativní fragmenty pro všechny vaše typy entit. Vezměme si například atribut `url`,
-který se typicky používá pouze u několika typů entit, jako je `Product`, `Category` nebo `Brand`. S touto znalostí
-stačí definovat alternativní fragmenty pouze pro tyto 3 typy entit.
+Alternativní fragmenty obvykle nemusíte definovat pro všechny typy entit. Například atribut `url` obvykle najdete
+jen u několika typů, třeba `Product`, `Category` a `Brand`. Pokud se `url` používá jen u těchto tří typů,
+stačí pro ně definovat fragmenty.
 
-I když to nemusí přímo platit pro vaši aplikaci, zkuste najít vzor ve vašich datech a využijte ho ke zjednodušení těchto
-dotazů.
+I když ve vaší aplikaci tento příklad zrovna neplatí, zkuste ve svých datech najít obdobnou pravidelnost, která vám
+dotazy zjednoduší.
 
 </Note>
 
-GraphQL server pak automaticky vybere správný fragment podle typu entity, podívejte se na výsledek dotazu:
+Server GraphQL pak sám vybere správný fragment podle typu entity. Podívejte se na výsledek dotazu:
 
 </LS>
 
@@ -205,7 +213,7 @@ GraphQL server pak automaticky vybere správný fragment podle typu entity, pod�
 
 </Note>
 
-Odpověď obsahuje všechna data, která odpovídají schématu entity `Product`, a zbytek je jednoduše ignorován.
+V odpovědi najdete všechna data, která odpovídají schématu entity `Product`. Ostatní požadavky dotaz pomine.
 Nyní se podívejme na stejný dotaz, ale pro URL entity `Category`:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
@@ -213,39 +221,39 @@ Nyní se podívejme na stejný dotaz, ale pro URL entity `Category`:
 [Získání kategorie s daty podle globálně jedinečného lokalizovaného atributu](/documentation/user/en/solve/examples/routing/get-category-with-data.evitaql)
 </SourceCodeTabs>
 
-Můžete si všimnout, že ve výsledku je informace o atributu `level` a informace o `parent`, které
-nedávají smysl pro entitu `product`, ale dávají smysl pro entitu `category`:
+Ve výsledku najdete atribut `level` a údaje o `parent`. Pro entitu `product` tyto údaje nemají význam, pro entitu
+`category` ano:
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Výsledek dotazu na produkt podle globálně jedinečného atributu s načtením dat
+##### Výsledek dotazu na kategorii podle globálně jedinečného atributu s načtením dat
 </NoteTitle>
 
 <LS to="e,j,c">
-<MDInclude>[Výsledek dotazu na produkt podle globálně jedinečného atributu s načtením dat](/documentation/user/en/solve/examples/routing/get-category-with-data.evitaql.md)</MDInclude>
+<MDInclude>[Výsledek dotazu na kategorii podle globálně jedinečného atributu s načtením dat](/documentation/user/en/solve/examples/routing/get-category-with-data.evitaql.md)</MDInclude>
 </LS>
 <LS to="g">
-<MDInclude>[Výsledek dotazu na produkt podle globálně jedinečného atributu s načtením dat](/documentation/user/en/solve/examples/routing/get-category-with-data.graphql.json.md)</MDInclude>
+<MDInclude>[Výsledek dotazu na kategorii podle globálně jedinečného atributu s načtením dat](/documentation/user/en/solve/examples/routing/get-category-with-data.graphql.json.md)</MDInclude>
 </LS>
 <LS to="r">
-<MDInclude>[Výsledek dotazu na produkt podle globálně jedinečného atributu s načtením dat](/documentation/user/en/solve/examples/routing/get-category-with-data.rest.json.md)</MDInclude>
+<MDInclude>[Výsledek dotazu na kategorii podle globálně jedinečného atributu s načtením dat](/documentation/user/en/solve/examples/routing/get-category-with-data.rest.json.md)</MDInclude>
 </LS>
 
 </Note>
 
 <LS to="g">
 
-V některých případech možná budete chtít načíst pouze data, která jsou společná pro všechny typy entit, například primární klíč, typ nebo společné atributy.
-V takovém případě nemusíte definovat alternativní fragmenty pro každý typ entity;
+Někdy potřebujete načíst jen data společná všem typům entit, například primární klíč, typ nebo společné atributy.
+V takovém případě nemusíte definovat fragmenty pro každý typ entity a
 [můžete použít pole přímo na generickém objektu entity](../use/api/query-data.md#getentity-dotaz).
 
 </LS>
 
 <LS to="e,j,c,r">
 
-Koncepce evitaDB se snaží minimalizovat počet klient-server požadavků, ale v tomto případě jsou možnosti omezené
-a pravděpodobně budete potřebovat další dotaz, pokud znáte typ entity a chcete získat detailní data.
+evitaDB se snaží omezit počet výměn mezi klientem a serverem. V tomto případě ale nejspíš budete muset po zjištění
+typu entity poslat další dotaz, pokud potřebujete podrobná data.
 
 </LS>

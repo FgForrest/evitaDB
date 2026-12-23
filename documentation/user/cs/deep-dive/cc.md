@@ -1,16 +1,16 @@
 ---
 title: Zachycení změn
 perex: |
-  Change Data Capture (CDC) je vzor pro detekci a streamování vkládání, aktualizací a mazání ze zdrojové databáze v téměř reálném čase.
-  Umožňuje replikaci dat s nízkou latencí, workflow založené na událostech a udržuje služby synchronizované bez náročných dávkových úloh. Pokud vás zajímá, jak je CDC implementováno v evitaDB a jak zajišťujeme jeho spolehlivost, čtěte dále.
+  Change Data Capture (CDC) je vzor pro detekci a streamování událostí o vkládání, aktualizaci a mazání dat ze zdrojové databáze v téměř reálném čase.
+  Umožňuje replikaci dat s nízkou latencí, pracovní postupy řízené událostmi a synchronizaci služeb bez náročných dávkových úloh. Pokud vás zajímá, jak je CDC implementováno v evitaDB a jak zajišťujeme jeho spolehlivost, čtěte dále.
 date: '1.11.2025'
 author: Jan Novotný, Lukáš Hornych
 translated: 'true'
 commit: '5398d835087982371e518141bb5d1caaadc0bfee'
 ---
-Change Data Capture (CDC) je v podstatě filtrovaný proud logických operací čtených z Write-Ahead Logu (WAL) databáze. Když potvrdíte změny v databázi, tyto změny jsou nejprve zapsány do WAL, než jsou aplikovány do skutečného sdíleného stavu databáze a jejích datových souborů. To zajišťuje, že v případě havárie nebo selhání může databáze stále aplikovat všechny transakce, které byly potvrzeny a označeny jako trvalé.
+Change Data Capture (CDC) je v podstatě filtrovaný proud logických operací ze zápisového protokolu databáze (Write-Ahead Log, WAL). Když potvrdíte změny v databázi, databáze je nejprve zapíše do WAL a teprve potom je promítne do sdíleného stavu a datových souborů. Po havárii nebo jiném selhání tak může znovu provést všechny transakce, u nichž potvrdila trvalé uložení.
 
-V evitaDB je WAL implementován jako sekvence operací zabalených do hranic transakcí. Pokud byste mohli číst náš binární formát, viděli byste něco jako toto:
+WAL v evitaDB ukládá operace v pořadí a vyznačuje hranice transakcí. Po přečtení binárního formátu by výpis vypadal přibližně takto:
 
 ```
 TRANSACTION: txId=16c9...40c7, version=41, mutationCount = 2, walSizeInBytes=891, commitTimestamp=2025-10-23T13:31:12.283+02:00
@@ -21,11 +21,11 @@ ENTITY_UPSERT: entityPrimaryKey=1234, entityType="Product", entityExistence=MAY_
 TRANSACTION: ...
 ```
 
-## Java implementace
+## Implementace v Javě
 
-Přirozený způsob, jak implementovat streamování změn v Javě, je použít `Flow API`, které bylo představeno v Javě 9. Definuje standard pro asynchronní zpracování proudů s neblokujícím zpětným tlakem (backpressure). Hlavními stavebními bloky Flow API jsou `Publisher`, `Subscriber` a `Subscription`. `Publisher` produkuje položky a posílá je `Subscriberům`, kteří se k němu přihlásili. `Subscription` reprezentuje vztah mezi `Publisherem` a `Subscriberem`, což umožňuje `Subscriberovi` požadovat položky a zrušit odběr.
+Pro streamování změn v Javě se nabízí `Flow API`, které přinesla Java 9. Definuje standard pro asynchronní zpracování streamů s neblokujícím zpětným tlakem (backpressure). Základními rozhraními Flow API jsou `Publisher`, `Subscriber` a `Subscription`. `Publisher` vytváří položky a posílá je přihlášeným odběratelům typu `Subscriber`. `Subscription` představuje odběr mezi rozhraními `Publisher` a `Subscriber`. Odběratel si přes něj může vyžádat položky nebo odběr zrušit.
 
-Rozhraní je velmi minimalistické a nedává nám mnoho prostoru pro návrh. Protože potřebujeme umožnit klientům definovat strategii filtrování změn, které chtějí přijímat, musíme ji uzavřít do metody, která vytváří `Publisher`. Samotný publisher pak obsahuje pouze metodu `void subscribe(Subscriber)`. To se může na první pohled zdát složité, protože klient obvykle nepotřebuje přihlásit více subscriberů ke stejnému CDC streamu, ale je to jediný způsob, jak vyhovět specifikaci Flow API (která nám přináší potřebnou interoperabilitu). Takže pro vytvoření CDC streamu, který zachytává všechny změny schématu a dat s plnými těly mutací, by kód vypadal takto:
+Rozhraní je velmi jednoduché a nechává nám málo prostoru pro vlastní návrh. Aby si klient mohl zvolit, které změny chce dostávat, předává kritéria filtrování metodě, která vytváří `Publisher`. Samotný publisher pak obsahuje pouze metodu `void subscribe(Subscriber)`. Na první pohled to může působit složitě, protože klient obvykle nepotřebuje přihlásit více odběratelů ke stejnému CDC streamu. Jen tak ale vyhovíme specifikaci Flow API a zajistíme potřebnou interoperabilitu. CDC stream se všemi změnami schématu a dat včetně úplných těl mutací vytvoříte takto:
 
 ```java
 // otevřete pouze pro čtení session pro přístup ke katalogu
@@ -59,49 +59,49 @@ try (final EvitaSessionContract session = evita.createReadOnlySession("evita")) 
 
 ### Zpracování zpětného tlaku (backpressure)
 
-Problém u CDC streamů je, že rychlost čtení závisí na latenci sítě a rychlosti zpracování klienta. Pokud je klient pomalý, server ho nesmí zahlcovat daty rychleji, než je schopen je zpracovat. Musíme také zabránit zpomalení zpracování WAL na serveru nebo vyčerpání paměti serveru tím, že by se pro pomalé klienty bufferovalo příliš mnoho dat. Na druhou stranu potřebujeme posílat data co nejrychleji rychlým klientům, abychom minimalizovali zpoždění mezi změnami dat a jejich doručením. Čtení z WAL souboru pro každého klienta zvlášť by bylo pomalé a náročné na zdroje.
+Rychlost čtení CDC streamu závisí na latenci sítě a na tom, jak rychle klient data zpracovává. Server nesmí pomalým klientům posílat víc dat, než stačí zpracovat. Zároveň se kvůli nim nesmí zpomalit zpracování WAL ani vyčerpat paměť serveru hromaděním příliš velkého množství dat v bufferech. Rychlým klientům potřebujeme změny doručovat s co nejmenším zpožděním. Čtení ze souboru WAL pro každého klienta zvlášť by bylo pomalé a náročné na prostředky.
 
-Proto máme dvourychlostní implementaci, která staví na dvou předpokladech:
+Proto CDC pracuje ve dvou režimech. Vycházíme ze dvou předpokladů:
 
-1. většinu CDC klientů zajímají nejnovější změny
-2. většina CDC klientů dokáže držet krok s rychlostí, jakou jsou změny začleňovány do sdíleného stavu (s použitím rozumného bufferování)
+1. většinu klientů CDC zajímají nejnovější změny
+2. většina klientů CDC s přiměřeně velkým bufferem stíhá číst změny tak rychle, jak se promítají do sdíleného stavu
 
-Pro každou unikátní strategii filtrování (predikát) udržujeme samostatnou sdílenou instanci <SourceClass>evita_engine/src/main/java/io/evitadb/core/cdc/ChangeCatalogCaptureSharedPublisher.java</SourceClass>, která obsahuje interní kruhový buffer omezené velikosti. Když transakční engine databáze zpracuje mutaci, vloží objektovou reprezentaci záznamu WAL do každého sdíleného publisheru, který aplikuje svůj unikátní predikát. Pouze pokud predikát vyhovuje, publisher převede mutaci na CDC událost, která je odeslána klientovi. CDC události jsou okamžitě zapsány do interního kruhového bufferu. Tímto způsobem nedržíme objekty WAL mutací v paměti déle, než je nutné, a uchováváme pouze objekty CDC událostí, které jsou skutečně potřeba alespoň jednomu subscriberovi.
+Pro každou odlišnou strategii filtrování (predikát) máme samostatnou sdílenou instanci <SourceClass>evita_engine/src/main/java/io/evitadb/core/cdc/ChangeCatalogCaptureSharedPublisher.java</SourceClass> s interním kruhovým bufferem omezené velikosti. Když transakční engine zpracuje mutaci, předá objektovou reprezentaci záznamu WAL všem sdíleným publisherům. Každý z nich použije vlastní predikát. Pokud mu mutace vyhoví, publisher ji převede na událost CDC určenou k doručení klientovi a hned ji zapíše do kruhového bufferu. Objekty mutací z WAL tak držíme v paměti jen po nezbytnou dobu a uchováváme jen události CDC, které potřebuje alespoň jeden odběratel.
 
-Tyto události nemusí být stále připraveny k odeslání subscriberům, protože účinky mutace ještě nemusely dosáhnout sdíleného stavu databáze (změny musí být viditelné až na konci transakce, a když je více malých transakcí, jsou zpracovány a aplikovány hromadně v časových oknech). Proto každý publisher udržuje svůj vlastní "watermark" v kruhovém bufferu a pouze události, které jsou starší než poslední "publikovaná" transakce, jsou dostupné ke čtení. Tím zajišťujeme, že subscribeři nikdy nečtou události, které ještě nejsou ve sdíleném stavu databáze viditelné.
+Události ještě nemusí být připravené k odeslání, protože se mutace zatím nemusely promítnout do sdíleného stavu databáze. Změny smějí být vidět až na konci transakce a více menších transakcí zpracováváme a promítáme do sdíleného stavu hromadně v časových oknech. Každý publisher si proto v kruhovém bufferu drží vlastní mezní pozici (watermark). Číst lze jen události starší než poslední „publikovaná“ transakce. Odběratelé tak nikdy nečtou události o změnách, které ve sdíleném stavu databáze ještě nejsou vidět.
 
-Pro každého subscribera udržujeme jeho vlastní subscription s interní frontou obsahující události určené k doručení subscriberovi. Každá subscription si také udržuje svůj vlastní watermark poslední přečtené události (ve skutečnosti ukazatel na pozici ve WAL), takže ke stejnému publisheru může být připojeno více subscriberů, kteří čtou události různou rychlostí. Když subscriber požaduje více událostí, snažíme se je doručit z interní fronty. Pokud je fronta prázdná, pokusíme se načíst více událostí ze sdíleného kruhového bufferu publisheru a mohou nastat tři možné výsledky:
+Každý odběratel má vlastní odběr s interní frontou událostí k doručení. Odběr si pamatuje pozici poslední přečtené události (jde o ukazatel na pozici ve WAL), takže několik odběratelů téhož publisheru může číst různou rychlostí. Když si odběratel vyžádá další události, zkusíme je doručit z interní fronty. Pokud je prázdná, zkusíme číst ze sdíleného kruhového bufferu publisheru. Mohou nastat tři situace:
 
-1. ve sdíleném kruhovém bufferu publisheru je další událost—načteme ji, vložíme do fronty subscription a doručíme subscriberovi
-2. ve sdíleném kruhovém bufferu publisheru není žádná nová událost—přestaneme číst a čekáme na nové události
-3. subscriber příliš zaostává a sdílený kruhový buffer publisheru již přepsal události, které subscriber ještě nepřečetl
+1. Ve sdíleném kruhovém bufferu je další událost. Načteme ji, vložíme do fronty odběru a doručíme odběrateli.
+2. Ve sdíleném kruhovém bufferu není žádná nová událost. Přestaneme číst a počkáme na další události.
+3. Odběratel příliš zaostává a sdílený kruhový buffer už přepsal události, které ještě nepřečetl.
 
-Ve druhém případě "probudíme" všechny spící subscriptiony, když do sdíleného kruhového bufferu publisheru dorazí nové události. To zajišťuje, že všichni rychlí subscribeři dostanou své události co nejdříve (samozřejmě v případě vzdálených klientů je zde krátké zpoždění, než události převezme thread pool, který zajišťuje šíření událostí přes webová API). Periodická úloha také jednou za minutu probudí každou spící subscription s nevyřízeným požadavkem, takže když je thread pool serveru příliš zaneprázdněný na to, aby přijal probuzení, subscription si uchová svůj požadavek a je znovu probuzena při další události nebo při dalším běhu této úlohy.
+Ve druhém případě „probudíme“ všechny čekající odběry, jakmile do sdíleného kruhového bufferu dorazí nové události. Rychlí odběratelé je tak dostanou co nejdřív. U vzdálených klientů vzniká krátká prodleva, než události převezme thread pool, který je doručuje přes webová API. Pravidelná úloha navíc jednou za minutu probudí každý čekající odběr s nevyřízeným požadavkem. Pokud je thread pool serveru příliš vytížený, aby odběr probudil, požadavek zůstane čekat a odběr se probudí při další události nebo při příštím běhu úlohy.
 
-Ve třetím případě přepneme subscription do "resync módu", kdy začneme číst mutace přímo ze souboru WAL, přeskočíme sdílený kruhový buffer publisheru, dokud nedosáhneme stavu, kdy lze subscribera bezpečně přepnout zpět na čtení ze sdíleného kruhového bufferu publisheru (až subscriber dožene zpoždění). Tímto způsobem zajišťujeme, že pomalí subscribeři neblokují celý CDC systém, ale vždy se mohou resynchronizovat na nejnovější stav.
+Ve třetím případě přepneme odběr do režimu opětovné synchronizace. Mutace čteme přímo ze souboru WAL, dokud odběratel nedožene zpoždění a nebude možné bezpečně obnovit čtení ze sdíleného kruhového bufferu. Pomalí odběratelé tak neblokují celý systém CDC a vždy mohou dohnat nejnovější stav.
 
-Abychom zabránili zbytečné spotřebě paměti, události jsou z fronty subscription odstraněny, jakmile jsou předány subscriberovi. Události ve sdíleném kruhovém bufferu publisheru jsou odstraněny, jakmile všechny známé subscriptiony posunou své watermarks za ně. Pokud jsou tedy všichni subscribeři dostatečně rychlí a poslali všechny události svým klientům, všechny fronty i kruhové buffery jsou prázdné (ale co je důležitější—všechny objekty CDC událostí mohou být uvolněny garbage collectorem).
+Abychom šetřili paměť, každou událost z fronty odběru odstraníme hned po předání odběrateli. Ze sdíleného kruhového bufferu ji odstraníme, jakmile ji minou čtecí pozice všech známých odběrů. Když všichni odběratelé stíhají a předají klientům všechny události, fronty i kruhové buffery zůstanou prázdné a garbage collector může objekty událostí CDC uvolnit.
 
-### gRPC implementace
+### Implementace v gRPC
 
-Náš Java klient staví na našem gRPC API, takže když v Java klientovi použijete publisher/subscriber API, pod povrchem využívá gRPC streamování pro příjem událostí ze serveru. Na klientovi nastavíme gRPC stream v okamžiku, kdy je na publisheru zavolána metoda `subscribe(...)`. Vytvoření instance publisheru pouze vytvoří novou definici v paměti klienta, připravenou vytvořit nové gRPC předplatné předáním filtračních kritérií serveru, ale zatím se serverem nekomunikuje.
+Klient pro Javu používá gRPC API. Když v něm využijete rozhraní publisheru a odběratele, klient přijímá události ze serveru přes gRPC stream. Stream otevře, až když na publisheru zavoláte metodu `subscribe(...)`. Vytvořením publisheru se do paměti klienta pouze uloží definice odběru. Kritéria filtrování klient serveru předá až při přihlášení k odběru.
 
-Java Flow API a gRPC streaming API jsou na straně klienta překládány pomocí adapter tříd, které implementují rozhraní Flow API a používají gRPC streaming stuby pro komunikaci se serverem. Zpracování zpětného tlaku je implementováno pomocí mechanismů řízení toku v gRPC, takže když subscriber požaduje více položek, požadujeme více položek z gRPC streamu. Když je subscriber pomalý, přestaneme požadovat další položky z gRPC streamu, což automaticky zastaví server v odesílání dalších položek.
+Java Flow API a streamovací API gRPC na straně klienta propojují adaptéry. Implementují rozhraní Flow API a se serverem komunikují prostřednictvím streamovacích stubů gRPC. Zpětný tlak zajišťuje řízení toku v gRPC. Když si odběratel vyžádá další položky, klient si je vyžádá z gRPC streamu. Když odběratel nestíhá, klient si další položky přestane vyžadovat a server je automaticky přestane odesílat.
 
-Díky možnostem gRPC streamování můžeme kdykoli zrušit subscription ze strany klienta, což uzavře gRPC stream a uvolní všechny prostředky i na straně serveru. Implementace CDC není omezena pouze na Java klienty. Jakýkoli klient podporující gRPC může implementovat CDC subscriber se stejnými filtračními kritérii a přijímat stejné události jako Java klient.
+Odběr můžete kdykoli zrušit ze strany klienta. Tím se uzavře gRPC stream a uvolní se všechny prostředky i na serveru. Každý klient s podporou gRPC může implementovat odběratele CDC, použít stejná kritéria filtrování a přijímat stejné události jako klient pro Javu.
 
-### GraphQL implementace
+### Implementace v GraphQL
 
-Náš GraphQL API používá [subscriptions API](https://graphql.org/learn/subscriptions/) pro možnost přihlásit se k odběru CDC událostí. Zvolili jsme protokol [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) pro implementaci subscriptionů, aby se existující GraphQL klienti mohli snadno připojit ke streamu.
+Přes [subscriptions API](https://graphql.org/learn/subscriptions/) v GraphQL se můžete přihlásit k odběru událostí CDC. Pro odběry jsme zvolili protokol [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md), aby se ke streamu mohli snadno připojit stávající klienti GraphQL.
 
-Pod povrchem je WebSocket stream od klienta překládán na Java Flow API stream pro příjem událostí z engine. Když klient otevře WebSocket stream se subscriptionem, požádá o nový publisher s CDC streamem z evitaDB engine, který posílá všechny budoucí události zpět přes WebSocket stream klientovi.
+Server propojí stream klienta přes WebSocket se streamem Java Flow API, ze kterého čte události databáze. Když klient otevře odběr přes WebSocket, vyžádá si nový publisher se streamem CDC z evitaDB. Všechny následné události se pak klientovi posílají přes WebSocket.
 
-Zpracování zpětného tlaku je implementováno pomocí mechanismů řízení toku WebSocket, takže když klient požaduje více událostí, požadujeme více událostí z Java Flow streamu. Když je klient pomalý, přestaneme požadovat další události z Java Flow streamu. Díky možnostem streamování přes WebSocket můžeme kdykoli zrušit subscription ze strany klienta, což uzavře Java Flow stream na straně serveru a uvolní všechny prostředky.
+Zpětný tlak zajišťuje řízení toku přes WebSocket. Jakmile klient požádá o další události, vyžádáme si je ze streamu Java Flow. Pokud klient nestíhá, další události si ze streamu Java Flow přestaneme vyžadovat. Klient může odběr kdykoli zrušit. Stream Java Flow se pak na serveru uzavře a uvolní se všechny prostředky.
 
-### REST implementace
+### Implementace v REST API
 
-Naše REST API je implementováno podobně jako GraphQL API. Nicméně OpenAPI specifikace přímo nestanovuje žádný standard pro API s real-time aktualizacemi, ani není možné jej v základní OpenAPI specifikaci zdokumentovat. Proto jsme se rozhodli vytvořit [vlastní specifikaci WebSocket](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md) založenou na protokolu [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md). Ačkoli základní OpenAPI specifikace nám neumožňuje přímo dokumentovat vlastní protokol, prozatím jsme do OpenAPI specifikace zahrnuli CDC typy, aby měli vývojáři klientů alespoň nějaký základ (např. objekty mutací, objekty CDC událostí atd.).
+REST API funguje podobně jako GraphQL API. OpenAPI pro rozhraní s aktualizacemi v reálném čase přímo neurčuje žádný standard a takové rozhraní v základní specifikaci nelze ani popsat. Vytvořili jsme proto [vlastní specifikaci pro komunikaci přes WebSocket](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md) založenou na protokolu [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md). Vlastní protokol v základní specifikaci OpenAPI přímo popsat nemůžeme. Pro vývojáře klientů jsme do ní zatím přidali alespoň typy CDC, například objekty mutací a událostí.
 
-Pod povrchem je WebSocket stream od klienta překládán na Java Flow API stream pro příjem událostí z engine. Když klient otevře WebSocket stream se subscriptionem, požádá o nový publisher s CDC streamem z evitaDB engine, který posílá všechny budoucí události zpět přes WebSocket stream klientovi.
+Server propojí stream klienta přes WebSocket se streamem Java Flow API, ze kterého čte události databáze. Když klient otevře odběr přes WebSocket, vyžádá si nový publisher se streamem CDC z evitaDB. Všechny následné události se pak klientovi posílají přes WebSocket.
 
-Zpracování zpětného tlaku funguje podobně jako u GraphQL implementace, pomocí mechanismů řízení toku WebSocket.
+Stejně jako u GraphQL zajišťuje zpětný tlak řízení toku přes WebSocket.

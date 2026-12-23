@@ -1,6 +1,6 @@
 ---
 title: Java
-perex: Java API je nativní rozhraní pro komunikaci s evitaDB. Umožňuje spouštět evitaDB jako embedded databázi nebo se připojit k vzdálenému databázovému serveru. Je navrženo tak, aby sdílelo společná rozhraní pro oba scénáře, což vám umožňuje přepínat mezi embedded a vzdáleným režimem bez nutnosti měnit váš kód. To je obzvláště užitečné během vývoje nebo jednotkového testování, kdy můžete použít embedded databázi a v produkci přejít na vzdálenou databázi.
+perex: Java API je nativní rozhraní pro komunikaci s evitaDB. Umožňuje spouštět evitaDB jako vestavěnou databázi nebo se připojit k vzdálenému databázovému serveru. Je navrženo tak, aby sdílelo společná rozhraní pro oba scénáře, což vám umožňuje přepínat mezi vestavěným a vzdáleným režimem bez nutnosti měnit váš kód. To je obzvláště užitečné během vývoje nebo jednotkového testování, kdy můžete použít vestavěnou databázi a v produkci přejít na vzdálenou databázi.
 date: '26.10.2023'
 author: Ing. Jan Novotný
 preferredLang: java
@@ -8,17 +8,17 @@ translated: 'true'
 commit: '3b6de27811ac4cc0aa31d8a684c1674888a7efdd'
 ---
 <LS to="e,c,g,r">
-Tato kapitola popisuje Java driver pro evitaDB a nedává smysl pro jiné jazyky. Pokud vás zajímají detaily implementace Java driveru, změňte prosím preferovaný jazyk v pravém horním rohu.
+Tato kapitola se věnuje ovladači evitaDB pro Javu. Podrobnosti o jeho implementaci zobrazíte volbou Javy v pravém horním rohu.
 </LS>
 <LS to="j">
-Spuštění evitaDB v embedded režimu je podrobně popsáno v kapitole [Spuštění evitaDB](../../get-started/run-evitadb.md?lang=java).
-Připojení ke vzdálené instanci databáze je popsáno v kapitole [Připojení ke vzdálené databázi](../../get-started/query-our-dataset.md?lang=java).
-Totéž platí pro [query API](../api/query-data.md?lang=java) a [write API](../api/write-data.md?lang=java).
-Žádné z těchto témat tedy zde nebudou pokryta.
+Jak pracovat s vestavěnou databází, popisuje kapitola [Spuštění evitaDB](../../get-started/run-evitadb.md?lang=java).
+Přístup ke vzdálené instanci popisuje kapitola [Připojení ke vzdálené databázi](../../get-started/query-our-dataset.md?lang=java).
+Podrobnosti o práci s daty najdete v kapitolách o [API pro dotazy](../api/query-data.md?lang=java)
+a [API pro zápis](../api/write-data.md?lang=java).
 
-## Java remote client
+## Klient pro připojení ke vzdálené databázi
 
-Pro použití Java remote clienta stačí přidat následující závislost do vašeho projektu:
+Pro připojení ke vzdálené databázi přidejte do projektu následující závislost:
 
 <CodeTabs>
 <CodeTabsBlock>
@@ -38,26 +38,26 @@ implementation 'io.evitadb:evita_java_driver:2026.3.0'
 </CodeTabs>
 
 <Note type="info">
-Driver je zkompilován pro Java 17 a běží na Java 17 nebo novější. Server evitaDB vyžaduje Java 21,
+Ovladač je zkompilovaný pro Javu 17 a běží na Javě 17 nebo novější. Server evitaDB vyžaduje Javu 21,
 ale klientská aplikace nemusí běžet na stejné verzi Javy jako server.
 </Note>
 
-Java remote client je postaven nad [gRPC API](grpc.md). <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>
-je thread-safe a v aplikaci se očekává použití pouze jedné instance. Klient interně spravuje
+Klient pro Javu používá [gRPC API](grpc.md). <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>
+můžete bezpečně používat z více vláken. V aplikaci se obvykle používá jediná instance. Klient spravuje
 pool gRPC spojení pro paralelní komunikaci se serverem.
 
 <Note type="info">
-Instance klienta je vytvořena bez ohledu na to, zda je server dostupný. Pro ověření, že je server dosažitelný, je potřeba zavolat na něm nějakou metodu. Obvyklý scénář je [otevření nové session](../../get-started/create-first-database.md?lang=java#otevřete-relaci-ke-katalogu-a-vložte-svou-první-entitu) do existujícího <Term location="/documentation/user/en/index.md">katalogu</Term>.
+Instanci klienta můžete vytvořit i bez dostupného serveru. Dostupnost ověříte až voláním některé z metod klienta. Obvykle stačí [otevřít novou relaci](../../get-started/create-first-database.md?lang=java#otevřete-relaci-ke-katalogu-a-vložte-svou-první-entitu) nad existujícím <Term location="/documentation/user/en/index.md">katalogem</Term>.
 </Note>
 
 <Note type="warning">
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>
-udržuje pool otevřených zdrojů a měl by být ukončen metodou `close()`, když jej přestanete používat.
+spravuje pool otevřených prostředků. Až klienta přestanete používat, zavřete ho metodou `close()`.
 </Note>
 
 ### Slaďte verze pomocí BOM
 
-Importujte `evita_bom`, abyste udrželi všechny své závislosti na evitaDB v jedné verzi. BOM spravuje pouze artefakty evitaDB; vaše aplikace si volí verze knihoven třetích stran sama.
+Importujte `evita_bom`, aby všechny závislosti na evitaDB měly stejnou verzi. BOM spravuje pouze artefakty evitaDB. Verze knihoven třetích stran určuje vaše aplikace.
 
 <CodeTabs>
 <CodeTabsBlock>
@@ -89,12 +89,12 @@ implementation 'io.evitadb:evita_java_driver'
 </CodeTabsBlock>
 </CodeTabs>
 
-### Shaded driver
+### Ovladač s přibalenými závislostmi
 
-Pokud má vaše aplikace konflikty závislostí s gRPC, Armeria, Netty, Jackson nebo Guava, sestavte
-`evita_java_driver_all_in_one` jar podle
-[receptu na shaded driver](https://github.com/FgForrest/evitaDB/tree/dev/recipes/evita_java_driver_all_in_one).
-Jinak záviste přímo na `evita_java_driver`.
+Pokud v aplikaci narazíte na konflikt závislostí s knihovnami gRPC, Armeria, Netty, Jackson nebo Guava, sestavte
+soubor JAR `evita_java_driver_all_in_one` podle
+[návodu pro ovladač s přibalenými závislostmi](https://github.com/FgForrest/evitaDB/tree/dev/recipes/evita_java_driver_all_in_one).
+Jinak použijte přímo závislost `evita_java_driver`.
 
 Zkopírujte adresář s receptem a spusťte v něm následující příkaz, kde `<evitaDB version>` nahraďte vydanou verzí `evita_java_driver`:
 
@@ -102,7 +102,7 @@ Zkopírujte adresář s receptem a spusťte v něm následující příkaz, kde 
 mvn -Drevision=<evitaDB version> install
 ```
 
-Recept vyžaduje JDK 17 nebo novější pro build i běh. Pro nasazení jar souboru do vlastního repozitáře nastavte
+K sestavení i běhu potřebujete JDK 17 nebo novější. Chcete-li soubor JAR publikovat ve vlastním repozitáři, nastavte
 repozitář v POM receptu a použijte místo `install` příkaz `deploy`.
 
 ### Konfigurace
@@ -118,7 +118,7 @@ final EvitaClient evita = new EvitaClient(
 );
 ```
 
-Pokročilejší příklad s TLS a nastavením timeoutů využívá ploché nastavení spojení v kombinaci se skupinovými volbami TLS a timeoutů:
+V podrobnějším příkladu se parametry spojení nastavují přímo a volby TLS a časových limitů ve skupinách:
 
 ```java
 final EvitaClient evita = new EvitaClient(
@@ -148,7 +148,7 @@ Následující sekce popisují všechny dostupné možnosti uspořádané podle 
 
 #### Možnosti spojení
 
-Nastavení spojení se konfiguruje přes
+Parametry spojení nastavíte pomocí
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/config/ClientConnectionOptions.java</SourceClass>:
 
 <dl>
@@ -156,83 +156,83 @@ Nastavení spojení se konfiguruje přes
     <dd>
         <p>**Výchozí: `gRPC client at hostname`**</p>
         <p>
-          Tato vlastnost umožňuje odlišit požadavky tohoto konkrétního klienta od požadavků jiných klientů.
-          Tato informace může být použita v logu nebo při [troubleshootingu](../api/troubleshoot.md).
+          Identifikátor umožňuje odlišit požadavky tohoto klienta od požadavků ostatních klientů.
+          Využijete ho v logu nebo při [řešení problémů](../api/troubleshoot.md).
         </p>
     </dd>
     <dt>host</dt>
     <dd>
         <p>**Výchozí: `localhost`**</p>
-        <p>Identifikace serveru, na kterém běží evitaDB. Může to být název hostitele nebo IP adresa.</p>
+        <p>Název hostitele nebo IP adresa serveru, na kterém běží evitaDB.</p>
     </dd>
     <dt>port</dt>
     <dd>
         <p>**Výchozí: `5555`**</p>
-        <p>Identifikace portu serveru, na kterém běží evitaDB.</p>
+        <p>Port serveru, na kterém běží evitaDB.</p>
     </dd>
     <dt>systemApiPort</dt>
     <dd>
         <p>**Výchozí: `5555`**</p>
-        <p>Identifikace portu serveru, na kterém běží system API evitaDB. System API se používá pro
-        automatické nastavení klientského certifikátu pro mTLS nebo stažení self-signed certifikátu serveru.
-        Viz [Konfigurace a principy TLS](../../operate/tls.md). System API není potřeba, pokud server používá
-        důvěryhodný certifikát a mTLS je vypnuté, nebo pokud je privátní/veřejný klíč serveru/klienta distribuován
-        "ručně" s klientem.</p>
+        <p>Port, na kterém běží systémové API evitaDB. Klient je používá k automatickému nastavení
+        certifikátu pro mTLS nebo ke stažení certifikátu serveru podepsaného sebou samým.
+        Viz [Konfigurace a principy TLS](../../operate/tls.md). Systémové API nepotřebujete, pokud server používá
+        důvěryhodný certifikát a mTLS je vypnuté nebo pokud dvojici soukromého a veřejného klíče serveru či klienta
+        distribuujete „ručně“ spolu s klientem.</p>
     </dd>
     <dt>pingIntervalMillis</dt>
     <dd>
         <p>**Výchozí: `30000` (30 s)**</p>
-        <p>Interval keep-alive PING pro HTTP/2 v milisekundách. Pokud spojení nevidí žádný provoz po tuto dobu,
-        klient odešle PING; pokud protistrana neodpoví ve stejném intervalu, spojení se uzavře. Interval je tedy
-        *stall budget* — musí bezpečně převyšovat nejhorší tolerovatelnou GC / CPU pauzu, neslouží jako frekvence sondování,
-        jinak může být pomalý, ale živý požadavek ukončen během přenosu; proto je interval 30 s a ne mnohem kratší.
-        Nastavte `0` pro úplné vypnutí pingu (pak je spojení ukončeno pouze `idleTimeoutMillis`); jakákoli jiná hodnota musí
-        být alespoň `1000` ms. Ping musí být také přísně menší než `idleTimeoutMillis`, jinak jej podkladový HTTP klient
-        tiše vypne — výchozí dvojice (`30000` ping, `300000` idle) toto splňuje a klient loguje varování, pokud vlastní
-        dvojice toto nedodrží. Dále musí být menší než *serverový* `idleTimeoutInMillis` (viz [API konfigurace](../../operate/configure.md#konfigurace-api), výchozí 60 s),
-        jinak server spojení ukončí dříve, než naplánovaný ping stihne proběhnout — výchozí hodnota serveru je zvolena
-        právě s ohledem na tento 30 s klientský výchozí interval.</p>
+        <p>Interval keep-alive PING pro HTTP/2 v milisekundách. Pokud po tuto dobu na spojení neprobíhá provoz,
+        klient odešle PING. Jestliže protistrana ve stejně dlouhém intervalu neodpoví, spojení se uzavře.
+        Interval proto musí s rezervou pokrýt nejdelší tolerovanou pauzu kvůli garbage collectoru nebo nedostatku
+        procesorového času. Příliš krátká hodnota může ukončit i pomalý požadavek, který ještě běží. Proto je výchozí interval 30 s.
+        Hodnota `0` ping vypne a nečinné spojení pak ukončuje pouze `idleTimeoutMillis`. Jiná hodnota musí dosahovat
+        alespoň `1000` ms a musí být menší než `idleTimeoutMillis`, jinak podkladový HTTP klient ping bez upozornění
+        vypne. Výchozí dvojice (`30000` pro ping, `300000` pro nečinnost) vyhovuje. Při nevhodné kombinaci klient
+        zapíše varování do logu. Interval musí být menší i než *serverový* `idleTimeoutInMillis` (viz [konfigurace API](../../operate/configure.md#konfigurace-api), výchozí hodnota 60 s),
+        jinak server spojení ukončí ještě před plánovaným pingem. Výchozí hodnota serveru počítá
+        s třicetisekundovým výchozím intervalem klienta.</p>
     </dd>
     <dt>idleTimeoutMillis</dt>
     <dd>
         <p>**Výchozí: `300000` (300 s)**</p>
-        <p>Jak dlouho může spojení v poolu čekat bez aplikačního provozu, než bude uzavřeno. Toto je záměrně
-        **odděleno od per-call `timeout`** (viz [Možnosti timeoutu](#možnosti-timeoutu)): krátký deadline požadavku
-        nesmí nutit fyzické spojení k ukončení a opětovnému navázání mezi požadavky. Výchozí hodnota 300 s je bezpečně
-        nad 30 s pingem, takže keep-alive watchdog zůstává aktivní a zdravá spojení zůstávají otevřená — potvrzené pingy
-        se počítají jako aktivita, takže živé spojení nikdy nevyprší, zatímco mrtvá protistrana je detekována
-        během jednoho ping intervalu. Nastavte `0` pro úplné vypnutí idle timeoutu (spojení pak žije, dokud jej
-        neukončí protistrana, ping failure nebo pool spojení). Udržujte tuto hodnotu přísně nad `pingIntervalMillis`.</p>
+        <p>Jak dlouho může být spojení v poolu bez aplikačního provozu, než ho klient uzavře. Tento limit je
+        **nezávislý na limitu jednoho volání `timeout`** (viz [Časové limity](#časové-limity)). Krátký limit
+        požadavku tak nenutí klienta mezi voláními spojení zavírat a znovu navazovat. Výchozí hodnota 300 s
+        je s rezervou nad intervalem pingu 30 s. Potvrzené pingy se počítají jako aktivita, takže funkční spojení
+        zůstane otevřené a výpadek protistrany klient zjistí během jednoho intervalu pingu. Hodnota `0` vypíná
+        limit nečinnosti. Pak spojení ukončí jen protistrana, neúspěšný ping nebo pool spojení.
+        Zapnutý limit nastavte výš než `pingIntervalMillis`.</p>
     </dd>
     <dt>connectTimeoutMillis</dt>
     <dd>
         <p>**Výchozí: `10000` (10 s)**</p>
-        <p>Jak dlouho může trvat navázání nového spojení se serverem. Limit pokrývá celé nastavení spojení:
-        TCP connect, TLS handshake a HTTP/2 vyjednání. Požadavek, jehož spojení není včas navázáno, selže dříve,
-        než dorazí na server. Zaneprázdněný klientský hostitel nebo pomalá síť prodlužují handshake, proto je výchozí
-        hodnota výrazně nad 3,2 s, které by použil podkladový HTTP klient sám. Nastavení nemůže být neomezené:
-        jakákoli hodnota `0` nebo méně přepne na výchozí hodnotu.</p>
+        <p>Časový limit pro navázání nového spojení se serverem. Zahrnuje navázání TCP spojení,
+        handshake TLS i vyjednání HTTP/2. Pokud se spojení nepodaří otevřít včas, požadavek selže ještě před
+        doručením na server. Vytížený klientský počítač nebo pomalá síť prodlužují handshake, takže výchozí
+        limit je s rezervou nad 3,2 s, které by použil samotný podkladový HTTP klient. Limit nelze vypnout.
+        Hodnota `0` nebo nižší obnoví výchozí limit.</p>
     </dd>
 </dl>
 
 #### Možnosti TLS
 
-Nastavení TLS a certifikátů se konfiguruje přes
+TLS a certifikáty nastavíte pomocí
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/config/ClientTlsOptions.java</SourceClass>:
 
 <dl>
     <dt>tlsEnabled</dt>
     <dd>
         <p>**Výchozí: `true`**</p>
-        <p>Pokud je nastaveno na `true`, klient použije pro komunikaci se serverem TLS šifrování. Pokud je nastaveno na `false`,
-        klient použije HTTP/2 bez TLS šifrování. Odpovídající nastavení musí být nastaveno i na straně serveru.</p>
+        <p>Při hodnotě `true` klient používá pro komunikaci se serverem šifrování TLS. Při hodnotě `false`
+        používá HTTP/2 bez TLS. Server musí mít odpovídající nastavení.</p>
     </dd>
     <dt>mtlsEnabled</dt>
     <dd>
         <p>**Výchozí: `false`**</p>
-        <p>Pokud je nastaveno na `true`, klient a server použijí vzájemnou TLS autentizaci. Klient se musí správně
-        identifikovat pomocí páru veřejného/soukromého klíče, který je serverem znám a důvěryhodný, aby bylo možné
-        navázat spojení. Viz [Konfigurace a principy TLS](../../operate/tls.md).</p>
+        <p>Při hodnotě `true` používají klient a server vzájemnou autentizaci TLS. Aby mohl klient navázat
+        spojení, musí se prokázat dvojicí veřejného a soukromého klíče, kterou server zná a které důvěřuje.
+        Viz [Konfigurace a principy TLS](../../operate/tls.md).</p>
     </dd>
     <dt>useGeneratedCertificate</dt>
     <dd>
@@ -244,10 +244,10 @@ Nastavení TLS a certifikátů se konfiguruje přes
     <dt>trustCertificate</dt>
     <dd>
         <p>**Výchozí: `false`**</p>
-        <p>Pokud je nastaveno na `true`, certifikát získaný z endpointu `system` nebo ručně přes `serverCertificatePath`
-        je automaticky přidán do lokálního trust store. Pokud je nastaveno na `false` a je poskytnut nedůvěryhodný
-        (self-signed) certifikát, nebude klientem důvěryhodný a spojení se serverem selže. Použití hodnoty `true` v produkci
-        pro toto nastavení obecně nedoporučujeme.</p>
+        <p>Při hodnotě `true` klient automaticky přidá do místního trust store certifikát získaný z endpointu
+        `system` nebo z cesty uvedené v `serverCertificatePath`. Při hodnotě `false` klient nedůvěryhodný
+        certifikát (například self-signed) nepřijme a spojení selže. V produkci obecně nedoporučujeme
+        nastavovat `true`.</p>
     </dd>
     <dt>serverCertificatePath</dt>
     <dd>
@@ -260,8 +260,8 @@ Nastavení TLS a certifikátů se konfiguruje přes
     <dt>certificateFolderPath</dt>
     <dd>
         <p>**Výchozí: `evita-client-certificates`**</p>
-        <p>Relativní cesta ke složce, kde bude klientský certifikát a privátní klíč umístěn,
-        nebo pokud zde ještě není, bude stažen. V druhém případě bude použita výchozí cesta v temp složce.</p>
+        <p>Relativní cesta k adresáři s klientským certifikátem a soukromým klíčem. Pokud tam nejsou,
+        klient je stáhne do výchozího umístění v adresáři pro dočasné soubory.</p>
     </dd>
     <dt>certificateFileName</dt>
     <dd>
@@ -295,9 +295,9 @@ Pokud je na straně serveru povoleno `mTLS` a `useGeneratedCertificate` je nasta
 selže a spojení nebude navázáno.
 </Note>
 
-#### Možnosti timeoutu
+#### Časové limity
 
-Nastavení timeoutů se konfiguruje přes
+Časové limity nastavíte pomocí
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/config/ClientTimeoutOptions.java</SourceClass>:
 
 <dl>
@@ -315,8 +315,8 @@ Nastavení timeoutů se konfiguruje přes
     <dt>streamingTimeout</dt>
     <dd>
         <p>**Výchozí: `300`**</p>
-        <p>Počet jednotek `streamingTimeoutUnit`, které má klient čekat, než server pošle další zprávu ve streamu,
-        než klient stream zruší.</p>
+        <p>Jak dlouho klient čeká na další zprávu ze serveru, než zruší stream. Hodnota je v jednotkách
+        `streamingTimeoutUnit`.</p>
     </dd>
     <dt>streamingTimeoutUnit</dt>
     <dd>
@@ -334,8 +334,8 @@ Následující možnosti se konfigurují přímo na
     <dt>threadPool</dt>
     <dd>
         <p>**Výchozí: `ThreadPoolOptions.clientThreadPoolBuilder().build()`**</p>
-        <p>Definuje limity pro klientský thread pool používaný pro asynchronní operace jako je práce se session
-        a background úkoly. Thread pool se konfiguruje pomocí
+        <p>Limity klientského thread poolu pro asynchronní operace, například práci s relacemi
+        a úlohy na pozadí. Thread pool nastavíte pomocí
         <SourceClass>evita_api/src/main/java/io/evitadb/api/configuration/ThreadPoolOptions.java</SourceClass>
         s následujícími vlastnostmi:</p>
         <ul>
@@ -349,8 +349,8 @@ Následující možnosti se konfigurují přímo na
     <dd>
         <p>**Výchozí: `CACHE`**</p>
         <p>Chování třídy <SourceClass>evita_common/src/main/java/io/evitadb/utils/ReflectionLookup.java</SourceClass>
-        při analýze tříd pro reflektivní informace. Určuje, zda se jednou analyzované informace mají cachovat,
-        nebo pokaždé znovu (a nákladně) získávat.</p>
+        při získávání informací o třídách reflexí. Určuje, jestli se mají tyto informace ukládat do cache,
+        nebo se při každém požadavku znovu a s vyššími náklady zjišťovat.</p>
     </dd>
     <dt>openTelemetryInstance</dt>
     <dd>
@@ -360,12 +360,12 @@ Následující možnosti se konfigurují přímo na
     <dt>retry</dt>
     <dd>
         <p>**Výchozí: `false`**</p>
-        <p>Zda je aktivní širší sada pravidel pro opakování požadavků, která může vést k duplikaci: timeouty, stavy
-        `503`/`504`/`UNKNOWN` a back-off pro `429`. Tyto situace mohou odpovídat požadavku, který server už zpracoval
-        (např. mutace, jejíž odpověď se ztratila kvůli přerušení přenosu), proto zůstávají volitelné. Nezávisle na tomto
-        příznaku je požadavek, u kterého Armeria prokáže, že nikdy nedorazil na server (odmítnuté spojení nebo GOAWAY
-        přijatý před akceptací streamu požadavku), vždy automaticky opakován s backoffem, omezený timeoutem na volání,
-        protože jeho opakování nikdy nemůže duplikovat již provedenou mutaci.</p>
+        <p>Zapíná další pravidla pro opakování požadavků při vypršení časového limitu nebo při stavech
+        `503`/`504`/`UNKNOWN` a opakování s prodlevou při `429`. Server už mohl požadavek zpracovat, například
+        pokud se po mutaci přerušil přenos odpovědi. Tato pravidla jsou proto volitelná a mohou vést k duplicitám.
+        Pokud Armeria prokazatelně zjistí, že požadavek na server nedorazil (odmítnuté spojení nebo zpráva GOAWAY
+        před přijetím streamu požadavku), klient jej vždy automaticky zopakuje s prodlevou v rámci časového limitu
+        volání. Opakováním takového požadavku už provedenou mutaci nezdvojí.</p>
     </dd>
     <dt>trackedTaskLimit</dt>
     <dd>
@@ -381,18 +381,18 @@ Následující možnosti se konfigurují přímo na
     </dd>
 </dl>
 
-### Caching schémat
+### Ukládání schémat do cache
 
-Schémata katalogu i entit jsou používána velmi často – každá načtená entita má odkaz na své schéma. Zároveň je schéma
-poměrně složité a často se nemění. Klient proto cachuje schémata, která si stáhl, a sdílí je mezi session, které vidí
-stejná schémata. Cache je spravována třídou
+Schémata katalogu i entit klient potřebuje často. Každá načtená entita odkazuje na své schéma. Schémata jsou poměrně
+složitá a mění se zřídka, proto je klient po stažení ukládá do cache a sdílí mezi relacemi, které vidí stejné verze.
+Cache spravuje třída
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaEntitySchemaCache.java</SourceClass>.
 
-Session vidí schémata tak, jak vypadala při jejím otevření. Pokud session změní schéma, vidí změnu okamžitě. Ostatní
-session změnu uvidí, pokud jsou otevřeny po commitu, bez ohledu na to, který klient ji provedl. Totéž platí pro schéma,
+Relace vidí schémata ve stavu, v jakém byla při jejím otevření. Pokud v ní schéma změníte, změna je v ní vidět hned.
+Ostatní relace změnu uvidí, pokud je otevřete po commitu, bez ohledu na to, který klient ji provedl. Totéž platí pro schéma,
 které se automaticky vyvíjí při uložení nové entity.
 
-Schémata, která nebyla použita 4 hodiny, jsou z cache odstraněna.
+Pokud se schéma čtyři hodiny nepoužije, klient ho z cache odstraní.
 
 <Note type="info">
 
@@ -401,23 +401,23 @@ Pokud jej potřebujete změnit, kontaktujte nás prosím s vaším konkrétním 
 
 </Note>
 
-## SIMD bitmapové jádra
+## Jádra bitmapových operací SIMD
 
-Když evitaDB běží embedded, jeho bitmapové indexy počítají population-count a booleovské jádra za každou
-průnik, sjednocení a rozdíl dvou hustých bitmap pomocí SIMD instrukcí, pokud je možné nalézt inkubující
-[Vector API](https://openjdk.org/jeps/448) JDK. Ve výchozím nastavení se nikdy nenačítá, takže embedded aplikace,
-která chce tato jádra, spustí JVM s:
+Pokud je v JDK dostupné inkubační [Vector API](https://openjdk.org/jeps/448), vestavěná evitaDB používá
+instrukce SIMD v bitmapových indexech k počítání nastavených bitů a k logickým operacím při průniku,
+sjednocení a rozdílu dvou hustých bitmap. Modul se ve výchozím nastavení nenačítá. Pokud chcete v aplikaci
+s vestavěnou evitaDB tato jádra využít, spusťte JVM s tímto přepínačem:
 
 ```shell
 --add-modules jdk.incubator.vector
 ```
 
-JVM odpoví jediným řádkem `WARNING: Using incubator modules: jdk.incubator.vector`, kterým oznamuje
-jakýkoli inkubující modul.
+JVM ohlásí použití inkubačního modulu jediným řádkem
+`WARNING: Using incubator modules: jdk.incubator.vector`.
 
-Modul je volitelný. Pokud chybí, pokud CPU nabízí vektorové registry užší než 256 bitů, nebo pokud
-JVM běží bez optimalizujícího JIT kompilátoru, stejné aritmetické operace jsou počítány skalárním kódem,
-který produkuje identické výsledky. evitaDB vypíše při startu jeden řádek s názvem použité implementace a důvodem:
+Modul je volitelný. Pokud chybí, procesor nabízí vektorové registry užší než 256 bitů nebo JVM běží bez
+optimalizujícího kompilátoru JIT, používá evitaDB skalární kód, který vrací stejné výsledky.
+Při startu vypíše na jednom řádku, kterou implementaci použila a proč:
 
 ```
 roaring vector kernels: bitmap=vector(512-bit) array=scalar (bitmap: jdk.incubator.vector present, JIT compiler available, self-test passed; array: no usable vector implementation)
@@ -435,21 +435,21 @@ Java API obsahuje pouze dvě formy rozhraní datového modelu:
 2. <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass>
    které představuje částečnou nebo úplnou formu entity s jejími daty
 
-Obě jsou platné a snadno použitelné datové struktury, ale ani jedna nemluví jazykem vašeho business domény. Vývojáři
-obvykle preferují práci s vlastními doménovými objekty, což chápeme. Jejich aplikace by obvykle obalila
-třídy modelu evitaDB do svých doménových objektů, což by vyžadovalo zdlouhavou ruční práci.
+Obě datové struktury se používají snadno, ale nevyjadřují pojmy z vaší aplikační domény. Vývojáři proto obvykle
+dávají přednost vlastním doménovým objektům. V aplikaci by do nich běžně museli obalit modelové třídy evitaDB,
+což by vyžadovalo zdlouhavou ruční práci.
 
-Abychom tento proces usnadnili, vytvořili jsme API pro vlastní kontrakty, které vám umožní definovat vlastní doménové
-objekty a mapovat je na entity evitaDB. Modelové objekty lze použít jak pro definici schémat entit, tak pro čtení a zápis
-entit z/do databáze. Vlastní kontrakty používají knihovny [ByteBuddy](https://bytebuddy.net/#/) a [Proxycian](https://github.com/FgForrest/Proxycian)
-pro vytváření dynamických proxy vašich doménových objektů. S tím je spojen malý výkonový overhead, ale je zanedbatelný
-v porovnání s časem stráveným komunikací s databází. API je volitelné a lze jej používat paralelně se standardním API.
+Díky API pro vlastní kontrakty můžete definovat doménové objekty a mapovat je na entity evitaDB.
+Doménové objekty můžete použít k definici schémat entit i ke čtení a zápisu entit.
+Vlastní kontrakty využívají knihovny [ByteBuddy](https://bytebuddy.net/#/) a [Proxycian](https://github.com/FgForrest/Proxycian)
+k tvorbě dynamických proxy objektů. V porovnání s dobou komunikace s databází je jejich režie zanedbatelná.
+API je volitelné a můžete je používat souběžně se standardním API.
 
 ### Požadavky za běhu
 
-API pro vlastní kontrakty používá pod kapotou Java proxy, což vyžaduje přítomnost knihovny [Proxycian](https://github.com/FgForrest/Proxycian)
-na classpath za běhu. Protože je API volitelné, nechtěli jsme zvětšovat JAR evitaDB o knihovnu Proxycian. Pokud však
-vývojář chce použít API pro vlastní kontrakty, je potřeba přidat Proxycian jako závislost:
+API pro vlastní kontrakty používá proxy objekty Javy a za běhu potřebuje knihovnu [Proxycian](https://github.com/FgForrest/Proxycian)
+na classpath. Protože je API volitelné, nepřidáváme Proxycian do souboru JAR evitaDB. Pokud chcete vlastní kontrakty
+používat, přidejte knihovnu jako závislost:
 
 ```xml
 <dependency>
@@ -459,8 +459,8 @@ vývojář chce použít API pro vlastní kontrakty, je potřeba přidat Proxyci
 </dependency>
 ```
 
-a také, pokud aplikace používá [Java Moduly](https://www.oracle.com/corporate/features/understanding-java-9-modules.html),
-je potřeba použít parametr `--add-modules`
+Pokud aplikace používá [moduly Javy](https://www.oracle.com/corporate/features/understanding-java-9-modules.html),
+přidejte také přepínač `--add-modules`:
 
 ```shell
 --add-modules proxycian.bytebuddy
@@ -468,12 +468,12 @@ je potřeba použít parametr `--add-modules`
 
 ### Definice schématu
 
-Definice schématu se provádí anotací doménového objektu pomocí anotací z balíčku <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation</SourceClass> a je
-podrobně popsána v [kapitole o schema API](../api/schema-api.md#deklarativní-definice-schématu).
+Schéma definujete pomocí anotací doménového objektu z balíčku <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation</SourceClass>.
+Podrobnosti najdete v [kapitole o API pro správu schématu](../api/schema-api.md#deklarativní-definice-schématu).
 
 ### Načítání entit
 
-Entitu ve formě vlastního kontraktu lze načíst z databáze pomocí dedikovaných metod na
+Entitu ve formě vlastního kontraktu načtete z databáze k tomu určenými metodami
 rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass>:
 
 <SourceCodeTabs requires="/documentation/user/en/use/connectors/examples/selective-imports.java,/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java,/documentation/user/en/use/connectors/examples/brand-collection-setup.java,documentation/user/en/use/api/example/declarative-schema-definition.java" langSpecificTabOnly local>
@@ -493,7 +493,7 @@ Načítání entit pouze pro čtení je podrobně popsáno v [kapitole o read AP
 
 ### Zápis entit
 
-Entitu ve formě vlastního kontraktu lze zapsat do databáze pomocí dedikovaných metod na
+Entitu ve formě vlastního kontraktu zapíšete do databáze k tomu určenými metodami
 rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass>:
 
 <SourceCodeTabs requires="/documentation/user/en/use/connectors/examples/selective-imports.java,/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java,/documentation/user/en/use/connectors/examples/brand-collection-setup.java,documentation/user/en/use/api/example/declarative-schema-definition.java" langSpecificTabOnly local>
@@ -506,17 +506,17 @@ Zápis dat pomocí vlastních kontraktů je podrobně popsán v [kapitole o writ
 
 ### Doporučení pro modelování dat
 
-Můžete definovat jedno rozhraní jak pro čtení, tak zápis dat v evitaDB. Nicméně doporučujeme oddělit rozhraní pro čtení a zápis a používat pro tyto účely různé instance datových objektů. Jinými slovy, řídit se podobnými principy, na kterých je postavena i samotná evitaDB. Ačkoliv se to může na začátku zdát složitější,
-v dlouhodobém horizontu se to vyplatí. Důvody pro toto doporučení jsou:
+Pro čtení i zápis v evitaDB můžete použít jedno rozhraní. Doporučujeme ale rozhraní oddělit a pro každý účel použít jiné instance datových objektů, podobně jako to dělá samotná evitaDB. Zpočátku se to může zdát složitější,
+časem ale oceníte dvě výhody:
 
 1. instance pro čtení zůstávají neměnné a lze je bezpečně sdílet mezi vlákny a cachovat ve sdílené paměti
-2. rozhraní pro čtení není zaneseno metodami, které nejsou potřeba pro čtení dat, a zůstává čisté a jednoduché.
+2. rozhraní pro čtení obsahuje pouze metody potřebné ke čtení dat a zůstává jednoduché.
 
-Tento princip nazýváme "sealed/open" a funguje následovně:
+Tomuto principu říkáme „sealed/open“:
 
 #### 1. definujte rozhraní pouze pro čtení
 
-Definujete rozhraní nebo třídu s final poli, která jsou inicializována v konstruktoru:
+Definujte rozhraní nebo třídu s poli final, která inicializujete v konstruktoru:
 
 <SourceCodeTabs requires="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
 
@@ -560,5 +560,5 @@ Nyní můžeme výše popsaná rozhraní použít následujícím způsobem:
 
 </SourceCodeTabs>
 
-Princip sealed/open je trochu složitější než naivní přístup s jedním rozhraním pro čtení i zápis dat, ale jasně odděluje scénáře čtení a zápisu a umožňuje vám udržet kontrolu nad mutacemi a jejich viditelností v multithreadovém prostředí.
+Princip sealed/open je o něco složitější než jedno rozhraní pro čtení i zápis. Odděluje však obě operace a umožňuje vám řídit, jak se mutace provádějí a kdy je vidí ostatní vlákna.
 </LS>

@@ -8,37 +8,35 @@ preferredLang: evitaql
 translated: 'true'
 commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
 ---
-Hierarchické filtrování lze použít pouze na entity [označené jako hierarchické](../../use/data-model.md#hierarchické-umístění)
-nebo na entity, které [odkazují](../../use/data-model.md#reference) na tyto hierarchické entity. Hierarchické filtrování
-umožňuje filtrovat všechny přímé nebo tranzitivní potomky daného uzlu hierarchie, nebo entity, které jsou přímo nebo
-tranzitivně propojené s požadovaným uzlem hierarchie nebo jeho potomky. Filtrování umožňuje vyloučit (skrýt) určité části
-stromu z vyhodnocení, což může být užitečné v situaci, kdy by měla být část obchodu (dočasně) skryta
-před (některými) klienty.
+Filtrování podle hierarchie lze použít pouze na entity [označené jako hierarchické](../../use/data-model.md#hierarchické-umístění)
+nebo na entity, které na ně [odkazují](../../use/data-model.md#reference). Můžete tak vyhledat všechny přímé či nepřímé
+potomky daného uzlu nebo entity, které přímo či nepřímo souvisejí s daným uzlem nebo jeho potomky. Z vyhodnocení dotazu
+můžete také vynechat celé části stromu. To se hodí, když chcete část obchodu třeba dočasně skrýt před některými
+zákazníky.
 
-Kromě filtrování existují v dotazu [rozšíření požadavků](../requirements/hierarchy.md), která umožňují
-vypočítat data pro vykreslení (dynamických nebo statických) menu, která popisují hierarchický kontext požadovaný v dotazu.
+Dotaz může kromě filtru obsahovat i [rozšíření požadavků](../requirements/hierarchy.md). Ta připraví data pro vykreslení
+statického nebo dynamického menu odpovídajícího části hierarchie vybrané v dotazu.
 
-**Typické případy použití související s hierarchickými omezeními:**
+**K čemu se omezení pro práci s hierarchií běžně používají**
 
-- [vypsání produktů v kategorii](../../solve/render-products-in-category.md)
+- [výpis produktů v kategorii](../../solve/render-products-in-category.md)
 - [vykreslení menu kategorií](../../solve/render-category-menu.md)
-- [vypsání kategorií pro produkty konkrétní značky](../../solve/render-products-in-brand.md)
+- [výpis kategorií pro produkty konkrétní značky](../../solve/render-products-in-brand.md)
 
 <Note type="warning">
-V celém dotazu může být maximálně jedno jediné omezení filtru `hierarchyWithin` nebo `hierarchyRoot`.
+Omezení `hierarchyWithin` a `hierarchyRoot` se v celém dotazu smějí dohromady objevit nejvýše jednou.
 </Note>
 
-## Hierarchy within
+## hierarchyWithin
 
 Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/HierarchyWithin.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/HierarchyWithin.cs</SourceClass> </LS>
-vám umožňuje omezit hledání pouze na ty entity, které jsou součástí stromu hierarchie začínajícího kořenovým
-uzlem identifikovaným prvním argumentem tohoto omezení. V e-commerce systémech je typickým zástupcem
-hierarchické entity *kategorie*, která bude použita ve všech našich příkladech. Příklady v této kapitole se zaměří
-na kategorii *Příslušenství* v našem [demo datasetu](../../get-started/query-our-dataset.md) s následujícím rozložením:
+omezí hledání na entity v podstromu, jehož kořen určuje první argument omezení. Typickou hierarchickou entitou
+v e-commerce je *kategorie*, kterou používáme ve všech příkladech. V této kapitole budeme pracovat s kategorií
+*Příslušenství* z našich [ukázkových dat](../../get-started/query-our-dataset.md). Má tuto strukturu:
 
-![Accessories category listing](../../../en/query/filtering/assets/accessories-category-listing.png "Accessories category listing")
+![Strom kategorie Příslušenství](../../../en/query/filtering/assets/accessories-category-listing.png "Accessories category listing")
 
-### Self
+### Filtrování hierarchických entit
 
 ```evitaql-syntax
 hierarchyWithin(
@@ -50,33 +48,32 @@ hierarchyWithin(
 <dl>
     <dt>filterConstraint:any!</dt>
     <dd>
-        jedno povinné omezení filtru, které identifikuje **jeden nebo více** uzlů hierarchie, které fungují jako kořeny hierarchie;
-        více omezení musí být uzavřeno do [AND](../logical.md#and) / [OR](../logical.md#or) kontejnerů
+        jedno povinné omezení, které určuje **jeden nebo více** uzlů sloužících jako kořeny pro vyhodnocení filtru.
+        Pokud potřebujete více omezení, seskupte je pomocí [AND](../logical.md#and) nebo [OR](../logical.md#or)
     </dd>
     <dt>filterConstraint:(directRelation|having|excluding|excludingRoot)*</dt>
     <dd>
-        volitelná omezení umožňují zúžit rozsah hierarchie;
-        žádné nebo všechna omezení mohou být přítomna:
+        volitelná omezení zužují rozsah hierarchie. Můžete použít libovolnou kombinaci nebo je všechna vynechat:
         <ul>
-            <li>[directRelation](#direct-relation)</li>
+            <li>[directRelation](#directrelation)</li>
             <li>[having](#having)</li>
             <li>[excluding](#excluding)</li>
-            <li>[excludingRoot](#excluding-root)</li>
+            <li>[excludingRoot](#excludingroot)</li>
         </ul>
     </dd>
 </dl>
 
-Nejpřímější použití je filtrování samotných hierarchických entit.
+Nejjednodušším případem je filtrování samotných hierarchických entit.
 
-Pro vypsání všech vnořených kategorií kategorie *Příslušenství* použijte tento dotaz:
+Všechny podkategorie kategorie *Příslušenství* vypíšete tímto dotazem:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Transitive category listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-simple.evitaql)
+[Výpis kategorií včetně nepřímých potomků](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-simple.evitaql)
 
 </SourceCodeTabs>
 
-... a v odpovědi byste měli získat o něco více než jednu stránku kategorií.
+Dotaz by měl vrátit o něco více než jednu stránku kategorií.
 
 <Note type="info">
 
@@ -87,67 +84,67 @@ Pro vypsání všech vnořených kategorií kategorie *Příslušenství* použi
 
 <LS to="e,j,c">
 
-<MDInclude>[Single root hierarchy example](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-simple.evitaql.md)</MDInclude>
+<MDInclude>[Příklad hierarchie s jedním kořenem](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-simple.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Single root hierarchy example](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-simple.graphql.json.md)</MDInclude>
+<MDInclude>[Příklad hierarchie s jedním kořenem](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-simple.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Single root hierarchy example](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-simple.rest.json.md)</MDInclude>
+<MDInclude>[Příklad hierarchie s jedním kořenem](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-simple.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
-První argument určuje, že filtr cílí na atributy entity `Category`. V tomto příkladu jsme použili
-[attributeEquals](comparable.md#atribut-rovný) pro unikátní atribut `code`, ale můžete vybrat kategorii
-podle lokalizovaného atributu `url` (ale pak musíte také zadat omezení [entityLocaleEquals](locale.md#entity-locale-equals)
-pro určení správného jazyka), nebo použít [entityPrimaryKeyInSet](constant.md#entity-primary-key-in-set)
-a předat primární klíč kategorie.
+První argument určuje, že filtr cílí na atributy entity `Category`. V příkladu filtrujeme podle unikátního
+atributu `code` pomocí [attributeEquals](comparable.md#shoda-hodnoty-atributu). Kategorii můžete vybrat také podle
+lokalizovaného atributu `url`. V tom případě zadejte jazyk omezením [entityLocaleEquals](locale.md#entity-locale-equals).
+Další možností je předat primární klíč kategorie omezení
+[entityPrimaryKeyInSet](constant.md#primární-klíč-entity-v-množině).
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Může omezení filtru rodičovského uzlu odpovídat více uzlům?
+##### Může filtr vybrat více kořenových uzlů?
 
 </NoteTitle>
 
-Ano, může. Ačkoliv je to zjevně okrajový případ, je to možné. Tento dotaz:
+Ano, i když jde o okrajový případ. Podívejte se na tento dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Multiple category listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-multi.evitaql)
+[Výpis pro více kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-multi.evitaql)
 
 </SourceCodeTabs>
 
-... vrátí všechny podkategorie *Bezdrátová sluchátka* a *Drátová sluchátka* a jejich podkategorie:
+Dotaz vrátí kategorie *Bezdrátová sluchátka* a *Drátová sluchátka* i všechny jejich podkategorie:
 
 <LS to="e,j,c">
 
-<MDInclude>[Multi-root hierarchy example](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-multi.evitaql.md)</MDInclude>
+<MDInclude>[Příklad hierarchie s více kořeny](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-multi.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Multi-root hierarchy example](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-multi.graphql.json.md)</MDInclude>
+<MDInclude>[Příklad hierarchie s více kořeny](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-multi.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Multi-root hierarchy example](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-multi.rest.json.md)</MDInclude>
+<MDInclude>[Příklad hierarchie s více kořeny](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-multi.rest.json.md)</MDInclude>
 
 </LS>
 
-![Accessories category listing](../../../en/query/filtering/assets/accessories-category-listing-multi.png "Accessories category listing")
+![Strom kategorie Příslušenství s více vybranými uzly](../../../en/query/filtering/assets/accessories-category-listing-multi.png "Accessories category listing")
 
 </Note>
 
@@ -164,42 +161,41 @@ hierarchyWithin(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        povinný název [referenčního schématu](../../use/schema.md#reference) dotazované entity, které představuje
-        vztah k hierarchickému typu entity; vaše entita může cílit na různé hierarchické entity v různých typech referencí,
-        nebo může cílit na stejnou hierarchickou entitu prostřednictvím více sémanticky odlišných referencí, a proto se používá název reference místo cílového typu entity.
+        povinný název [schématu reference](../../use/schema.md#reference), kterou dotazovaná entita odkazuje na
+        hierarchický typ entity. Různé reference mohou odkazovat na různé hierarchické entity. Na stejnou entitu
+        může vést i několik referencí s různým významem. Proto se zadává název reference místo cílového typu entity
     </dd>
     <dt>filterConstraint:any!</dt>
     <dd>
-        jedno povinné omezení filtru, které identifikuje **jeden nebo více** uzlů hierarchie, které fungují jako kořeny hierarchie;
-        více omezení musí být uzavřeno do [AND](../logical.md#and) / [OR](../logical.md#or) kontejnerů
+        jedno povinné omezení, které určuje **jeden nebo více** uzlů sloužících jako kořeny pro vyhodnocení filtru.
+        Pokud potřebujete více omezení, seskupte je pomocí [AND](../logical.md#and) nebo [OR](../logical.md#or)
     </dd>
     <dt>filterConstraint:(directRelation|having|excluding|excludingRoot)*</dt>
     <dd>
-        volitelná omezení umožňují zúžit rozsah hierarchie;
-        žádné nebo všechna omezení mohou být přítomna:
+        volitelná omezení zužují rozsah hierarchie. Můžete použít libovolnou kombinaci nebo je všechna vynechat:
         <ul>
-            <li>[directRelation](#direct-relation)</li>
+            <li>[directRelation](#directrelation)</li>
             <li>[having](#having)</li>
             <li>[excluding](#excluding)</li>
-            <li>[excludingRoot](#excluding-root)</li>
+            <li>[excludingRoot](#excludingroot)</li>
         </ul>
     </dd>
 </dl>
 
 Omezení `hierarchyWithin` lze použít také pro entity, které přímo odkazují na hierarchický typ entity.
-Nejčastějším případem z e-commerce světa je produkt, který je přiřazen do jedné nebo více kategorií. Pro vypsání všech
-produktů v kategorii *Příslušenství* v našem [demo datasetu](../../get-started/query-our-dataset.md) použijeme následující dotaz:
+V e-commerce jde nejčastěji o produkt přiřazený do jedné nebo více kategorií. Všechny produkty v kategorii
+*Příslušenství* z našich [ukázkových dat](../../get-started/query-our-dataset.md) vypíšete tímto dotazem:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Product listing from *Accessories* category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-simple.evitaql)
+[Výpis produktů z kategorie *Příslušenství*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-simple.evitaql)
 
 </SourceCodeTabs>
 
-Produkty přiřazené do dvou nebo více podkategorií kategorie *Příslušenství* se v odpovědi objeví pouze jednou (na rozdíl
-od toho, co byste mohli očekávat, pokud máte zkušenosti s SQL).
+Produkty přiřazené do dvou nebo více podkategorií kategorie *Příslušenství* se ve výsledku objeví jen jednou, což vás
+může překvapit, pokud jste zvyklí na SQL.
 
-Dotaz vrací první stránku z celkových 26 stránek položek.
+Dotaz vrací první z celkem 26 stránek výsledků.
 
 <Note type="info">
 
@@ -211,43 +207,41 @@ Dotaz vrací první stránku z celkových 26 stránek položek.
 
 <LS to="e,j,c">
 
-<MDInclude>[Product listing from *Accessories* category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-simple.evitaql.md)</MDInclude>
+<MDInclude>[Výpis produktů z kategorie *Příslušenství*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-simple.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Product listing from *Accessories* category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-simple.graphql.json.md)</MDInclude>
+<MDInclude>[Výpis produktů z kategorie *Příslušenství*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-simple.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Product listing from *Accessories* category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-simple.rest.json.md)</MDInclude>
+<MDInclude>[Výpis produktů z kategorie *Příslušenství*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-simple.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
-Omezení filtru kategorie určuje podmínku, která cílí na referencovanou entitu (tj. atributy kategorie,
-reference kategorie). V současné době není možné zadat omezení filtru, které by zohledňovalo produktovou
-referenci vedoucí do její kategorie. [Problém #105](https://github.com/FgForrest/evitaDB/issues/105) je plánován
-k vyřešení tohoto nedostatku.
+Filtr kategorie vyhodnocuje podmínku na referencované entitě, tedy nad atributy a referencemi kategorie.
+Zatím nelze zadat podmínku pro samotnou referenci z produktu na kategorii. Doplnění této možnosti řeší
+[úloha #105](https://github.com/FgForrest/evitaDB/issues/105).
 
-## Hierarchy within root
+## hierarchyWithinRoot
 
 Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/HierarchyWithinRoot.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/HierarchyWithinRoot.cs</SourceClass></LS>
-vám umožňuje omezit hledání pouze na ty entity, které jsou součástí celého stromu hierarchie. V e-commerce
-systémech je typickým zástupcem hierarchické entity *kategorie*, která bude použita ve všech našich příkladech.
+omezí hledání na entity v celém stromu. Typickou hierarchickou entitou v e-commerce je *kategorie*, kterou používáme
+ve všech příkladech.
 
-Jediný rozdíl oproti [omezení hierarchyWithin](#hierarchy-within) je, že nepřijímá specifikaci kořenového uzlu.
-Protože evitaDB umožňuje více kořenových uzlů ve vaší hierarchii entit, může být užitečné si představit,
-že existuje neviditelný "virtuální" horní kořen nad všemi horními uzly (jejichž vlastnost `parent` zůstává `NULL`),
-které máte ve své hierarchii entit, a tento virtuální horní kořen je cílem tohoto omezení.
+Jediný rozdíl oproti [omezení hierarchyWithin](#hierarchywithin) spočívá v tom, že kořenový uzel nezadáváte.
+V evitaDB může mít hierarchie více kořenových uzlů. Nad všemi těmito uzly (jejichž vlastnost `parent` zůstává `NULL`)
+si představte neviditelný „virtuální“ kořen, na který toto omezení cílí.
 
-![Root categories listing](../../../en/query/filtering/assets/category-listing.png "Root categories listing")
+![Výpis kořenových kategorií](../../../en/query/filtering/assets/category-listing.png "Root categories listing")
 
-### Self
+### Filtrování hierarchických entit
 
 ```evitaql-syntax
 hierarchyWithinRoot(
@@ -258,27 +252,25 @@ hierarchyWithinRoot(
 <dl>
     <dt>filterConstraint:(directRelation|having|excluding)*</dt>
     <dd>
-        volitelná omezení umožňují zúžit rozsah hierarchie;
-        žádné nebo všechna omezení mohou být přítomna:
+        volitelná omezení zužují rozsah hierarchie. Můžete použít libovolnou kombinaci nebo je všechna vynechat:
         <ul>
-            <li>[directRelation](#direct-relation)</li>
+            <li>[directRelation](#directrelation)</li>
             <li>[having](#having)</li>
             <li>[excluding](#excluding)</li>
         </ul>
     </dd>
 </dl>
 
-Omezení `hierarchyWithinRoot`, které cílí na kolekci `Category`, vrací všechny kategorie kromě těch,
-které by ukazovaly na neexistující rodičovské uzly. Takové uzly hierarchie se nazývají [sirotci](../../use/schema.md#osiřelé-uzly-hierarchie)
-a nevyhovují žádnému dotazu na hierarchii.
+Omezení `hierarchyWithinRoot` nad kolekcí `Category` vrátí všechny kategorie kromě těch, které odkazují na neexistující
+rodičovský uzel. Těmto [osiřelým uzlům](../../use/schema.md#osiřelé-uzly-hierarchie) neodpovídá žádný dotaz na hierarchii.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Category listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-simple.evitaql)
+[Výpis kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-simple.evitaql)
 
 </SourceCodeTabs>
 
-Dotaz vrací první stránku z celkových 2 stránek položek.
+Dotaz vrací první ze dvou stránek výsledků.
 
 <Note type="info">
 
@@ -290,19 +282,19 @@ Dotaz vrací první stránku z celkových 2 stránek položek.
 
 <LS to="e,j,c">
 
-<MDInclude>[Category listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-simple.evitaql.md)</MDInclude>
+<MDInclude>[Výpis kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-simple.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Category listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-simple.graphql.json.md)</MDInclude>
+<MDInclude>[Výpis kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-simple.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Category listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-simple.rest.json.md)</MDInclude>
+<MDInclude>[Výpis kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-simple.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -320,16 +312,15 @@ hierarchyWithinRoot(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        povinný název [referenčního schématu](../../use/schema.md#reference) dotazované entity, které představuje
-        vztah k hierarchickému typu entity; vaše entita může cílit na různé hierarchické entity v různých typech referencí,
-        nebo může cílit na stejnou hierarchickou entitu prostřednictvím více sémanticky odlišných referencí, a proto se používá název reference místo cílového typu entity.
+        povinný název [schématu reference](../../use/schema.md#reference), kterou dotazovaná entita odkazuje na
+        hierarchický typ entity. Různé reference mohou odkazovat na různé hierarchické entity. Na stejnou entitu
+        může vést i několik referencí s různým významem. Proto se zadává název reference místo cílového typu entity
     </dd>
     <dt>filterConstraint:(having|excluding)*</dt>
     <dd>
-        volitelná omezení umožňují zúžit rozsah hierarchie;
-        žádné nebo všechna omezení mohou být přítomna:
+        volitelná omezení zužují rozsah hierarchie. Můžete použít libovolnou kombinaci nebo je všechna vynechat:
         <ul>
-            <li>[directRelation](#direct-relation)</li>
+            <li>[directRelation](#directrelation)</li>
             <li>[having](#having)</li>
             <li>[excluding](#excluding)</li>
         </ul>
@@ -337,20 +328,20 @@ hierarchyWithinRoot(
 </dl>
 
 Omezení `hierarchyWithinRoot` lze použít také pro entity, které přímo odkazují na hierarchický typ entity.
-Nejčastějším případem z e-commerce světa je produkt, který je přiřazen do jedné nebo více kategorií. Pro vypsání všech
-produktů přiřazených do jakékoli kategorie v našem [demo datasetu](../../get-started/query-our-dataset.md) použijeme následující dotaz:
+V e-commerce jde nejčastěji o produkt přiřazený do jedné nebo více kategorií. Všechny produkty, které v našich
+[ukázkových datech](../../get-started/query-our-dataset.md) patří do některé z kategorií, vypíšete tímto dotazem:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Product listing assigned to a category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-reference-simple.evitaql)
+[Výpis produktů přiřazených do některé z kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-reference-simple.evitaql)
 
 </SourceCodeTabs>
 
-Produkty přiřazené pouze do jedné [sirotčí kategorie](../../use/schema.md#osiřelé-uzly-hierarchie) budou v
-výsledku chybět. Produkty přiřazené do dvou nebo více kategorií se v odpovědi objeví pouze jednou (na rozdíl od toho,
-co byste mohli očekávat, pokud máte zkušenosti s SQL).
+Produkty přiřazené jen do jedné [osiřelé kategorie](../../use/schema.md#osiřelé-uzly-hierarchie) ve výsledku chybí.
+Produkty přiřazené do dvou nebo více kategorií se ve výsledku objeví jen jednou, což vás může překvapit, pokud jste
+zvyklí na SQL.
 
-Dotaz vrací první stránku z celkových 212 stránek položek:
+Dotaz vrací první z celkem 212 stránek výsledků:
 
 <Note type="info">
 
@@ -362,44 +353,45 @@ Dotaz vrací první stránku z celkových 212 stránek položek:
 
 <LS to="e,j,c">
 
-<MDInclude>[Product listing assigned to a category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-reference-simple.evitaql.md)</MDInclude>
+<MDInclude>[Výpis produktů přiřazených do některé z kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-reference-simple.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Product listing assigned to a category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-reference-simple.graphql.json.md)</MDInclude>
+<MDInclude>[Výpis produktů přiřazených do některé z kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-reference-simple.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Product listing assigned to a category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-reference-simple.rest.json.md)</MDInclude>
+<MDInclude>[Výpis produktů přiřazených do některé z kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-root-reference-simple.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
-## Direct relation
+## directRelation
 
 Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/HierarchyDirectRelation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/HierarchyDirectRelation.cs</SourceClass></LS>
-je omezení, které lze použít pouze v rámci nadřazených omezení `hierarchyWithin` nebo `hierarchyWithinRoot`. Jinde
-nedává smysl, protože mění výchozí chování těchto omezení. Hierarchická omezení vracejí
-všechny potomky hierarchie rodičovského uzlu nebo entity, které jsou s nimi přímo nebo tranzitivně propojené, včetně samotného rodičovského uzlu. Pokud je použito `directRelation` jako podřízené omezení, toto chování se změní a jsou vráceni pouze přímí potomci nebo přímo odkazující entity.
+lze použít jen uvnitř `hierarchyWithin` nebo `hierarchyWithinRoot`, protože mění jejich výchozí chování.
+Hierarchický filtr běžně zahrne samotný rodičovský uzel a všechny jeho potomky, případně entity, které s těmito uzly
+souvisejí přímo či nepřímo. S omezením `directRelation` filtr vrátí jen přímé potomky nebo entity, které odkazují
+přímo na rodičovský uzel.
 
 ```evitaql-syntax
 directRelation()
 ```
 
-### Self
+### Filtrování hierarchických entit
 
-Pokud hierarchické omezení cílí na hierarchickou entitu, `directRelation` způsobí, že budou vráceny pouze děti přímého
-rodičovského uzlu. V případě omezení `hierarchyWithinRoot` je rodičem neviditelný "virtuální"
-horní kořen – takže jsou vráceny pouze kategorie nejvyšší úrovně.
+Při filtrování hierarchických entit vrátí `directRelation` jen přímé potomky vybraného rodičovského uzlu.
+U omezení `hierarchyWithinRoot` je rodičem neviditelný „virtuální“ kořen, takže výsledek obsahuje jen kategorie
+nejvyšší úrovně.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Top categories listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-top-categories.evitaql)
+[Výpis kategorií nejvyšší úrovně](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-top-categories.evitaql)
 
 </SourceCodeTabs>
 
@@ -413,29 +405,29 @@ horní kořen – takže jsou vráceny pouze kategorie nejvyšší úrovně.
 
 <LS to="e,j,c">
 
-<MDInclude>[Top categories listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-top-categories.evitaql.md)</MDInclude>
+<MDInclude>[Výpis kategorií nejvyšší úrovně](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-top-categories.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Top categories listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-top-categories.graphql.json.md)</MDInclude>
+<MDInclude>[Výpis kategorií nejvyšší úrovně](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-top-categories.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Top categories listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-top-categories.rest.json.md)</MDInclude>
+<MDInclude>[Výpis kategorií nejvyšší úrovně](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-top-categories.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
-V případě `hierarchyWithin` bude výsledek obsahovat přímé děti filtrované kategorie (nebo kategorií).
+U `hierarchyWithin` výsledek obsahuje přímé podkategorie vybrané kategorie či kategorií.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Accessories children categories listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-direct-categories.evitaql)
+[Výpis přímých podkategorií kategorie *Příslušenství*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-direct-categories.evitaql)
 
 </SourceCodeTabs>
 
@@ -448,19 +440,19 @@ V případě `hierarchyWithin` bude výsledek obsahovat přímé děti filtrovan
 
 <LS to="e,j,c">
 
-<MDInclude>[Accessories children categories listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-direct-categories.evitaql.md)</MDInclude>
+<MDInclude>[Výpis přímých podkategorií kategorie *Příslušenství*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-direct-categories.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Accessories children categories listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-direct-categories.graphql.json.md)</MDInclude>
+<MDInclude>[Výpis přímých podkategorií kategorie *Příslušenství*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-direct-categories.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Accessories children categories listing](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-direct-categories.rest.json.md)</MDInclude>
+<MDInclude>[Výpis přímých podkategorií kategorie *Příslušenství*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-direct-categories.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -468,31 +460,31 @@ V případě `hierarchyWithin` bude výsledek obsahovat přímé děti filtrovan
 
 ### Referencovaná entita
 
-Pokud hierarchické omezení cílí na nehierarchickou entitu, která odkazuje na hierarchickou (typický příklad je
-produkt přiřazený do kategorie), lze ji použít pouze v nadřazeném omezení `hierarchyWithin`.
+Pokud filtrujete nehierarchické entity, které odkazují na hierarchické (typicky produkty přiřazené do kategorií),
+lze toto omezení použít jen uvnitř `hierarchyWithin`.
 
-V případě `hierarchyWithinRoot` omezení `directRelation` nedává smysl, protože žádná entita nemůže být přiřazena
-k "virtuálnímu" hornímu rodičovskému kořeni.
+Uvnitř `hierarchyWithinRoot` nemá omezení `directRelation` smysl, protože žádná entita nemůže odkazovat přímo
+na „virtuální“ kořen.
 
-Můžeme tedy vypsat pouze produkty, které jsou přímo přiřazeny ke konkrétní kategorii – pokud se pokusíme vypsat produkty,
-které mají přiřazenou kategorii *Příslušenství*:
-
-<SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
-
-[Products directly assigned to Accessories category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-direct-categories.evitaql)
-
-</SourceCodeTabs>
-
-... dostaneme prázdný výsledek. Neexistují žádné produkty přímo přiřazené ke kategorii *Příslušenství*, všechny odkazují
-na některou z jejích podkategorií. Zkusme podkategorii *Chytré hodinky*:
+Můžeme tedy vypsat jen produkty přiřazené přímo do konkrétní kategorie. Zkusme vypsat produkty přiřazené přímo
+do kategorie *Příslušenství*:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Products directly assigned to Smartwatches category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-direct-categories-smart.evitaql)
+[Produkty přiřazené přímo do kategorie *Příslušenství*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-direct-categories.evitaql)
 
 </SourceCodeTabs>
 
-... a získáme seznam všech produktů přímo přiřazených ke kategorii *Chytré hodinky*.
+Výsledek je prázdný. Přímo do kategorie *Příslušenství* nepatří žádný produkt, všechny odkazují na některou z jejích
+podkategorií. Zkusme podkategorii *Chytré hodinky*:
+
+<SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
+
+[Produkty přiřazené přímo do kategorie *Chytré hodinky*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-direct-categories-smart.evitaql)
+
+</SourceCodeTabs>
+
+Dotaz vrátí všechny produkty přiřazené přímo do kategorie *Chytré hodinky*.
 
 <Note type="info">
 
@@ -503,72 +495,72 @@ na některou z jejích podkategorií. Zkusme podkategorii *Chytré hodinky*:
 
 <LS to="e,j,c">
 
-<MDInclude>[Product directly assigned to Smartwatches category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-direct-categories-smart.evitaql.md)</MDInclude>
+<MDInclude>[Produkty přiřazené přímo do kategorie *Chytré hodinky*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-direct-categories-smart.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Product directly assigned to Smartwatches category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-direct-categories-smart.graphql.json.md)</MDInclude>
+<MDInclude>[Produkty přiřazené přímo do kategorie *Chytré hodinky*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-direct-categories-smart.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Product directly assigned to Smartwatches category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-direct-categories-smart.rest.json.md)</MDInclude>
+<MDInclude>[Produkty přiřazené přímo do kategorie *Chytré hodinky*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-direct-categories-smart.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
-## Excluding root
+## excludingRoot
 
 Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/HierarchyExcludingRoot.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/HierarchyExcludingRoot.cs</SourceClass></LS>
-je omezení, které lze použít pouze v rámci nadřazených omezení `hierarchyWithin` nebo `hierarchyWithinRoot`. Jinde
-nedává smysl, protože mění výchozí chování těchto omezení. Hierarchická omezení vracejí
-všechny potomky hierarchie rodičovského uzlu nebo entity, které jsou s nimi přímo nebo tranzitivně propojené, včetně samotného rodičovského uzlu. Pokud je použito `excludingRoot` jako podřízené omezení, toto chování se změní a samotný rodičovský uzel nebo entity přímo související s tímto uzlem jsou z výsledku vyloučeny.
+lze použít jen uvnitř `hierarchyWithin` nebo `hierarchyWithinRoot`, protože mění jejich výchozí chování.
+Hierarchický filtr běžně zahrne samotný rodičovský uzel a všechny jeho potomky, případně entity, které s těmito uzly
+souvisejí přímo či nepřímo. Omezení `excludingRoot` z výsledku vynechá samotný rodičovský uzel, případně entity,
+které na něj přímo odkazují.
 
 ```evitaql-syntax
 excludingRoot()
 ```
 
-### Self
+### Filtrování hierarchických entit
 
-Pokud hierarchické omezení cílí na hierarchickou entitu, `excludingRoot` vynechá požadovaný rodičovský uzel z výsledku.
-V případě omezení `hierarchyWithinRoot` je rodičem neviditelný "virtuální" horní kořen a toto
-omezení nedává smysl.
+Při filtrování hierarchických entit vynechá `excludingRoot` z výsledku vybraný rodičovský uzel.
+U omezení `hierarchyWithinRoot` je rodičem neviditelný „virtuální“ kořen, takže toto omezení nemá smysl.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Category listing excluding parent](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding-root.evitaql)
+[Výpis kategorií bez rodičovské kategorie](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding-root.evitaql)
 
 </SourceCodeTabs>
 
-Jak vidíme, požadovaná rodičovská kategorie *Příslušenství* je z výsledku vyloučena.
+Rodičovská kategorie *Příslušenství* ve výsledku chybí.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam všech podkategorií kategorie *Příslušenství* kromě samotné kategorie *Příslušenství*
+##### Seznam podkategorií kategorie *Příslušenství* bez samotné rodičovské kategorie
 
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Category listing excluding parent](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding-root.evitaql.md)</MDInclude>
+<MDInclude>[Výpis kategorií bez rodičovské kategorie](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding-root.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Category listing excluding parent](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding-root.graphql.json.md)</MDInclude>
+<MDInclude>[Výpis kategorií bez rodičovské kategorie](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding-root.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Category listing excluding parent](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding-root.rest.json.md)</MDInclude>
+<MDInclude>[Výpis kategorií bez rodičovské kategorie](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding-root.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -576,76 +568,74 @@ Jak vidíme, požadovaná rodičovská kategorie *Příslušenství* je z výsle
 
 ### Referencovaná entita
 
-Pokud hierarchické omezení cílí na nehierarchickou entitu, která odkazuje na hierarchickou (typický příklad je
-produkt přiřazený do kategorie), lze omezení `excludingRoot` použít pouze v nadřazeném omezení `hierarchyWithin`.
+Pokud filtrujete nehierarchické entity, které odkazují na hierarchické (typicky produkty přiřazené do kategorií),
+lze omezení `excludingRoot` použít jen uvnitř `hierarchyWithin`.
 
-V případě `hierarchyWithinRoot` omezení `excludingRoot` nedává smysl, protože žádná entita nemůže být přiřazena
-k "virtuálnímu" hornímu rodičovskému kořeni.
+Uvnitř `hierarchyWithinRoot` nemá omezení `excludingRoot` smysl, protože žádná entita nemůže odkazovat přímo
+na „virtuální“ kořen.
 
-Protože jsme zjistili, že kategorie *Příslušenství* nemá přímo přiřazené produkty, přítomnost omezení `excludingRoot`
-by výsledek dotazu nijak neovlivnila. Proto zvolíme kategorii *Klávesnice* pro náš příklad. Když vypíšeme všechny produkty
-v kategorii *Klávesnice* pomocí omezení `hierarchyWithin`, získáme **20 položek**. Pokud použijeme omezení `excludingRoot`:
+Přímo do kategorie *Příslušenství* nepatří žádný produkt, takže omezení `excludingRoot` by výsledek nijak nezměnilo.
+Pro příklad proto zvolíme kategorii *Klávesnice*. Když vypíšeme všechny produkty v této kategorii pomocí omezení
+`hierarchyWithin`, získáme **20 položek**. Podívejme se, co se stane po přidání omezení `excludingRoot`:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Products in subcategories of Keyboard category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-excluding-root.evitaql)
+[Produkty v podkategoriích kategorie *Klávesnice*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-excluding-root.evitaql)
 
 </SourceCodeTabs>
 
-... získáme pouze **4 položky**, což znamená, že 16 bylo přiřazeno přímo ke kategorii *Klávesnice* a pouze 4 byly
-přiřazeny ke kategorii *Exotické klávesnice*:
+Výsledek obsahuje jen **4 položky**. Šestnáct produktů patřilo přímo do kategorie *Klávesnice* a čtyři do podkategorie
+*Exotické klávesnice*:
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam všech produktů souvisejících s podkategoriemi kategorie *Klávesnice* kromě samotné kategorie *Klávesnice*
+##### Seznam produktů z podkategorií kategorie *Klávesnice* bez produktů z rodičovské kategorie
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Products in subcategories of Keyboard category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-excluding-root.evitaql.md)</MDInclude>
+<MDInclude>[Produkty v podkategoriích kategorie *Klávesnice*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-excluding-root.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Products in subcategories of Keyboard category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-excluding-root.graphql.json.md)</MDInclude>
+<MDInclude>[Produkty v podkategoriích kategorie *Klávesnice*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-excluding-root.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Products in subcategories of Keyboard category](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-excluding-root.rest.json.md)</MDInclude>
+<MDInclude>[Produkty v podkategoriích kategorie *Klávesnice*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-excluding-root.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
-## Having
+## having
 
 Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/HierarchyHaving.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/HierarchyHaving.cs</SourceClass></LS>
-je omezení, které lze použít pouze v rámci nadřazených omezení `hierarchyWithin` nebo `hierarchyWithinRoot`. Jinde
-nedává smysl, protože mění výchozí chování těchto omezení. Hierarchická omezení vracejí
-všechny potomky hierarchie rodičovského uzlu nebo entity, které jsou s nimi přímo nebo tranzitivně propojené, včetně samotného rodičovského uzlu.
+lze použít jen uvnitř `hierarchyWithin` nebo `hierarchyWithinRoot`, protože mění jejich výchozí chování.
+Hierarchický filtr běžně zahrne samotný rodičovský uzel a všechny jeho potomky, případně entity, které s těmito uzly
+souvisejí přímo či nepřímo.
 
-Omezení `having` vám umožňuje nastavit omezení, které musí být splněno všemi kategoriemi v rozsahu kategorie,
-aby byly akceptovány filtrem hierarchy within. Toto omezení je zvláště užitečné, pokud chcete podmíněně
-zobrazit určité části stromu. Představte si, že máte kategorii *Vánoční výprodej*, která by měla být dostupná pouze během
-určitého období v roce, nebo kategorii *B2B Partneři*, která by měla být přístupná pouze určité roli uživatelů.
-Všechny tyto scénáře mohou využít omezení `having` (ale existují i jiné přístupy k řešení výše uvedených případů).
+Pomocí `having` nastavíte podmínku, kterou musí splnit každá kategorie v prohledávané části stromu, aby ji
+hierarchický filtr zahrnul. To se hodí, když chcete určité části stromu zobrazit jen za určitých podmínek.
+Například kategorii *Vánoční výprodej* můžete zpřístupnit jen v určitou část roku nebo kategorii *B2B partneři*
+jen uživatelům s určitou rolí. K oběma případům se hodí omezení `having`, existují ale i jiná řešení.
 
 <Note type="warning">
 
 <NoteTitle toggles="false">
 
-##### Vyhledávání se zastaví na prvním uzlu, který nesplňuje omezení!
+##### Průchod větví se zastaví u prvního uzlu, který nesplňuje omezení
 
 </NoteTitle>
 
-Hierarchický dotaz prochází od kořenových uzlů k listovým uzlům. U každého uzlu engine zkontroluje, zda je
-omezení `having` stále platné, a pokud ne, vyloučí tento uzel hierarchie a všechny jeho poduzly (celý
-podstrom).
+Databázový stroj prochází strom od kořenů k listům. U každého uzlu ověří, zda splňuje omezení `having`.
+Pokud ho nesplní, z výsledku vyloučí tento uzel i všechny jeho potomky, tedy celý podstrom.
 
 </Note>
 
@@ -658,29 +648,28 @@ having(
 <dl>
     <dt>filterConstraint:+</dt>
     <dd>
-        jedno nebo více povinných omezení, která musí být splněna všemi vrácenými uzly hierarchie a která označují
-        viditelnou část stromu; implicitní vztah mezi omezeními je logická konjunkce (boolean AND)
+        jedno nebo více povinných omezení, která musí splnit každý uzel ve výsledku. Omezení vymezují viditelnou část
+        stromu a spojuje je logická konjunkce (AND)
     </dd>
 </dl>
 
-### Self
+### Filtrování hierarchických entit
 
-Pokud hierarchické omezení cílí na hierarchickou entitu, děti, které nesplňují vnitřní omezení (a jejich děti,
-ať už je splňují nebo ne), jsou z výsledku vyloučeny.
+Při filtrování hierarchických entit dotaz vynechá uzly, které nesplní vnitřní omezení. Vynechá i všechny jejich
+potomky bez ohledu na to, zda omezení splňují.
 
-Pro demonstrační účely vypíšeme všechny kategorie v rámci kategorie *Příslušenství*, ale pouze ty, které jsou platné
-k 1. říjnu 2023 v 01:00.
+V příkladu vypíšeme všechny kategorie v podstromu kategorie *Příslušenství*, které jsou platné 1. října 2023 v 01:00.
 
-![Accessories category listing with validity constraint](../../../en/query/filtering/assets/accessories-category-listing-validity.png "Accessories category listing with validity constraint")
+![Strom kategorie Příslušenství s omezením platnosti](../../../en/query/filtering/assets/accessories-category-listing-validity.png "Accessories category listing with validity constraint")
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Category listing excluding parent](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-having.evitaql)
+[Výpis kategorií podle platnosti](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-having.evitaql)
 
 </SourceCodeTabs>
 
-Protože kategorie *Vánoční elektronika* má platnost nastavenu pouze mezi 1. prosincem a 24. prosincem, nebude ve výsledku zahrnuta.
-Pokud by měla podkategorie, byly by také vyloučeny (i kdyby neměly žádná omezení platnosti).
+Kategorie *Vánoční elektronika* platí jen od 1. do 24. prosince, takže ve výsledku chybí. Kdyby měla podkategorie,
+ve výsledku by chyběly také, i kdyby samy neměly žádné omezení platnosti.
 
 <Note type="info">
 
@@ -691,19 +680,19 @@ Pokud by měla podkategorie, byly by také vyloučeny (i kdyby neměly žádná 
 
 <LS to="e,j,c">
 
-<MDInclude>[Accessories category listing with validity constraint](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-having.evitaql.md)</MDInclude>
+<MDInclude>[Výpis kategorií v podstromu kategorie *Příslušenství* podle platnosti](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-having.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Accessories category listing with validity constraint](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-having.graphql.json.md)</MDInclude>
+<MDInclude>[Výpis kategorií v podstromu kategorie *Příslušenství* podle platnosti](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-having.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Accessories category listing with validity constraint](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-having.rest.json.md)</MDInclude>
+<MDInclude>[Výpis kategorií v podstromu kategorie *Příslušenství* podle platnosti](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-having.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -711,83 +700,82 @@ Pokud by měla podkategorie, byly by také vyloučeny (i kdyby neměly žádná 
 
 ### Referencovaná entita
 
-Pokud hierarchické omezení cílí na nehierarchickou entitu, která odkazuje na hierarchickou (typický příklad je
-produkt přiřazený do kategorie), je omezení `having` vyhodnocováno vůči hierarchické entitě (kategorii), ale
-ovlivňuje dotazované nehierarchické entity (produkty). Vyloučí všechny produkty odkazující na kategorie, které nesplňují
-vnitřní omezení `having`.
+Pokud filtrujete nehierarchické entity, které odkazují na hierarchické (typicky produkty přiřazené do kategorií),
+omezení `having` se vyhodnocuje nad kategoriemi a podle výsledku se filtrují produkty. Produkt zůstane ve výsledku,
+pokud odkazuje alespoň na jednu kategorii, která po vyhodnocení vnitřních omezení `having` zůstala viditelná.
 
-Opět použijeme náš příklad s *Vánoční elektronikou*, která je platná pouze mezi 1. a 24. prosincem. Pro vypsání všech
-produktů dostupných 1. října 2023 v 01:00 použijte následující dotaz:
+Vraťme se ke kategorii *Vánoční elektronika*, která platí jen od 1. do 24. prosince. Všechny produkty dostupné
+1. října 2023 v 01:00 vypíšete tímto dotazem:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Category listing excluding parent](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having.evitaql)
+[Výpis produktů podle platnosti kategorií v říjnu](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having.evitaql)
 
 </SourceCodeTabs>
 
-Můžete vidět, že vánoční produkty jako *Retlux Blue christmas lightning*, *Retlux Warm white christmas lightning* nebo
-*Emos Candlestick* nejsou ve výpisu přítomny.
+Ve výpisu chybí vánoční produkty jako *Retlux Blue christmas lightning*, *Retlux Warm white christmas lightning*
+nebo *Emos Candlestick*.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam všech produktů *Příslušenství* platných v říjnu 2023
+##### Seznam produktů z kategorie *Příslušenství* dostupných v říjnu 2023
 
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Accessories category product listing with validity constraint](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having.evitaql.md)</MDInclude>
+<MDInclude>[Výpis produktů z kategorie *Příslušenství* podle platnosti kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Accessories category product listing with validity constraint](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having.graphql.json.md)</MDInclude>
+<MDInclude>[Výpis produktů z kategorie *Příslušenství* podle platnosti kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Accessories category product listing with validity constraint](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having.rest.json.md)</MDInclude>
+<MDInclude>[Výpis produktů z kategorie *Příslušenství* podle platnosti kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
-Pokud změníte datum a čas v rozsahovém omezení pro atribut *validity* na 2. prosince:
+V rozsahovém omezení pro atribut *validity* změňte datum a čas tak, aby dotaz hledal k 2. prosinci:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Category listing excluding parent](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having-december.evitaql)
+[Výpis produktů podle platnosti kategorií v prosinci](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having-december.evitaql)
 
 </SourceCodeTabs>
 
-... uvidíte všechny tyto produkty v kategorii *Vánoční elektronika*.
+Ve výsledku pak uvidíte všechny zmíněné produkty z kategorie *Vánoční elektronika*.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam všech produktů *Příslušenství* platných v prosinci 2023
+##### Seznam produktů z kategorie *Příslušenství* dostupných v prosinci 2023
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Accessories category product listing with validity constraint](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having-december.evitaql.md)</MDInclude>
+<MDInclude>[Výpis produktů z kategorie *Příslušenství* podle platnosti kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having-december.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Accessories category product listing with validity constraint](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having-december.graphql.json.md)</MDInclude>
+<MDInclude>[Výpis produktů z kategorie *Příslušenství* podle platnosti kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having-december.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Accessories category product listing with validity constraint](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having-december.rest.json.md)</MDInclude>
+<MDInclude>[Výpis produktů z kategorie *Příslušenství* podle platnosti kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-having-december.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -801,25 +789,24 @@ Pokud změníte datum a čas v rozsahovém omezení pro atribut *validity* na 2.
 
 </NoteTitle>
 
-V situaci, kdy je jeden produkt, například *Garmin Vivosmart 5*, jak v vyloučené kategorii *Vánoční elektronika*,
-tak v zahrnuté kategorii *Chytré hodinky*, jak je znázorněno na následujícím schématu:
+Na schématu je produkt *Garmin Vivosmart 5* přiřazený do dvou kategorií. *Vánoční elektronika* je vyloučená,
+*Chytré hodinky* zůstávají viditelné:
 
-![Accessories category listing with validity constraint](../../../en/query/filtering/assets/accessories-category-listing-validity.png "Accessories category listing with validity constraint")
+![Strom kategorie Příslušenství s omezením platnosti](../../../en/query/filtering/assets/accessories-category-listing-validity.png "Accessories category listing with validity constraint")
 
-... zůstane ve výsledku dotazu, protože existuje alespoň jedna produktová reference, která je součástí viditelné části
-stromu.
+Produkt ve výsledku zůstane, protože alespoň jedna z jeho referencí vede do viditelné části stromu.
 
 </Note>
 
-## Any Having
+## anyHaving
 
 Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/HierarchyAnyHaving.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/HierarchyAnyHaving.cs</SourceClass></LS>
-je omezení, které lze použít pouze v rámci nadřazených omezení `hierarchyWithin` nebo `hierarchyWithinRoot`. Použití
-kdekoli jinde nedává smysl, protože mění výchozí chování těchto omezení. Hierarchická omezení vracejí
-všechny hierarchické potomky nadřazeného uzlu, stejně jako entity, které jsou s nimi přímo nebo nepřímo propojeny, a také samotný nadřazený uzel.
+lze použít jen uvnitř `hierarchyWithin` nebo `hierarchyWithinRoot`, protože mění jejich výchozí chování.
+Hierarchický filtr běžně zahrne samotný rodičovský uzel a všechny jeho potomky, případně entity, které s těmito uzly
+souvisejí přímo či nepřímo.
 
-Omezení `anyHaving` vám umožňuje nastavit podmínku, kterou musí splnit alespoň jedna vnořená hierarchická entita,
-aby filtr tuto entitu akceptoval.
+Pomocí `anyHaving` nastavíte podmínku, kterou musí splnit posuzovaný uzel nebo alespoň jeden z jeho potomků, aby
+filtr posuzovaný uzel zahrnul.
 
 ```evitaql-syntax
 anyHaving(
@@ -830,36 +817,34 @@ anyHaving(
 <dl>
     <dt>filterConstraint:+</dt>
     <dd>
-        jedno nebo více povinných omezení, která musí být splněna alespoň jedním podřízeným uzlem zkoumaného hierarchického
-        uzlu nebo přímo tímto zkoumaným hierarchickým uzlem, implicitní vztah mezi omezeními je logická
-        konjunkce (logické AND)
+        jedno nebo více povinných omezení, která musí splnit posuzovaný uzel nebo alespoň jeden z jeho potomků.
+        Mezi omezeními platí logická konjunkce (AND)
     </dd>
 </dl>
 
-### Self
+### Filtrování hierarchických entit
 
-Představte si, že chcete strom kategorií a chcete ověřit, zda určité kategorie, buď přímo nebo nepřímo prostřednictvím
-jejich podkategorií, obsahují alespoň jeden platný produkt. To lze provést pomocí omezení `anyHaving` ve
-vašem dotazu.
+Představte si, že chcete vypsat strom kategorií a ověřit, zda některé kategorie obsahují alespoň jeden platný produkt
+přímo nebo v některé ze svých podkategorií. K tomu slouží omezení `anyHaving`.
 
-Pokud hierarchické omezení cílí na hierarchickou entitu, potomci, kteří nemají žádného potomka splňujícího vnitřní omezení,
-jsou z výsledku vyloučeni.
+Při filtrování hierarchických entit dotaz vynechá uzel, pokud vnitřní omezení nesplní ani on sám, ani žádný jeho
+potomek.
 
-Například napišme dotaz pro následující situaci. V našem hierarchickém stromu máme dvě kategorie označené
-štítkem *HP*:
+Podívejme se na příklad se dvěma kategoriemi označenými štítkem *HP*:
 
-![Kategorie označené HP s produkty](../../../en/query/filtering/assets/categories-with-products-and-HP-tag.png "Kategorie označené HP s produkty")
+![Kategorie se štítkem HP a přiřazenými produkty](../../../en/query/filtering/assets/categories-with-products-and-HP-tag.png "Kategorie označené HP s produkty")
 
-Chceme vypsat všechny kategorie obsahující označenou kategorii, ke které je přiřazen alespoň jeden aktivní produkt. Zohledňujeme pouze cesty stromu složené z aktivních kategorií. Dotaz bude vypadat takto:
+Chceme vypsat označené kategorie, do kterých patří alespoň jeden aktivní produkt, a jejich nadřazené kategorie.
+Bereme v úvahu jen cesty ve stromu, které vedou výhradně přes aktivní kategorie. Dotaz vypadá takto:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Filtrace kategorií, které mají alespoň jeden produkt, tranzitivně](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-any-having.evitaql)
+[Filtrování kategorií s alespoň jedním produktem v podstromu](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-any-having.evitaql)
 
 </SourceCodeTabs>
 
-Naštěstí obě kategorie označené štítkem *HP* mají přiřazen alespoň jeden aktivní produkt, stejně jako všechny jejich
-nadřazené kategorie. Dotaz tedy vrací pět kategorií, jak bylo očekáváno.
+Obě kategorie se štítkem *HP* mají alespoň jeden aktivní produkt, stejně jako všechny jejich nadřazené kategorie.
+Dotaz podle očekávání vrátí pět kategorií.
 
 <Note type="info">
 
@@ -890,22 +875,21 @@ nadřazené kategorie. Dotaz tedy vrací pět kategorií, jak bylo očekáváno.
 
 ### Referencovaná entita
 
-Pokud hierarchické omezení cílí na nehierarchickou entitu, která odkazuje na hierarchickou (typickým příkladem je
-produkt přiřazený ke kategorii), omezení `anyHaving` je vyhodnocováno vůči hierarchické entitě (kategorii), ale
-ovlivňuje dotazované nehierarchické entity (produkty). Vyloučí všechny produkty odkazující na kategorie, které
-nesplňují vnitřní omezení `anyHaving`.
+Pokud filtrujete nehierarchické entity, které odkazují na hierarchické (typicky produkty přiřazené do kategorií),
+omezení `anyHaving` se vyhodnocuje nad kategoriemi a podle výsledku se filtrují produkty. Ve výpisu zůstanou
+produkty z kategorií, které projdou vnitřními omezeními `anyHaving`.
 
-Opět použijme náš příklad kategorií označených štítkem *HP*. Zadejte následující dotaz:
+Vraťme se ke kategoriím se štítkem *HP*. Zadejte následující dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Výpis kategorií bez nadřazené](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-any-having.evitaql)
+[Výpis produktů z kategorií se štítkem HP a jejich nadřazených kategorií](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-any-having.evitaql)
 
 </SourceCodeTabs>
 
-V tomto případě bude výsledkem seznam všech aktivních produktů s typem produktu *BASIC* nebo *MASTER* v kategoriích
-označených štítkem *HP*, stejně jako všechny produkty v jejich nadřazených kategoriích. Jak můžete vidět, produktů je poměrně hodně,
-protože je vrácen i produkt z celé kategorie *Laptop* (která je nadřazenou kategorií *Macbooks*).
+Dotaz vrátí všechny aktivní produkty typu *BASIC* nebo *MASTER* z kategorií se štítkem *HP* a také všechny produkty
+z jejich nadřazených kategorií. Produktů je poměrně hodně, protože výsledek zahrnuje i produkty z celé kategorie
+*Laptop*, která je nadřazená kategorii *Macbooks*.
 
 <Note type="info">
 
@@ -934,27 +918,26 @@ protože je vrácen i produkt z celé kategorie *Laptop* (která je nadřazenou 
 
 </Note>
 
-## Excluding
+## excluding
 
 Omezení <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/HierarchyExcluding.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/HierarchyExcluding.cs</SourceClass></LS>
-je omezení, které lze použít pouze v rámci nadřazených omezení `hierarchyWithin` nebo `hierarchyWithinRoot`. Jinde
-nedává smysl, protože mění výchozí chování těchto omezení. Hierarchická omezení vracejí
-všechny hierarchické potomky nadřazeného uzlu nebo entity, které jsou s nimi přímo nebo nepřímo propojeny, a také samotný nadřazený uzel.
+lze použít jen uvnitř `hierarchyWithin` nebo `hierarchyWithinRoot`, protože mění jejich výchozí chování.
+Hierarchický filtr běžně zahrne samotný rodičovský uzel a všechny jeho potomky, případně entity, které s těmito uzly
+souvisejí přímo či nepřímo.
 
-Omezení `excluding` vám umožňuje vyloučit jeden nebo více podstromů z rozsahu filtru. Toto omezení je
-přesným opakem omezení [`having`](#having). Pokud je omezení pravdivé pro hierarchickou entitu, je tato entita a všichni její potomci vyloučeni z dotazu. Omezení `excluding` je stejné jako deklarace
-`having(not(expression))`, ale kvůli čitelnosti má své vlastní omezení.
+Pomocí `excluding` můžete z rozsahu filtru vynechat jeden nebo více podstromů. Funguje přesně opačně než
+[`having`](#having). Pokud hierarchická entita splní podmínku, dotaz ji i všechny její potomky vynechá.
+Omezení `excluding` má stejný účinek jako `having(not(expression))` a díky samostatnému zápisu se dotaz lépe čte.
 
 <Note type="warning">
 
 <NoteTitle toggles="false">
 
-##### Vyhledávání se zastaví u prvního uzlu, který splní omezení!
+##### Průchod větví se zastaví u prvního uzlu, který splní omezení
 </NoteTitle>
 
-Hierarchický dotaz prochází od kořenových uzlů k listům. U každého uzlu engine ověří, zda je omezení
-`excluding` splněno, a pokud ano, vyloučí tento hierarchický uzel i všechny jeho poduzly
-(celý podstrom).
+Databázový stroj prochází strom od kořenů k listům. U každého uzlu ověří, zda splňuje omezení `excluding`.
+Pokud ho splní, z výsledku vyloučí tento uzel i všechny jeho potomky, tedy celý podstrom.
 
 </Note>
 
@@ -967,24 +950,24 @@ excluding(
 <dl>
     <dt>filterConstraint:+</dt>
     <dd>
-        jedno nebo více povinných omezení, která musí být splněna všemi vrácenými hierarchickými uzly a která označují
-        viditelnou část stromu, implicitní vztah mezi omezeními je logická konjunkce (logické AND)
+        jedno nebo více povinných omezení, která musí splnit každý uzel ve výsledku. Omezení vymezují viditelnou část
+        stromu a spojuje je logická konjunkce (AND)
     </dd>
 </dl>
 
-### Self
+### Filtrování hierarchických entit
 
-Pokud hierarchické omezení cílí na hierarchickou entitu, potomci, kteří splňují vnitřní omezení (a
-jejich potomci, ať už je splňují nebo ne), jsou z výsledku vyloučeni.
+Při filtrování hierarchických entit dotaz vynechá uzly, které splní vnitřní omezení. Vynechá i všechny jejich potomky
+bez ohledu na to, zda omezení splňují.
 
-Pro demonstrační účely vypíšeme všechny kategorie v rámci kategorie *Příslušenství*, ale přesně
-vyloučíme podkategorii *Bezdrátová sluchátka*.
+V příkladu vypíšeme kategorie v podstromu kategorie *Příslušenství* a vynecháme větev začínající podkategorií
+*Bezdrátová sluchátka*.
 
-![Výpis kategorie příslušenství bez podkategorie *Bezdrátová sluchátka*](../../../en/query/filtering/assets/accessories-category-listing-excluding.png "Výpis kategorie příslušenství bez podkategorie *Bezdrátová sluchátka*")
+![Strom kategorie Příslušenství bez podkategorie Bezdrátová sluchátka](../../../en/query/filtering/assets/accessories-category-listing-excluding.png "Výpis kategorie příslušenství bez podkategorie *Bezdrátová sluchátka*")
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Výpis kategorií bez nadřazené](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding.evitaql)
+[Výpis kategorií bez větve *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding.evitaql)
 
 </SourceCodeTabs>
 
@@ -994,24 +977,24 @@ Kategorie *Bezdrátová sluchátka* a všechny její podkategorie se ve výsledn
 
 <NoteTitle toggles="true">
 
-##### Seznam všech podkategorií kategorie *Příslušenství* kromě *Bezdrátová sluchátka*
+##### Seznam podkategorií kategorie *Příslušenství* bez větve *Bezdrátová sluchátka*
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Výpis kategorie příslušenství bez *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding.evitaql.md)</MDInclude>
+<MDInclude>[Výpis podkategorií kategorie *Příslušenství* bez větve *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Výpis kategorie příslušenství bez *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding.graphql.json.md)</MDInclude>
+<MDInclude>[Výpis podkategorií kategorie *Příslušenství* bez větve *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Výpis kategorie příslušenství bez *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding.rest.json.md)</MDInclude>
+<MDInclude>[Výpis podkategorií kategorie *Příslušenství* bez větve *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-self-excluding.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -1019,50 +1002,47 @@ Kategorie *Bezdrátová sluchátka* a všechny její podkategorie se ve výsledn
 
 ### Referencovaná entita
 
-Pokud hierarchické omezení cílí na nehierarchickou entitu, která odkazuje na hierarchickou (typickým příkladem je
-produkt přiřazený ke kategorii), omezení `excluding` je vyhodnocováno vůči hierarchické entitě (kategorii),
-ale ovlivňuje dotazované nehierarchické entity (produkty). Vyloučí všechny produkty odkazující na kategorie, které
-splňují vnitřní omezení `excluding`.
+Pokud filtrujete nehierarchické entity, které odkazují na hierarchické (typicky produkty přiřazené do kategorií),
+omezení `excluding` se vyhodnocuje nad kategoriemi a podle výsledku se filtrují produkty. Produkt z výsledku
+vypadne, pokud po vyhodnocení vnitřních omezení `excluding` neodkazuje na žádnou viditelnou kategorii.
 
-Vraťme se k našemu příkladovému dotazu, který vylučuje podstrom kategorie *Bezdrátová sluchátka*. Pro výpis všech produktů
-dostupných v kategorii *Příslušenství* kromě těch, které souvisejí s kategorií *Bezdrátová sluchátka* nebo jejími podkategoriemi,
-zadejte následující dotaz:
+Vraťme se k příkladu, ve kterém vynecháváme celý podstrom kategorie *Bezdrátová sluchátka*. Tímto dotazem vypíšete
+produkty dostupné v kategorii *Příslušenství* i po vynechání kategorie *Bezdrátová sluchátka* a jejích podkategorií:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Výpis kategorií bez nadřazené](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-except.evitaql)
+[Výpis produktů při vynechání větve *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-except.evitaql)
 
 </SourceCodeTabs>
 
-Můžete si všimnout, že produkty bezdrátových sluchátek jako *Huawei FreeBuds 4*, *Jabra Elite 3* nebo *Adidas FWD-02 Sport* nejsou
-ve výpisu obsaženy.
+Ve výpisu chybí bezdrátová sluchátka jako *Huawei FreeBuds 4*, *Jabra Elite 3* nebo *Adidas FWD-02 Sport*.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam všech produktů *Příslušenství* kromě *Bezdrátová sluchátka*
+##### Seznam produktů z kategorie *Příslušenství* po vynechání větve *Bezdrátová sluchátka*
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Výpis produktů kategorie příslušenství kromě *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-except.evitaql.md)</MDInclude>
+<MDInclude>[Výpis produktů z kategorie *Příslušenství* po vynechání větve *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-except.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Výpis produktů kategorie příslušenství kromě *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-except.graphql.json.md)</MDInclude>
+<MDInclude>[Výpis produktů z kategorie *Příslušenství* po vynechání větve *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-except.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Výpis produktů kategorie příslušenství kromě *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-except.rest.json.md)</MDInclude>
+<MDInclude>[Výpis produktů z kategorie *Příslušenství* po vynechání větve *Bezdrátová sluchátka*](/documentation/user/en/query/filtering/examples/hierarchy/hierarchy-within-reference-except.rest.json.md)</MDInclude>
 
 </LS>
 
 </Note>
 
-Pokud je produkt přiřazen ke dvěma kategoriím – jedné vyloučené a jedné, která je součástí viditelného stromu kategorií, produkt
-zůstává ve výsledku. Viz [příklad](#co-když-je-produkt-přiřazen-do-dvou-kategorií--jedna-splňuje-omezení-a-druhá-ne).
+Pokud produkt patří do dvou kategorií a jedna z nich zůstane viditelná, produkt se ve výsledku objeví i po vyloučení
+druhé kategorie. Viz [příklad](#co-když-je-produkt-přiřazen-do-dvou-kategorií--jedna-splňuje-omezení-a-druhá-ne).
