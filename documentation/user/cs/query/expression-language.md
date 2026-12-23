@@ -1,17 +1,17 @@
 ---
 translated: 'true'
-commit: '6731d435d03fc92c64c9d0cef383290b69a06df7'
+commit: '28e1564db471c48f73e635505584729fc09476c4'
 ---
 # Výrazový jazyk (EvitaEL)
 
-Výrazový jazyk evitaDB (EvitaEL) je lehký jazyk bez vedlejších efektů pro zápis
-vložených výrazů, které se vyhodnocují na jednu hodnotu. Používá se v dotazovacích omezeních a ve vzorcích
-pro výpočet atributů tam, kde je potřeba dynamické vyhodnocení. Výrazy mohou provádět aritmetické operace, porovnávat
-hodnoty, volat matematické funkce, procházet složité objektové struktury a elegantně pracovat s hodnotami null.
+EvitaEL je jednoduchý výrazový jazyk evitaDB bez vedlejších účinků. Každý vložený výraz vrací
+jednu hodnotu. Výrazy využijete v omezeních dotazů a ve vzorcích pro výpočet atributů,
+kde je potřeba hodnotu určit až při vyhodnocení. Ve výrazech můžete počítat, porovnávat hodnoty,
+volat matematické funkce, procházet složité objektové struktury a ošetřit chybějící hodnoty (null).
 
 ## Datové typy
 
-EvitaEL podporuje následující literální datové typy:
+V EvitaEL můžete jako literály zapsat hodnoty následujících typů:
 
 | Typ | Popis | Příklady |
 |---|---|---|
@@ -20,14 +20,14 @@ EvitaEL podporuje následující literální datové typy:
 | `boolean` | Pravdivostní hodnota | `true`, `false` |
 | `string` | Text v jednoduchých nebo dvojitých uvozovkách | `'hello'`, `"world"` |
 
-ale pod povrchem zvládá všechny datové typy podporované evitaDB.
+Při vyhodnocování výrazů umí EvitaEL pracovat se všemi datovými typy, které evitaDB podporuje.
 
-Kolekce (seznamy, pole, mapy) nelze definovat jako literály, ale běžně se s nimi setkáte jako
-hodnotami vrácenými z proměnných a výrazů pro přístup k objektům.
+Kolekce (seznamy, pole, mapy) nelze zapsat jako literály. Běžně je získáte z proměnných
+nebo přístupem k vlastnostem či prvkům objektu.
 
 ## Proměnné
 
-Proměnné se odkazují pomocí prefixu `$` následovaného identifikátorem:
+Na proměnnou odkážete tak, že před její identifikátor napíšete `$`.
 
 ```
 $pageNumber
@@ -39,8 +39,8 @@ Identifikátory proměnných musí začínat malým písmenem a mohou obsahovat 
 (`[a-z][a-zA-Z0-9]*`). Proměnné poskytuje vyhodnocovací kontext a nelze je definovat
 přímo ve výrazu.
 
-Samotný symbol `$` (bez identifikátoru) odkazuje na `this` v aktuálním kontextu. Obvykle se používá pro odkaz
-na položku kolekce uvnitř [rozšiřovacího výrazu](#rozšiřovací-operátor-expr).
+Samotný symbol `$` (bez identifikátoru) zastupuje `this` v aktuálním kontextu. Nejčastěji
+jím odkážete na právě zpracovávanou položku kolekce uvnitř [rozšiřovacího výrazu](#rozšiřovací-operátor-expr).
 
 ## Aritmetické operátory
 
@@ -49,14 +49,15 @@ na položku kolekce uvnitř [rozšiřovacího výrazu](#rozšiřovací-operátor
 | `+` | Sčítání | `1 + 3 + 5` | `9` |
 | `-` | Odčítání | `2 - 5` | `-3` |
 | `*` | Násobení | `2 * (8 - 4)` | `8` |
-| `/` | Dělení | `$pageNumber / 2` | polovina pageNumber |
+| `/` | Dělení | `$pageNumber / 2` | polovina čísla stránky |
 | `%` | Modulo (zbytek) | `$pageNumber % 2` | `0` nebo `1` |
 | `+` (unární) | Kladné znaménko | `+1` | `1` |
 | `-` (unární) | Negace | `-(1 + 2)` | `-3` |
 | `()` | Seskupování | `(2 + 4) * 2` | `12` |
 
-Platí standardní matematická priorita: násobení, dělení a modulo se vyhodnocují před
-sčítáním a odčítáním. Prioritu lze změnit pomocí závorek.
+Násobení, dělení a modulo mají přednost před sčítáním a odčítáním. Operátory se stejnou prioritou
+se vyhodnocují zleva doprava, takže výraz `10 - 2 + 3` má hodnotu `11`.
+Pořadí vyhodnocování můžete změnit závorkami.
 
 ## Porovnávací operátory
 
@@ -69,8 +70,8 @@ sčítáním a odčítáním. Prioritu lze změnit pomocí závorek.
 | `<` | Menší než | `5 < 10` | `true` |
 | `<=` | Menší nebo rovno | `$pageNumber <= 5` | závisí na proměnné |
 
-Porovnávací operátory fungují s číselnými hodnotami i řetězci. Porovnání řetězců používá
-syntaxi `'abc' == 'abc'`.
+Porovnávací operátory fungují s číselnými hodnotami i řetězci. Rovnost řetězců ověříte
+například výrazem `'abc' == 'abc'`.
 
 ## Logické operátory
 
@@ -96,14 +97,14 @@ K dispozici jsou následující vestavěné matematické funkce:
 | `abs(x)` | Absolutní hodnota | `abs(-4)` | `4` |
 | `ceil(x)` | Zaokrouhlení nahoru na nejbližší celé číslo | `ceil($n / 2)` | zaokrouhlení nahoru |
 | `floor(x)` | Zaokrouhlení dolů na nejbližší celé číslo | `floor($n / 2)` | zaokrouhlení dolů |
-| `round(x)` | Zaokrouhlení na nejbližší celé číslo (půl nahoru) | `round(2.5)` | `3` |
+| `round(x)` | Zaokrouhlení na nejbližší celé číslo (uprostřed mezi dvěma celými čísly směrem od nuly) | `round(2.5)` | `3` |
 | `sqrt(x)` | Druhá odmocnina | `sqrt(3 + 13)` | `4` |
 | `log(x)` | Přirozený logaritmus | `round(log(20))` | `3` |
-| `pow(x, y)` | Umocnění x na y | `pow(2, 6)` | `64` |
+| `pow(x, y)` | Umocnění základu x na exponent y | `pow(2, 6)` | `64` |
 | `max(x, y)` | Větší ze dvou hodnot | `max(4, 8)` | `8` |
 | `min(x, y)` | Menší ze dvou hodnot | `min(4, 8)` | `4` |
-| `random()` | Náhodná long hodnota | `random()` | náhodné long číslo |
-| `random(x)` | Náhodné long číslo v rozsahu [0, x) | `random(5)` | `0`..`4` |
+| `random()` | Náhodné 64bitové celé číslo | `random()` | náhodné 64bitové celé číslo |
+| `random(x)` | Náhodné 64bitové celé číslo v rozsahu [0, x) | `random(5)` | `0`..`4` |
 
 Funkce lze vnořovat:
 
@@ -114,12 +115,12 @@ round(log(20))
 
 ## Přístup k objektům
 
-EvitaEL umožňuje procházet složité objektové struktury pomocí tečkové notace pro vlastnosti a hranaté
-závorky pro prvky.
+Při procházení složitých objektových struktur v EvitaEL se k vlastnostem dostanete pomocí tečky
+a k prvkům pomocí hranatých závorek.
 
 ### Přístup k vlastnostem (tečková notace)
 
-Přístup k pojmenovaným vlastnostem objektů pomocí operátoru tečka (`.`):
+K pojmenovaným vlastnostem objektu přistoupíte pomocí operátoru tečky (`.`).
 
 ```
 $entity.attributes
@@ -128,18 +129,18 @@ $entity.references
 
 ### Přístup k prvkům (hranaté závorky)
 
-Přístup k prvkům podle klíče (řetězec) nebo indexu (celé číslo) pomocí hranatých závorek (`[]`):
+K prvkům přistoupíte pomocí hranatých závorek (`[]`), do kterých zapíšete klíč nebo index.
 
 ```
 $entity.attributes['code']
 $entity.references['tags'][0]
 ```
 
-Identifikátor prvku uvnitř hranatých závorek musí být vyhodnocen jako řetězec nebo celé číslo.
+Výraz v hranatých závorkách musí vrátit řetězec jako klíč nebo celé číslo jako index.
 
 ### Řetězení přístupu
 
-Přístup k vlastnostem a prvkům lze řetězit pro procházení hluboce vnořených struktur:
+Přístupy k vlastnostem a prvkům můžete řetězit a procházet tak i hluboce vnořené struktury.
 
 ```
 $entity.references['brand'].attributes['distributor']
@@ -148,14 +149,14 @@ $entity.references['brand'].referencedPrimaryKey
 
 ### Specifické přístupy pro entity
 
-Při práci s objekty entit evitaDB jsou k dispozici následující přístupové cesty:
+K atributům, asociovaným datům a referencím entit evitaDB přistoupíte přes následující vlastnosti.
 
 **Vlastnosti entity:**
 
 | Vlastnost | Popis |
 |---|---|
-| `$entity.attributes` | Přístup ke nelokalizovaným (globálním) atributům |
-| `$entity.localizedAttributes` | Přístup k lokalizovaným atributům (vrací mapu locale na hodnotu) |
+| `$entity.attributes` | Přístup k nelokalizovaným (globálním) atributům |
+| `$entity.localizedAttributes` | Přístup k lokalizovaným atributům (vrací mapu hodnot podle jazykového nastavení) |
 | `$entity.associatedData` | Přístup k nelokalizovaným asociovaným datům |
 | `$entity.localizedAssociatedData` | Přístup k lokalizovaným asociovaným datům |
 | `$entity.references` | Přístup k referencím entity podle názvu |
@@ -163,27 +164,27 @@ Při práci s objekty entit evitaDB jsou k dispozici následující přístupov�
 **Přístup k atributům:**
 
 ```
-$entity.attributes['code']                   // hodnota globálního atributu
-$entity.attributes['tags']                   // globální pole atributů
-$entity.attributes['tags'][0]                // první prvek globálního pole atributů
-$entity.localizedAttributes['url']           // mapa locale -> lokalizovaná hodnota
-$entity.localizedAttributes['url']['en']     // lokalizovaná hodnota pro locale 'en'
+$entity.attributes['code']                   // global attribute value
+$entity.attributes['tags']                   // global array attribute
+$entity.attributes['tags'][0]                // first element of global array attribute
+$entity.localizedAttributes['url']           // map of locale -> localized value
+$entity.localizedAttributes['url']['en']     // localized value for locale 'en'
 ```
 
 Přístup k lokalizovanému atributu přes `.attributes` (nebo ke globálnímu atributu přes
-`.localizedAttributes`) vyvolá chybu. Použijte správný přístup pro každý typ atributu.
+`.localizedAttributes`) vyvolá chybu. Pro každý typ atributu použijte odpovídající vlastnost.
 
 **Přístup k referencím:**
 
 ```
-$entity.references['brand']                              // jedna reference
-$entity.references['brand'].referencedPrimaryKey         // PK referencované entity
-$entity.references['brand'].attributes['distributor']    // atribut reference
-$entity.references['categories']                         // seznam referencí
+$entity.references['brand']                              // single reference
+$entity.references['brand'].referencedPrimaryKey         // referenced entity PK
+$entity.references['brand'].attributes['distributor']    // reference attribute
+$entity.references['categories']                         // list of references
 ```
 
-Pokud existuje právě jedna reference daného názvu, výsledkem je jeden referenční objekt.
-Pokud je referencí více (např. `categories`), výsledkem je seznam.
+Pokud pod daným názvem existuje právě jedna reference, výraz vrátí objekt této reference.
+Pokud je referencí více (např. `categories`), vrátí seznam.
 
 **Vlastnosti reference:**
 
@@ -195,15 +196,15 @@ Pokud je referencí více (např. `categories`), výsledkem je seznam.
 
 ## Volání metod
 
-EvitaEL podporuje volání metod na objektech pomocí syntaxe tečkové notace
-`object.method(args)`. Uvnitř argumentů predikátů odkazuje samotná proměnná `$` na
-aktuálně testovaný prvek (stejně jako ve [výrazech s rozšiřovacím operátorem](#rozšiřovací-operátor-expr)).
+Metody objektů můžete v EvitaEL volat přes tečku ve tvaru
+`object.method(args)`. Pokud jako argument předáte predikát, samotné `$` v něm odkazuje na
+právě testovaný prvek (stejně jako ve [výrazech s rozšiřovacím operátorem](#rozšiřovací-operátor-expr)).
 
 ### Metody kolekcí
 
-| Metoda | Podporováno na | Argumenty | Popis |
+| Metoda | Typy kolekcí | Počet argumentů | Popis |
 |---|---|---|---|
-| `size()` | seznamy, pole, mapy | 0 | Vrací počet prvků/záznamů |
+| `size()` | seznamy, pole, mapy | 0 | Vrací počet prvků nebo položek mapy |
 | `any(predicate)` | seznamy, pole | 1 | Vrací `true`, pokud alespoň jeden prvek splňuje predikát |
 | `all(predicate)` | seznamy, pole | 1 | Vrací `true`, pokud všechny prvky splňují predikát |
 | `none(predicate)` | seznamy, pole | 1 | Vrací `true`, pokud žádný prvek nesplňuje predikát |
@@ -217,58 +218,58 @@ $entity.references['categories'].size()
 $entity.attributes['tags'].size()
 ```
 
-**Predikátové metody na seznamech:**
+**Metody s predikátem nad seznamy:**
 
 ```
 $entity.references['categories'].any($.referencedPrimaryKey > 5)
-// true, pokud má alespoň jedna reference na kategorii primární klíč větší než 5
+// true if any category reference has a primary key greater than 5
 
 $entity.references['categories'].all($.attributes['priority'] < 100)
-// true, pokud mají všechny reference na kategorie prioritu menší než 100
+// true if all category references have priority below 100
 
 $entity.references['categories'].none($.referencedPrimaryKey == 0)
-// true, pokud žádná reference na kategorii nemá primární klíč 0
+// true if no category reference has a primary key of 0
 ```
 
-**Predikátové metody na polích:**
+**Metody s predikátem nad poli:**
 
 ```
 $entity.attributes['tags'].any($ == 'sale')
-// true, pokud se alespoň jeden tag rovná 'sale'
+// true if any tag equals 'sale'
 
 $entity.attributes['scores'].all($ > 0)
-// true, pokud jsou všechny skóre kladné
+// true if all scores are positive
 ```
 
-**Metody s navigací v objektu:**
+**Přístup k vlastnostem objektu v predikátu:**
 
 ```
 $entity.references['categories'].any($.attributes['name'] != null)
-// true, pokud má alespoň jedna reference na kategorii atribut jména, který není null
+// true if any category reference has a non-null name attribute
 ```
 
 ### Null-safe volání metod
 
-Použijte `?.` před voláním metody, pokud cílový objekt může být `null`:
+Pokud objekt, na kterém voláte metodu, může mít hodnotu `null`, použijte `?.` před názvem metody.
 
 ```
 $entity.references['brand']?.size()
-// vrátí null, pokud neexistují žádné reference na značku, jinak vrátí počet
+// returns null if there are no brand references, otherwise returns the count
 ```
 
 ## Rozšiřovací operátor (`.*[expr]`)
 
-Rozšiřovací operátor aplikuje mapovací výraz na každý prvek kolekce nebo mapy.
-Uvnitř mapovacího výrazu odkazuje samotná proměnná `$` na aktuálně zpracovávanou položku.
+Rozšiřovací operátor vyhodnotí mapovací výraz pro každý prvek kolekce nebo hodnotu mapy.
+Samotné `$` v tomto výrazu odkazuje na právě zpracovávanou položku.
 
 ### Základní rozšiřování
 
 ```
 $entity.references['categories'].*[$.referencedPrimaryKey]
-// získá referencedPrimaryKey z každé reference kategorie -> [1, 2]
+// extracts referencedPrimaryKey from each category reference -> [1, 2]
 
 $entity.references['categories'].*[$.attributes['categoryPriority']]
-// získá categoryPriority z každé reference -> [16, 17]
+// extracts categoryPriority from each reference -> [16, 17]
 ```
 
 ### Rozšiřování s transformacemi
@@ -277,10 +278,10 @@ Mapovací výraz může obsahovat libovolný platný výraz EvitaEL:
 
 ```
 $entity.references['categories'].*[-$.attributes['categoryPriority']]
-// neguje každou prioritu -> [-16, -17]
+// negates each priority -> [-16, -17]
 
 $obj.mapWithNumbers.*[max($, 7)]
-// nastaví minimální hodnotu 7
+// clamps each value to a minimum of 7
 ```
 
 ### Kompaktní varianta (`.*![expr]`)
@@ -289,117 +290,121 @@ Kompaktní varianta odfiltruje hodnoty `null` z výsledku:
 
 ```
 $entity.references['categories'].*![$.attributes['categoryTag']]
-// získá categoryTag, přeskočí null -> ['new']
+// extracts categoryTag, skipping nulls -> ['new']
 ```
 
 Porovnejte s nekompaktní variantou:
 
 ```
 $entity.references['categories'].*![$.attributes['categoryTag']]
-// zahrnuje null -> ["new", null]
+// includes nulls -> ["new", null]
 ```
 
 ### Rozšiřování map
 
-Pokud je rozšiřovací operátor použit na mapu, mapuje přes **hodnoty** a zachovává klíče:
+U map rozšiřovací operátor vyhodnotí výraz pro každou **hodnotu** a zachová původní klíče.
 
 ```
 $obj.map.*[$]
-// identita: vrací stejnou mapu -> {"a": 5, "b": 6, "c": 7, "d": 8}
+// identity: returns the same map -> {"a": 5, "b": 6, "c": 7, "d": 8}
 
 $obj.map.*[max($, 7)]
-// nastaví minimální hodnotu 7 -> {"a": 7, "b": 7, "c": 7, "d": 8}
+// clamps values -> {"a": 7, "b": 7, "c": 7, "d": 8}
 ```
 
 ### Položky mapy
 
-Pro přístup ke klíčům i hodnotám mapy použijte vlastnost `.entries`, která mapu převede na
-seznam objektů položek, přes které lze rozšiřovat. Každá položka má vlastnosti `.key` a `.value`:
+Pokud potřebujete pracovat s klíči i hodnotami mapy, použijte vlastnost `.entries`. Ta mapu převede
+na seznam položek, nad kterým můžete použít rozšiřovací operátor. Každá položka má vlastnosti `.key` a `.value`.
 
 ```
 $obj.map.entries.*[$.key]
-// získá všechny klíče -> ["a", "b", "c", "d"]
+// extracts all keys -> ["a", "b", "c", "d"]
 
 $obj.map.entries.*[$.value]
-// získá všechny hodnoty -> [5, 6, 7, 8]
+// extracts all values -> [5, 6, 7, 8]
 
 $obj.map.entries.*[min($.value, 6)]
-// nastaví maximální hodnotu 6 -> [5, 6, 6, 6]
+// clamps values with min -> [5, 6, 6, 6]
 ```
 
 ## Null-bezpečnost (bezpečná navigace)
 
-Ve výchozím nastavení vyvolá přístup k vlastnosti nebo prvku na hodnotě `null` chybu. Použijte
-bezpečnostní operátory pro zkrácení na `null` místo chyby:
+Běžný přístup k vlastnosti nebo prvku vyvolá chybu, pokud pracuje s hodnotou `null`.
+Operátory bezpečného přístupu v takovém případě ukončí vyhodnocování a vrátí `null`.
 
 | Syntaxe | Popis |
 |---|---|
 | `?.` | Bezpečný přístup k vlastnosti |
 | `?[` | Bezpečný přístup k prvku |
-| `?.*` | Bezpečný rozšiřovací přístup |
+| `?.*` | Bezpečná varianta rozšiřovacího operátoru |
 
 Příklady:
 
 ```
-$obj.optionalNested?.map['c'].list[0]   // vrátí null, pokud je optionalNested null
-$obj.optionalList?[0]                   // vrátí null, pokud je optionalList null
-$obj.optionalMap?['b']                  // vrátí null, pokud je optionalMap null
+$obj.optionalNested?.map['c'].list[0]   // returns null if optionalNested is null
+$obj.optionalList?[0]                   // returns null if optionalList is null
+$obj.optionalMap?['b']                  // returns null if optionalMap is null
 ```
 
-Operátor null-bezpečnosti zkrátí celý zbývající řetězec přístupu. V
-`$obj.optionalNested?.map['c'].list[0]`, pokud je `optionalNested` `null`, celý výraz
-se vyhodnotí na `null` bez pokusu o přístup k `map`, `'c'`, `list` nebo `[0]`.
+Pokud operátor bezpečného přístupu narazí na chybějící hodnotu, přeskočí zbytek řetězce. V příkladu
+`$obj.optionalNested?.map['c'].list[0]` stačí, aby `optionalNested` mělo hodnotu `null`, a celý výraz
+vrátí `null` bez přístupu k `map`, `'c'`, `list` nebo `[0]`.
 
-**Kdy je null-bezpečnost nutná:** Kdykoli může být operand vlevo od `.`, `[`, nebo `.*`
-`null`, musíte použít bezpečnou variantu. Bez ní je vyvolána chyba:
+**Kdy použít bezpečnou variantu:** Pokud operand vlevo od `.`, `[` nebo `.*`
+může mít hodnotu `null`, použijte bezpečnou variantu. Běžný operátor by v takovém případě vyvolal chybu.
 
 ```
-// CHYBA: vyvolá ExpressionEvaluationException, pokud je optionalNested null
+// ERROR: throws ExpressionEvaluationException if optionalNested is null
 $obj.optionalNested.map['c']
 
-// BEZPEČNÉ: vrátí null, pokud je optionalNested null
+// SAFE: returns null if optionalNested is null
 $obj.optionalNested?.map['c']
 ```
 
-Při práci s kolekcemi, které mohou obsahovat null položky, může být reference `$` (this) uvnitř rozšiřovacího výrazu také null. Použijte `$?` pro bezpečný přístup k jejím vlastnostem:
+Pokud kolekce může obsahovat položky s hodnotou null, může mít tuto hodnotu i `$` (this)
+uvnitř rozšiřovacího výrazu. K vlastnostem položky pak bezpečně přistoupíte pomocí `$?`.
 
 ```
 $obj.listWithMissingValues.*[$?.attribute]
 ```
 
-Použijte `?.*`, pokud samotná kolekce může být null:
+
+Pokud může mít hodnotu null celá kolekce, použijte `?.*`.
 
 ```
 $obj.optionalList?.*[$ + 1]
-// vrátí null, pokud je optionalList null, jinak mapuje každou položku
+// returns null if optionalList is null, otherwise maps each item
 ```
 
 ### Operátor null-koalescence (`??`)
 
-Operátor null-koalescence poskytuje výchozí hodnotu, pokud se výraz vyhodnotí na `null`:
+Operátor null-koalescence umožňuje zadat výchozí hodnotu pro případ, že výraz vrátí `null`.
 
 ```
-výraz ?? výchozíHodnota
+expression ?? defaultValue
 ```
 
-Pokud je levá strana nenulová, vrátí se její hodnota. Pokud je levá strana `null`, vyhodnotí se a vrátí pravá strana.
+Při hodnotě `null` na levé straně operátor vyhodnotí pravou stranu a vrátí její výsledek.
+Jinak vrátí hodnotu levé strany.
 
 Příklady:
 
 ```
 $entity.attributes['ean'] ?? '1234'
-// vrátí hodnotu atributu ean, nebo '1234', pokud je ean null
+// returns the ean attribute value, or '1234' if ean is null
 
 $entity.references['brand'].attributes['brandTag'] ?? 'new'
-// vrátí brandTag, nebo 'new', pokud je null
+// returns the brandTag, or 'new' if it is null
 ```
 
-Operátor `??` má vyšší prioritu než porovnávací operátory, takže závorky kolem koaleskované hodnoty jsou volitelné — následující dva výrazy jsou ekvivalentní:
+Operátor `??` má vyšší prioritu než porovnávací operátory, takže tuto část výrazu můžete zapsat
+i bez závorek. Oba následující výrazy se vyhodnotí stejně.
 
 ```
 $entity.attributes['isActive'] ?? false == true
 ($entity.attributes['isActive'] ?? false) == true
-// obojí se vyhodnotí jako (isActive ?? false) == true
+// both parse as (isActive ?? false) == true
 ```
 
 Operátor `??` lze použít i uvnitř rozšiřovacích výrazů:
@@ -411,41 +416,43 @@ $obj.items.*[$?.name ?? 'unknown']
 #### Rozšiřovací null-koalescence (`*?` a `?*?`)
 
 Rozšiřovací operátor null-koalescence nahrazuje hodnoty `null` uvnitř kolekce nebo mapy
-výchozí hodnotou. To se liší od `??`, který pracuje s jednou hodnotou – `*?` pracuje s každým
-prvkem kolekce:
+výchozí hodnotou. Operátor `??` pracuje s jednou hodnotou, zatímco `*?` zpracuje každý prvek
+kolekce zvlášť.
 
 ```
-kolekce *? defaultValue
+collection *? defaultValue
 ```
 
-Iteruje přes všechny prvky a nahrazuje všechny `null` prvky výchozí hodnotou:
+Operátor projde všechny prvky a za každý `null` dosadí výchozí hodnotu.
 
 ```
 $entity.references['categories'].*[$.attributes['categoryTag']] *? 'new'
-// nahradí null categoryTags hodnotou 'new' -> ["new", "new"]
+// replaces null categoryTags with 'new' -> ["new", "new"]
 
 $obj.objectListWithMissingValues.*[$?.attribute] *? 10
-// nahradí null atributy hodnotou 10 -> ["basic attribute", 10]
+// replaces null attributes with 10 -> ["basic attribute", 10]
 ```
 
-U map jsou koaleskovány pouze hodnoty, klíče zůstávají zachovány:
+U map operátor nahrazuje pouze hodnoty a zachovává klíče.
 
 ```
 $obj.mapWithPrimitiveMissingValues *? 10
 // {"a": 1, "b": null} -> {"a": 1, "b": 10}
 ```
 
-Pokud samotná kolekce může být `null`, použijte `?*?` pro vrácení `null` místo vyvolání chyby:
+Pokud může mít hodnotu `null` celá kolekce, použijte `?*?`. Operátor v takovém případě
+vrátí `null`.
 
 ```
 $entity.localizedAttributes['prevUrl'] *? 'https://example.com'
-// nahradí null hodnoty locale výchozí URL
+// replaces null locale values with the default URL
 
 $maybeNullList ?*? 0
-// vrátí null, pokud je seznam null, jinak koaleskuje null položky hodnotou 0
+// returns null if the list is null, otherwise coalesces null items with 0
 ```
 
-Bez `?` vyvolá použití `*?` na operand `null` chybu. Můžete to kombinovat s operátorem null-koalescence pro vrácení výchozí hodnoty celé kolekce.
+Bez `?` vyvolá použití `*?` na operand `null` chybu. V kombinaci s operátorem null-koalescence
+můžete zadat i výchozí hodnotu pro celou kolekci.
 
 ## Priorita operátorů
 
@@ -465,3 +472,8 @@ Operátory jsou seřazeny od nejvyšší po nejnižší prioritu:
 | 10 | `&&` | Logické AND |
 | 11 | `\|\|` | Logické OR |
 | 12 | `*?` `?*?` | Rozšiřovací null-koalescence |
+
+Operátory na stejném řádku tabulky mají stejnou prioritu a vyhodnocují se zleva doprava. Výraz `8 / 2 * 2` má hodnotu `8`
+a výraz `$a != $b == $c` porovnává výsledek `$a != $b` s `$c`. Ve verzích před 2026.3 měl každý aritmetický operátor,
+operátor relačního porovnání i operátor pro porovnání rovnosti vlastní prioritu. Uložený výraz, který kombinuje operátory
+ze stejného řádku, proto může po upgradu dát jiný výsledek. Pokud výraz spoléhá na dřívější pořadí vyhodnocování, doplňte závorky.

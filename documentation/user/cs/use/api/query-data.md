@@ -6,34 +6,37 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
+commit: '9105d20264609b9d1b2d55fd853af9dc30460c24'
 ---
-[Dotaz v evitaDB](../../query/basics.md) je reprezentován jako strom vnořených „omezení“ rozdělených do čtyř <LS to="g">_logických_</LS> částí:
+
+[Dotaz v evitaDB](../../query/basics.md) má podobu stromu vnořených omezení a dělí se na čtyři <LS to="g">_logické_</LS> části.
 
 <dl>
     <dt>`collection`</dt>
     <dd>identifikuje kolekci, nad kterou se dotaz provádí</dd>
     <dt>`filterBy`</dt>
-    <dd>omezuje počet vrácených výsledků</dd>
+    <dd>vybírá výsledky, které splňují zadané podmínky</dd>
     <dt>`orderBy`</dt>
-    <dd>určuje pořadí, ve kterém budou výsledky vráceny</dd>
+    <dd>určuje pořadí výsledků</dd>
     <dt>`require`</dt>
-    <dd>umožňuje předat dodatečné informace o tom, jak kompletní mají být vrácené entity,
-    kolik jich je potřeba a jaké další výpočty se nad nimi mají provést</dd>
+    <dd>určuje, jaká data mají vrácené entity obsahovat, kolik entit má dotaz vrátit
+    a jaké další výpočty má nad nimi provést</dd>
 </dl>
 
 <LS to="e,j,c">
 
 Vstupním bodem *evitaQL* (evitaDB Query Language) je třída
-<LS to="e,j"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/Query.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Query.cs</SourceClass></LS>, která připomíná
-[Lispovský jazyk](https://cs.wikipedia.org/wiki/Lisp_(programovac%C3%AD_jazyk)). Dotaz vždy začíná názvem omezení, za kterým následuje sada argumentů v závorkách. V těchto argumentech lze použít i další funkce.
-Příklad takového dotazu může vypadat následovně:
+<LS to="e,j"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/Query.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Query.cs</SourceClass></LS>.
+Syntaxe evitaQL připomíná [Lispovský jazyk](https://cs.wikipedia.org/wiki/Lisp_(programovac%C3%AD_jazyk)). Dotaz začíná
+názvem omezení, za kterým následují argumenty v závorkách. Jako argumenty můžete použít i další funkce.
+Takový dotaz může vypadat třeba takto:
 
 </LS>
 <LS to="g,r">
 
-*evitaQL* (evitaDB Query Language) je reprezentován jako JSON objekt vnořených omezení. Každá vnořená vlastnost
-vždy začíná názvem omezení, za kterým následuje sada argumentů jako hodnota vlastnosti. V těchto argumentech lze použít i další omezení. Příklad takového dotazu může vypadat následovně:
+Dotaz v jazyce *evitaQL* (evitaDB Query Language) zapisujete jako objekt JSON s vnořenými omezeními.
+Název každé vlastnosti odpovídá názvu omezení a její hodnota obsahuje argumenty. Mezi argumenty můžete vnořit
+i další omezení. Takový dotaz může vypadat třeba takto:
 
 </LS>
 
@@ -43,46 +46,44 @@ vždy začíná názvem omezení, za kterým následuje sada argumentů jako hod
 
 </SourceCodeTabs>
 
-> *Dotaz vrátí první stránku 20 produktů v kategorii „lokální potraviny“ a jejích podkategoriích, které mají*
-> *českou lokalizaci a platnou cenu v některém z ceníků „VIP“, „věrný zákazník“ nebo „běžné ceny“*
-> *v měně CZK. Dále filtruje pouze produkty s prodejní cenou mezi 600 a 1 600 Kč včetně DPH a s parametry*
+> *Dotaz vrátí první stránku s 20 produkty z kategorie „lokální potraviny“ a jejích podkategorií. Vybere produkty*
+> *s českou lokalizací a platnou cenou v CZK alespoň v jednom z ceníků „VIP“, „věrný zákazník“ nebo „běžné ceny“.*
+> *Prodejní cena musí být mezi 600 a 1 600 Kč včetně DPH. Produkty zároveň musí mít oba parametry*
 > *„bez lepku“ a „původní receptura“.*
 
-> *Pro všechny odpovídající produkty bude také vypočítán tzv. cenový histogram s maximálně 30 sloupci,*
-> *aby mohl být zobrazen v dedikovaném prostoru. Navíc bude vypočten souhrn parametrických filtrů (facets)*
-> *s analýzou dopadu, jak by výsledek vypadal, pokud by uživatel zvolil jiné parametry kromě dvou již vybraných.*
+> *Pro všechny odpovídající produkty dotaz spočítá cenový histogram s nejvýše 30 sloupci, aby se vešel do vyhrazeného prostoru.*
+> *Vrátí také souhrn parametrických filtrů (faset) a ukáže, jak by se výsledky změnily, kdyby uživatel ke dvěma už vybraným*
+> *parametrům přidal další.*
 
 <LS to="e">
 
-evitaQL je reprezentován jako jednoduchý
-[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html), který je parsován do
-abstraktního syntaktického stromu složeného z omezení
-(<SourceClass>evita_query/src/main/java/io/evitadb/api/query/Constraint.java</SourceClass>) zapouzdřených v objektu
+Dotaz v evitaQL předáváte jako řetězec
+[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html). Parser jej převede na
+abstraktní syntaktický strom složený z omezení
+(<SourceClass>evita_query/src/main/java/io/evitadb/api/query/Constraint.java</SourceClass>) a uloží ho do objektu
 <SourceClass>evita_query/src/main/java/io/evitadb/api/query/Query.java</SourceClass>.
 </LS>
 
-Navrhli jsme řetězcovou reprezentaci *evitaQL* tak, aby vypadala podobně jako dotaz definovaný přímo v jazyce *Java*.
-Snažíme se také zachovat „look & feel“ původního evitaQL v různých jazycích / API jako REST, GraphQL nebo C#,
-při respektování konvencí a možností daného jazyka.
+Řetězcový zápis *evitaQL* jsme navrhli tak, aby se podobal dotazu zapsanému přímo v *Javě*. Podobný zápis
+zachováváme také v REST, GraphQL a C#, kde se zároveň držíme možností a zvyklostí daného jazyka či API.
 
-evitaQL se používá v gRPC protokolu a volitelně jej lze použít i v embedded Java prostředí. Lze jej také použít
-v [evitaDB konzoli](/documentation/blog/en/09-our-new-web-client-evitalab.md). GraphQL a REST Web API používají podobný formát, ale přizpůsobený
-konvencím protokolu (abychom mohli využít Open API / GQL schéma).
+evitaQL používáme v protokolu gRPC. Volitelně ho můžete použít také v prostředí s integrovanou evitaDB v Javě
+nebo v [evitaDB konzoli](/documentation/blog/en/09-our-new-web-client-evitalab.md). Webová API GraphQL a REST používají
+obdobný formát přizpůsobený svým protokolům, aby mohla využít schéma OpenAPI nebo GraphQL.
 
 <LS to="j">
 
 ## Definování dotazů v Java kódu
 
 Pro vytvoření dotazu použijte statické metody `query` ve třídě
-<SourceClass>evita_query/src/main/java/io/evitadb/api/query/Query.java</SourceClass> k vytvoření dotazu a poté
-skládejte vnitřní omezení pomocí statických metod ve třídě
+<SourceClass>evita_query/src/main/java/io/evitadb/api/query/Query.java</SourceClass>. Vnořená omezení sestavte pomocí statických metod ve třídě
 <SourceClass>evita_query/src/main/java/io/evitadb/api/query/QueryConstraints.java</SourceClass>.
 
-Pokud tuto třídu importujete staticky, definice dotazu v Javě vypadá podobně jako řetězcová forma dotazu.
+Pokud tuto třídu importujete staticky, zápis dotazu v Javě se podobá jeho řetězcovému zápisu.
 Díky typové inferenci vám IDE pomůže s automatickým doplňováním omezení, která dávají v daném
 kontextu smysl.
 
-Toto je příklad, jak je dotaz složen a jak je volána evitaDB. Příklad staticky importuje dvě třídy:
+V následujícím příkladu sestavíte dotaz a zavoláte evitaDB. Příklad používá statický import dvou tříd.
 <SourceClass>evita_query/src/main/java/io/evitadb/api/query/Query.java</SourceClass> a
 <SourceClass>evita_query/src/main/java/io/evitadb/api/query/QueryConstraints.java</SourceClass>.
 
@@ -94,7 +95,7 @@ Toto je příklad, jak je dotaz složen a jak je volána evitaDB. Příklad stat
 
 ### Automatické čištění dotazů
 
-Dotaz může také obsahovat „znečištěné“ části – tedy nulové podmínky a zbytečné části:
+Dotaz může obsahovat omezení s hodnotou null nebo jiné nadbytečné části.
 
 <SourceCodeTabs setup="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java">
 
@@ -102,41 +103,40 @@ Dotaz může také obsahovat „znečištěné“ části – tedy nulové podm�
 
 </SourceCodeTabs>
 
-Dotaz je před zpracováním enginem evitaDB automaticky vyčištěn a zbytečná omezení jsou odstraněna.
+evitaDB dotaz před zpracováním automaticky vyčistí a odstraní z něj zbytečná omezení.
 
 ### Parsování dotazů
 
-Třída <SourceClass>evita_query/src/main/java/io/evitadb/api/query/QueryParser.java</SourceClass> umožňuje parsovat
-[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html) dotaz do AST
-formy třídy <SourceClass>evita_query/src/main/java/io/evitadb/api/query/Query.java</SourceClass>.
+Třída <SourceClass>evita_query/src/main/java/io/evitadb/api/query/QueryParser.java</SourceClass> převede dotaz zapsaný jako
+[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html) na abstraktní syntaktický strom v objektu třídy <SourceClass>evita_query/src/main/java/io/evitadb/api/query/Query.java</SourceClass>.
 Řetězcovou notaci *evitaQL* lze kdykoliv vytvořit zavoláním metody `toString()` na objektu
 <SourceClass>evita_query/src/main/java/io/evitadb/api/query/Query.java</SourceClass>.
 
-Parser podporuje předávání hodnot odkazem, obdobně jako JDBC
-[prepared statement](https://docs.oracle.com/javase/tutorial/jdbc/basics/prepared.html),
-což umožňuje použití znaku `?` v dotazu a vrací pole správně seřazených vstupních parametrů.
+Parser podporuje zástupné znaky pro hodnoty podobně jako JDBC
+[prepared statement](https://docs.oracle.com/javase/tutorial/jdbc/basics/prepared.html).
+Místo hodnot vložíte do dotazu znak `?` a parametry předáte jako pole v pořadí, v jakém se v dotazu vyskytují.
 
 Podporuje také tzv.
 [named queries](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/core/namedparam/NamedParameterJdbcTemplate.html),
-které jsou hojně využívány ve [Spring frameworku](https://spring.io/projects/spring-data-jdbc), pomocí proměnných ve formátu `@name` a předáním [mapy](https://docs.oracle.com/javase/8/docs/api/java/util/Map.html) s pojmenovanými vstupními parametry.
+běžné ve [Spring frameworku](https://spring.io/projects/spring-data-jdbc). V dotazu použijete proměnné
+ve formátu `@name` a hodnoty předáte v [mapě](https://docs.oracle.com/javase/8/docs/api/java/util/Map.html) podle jejich názvů.
 
 V opačném směru nabízí metoda `toStringWithParameterExtraction` na objektu
-<SourceClass>evita_query/src/main/java/io/evitadb/api/query/Query.java</SourceClass>, která umožňuje
-vytvořit řetězcový formát *evitaQL* ve formě *prepared statement* a extrahovat všechny parametry do samostatného pole.
+<SourceClass>evita_query/src/main/java/io/evitadb/api/query/Query.java</SourceClass>, která vytvoří
+řetězcový zápis *evitaQL* ve formě *prepared statement* a všechny parametry uloží do samostatného pole.
 
 ### Práce s dotazem
 
-Existuje několik užitečných visitorů (další budou přibývat), které umožňují pracovat s dotazem. Jsou umístěny v balíčku
-<SourceClass>evita_query/src/main/java/io/evitadb/api/query/visitor/</SourceClass> a některé mají zkratkové metody
+Existuje několik užitečných visitorů (další budou přibývat), které umožňují pracovat s dotazem. Najdete je v balíčku
+<SourceClass>evita_query/src/main/java/io/evitadb/api/query/visitor/</SourceClass> a pro některé najdete pomocné metody
 ve třídě <SourceClass>evita_query/src/main/java/io/evitadb/api/query/QueryUtils.java</SourceClass>.
 
-Dotaz lze "hezky vypsat" pomocí metody `prettyPrint` na třídě
+Čitelný výpis dotazu získáte metodou `prettyPrint` z třídy
 <SourceClass>evita_query/src/main/java/io/evitadb/api/query/Query.java</SourceClass>.
 
 ## Načítání dat
 
-Ve výchozím nastavení jsou ve výsledku dotazu vráceny pouze primární klíče entit. V tomto nejjednodušším případě je každá entita
-reprezentována rozhraním
+Ve výchozím nastavení dotaz vrací jen primární klíče entit. Každou entitu v takovém výsledku zastupuje rozhraní
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityReferenceContract.java</SourceClass>.
 
 <SourceCodeTabs setup="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java">
@@ -145,17 +145,15 @@ reprezentována rozhraním
 
 </SourceCodeTabs>
 
-Klientská aplikace může požadovat vrácení celých těl entit, ale toto je nutné explicitně vyžádat pomocí
-specifické require constraint (nebo jejich kombinace):
+Pokud klientská aplikace potřebuje těla entit, musí je výslovně vyžádat jedním nebo více omezeními pro načítání dat.
 
-- [načtení entity](../../query/requirements/fetching.md#načtení-entity)
+- [načtení entity](../../query/requirements/fetching.md#entity-fetch)
 - [načtení atributů](../../query/requirements/fetching.md#obsah-atributů)
-- [načtení přidružených dat](../../query/requirements/fetching.md#obsah-souvisejících-dat)
+- [načtení asociovaných dat](../../query/requirements/fetching.md#obsah-asociovaných-dat)
 - [načtení cen](../../query/requirements/fetching.md#obsah-cen)
-- [načtení referencí](../../query/requirements/fetching.md#referenční-obsah)
+- [načtení referencí](../../query/requirements/fetching.md#obsah-referencí)
 
-Pokud je taková require constraint použita, data budou *nenasytně* načtena již během počátečního požadavku. Odpovědní objekt
-pak bude obsahovat entity ve formě
+S těmito omezeními načte evitaDB data *hned při prvním požadavku*. Odpověď pak obsahuje entity ve formě
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass>.
 
 <SourceCodeTabs setup="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java">
@@ -164,7 +162,7 @@ pak bude obsahovat entity ve formě
 
 </SourceCodeTabs>
 
-Ačkoliv existují jednodušší varianty dotazování na entity, typická metoda je `query`, která vrací komplexní objekt
+Pro dotazování na entity nejčastěji použijete metodu `query`, která vrací objekt
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/EvitaResponse.java</SourceClass> obsahující:
 
 - **<SourceClass>evita_common/src/main/java/io/evitadb/dataType/DataChunk.java</SourceClass>** s výslednými entitami ve
@@ -173,7 +171,7 @@ Ačkoliv existují jednodušší varianty dotazování na entity, typická metod
 - [Mapu](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html) dodatečných výsledků indexovaných podle jejich
   třídy (`<T extends EvitaResponseExtraResult> Map<Class<T>, T>`)
 
-Následující příklad dokumentuje načtení druhé stránky produktů v kategorii s vypočítanými statistikami faset:
+Následující příklad ukazuje, jak načíst druhé stránky produktů v kategorii a spočítat statistiky faset.
 
 <SourceCodeTabs setup="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java">
 
@@ -181,16 +179,37 @@ Následující příklad dokumentuje načtení druhé stránky produktů v kateg
 
 </SourceCodeTabs>
 
-Existují zkratky pro volání dotazu s očekávanou formou entity, takže není nutné deklarovat očekávanou formu entity
-ve druhém argumentu metody `query`:
+Tyto metody už mají určený návratový typ entity, takže ho nemusíte předávat jako druhý argument metody `query`:
 
 - `queryEntityReference` vracející <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/structure/EntityReference.java</SourceClass>
 - `querySealedEntity` vracející <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass>
+
 ### Líné načítání (obohacení)
 
-Atributy, přidružená data, ceny a reference lze načítat samostatně pomocí primárního klíče entity. Počáteční entita načtená pomocí [entity fetch](../../query/requirements/fetching.md) s omezenou sadou požadavků může být později obohacena o chybějící data.
+Atributy, asociovaná data, ceny a reference můžete načíst samostatně podle primárního klíče entity. Pokud jste
+pomocí [entity fetch](../../query/requirements/fetching.md) načetli jen část entity, můžete chybějící data doplnit později.
 
-Pro obohacení, neboli líné načtení chybějících dat do existující entity, je třeba předat existující entitu metodě `enrichEntity` a specifikovat sadu dodatečných require constraint, které mají být splněny. Vzhledem k vlastnostem neměnnosti vynuceným návrhem databáze vrací obohacení entity nový instanci entity.
+Pokud chcete chybějící data načíst dodatečně, předejte existující entitu metodě `enrichEntity`
+a uveďte další požadovaná omezení. Entity jsou neměnné, takže metoda vrátí novou instanci.
+
+Metoda `getEntity`, metody pro obohacení a mutace, které vracejí změněnou entitu (`upsertAndFetchEntity` a dále
+`deleteEntity`, `deleteEntityAndItsHierarchy`, `archiveEntity` a `restoreEntity` s požadavky na obsah),
+ověřují požadovaný obsah podle schématu stejně jako dotaz, a to ještě před čtením nebo změnou entity. Odmítnou
+neznámý název atributu, asociovaných dat nebo reference. Pokud jménem vyžádáte lokalizovaný atribut nebo
+lokalizovaná asociovaná data a pro danou úroveň načítání chybí jazykové nastavení, vyvolají výjimku `EntityLocaleMissingException`.
+Nastavení zadejte pomocí `dataInLocales` nebo je nechte převzít z nadřazené úrovně.
+Výjimkou je lokalizovaný atribut, který je v požadovaném rozsahu unikátní. Bez jazykového nastavení vracejí
+`attributeContentAll()` a `associatedDataContentAll()` jen nelokalizovaná data. Pokud vedle nich uvedete lokalizovaný
+atribut jménem, jazykové nastavení je stále potřeba.
+
+Pokud neuvedete `dataInLocales`, metody `enrichEntity` a `enrichOrLimitEntity` načtou data v lokalizacích, které vrací
+metoda entity `getLocales()`. Pokud entita žádnou lokalizaci neuvádí, načtou data ve všech lokalizacích.
+
+Při odmítnutí požadavku `upsertAndFetchEntity` nezapíše žádnou entitu. Pro kolekci, kterou metoda mezitím vytvořila,
+nebo pro automatickou změnu schématu platí stejná pravidla jako pro ostatní zápisy v relaci. Pokud v transakčním katalogu
+výjimka opustí nejvyšší úroveň volání v relaci, transakci už lze jen vrátit zpět. Při uzavření relace se všechny
+tyto zápisy zahodí. Pokud výjimku zachytíte uvnitř `updateCatalog`, transakce může tyto změny potvrdit.
+V katalogu v režimu zahřívání změny zůstanou, protože v tomto režimu žádná transakce neprobíhá.
 
 <SourceCodeTabs setup="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java">
 
@@ -198,48 +217,50 @@ Pro obohacení, neboli líné načtení chybějících dat do existující entit
 
 </SourceCodeTabs>
 
-Líné načítání nemusí být nutné pro frontend navržený pomocí architektury MVC, kde jsou všechny požadavky na stránku známy před vykreslením. Různé architektury však mohou načítat „tenčí“ formy entit a později zjistit, že potřebují více dat. Tento přístup sice není z hlediska výkonu optimální, ale může vývojářům usnadnit práci, a je mnohem efektivnější pouze obohatit existující entitu (pomocí vyhledání podle primárního klíče a načtení pouze chybějících dat), než znovu načítat celou entitu.
+U frontendu s architekturou MVC obvykle víte už před vykreslením stránky, jaká data potřebujete. V jiných architekturách
+může být pro vývoj jednodušší načíst zprvu jen část entity a další data dočíst podle potřeby. Z hlediska výkonu sice
+tento postup není ideální, ale vyhledat entitu podle primárního klíče a doplnit jen chybějící data je výrazně
+efektivnější než znovu načíst celou entitu.
 
 <Note type="warning">
-Líné načítání je aktuálně plně implementováno pouze pro embedded evitaDB. Pokud používáte evitaDB vzdáleně přes
+Líné načítání zatím plně podporuje jen integrovaná evitaDB. Pokud používáte evitaDB vzdáleně přes
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>,
 můžete stále použít metodu `enrichEntity` na rozhraní
-<SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass>, ale entita bude znovu načtena celá. Toto chování plánujeme v budoucnu optimalizovat.
+<SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass>, klient ale znovu načte celou entitu. Toto chování plánujeme optimalizovat.
 </Note>
 
 ## Vlastní kontrakty
 
-Data získaná z evitaDB jsou reprezentována interními datovými strukturami evitaDB, které používají doménové názvy
-spojené s reprezentací evitaDB. Ve své aplikaci můžete chtít používat vlastní doménové názvy a datové struktury.
-Naštěstí evitaDB umožňuje definovat vlastní kontrakty pro získávání dat a používat je k načítání a
-[zápisu dat](write-data.md#vlastní-kontrakty) do evitaDB. Tato kapitola popisuje, jak definovat vlastní kontrakty pro získávání dat.
-Základní požadavky a vzory použití jsou popsány v [kapitole Java konektoru](../connectors/java.md#vlastní-kontrakty).
+Při načítání dat vrací evitaDB vlastní datové struktury s názvy ze své domény. Pokud ve své aplikaci používáte jiné
+názvy a datové struktury, můžete si pro čtení i [zápis dat](write-data.md#vlastní-kontrakty) definovat vlastní kontrakty.
+Tato kapitola ukazuje, jak definovat čtecí kontrakty. Základní požadavky a příklady použití najdete
+v [kapitole Java konektoru](../connectors/java.md#vlastní-kontrakty).
 
 Čtecí kontrakt je určen jak pro [definici schématu](schema-api.md#deklarativní-definice-schématu), tak pro získávání dat.
 Můžete však mít více čtecích kontraktů s různým rozsahem, které reprezentují stejnou entitu.
 
-Kromě [anotací pro řízení schématu](schema-api.md#anotace-pro-řízení-schématu), které můžete použít k popisu čtecího kontraktu,
-můžete také použít zkrácené anotace, které nevyžadují opakování celé struktury entity potřebné pro definici schématu:
+Kromě [anotací pro řízení schématu](schema-api.md#anotace-pro-definici-schématu), které můžete použít k popisu čtecího kontraktu,
+máte k dispozici i jednodušší anotace, u kterých nemusíte znovu popisovat celou strukturu entity.
 
 <dl>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/EntityRef.java</SourceClass></dt>
     <dd>
-        Anotaci lze umístit na metody, které by měly vracet jiné tělo entity.
+        Touto anotací označte metody, které vracejí tělo jiné entity.
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/PrimaryKeyRef.java</SourceClass></dt>
     <dd>
-        Anotaci lze umístit na metody vracející číselný datový typ (obvykle [int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)),
-        které by měly vracet primární klíč přiřazený entitě.
+        Touto anotací označte metody, které vracejí primární klíč entity jako číselný datový typ
+        (obvykle [int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)).
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AttributeRef.java</SourceClass></dt>
     <dd>
-        Anotaci lze umístit na metody, které by měly vracet atribut entity nebo reference [attribute](../schema.md#atributy).
+        Touto anotací označte metody, které vracejí [atribut](../schema.md#atributy) entity nebo reference.
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AssociatedDataRef.java</SourceClass></dt>
     <dd>
-        Anotaci lze umístit na metody, které by měly vracet [asociovaná data](../schema.md#přidružená-data) entity.
-        Pokud asociovaná data představují vlastní Java typ převedený na [komplexní datový typ](../data-types.md#komplexní-datové-typy),
-        implementace poskytuje automatickou konverzi tohoto datového typu.
+        Touto anotací označte metody, které vracejí [asociovaná data](../schema.md#asociovaná-data) entity.
+        Pokud jste vlastní typ z Javy uložili jako [komplexní datový typ](../data-types.md#komplexní-datové-typy),
+        evitaDB ho při čtení automaticky převede zpět.
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/PriceForSaleRef.java</SourceClass></dt>
     <dd>
@@ -247,52 +268,53 @@ můžete také použít zkrácené anotace, které nevyžadují opakování cel�
         <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceContract.java</SourceClass>
         pro přístup k prodejní ceně entity.
     </dd>
-    <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AccompaniedPrice.java</SourceClass></dt>
+    <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AccompanyingPrice.java</SourceClass></dt>
     <dd>
-        Anotaci lze umístit na metodu vracející typ
-        <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceContract.java</SourceClass>
-        pro přístup k dalším cenám vypočteným spolu s prodejní cenou entity. Takových cen může být více, rozlišených atributem `name`.
+        Touto anotací označte metodu s návratovým typem
+        <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceContract.java</SourceClass>,
+        která vrací doprovodnou cenu vypočtenou spolu s prodejní cenou entity. Těchto cen může být více. Rozlišuje je atribut `name`.
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/ReferenceRef.java</SourceClass></dt>
     <dd>
-        Anotaci lze umístit na metody, které by měly vracet [referenci nebo odraženou referenci](../schema.md#reference) 
-        na jinou entitu. Může odkazovat na jinou modelovou třídu (interface/class/record), která obsahuje vlastnosti pro 
-        anotace `@ReferencedEntity` a `@ReferencedEntityGroup` a atributy relace, nebo přímo na jiný čtecí kontrakt entity
-        anotovaný anotací `@Entity` nebo `@EntityRef`.
+        Touto anotací označte metody, které vracejí [referenci nebo odraženou referenci](../schema.md#reference)
+        na jinou entitu. Metoda může vracet modelový typ (rozhraní, třídu nebo record) s vlastnostmi označenými
+        anotacemi `@ReferencedEntity` a `@ReferencedEntityGroup` a s atributy reference. Může také přímo vracet
+        jiný čtecí kontrakt entity s anotací `@Entity` nebo `@EntityRef`.
     </dd>
 </dl>
 
 <Note type="warning">
 
-Protože evitaDB umožňuje částečné načítání entity, nemusí být všechna data v kontraktu dostupná. Pokud k nim přistoupíte,
-dostanete hodnotu NULL, která může znamenat jak to, že data nejsou dostupná, tak to, že data neexistují.
-Pokud potřebujete tyto dva případy rozlišit, měly by vaše metody používat
+Vlastní kontrakt zpřístupňuje ty části entity, které dotaz načetl. U nenačtených dat přístupová metoda vrátí podle
+návratového typu `null`, prázdné `Optional` nebo prázdnou kolekci. Metoda s primitivním návratovým typem `boolean`
+vrátí `false`. Pokud potřebujete rozlišit, zda dotaz data nenačetl, nebo zda hodnota neexistuje, deklarujte
+u přístupové metody výjimku
 <SourceClass>evita_api/src/main/java/io/evitadb/api/exception/ContextMissingException.java</SourceClass>.
-Tato výjimka je runtime výjimka, takže volající ji nemusí ošetřovat, ale signalizuje automatické implementaci evitaDB,
-aby vyhodila výjimku, pokud požadovaná data nebyla s entitou načtena.
+Tato běhová výjimka signalizuje, že dotaz požadovaná data nenačetl.
+Kolekce těl odkazovaných entit obsahuje pouze načtená těla.
 
-Líné načítání dat zatím není pro vlastní kontrakty podporováno, ale plánujeme automaticky načítat chybějící data,
-pokud dojde k volání metody ve scope, kde je dostupná evita session.
+Vlastní kontrakty zatím líné načítání nepodporují. Chybějící data plánujeme načítat automaticky, pokud metodu
+zavoláte v rozsahu, ve kterém máte k dispozici relaci evitaDB.
 
 </Note>
 
-Všechny příklady v této kapitole jsou ve třech variantách: interface, record a class. Varianta interface je nejuniverzálnější
-a lze ji použít i pro třídy. Pokud však použijete variantu record nebo class s final poli, kde jsou data předávána přes konstruktor,
-jste omezeni v některých funkcích a chování:
+Všechny příklady v této kapitole mají tři varianty: rozhraní, record a třídu. Nejuniverzálnější je varianta s rozhraním,
+kterou můžete použít i pro třídy. Když použijete record nebo třídu s poli final a data předáváte konstruktorem,
+budete mít k dispozici méně možností.
 
 - Nelze rozlišit, zda data nebyla načtena, nebo neexistují.
-- Nelze použít kontrolovatelné přístupové metody, které mění výstup podle parametrů metody (například `String getName(Locale locale)`),
-  protože není možné reprezentovat parametry metody v konstruktorových argumentech.
+- Přístupová metoda nemůže měnit výsledek podle argumentů, které jí předáte (například `String getName(Locale locale)`).
+  Její argumenty totiž nemáte jak předat konstruktoru.
 
-Varianty record a immutable class jsou vhodné pro sekundární datové struktury nebo zjednodušené struktury
-vracené jako výsledek volání getterů referencí, kde nepotřebujete plnohodnotný čtecí kontrakt.
+Record nebo neměnná třída se hodí pro pomocné či zjednodušené datové struktury, které vracejí přístupové metody
+referencí v případech, kdy nepotřebujete plnohodnotný čtecí kontrakt.
 
-Metody anotované těmito anotacemi musí dodržovat očekávané konvence signatury metody:
+Každá anotace má vlastní pravidla pro signaturu metody.
 
 ### Primární klíč
 
-Pro přístup k primárnímu klíči entity musíte použít číselný datový typ (obvykle
-[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)) a anotovat jej anotací <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/PrimaryKey.java</SourceClass>
+Pro přístup k primárnímu klíči entity musí metoda vracet číselný datový typ (obvykle
+[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)) a mít anotaci <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/PrimaryKey.java</SourceClass>
 nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/PrimaryKeyRef.java</SourceClass>:
 
 <SourceAlternativeTabs variants="interface|record|class">
@@ -303,16 +325,15 @@ nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/an
 
 ### Atributy
 
-Pro přístup k atributu entity nebo reference musíte použít odpovídající datový typ a anotovat jej
-anotací <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Attribute.java</SourceClass>
+Pro přístup k atributu entity nebo reference musí metoda vracet odpovídající datový typ a mít anotaci <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Attribute.java</SourceClass>
 nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AttributeRef.java</SourceClass>.
 Datový typ může být zabalen v [Optional](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Optional.html)
 (nebo jeho obdobách [OptionalInt](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/OptionalInt.html)
 nebo [OptionalLong](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/OptionalLong.html)).
 
-Pokud atribut představuje vícenásobný typ (pole), můžete jej také zabalit do [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
-(nebo jejích specializací [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
-nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)). Pravidla platí jak pro atributy entity, tak reference:
+Pokud atribut obsahuje více hodnot (pole), může metoda vracet také [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
+(nebo specializaci [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
+nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)). Stejná pravidla platí pro atributy entity i reference.
 
 <SourceAlternativeTabs variants="interface|record|class">
 
@@ -322,28 +343,28 @@ nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/uti
 
 <Note type="info">
 
-Datové typy Java enum jsou automaticky převáděny na stringový datový typ evitaDB pomocí metody `name()` a zpět pomocí metody `valueOf()`.
+evitaDB automaticky převádí výčtové typy z Javy na řetězec metodou `name()` a zpět metodou `valueOf()`.
 
 </Note>
 
 <Note type="warning">
 
-Vyvarujte se deklarace metod, které vracejí primitivní datový typ bez vyhazování `ContextMissingException`. Volání metody
-může selhat s `NullPointerException`, pokud data nebyla načtena, i když byla deklarována jako povinná (ne-nullovatelná).
+U přístupových metod, jejichž hodnoty může dotaz vynechat, použijte obalové typy nebo u metod s primitivním
+návratovým typem deklarujte výjimku `ContextMissingException`. U primitivního typu `boolean` může nedostupnou
+hodnotu zastoupit `false`.
 
 </Note>
 
 ### Asociovaná data
 
-Pro přístup k asociovaným datům entity nebo reference musíte použít odpovídající datový typ a anotovat jej
-anotací <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AssociatedData.java</SourceClass>
+Pro přístup k asociovaným datům entity nebo reference musí metoda vracet odpovídající datový typ a mít anotaci <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AssociatedData.java</SourceClass>
 nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AssociatedDataRef.java</SourceClass>.
 Datový typ může být zabalen v [Optional](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Optional.html)
 (nebo jeho obdobách [OptionalInt](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/OptionalInt.html)
 nebo [OptionalLong](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/OptionalLong.html)).
 
-Pokud asociovaná data představují vícenásobný typ (pole), můžete jej také zabalit do [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
-(nebo jejích specializací [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
+Pokud asociovaná data obsahují více hodnot (pole), může metoda vracet také [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
+(nebo specializaci [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
 nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)).
 
 <SourceAlternativeTabs variants="interface|record|class">
@@ -368,8 +389,8 @@ Datový typ může být zabalen v
 (nebo jeho obdobách [OptionalInt](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/OptionalInt.html)
 nebo [OptionalLong](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/OptionalLong.html)).
 
-Pokud metoda může vracet více cen, musíte ji zabalit do [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
-(nebo jejích specializací [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html) nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)).
+Pokud metoda může vrátit více cen, musí jako návratový typ použít [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
+(nebo specializaci [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html) nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)).
 
 <SourceAlternativeTabs variants="interface|record|class">
 
@@ -377,8 +398,8 @@ Pokud metoda může vracet více cen, musíte ji zabalit do [Collection](https:/
 
 </SourceAlternativeTabs>
 
-Metoda může vracet null, pokud je entita kořenová. Proto se nedoporučuje používat primitivní datové typy,
-protože v takovém případě může volání metody selhat s `NullPointerException`.
+U kořenové entity může metoda vrátit null. Primitivním návratovým typům se proto raději vyhněte,
+protože při volání metody můžete dostat výjimku `NullPointerException`.
 
 ### Hierarchie
 
@@ -397,8 +418,8 @@ nebo [OptionalLong](https://docs.oracle.com/en/java/javase/17/docs/api/java.base
 
 </SourceAlternativeTabs>
 
-Metoda může vracet null, pokud je entita kořenová. Proto se nedoporučuje používat primitivní datové typy,
-protože v takovém případě může volání metody selhat s `NullPointerException`.
+U kořenové entity může metoda vrátit null. Primitivním návratovým typům se proto raději vyhněte,
+protože při volání metody můžete dostat výjimku `NullPointerException`.
 
 ### Reference
 
@@ -412,8 +433,9 @@ Datový typ může být zabalen v
 (nebo jeho obdobách [OptionalInt](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/OptionalInt.html)
 nebo [OptionalLong](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/OptionalLong.html)).
 
-Pokud metoda může vracet více referencí, musíte ji zabalit do [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
-(nebo jejích specializací [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html) nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)).
+
+Pokud metoda může vrátit více referencí, musí jako návratový typ použít [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
+(nebo specializaci [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html) nebo [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)).
 
 <SourceAlternativeTabs variants="interface|record|class">
 
@@ -421,11 +443,11 @@ Pokud metoda může vracet více referencí, musíte ji zabalit do [Collection](
 
 </SourceAlternativeTabs>
 
-Pokud deklarujete návrat vlastního rozhraní, můžete vracet buď vlastní rozhraní referencované entity
+Pokud metoda vrací vlastní rozhraní, můžete použít buď rozhraní odkazované entity
 (tj. rozhraní anotované <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Entity.java</SourceClass>
 nebo <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/EntityRef.java</SourceClass>)
 nebo rozhraní mapující referenci. Druhá možnost umožňuje přístup k atributům reference a může obsahovat i další metody pro přístup k referencované entitě.
-V prvním případě můžete přistupovat k referencované entitě, ale ne k atributům reference.
+Rozhraní samotné entity zpřístupňuje jen odkazovanou entitu.
 
 Metody anotované touto anotací by měly respektovat kardinalitu reference. Pokud je kardinalita
 `EXACTLY_ONE` nebo `ZERO_OR_ONE`, měla by metoda přímo vracet entitu nebo referenci na ni. Pokud je kardinalita
@@ -439,13 +461,13 @@ Váš čtecí kontrakt může implementovat následující rozhraní pro příst
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/proxy/WithVersion.java</SourceClass></dt>
   <dd>umožňuje přístup k `version` entity přes metodu `version()`</dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/proxy/WithLocales.java</SourceClass></dt>
-  <dd>umožňuje přístup k `locales`, se kterými byla entita načtena, a `allLocales`, které představují všechny možné lokalizace této entity</dd>
+  <dd>umožňuje přístup k `locales`, ve kterých jste entitu načetli, a k `allLocales` se všemi možnými lokalizacemi entity</dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/proxy/WithEntitySchema.java</SourceClass></dt>
   <dd>umožňuje přístup ke schématu entity přes metodu `entitySchema()`</dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/proxy/WithEntityContract.java</SourceClass></dt>
   <dd>umožňuje přístup k podkladové entitě evitaDB přes metodu `entity()`</dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/proxy/WithEntityBuilder.java</SourceClass></dt>
-  <dd>umožňuje přístup k podkladovému builderu entity evitaDB přes metodu `entityBuilder()` (automaticky vytvoří nový, pokud ještě nebyl požadován) nebo metodu `entityBuilderIfPresent`.</dd>
+  <dd>umožňuje přístup k podkladovému builderu entity evitaDB přes metodu `entityBuilder()` (při prvním volání vytvoří nový) nebo metodu `entityBuilderIfPresent`.</dd>
 </dl>
 
 <Note type="info">
@@ -464,15 +486,16 @@ V takovém případě musíte tato rozhraní implementovat ručně.
 
 ## Poznámky k cachování
 
-Pokud používáte embedded evitaDB a [nemáte tuto funkci vypnutou](../../operate/configure.md#konfigurace-cache),
-engine evitaDB automaticky cachuje mezivýsledky výpočtů a často používaná těla entit až do definovaného limitu paměti.
-Podrobnosti o cachování jsou [popsány zde](../../deep-dive/cache.md). Pro embedded prostředí se nedoporučuje implementovat vlastní cache nad cache evitaDB.
+[Cache výsledků vzorců](../../deep-dive/cache.md) je ve výchozím nastavení vypnutá. Pokud ji
+[zapnete](../../operate/configure.md#konfigurace-cache), uchovává mezivýsledky výpočtů, které splňují podmínky
+pro uložení do cache, a histogramy atributů a cen. Řídí se přitom odhadovaným limitem paměti. Těla entit ani
+celé odpovědi na dotazy neukládá, takže nenahrazuje aplikační cache načtených entit.
 
 Pokud používáte
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>,
-implementace lokální cache vám může ušetřit síťové náklady a zlepšit latenci. Problém je v invalidaci cache.
-Museli byste dotazovat pouze entity reference, které obsahují informaci o verzi, a entity, které nejsou v cache, načítat samostatným požadavkem.
-Místo jednoho síťového požadavku tak musíte provést dva. Přínos lokální cache je proto poněkud sporný.
+lokální cache může omezit objem přenášených dat a zkrátit odezvu. Kvůli invalidaci cache však musíte nejprve
+načíst reference na entity s informací o verzi a pak zvlášť dočíst entity, které v cache chybí. Potřebujete tak
+dva síťové požadavky místo jednoho, takže přínos lokální cache může být omezený.
 
 </LS>
 
@@ -480,14 +503,13 @@ Místo jednoho síťového požadavku tak musíte provést dva. Přínos lokáln
 
 ## Definování dotazů v C# kódu
 
-Pro vytvoření dotazu a skládání vnitřních omezení použijte statické metody ve třídě
+K sestavení dotazu a jeho vnořených omezení použijte statické metody v rozhraní
 <SourceClass>EvitaDB.Client/Queries/IQueryConstraints.cs</SourceClass>.
 
-Pokud je tato třída importována staticky, definice dotazu v C# vypadá podobně jako řetězcová forma dotazu.
+Pokud toto rozhraní importujete staticky, zápis dotazu v C# se podobá jeho řetězcovému zápisu.
 Díky typové inferenci vám IDE pomůže s automatickým doplňováním omezení, která dávají v daném kontextu smysl.
 
-Toto je příklad, jak je dotaz sestaven a jak je volána evitaDB.
-Příklad staticky importuje dříve zmíněné rozhraní
+Následující příklad ukazuje, jak sestavit dotaz a zavolat evitaDB. Používá statický import rozhraní
 <SourceClass>EvitaDB.Client/Queries/IQueryConstraints.cs</SourceClass>.
 
 <SourceCodeTabs setup="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java">
@@ -498,7 +520,7 @@ Příklad staticky importuje dříve zmíněné rozhraní
 
 ### Automatické čištění dotazu
 
-Dotaz může také obsahovat „znečištěné“ části – tedy nulové omezení a zbytečné části:
+Dotaz může obsahovat omezení s hodnotou null nebo jiné nadbytečné části.
 
 <SourceCodeTabs setup="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java">
 
@@ -506,21 +528,20 @@ Dotaz může také obsahovat „znečištěné“ části – tedy nulové omeze
 
 </SourceCodeTabs>
 
-Dotaz je automaticky vyčištěn a zbytečná omezení jsou odstraněna před tím, než je zpracován enginem evitaDB.
+evitaDB dotaz před zpracováním automaticky vyčistí a odstraní z něj zbytečná omezení.
 
 ### Práce s dotazem
 
-Existuje několik užitečných visitorů (další budou přibývat), které umožňují pracovat s dotazem. Jsou umístěny v namespace
-`EvitaDB.Client.Queries.Visitor` a některé mají zkratkové metody
+Existuje několik užitečných visitorů (další budou přibývat), které umožňují pracovat s dotazem. Najdete je ve jmenném prostoru
+`EvitaDB.Client.Queries.Visitor` a pro některé najdete pomocné metody
 ve třídě <SourceClass>EvitaDB.Client/Utils/QueryUtils.cs</SourceClass>.
 
-Dotaz lze "hezky vypsat" pomocí metody `PrettyPrint` na třídě
+Čitelný výpis dotazu získáte metodou `PrettyPrint` z třídy
 <SourceClass>EvitaDB.Client/Queries/Query.cs</SourceClass>.
 
 ### Načítání dat
 
-Ve výchozím nastavení jsou ve výsledku dotazu vráceny pouze primární klíče entit. V tomto nejjednodušším případě je každá entita
-reprezentována rozhraním
+Ve výchozím nastavení dotaz vrací jen primární klíče entit. Každou entitu v takovém výsledku zastupuje rozhraní
 <SourceClass>EvitaDB.Client/Models/Data/IEntityReference.cs</SourceClass>.
 
 <SourceCodeTabs setup="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java">
@@ -529,17 +550,15 @@ reprezentována rozhraním
 
 </SourceCodeTabs>
 
-Klientská aplikace může místo toho požadovat vrácení těl entit, ale toto je třeba explicitně vyžádat pomocí
-specifické require podmínky (nebo jejich kombinace):
+Pokud klientská aplikace potřebuje těla entit, musí je výslovně vyžádat jedním nebo více omezeními pro načítání dat.
 
-- [načtení entity](../../query/requirements/fetching.md#načtení-entity)
+- [načtení entity](../../query/requirements/fetching.md#entity-fetch)
 - [načtení atributů](../../query/requirements/fetching.md#obsah-atributů)
-- [načtení asociovaných dat](../../query/requirements/fetching.md#obsah-souvisejících-dat)
+- [načtení asociovaných dat](../../query/requirements/fetching.md#obsah-asociovaných-dat)
 - [načtení cen](../../query/requirements/fetching.md#obsah-cen)
-- [načtení referencí](../../query/requirements/fetching.md#referenční-obsah)
+- [načtení referencí](../../query/requirements/fetching.md#obsah-referencí)
 
-Pokud je taková `require` podmínka použita, data budou načtena *nenasytně* již během počátečního požadavku. Objekt odpovědi
-pak bude obsahovat entity ve formě
+S těmito omezeními `require` načte evitaDB data *hned při prvním požadavku*. Odpověď pak obsahuje entity ve formě
 <SourceClass>EvitaDB.Client/Models/Data/ISealedEntity.cs</SourceClass>.
 
 <SourceCodeTabs setup="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java">
@@ -548,7 +567,7 @@ pak bude obsahovat entity ve formě
 
 </SourceCodeTabs>
 
-Ačkoliv existují jednodušší varianty pro dotazování entit, typickou metodou je `Query`, která vrací komplexní objekt
+Pro dotazování na entity nejčastěji použijete metodu `Query`, která vrací objekt
 <SourceClass>EvitaDB.Client/Models/EvitaResponse.cs</SourceClass> obsahující:
 
 - **<SourceClass>EvitaDB.Client/DataTypes/IDataChunk.cs</SourceClass>** s výslednými entitami ve
@@ -557,7 +576,7 @@ Ačkoliv existují jednodušší varianty pro dotazování entit, typickou metod
 - [Dictionary](https://learn.microsoft.com/cs-cz/dotnet/api/system.collections.idictionary) s doplňkovými výsledky indexovanými podle jejich
   typu (`IDictionary<Type,IEvitaResponseExtraResult>`)
 
-Následující příklad dokumentuje načtení druhé stránky produktů v kategorii s vypočtenými statistikami faset:
+Následující příklad ukazuje, jak načíst druhé stránky produktů v kategorii a spočítat statistiky faset.
 
 <SourceCodeTabs setup="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java">
 
@@ -565,20 +584,18 @@ Následující příklad dokumentuje načtení druhé stránky produktů v kateg
 
 </SourceCodeTabs>
 
-Existují zkratky pro volání dotazu s očekávanou formou entity, takže není nutné deklarovat očekávanou
-formu entity ve druhém argumentu metody `Query`:
+Tyto metody už mají určený návratový typ entity, takže ho nemusíte předávat jako druhý argument metody `Query`:
 
 - `QueryEntityReference` vracející <SourceClass>EvitaDB.Client/Models/Data/Structure/EntityReference.cs</SourceClass>
 - `QuerySealedEntity` vracející <SourceClass>EvitaDB.Client/Models/Data/ISealedEntity.cs</SourceClass>
+
 #### Líné načítání (obohacení)
 
-Atributy, asociovaná data, ceny a reference lze načítat samostatně pomocí primárního klíče entity.
-Počáteční entita načtená pomocí [entity fetch](../../query/requirements/fetching.md) s omezenou sadou požadavků
-může být později obohacena o chybějící data.
+Atributy, asociovaná data, ceny a reference můžete načíst samostatně podle primárního klíče entity. Pokud jste
+pomocí [entity fetch](../../query/requirements/fetching.md) načetli jen část entity, můžete chybějící data doplnit později.
 
-Pro obohacení, tj. líné načtení chybějících dat do existující entity, musíte předat existující entitu metodě `EnrichEntity`
-a specifikovat sadu dodatečných require omezení, která mají být splněna. Vzhledem k neměnnosti objektů
-vynucené návrhem databáze vrací obohacení entity nový instanci entity.
+Pokud chcete chybějící data načíst dodatečně, předejte existující entitu metodě `EnrichEntity`
+a uveďte další požadovaná omezení. Entity jsou neměnné, takže metoda vrátí novou instanci.
 
 <SourceCodeTabs setup="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java">
 
@@ -586,44 +603,43 @@ vynucené návrhem databáze vrací obohacení entity nový instanci entity.
 
 </SourceCodeTabs>
 
-Líné načítání nemusí být nutné pro frontend navržený pomocí architektury MVC, kde jsou všechny požadavky na stránku
-známé před jejím vykreslením. Různé architektury však mohou načítat "tenčí" formy entit a později zjistit,
-že potřebují více dat. Ačkoliv tento přístup není z hlediska výkonu optimální, může vývojářům usnadnit práci a je
-mnohem efektivnější pouze obohatit existující entitu (pomocí vyhledání podle primárního klíče a načtení pouze chybějících dat),
-než načítat celou entitu znovu.
+U frontendu s architekturou MVC obvykle víte už před vykreslením stránky, jaká data potřebujete. V jiných architekturách
+může být pro vývoj jednodušší načíst zprvu jen část entity a další data dočíst podle potřeby. Z hlediska výkonu sice
+tento postup není ideální, ale vyhledat entitu podle primárního klíče a doplnit jen chybějící data je výrazně
+efektivnější než znovu načíst celou entitu.
 
 <Note type="warning">
-Líné načítání je aktuálně plně implementováno pouze pro embedded evitaDB. Pokud používáte evitaDB vzdáleně přes
+Líné načítání zatím plně podporuje jen integrovaná evitaDB. Pokud používáte evitaDB vzdáleně přes
 <SourceClass>EvitaDB.Client/EvitaClient.cs</SourceClass>, můžete stále použít metodu `EnrichEntity` na instanci
-<SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass>, ale entita bude vždy načtena celá znovu.
-Tento scénář však plánujeme v budoucnu optimalizovat.
+<SourceClass>EvitaDB.Client/EvitaClientSession.cs</SourceClass>, klient ale znovu načte celou entitu.
+Toto chování plánujeme optimalizovat.
 </Note>
 
 ### Poznámky k cachování
 
-Pokud používáte embedded evitaDB a [nemáte tuto funkci vypnutou](../../operate/configure.md#konfigurace-cache),
-engine evitaDB automaticky cachuje mezivýsledky výpočtů a často používaná těla entit až do definovaného limitu paměti.
-Podrobnosti o cachování jsou [popsány zde](../../deep-dive/cache.md). Pro embedded prostředí se nedoporučuje implementovat vlastní cache nad cache evitaDB.
+[Cache výsledků vzorců](../../deep-dive/cache.md) je ve výchozím nastavení vypnutá. Pokud ji
+[zapnete](../../operate/configure.md#konfigurace-cache), uchovává mezivýsledky výpočtů, které splňují podmínky
+pro uložení do cache, a histogramy atributů a cen. Řídí se přitom odhadovaným limitem paměti. Těla entit ani
+celé odpovědi na dotazy neukládá, takže nenahrazuje aplikační cache načtených entit.
 
-Pokud používáte <SourceClass>EvitaDB.Client/EvitaClient.cs</SourceClass>, implementace lokální cache vám může ušetřit síťové náklady a
-zlepšit latenci. Problém je v invalidaci cache. Museli byste dotazovat pouze entity reference, které obsahují informaci o verzi,
-a entity, které nejsou v cache, načítat samostatným požadavkem.
-Místo jednoho síťového požadavku tak musíte provést dva. Přínos lokální cache je proto poněkud sporný.
+Pokud používáte <SourceClass>EvitaDB.Client/EvitaClient.cs</SourceClass>, lokální cache může omezit objem přenášených dat a zkrátit odezvu. Kvůli invalidaci cache však musíte nejprve
+načíst reference na entity s informací o verzi a pak zvlášť dočíst entity, které v cache chybí. Potřebujete tak
+dva síťové požadavky místo jednoho, takže přínos lokální cache může být omezený.
 
 </LS>
 <LS to="g">
 
 ## Definice dotazů v GraphQL API
 
-V GraphQL API je původní dotaz evitaDB rozdělen na dvě místa, každé s vlastní syntaxí:
+Dotaz evitaDB se v GraphQL API zapisuje do dvou částí, které mají každá vlastní syntaxi.
 
 - argumenty polí dotazu
-  - obsahují především filtrační a řadicí části původního dotazu evitaDB
-  - mohou také obsahovat požadavky, které mění nastavení zpracování dotazu a přímo neovlivňují výstup dotazu, např. `facetGroupsConjuction`
+  - určují hlavně filtrování a řazení
+  - mohou také obsahovat požadavky, které mění způsob zpracování dotazu a přímo neovlivňují jeho výstup, například `facetGroupsConjuction`
 - výstupní pole dotazu
-  - definováním výstupních polí, tj. datové struktury, která má být vrácena, GraphQL API automaticky překládá požadovaná pole na požadavky evitaDB, takže je nemusíte specifikovat ručně
+  - určují strukturu odpovědi. GraphQL API z nich automaticky odvodí požadavky pro evitaDB, takže je nemusíte vypisovat ručně
 
-Každý GraphQL dotaz používá některou z výše uvedených forem syntaxe. Každá [kolekce entit](/documentation/user/en/use/data-model.md#collection)
+Každý GraphQL dotaz používá některou z těchto forem zápisu. Každá [kolekce entit](/documentation/user/en/use/data-model.md#collection)
 má k dispozici následující GraphQL dotazy:
 
 - `getCollecionName`
@@ -634,10 +650,9 @@ kde `CollectionName` je název konkrétní [kolekce entit](/documentation/user/e
 
 ### `get` dotazy
 
-Dotazy `getCollecionName` podporují pouze velmi zjednodušenou variantu filtrační části dotazu, ale podporují načítání
-bohatých objektů entit. Výsledkem je, že získáte pouze konkrétní objekt entity bez zbytečných dat okolo.
-Tyto zjednodušené dotazy jsou primárně určeny pro vývoj nebo prozkoumávání API podle unikátních klíčů,
-protože poskytují rychlý přístup k entitám.
+Dotazy `getCollecionName` mají omezené možnosti filtrování, ale můžete si v nich vyžádat podrobné údaje o entitě.
+Vrátí jediný objekt entity. Hodí se hlavně při vývoji a seznamování s API, když potřebujete rychle najít entitu
+podle unikátního klíče.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -647,9 +662,9 @@ protože poskytují rychlý přístup k entitám.
 
 #### `getEntity` dotaz
 
-Existuje také speciální varianta dotazů `get` s pevným klasifikátorem `entity` v názvu -> `getEntity`. Tento dotaz
-je určen pro případy, kdy potřebujete načíst entitu, ale máte pouze globálně unikátní identifikátor a neznáte cílovou kolekci entit.
-Dotaz pak vrátí obecný objekt entity, který bude obsahovat pouze data společná všem kolekcím entit:
+Zvláštní varianta dotazu `get` má v názvu pevnou část `entity` a nazývá se `getEntity`. Použijte ji, když
+znáte globálně unikátní identifikátor entity, ale nevíte, do které kolekce patří. Dotaz vrátí obecný objekt
+s údaji společnými všem kolekcím entit.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -657,9 +672,9 @@ Dotaz pak vrátí obecný objekt entity, který bude obsahovat pouze data spole�
 
 </SourceCodeTabs>
 
-Můžete však použít pole `targetEntity` pro získání skutečného objektu entity (specifického pro určenou kolekci entit),
-ale s jednou výhradou. Musíte použít [inline fragmenty](https://graphql.org/learn/queries/#inline-fragments),
-abyste specifikovali strukturu pole pro každý cílový objekt entity, který chcete podporovat a získat skutečná data:
+Přes pole `targetEntity` se dostanete ke konkrétnímu objektu entity z kolekce, kterou GraphQL podle identifikátoru najde.
+Použijte [inline fragmenty](https://graphql.org/learn/queries/#inline-fragments) a určete, která pole chcete vrátit
+pro každý typ entity, který má dotaz podporovat.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -669,10 +684,9 @@ abyste specifikovali strukturu pole pro každý cílový objekt entity, který c
 
 ### `list` dotazy
 
-Dotazy `listCollectionName` podporují plnou filtrační a řadicí část dotazu evitaDB jako argumenty dotazu a načítání
-bohatých objektů entit. Výsledkem je, že získáte jednoduchý seznam entit bez nutnosti řešit
-složitější odpověď s stránkováním a extra výsledky jako u dotazu `queryCollectionName`.
-Tyto dotazy jsou určeny jako rychlý způsob/zkratka pro získání seznamu entit, pokud nejsou potřeba extra výsledky nebo pokročilejší stránkování.
+Dotazy `listCollectionName` podporují v argumentech všechny možnosti filtrování a řazení evitaDB a umějí načíst
+podrobné údaje o entitách. Vrátí jednoduchý seznam entit. Hodí se, pokud nepotřebujete doplňkové výsledky ani
+pokročilejší stránkování, které nabízí dotaz `queryCollectionName`.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -682,11 +696,10 @@ Tyto dotazy jsou určeny jako rychlý způsob/zkratka pro získání seznamu ent
 
 #### `listEntity` dotaz
 
-Existuje také speciální varianta dotazů `list` s pevným klasifikátorem `entity` v názvu -> `listEntity`. Tento dotaz
-je v podstatě rozšířením [`getEntity`](#getentity-dotaz), který přijímá více identifikátorů a je určen pro případy,
-kdy potřebujete načíst jednu nebo více entit, ale máte pouze globálně unikátní identifikátory a neznáte cílovou kolekci entit.
-Protože dotaz `listEntity` přijímá více identifikátorů, každá vrácená entita může být z jiné kolekce entit.
-Dotaz pak vrátí seznam obecných objektů entit, které obsahují pouze data společná všem kolekcím entit:
+Zvláštní varianta dotazu `list` má v názvu pevnou část `entity` a nazývá se `listEntity`. Oproti dotazu
+[`getEntity`](#getentity-dotaz) přijímá více identifikátorů. Použijte ji, když znáte globálně unikátní identifikátory
+jedné nebo více entit a nevíte, do kterých kolekcí patří. Dotaz `listEntity` může vrátit entity z různých kolekcí.
+Výsledkem je seznam obecných objektů s údaji společnými všem kolekcím entit.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -694,9 +707,9 @@ Dotaz pak vrátí seznam obecných objektů entit, které obsahují pouze data s
 
 </SourceCodeTabs>
 
-Můžete však použít pole `targetEntity` pro získání skutečného objektu entity (specifického pro určenou kolekci entit),
-ale s jednou výhradou. Musíte použít [inline fragmenty](https://graphql.org/learn/queries/#inline-fragments),
-abyste specifikovali strukturu pole pro každý cílový objekt entity, který chcete podporovat a získat skutečná data:
+Přes pole `targetEntity` se dostanete ke konkrétnímu objektu entity z kolekce, kterou GraphQL podle identifikátoru najde.
+Použijte [inline fragmenty](https://graphql.org/learn/queries/#inline-fragments) a určete, která pole chcete vrátit
+pro každý typ entity, který má dotaz podporovat.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -706,10 +719,9 @@ abyste specifikovali strukturu pole pro každý cílový objekt entity, který c
 
 ### `query` dotazy
 
-Dotazy `queryCollectionName` jsou plnohodnotné dotazy, které byste měli používat hlavně v případech,
-kdy počet entit není předem znám nebo jsou potřeba extra výsledky, protože podporují
-všechny funkce dotazování evitaDB. Kvůli všem těmto funkcím jsou odpovědi těchto dotazů složitější než u ostatních dvou typů dotazů.
-Kromě těl entit však můžete v jednom dotazu získat i metadata stránkování a extra výsledky.
+Pokud předem neznáte počet entit nebo potřebujete doplňkové výsledky, použijte dotaz `queryCollectionName`.
+Podporuje všechny možnosti dotazování evitaDB a jeho odpověď má složitější strukturu než odpovědi ostatních
+typů dotazů. V jediném dotazu můžete získat těla entit, metadata stránkování i doplňkové výsledky.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -722,8 +734,8 @@ Kromě těl entit však můžete v jednom dotazu získat i metadata stránkován
 
 ## Definice dotazů v REST API
 
-V REST API existuje několik endpointů pro načítání entit, které přijímají evitaQL dotazy v jedné či druhé podobě. Tyto
-endpointy mají následující tvary URL:
+REST API nabízí několik endpointů pro načítání entit, které přijímají dotazy evitaQL v různých podobách.
+Jejich URL mají následující formát.
 
 - `/rest/catalog-name/entity-collection/get`
 - `/rest/catalog-name/entity-collection/list`
@@ -735,10 +747,8 @@ například `/rest/evita/product/get` nebo `/rest/evita/category/query`.
 
 ### `get` dotazy
 
-Endpointy `/get` podporují pouze velmi zjednodušenou variantu filtrační a požadavkové části dotazu pomocí URL query
-parametrů. Výsledkem je, že získáte pouze konkrétní objekt entity bez zbytečných dat okolo.
-Tyto zjednodušené endpointy jsou primárně určeny pro vývoj nebo prozkoumávání API podle unikátních klíčů,
-protože poskytují rychlý přístup k entitám.
+Endpoint `/get` umožňuje zadat základní filtry a požadavky na obsah pomocí parametrů URL. Vrací jediný objekt
+entity. Hodí se hlavně při vývoji a seznamování s API, když potřebujete rychle najít entitu podle unikátního klíče.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -748,9 +758,9 @@ protože poskytují rychlý přístup k entitám.
 
 #### `/entity/get` dotaz
 
-Existuje také speciální varianta dotazů `get` s pevným klasifikátorem `entity` -> `/entity/get`. Tento dotaz
-je určen pro případy, kdy potřebujete načíst entitu, ale máte pouze globálně unikátní identifikátor a neznáte cílovou kolekci entit.
-Dotaz pak vrátí cílový objekt entity podle určeného typu entity vrácené entity:
+Zvláštní varianta dotazu `get` s pevnou částí `entity` v cestě je `/entity/get`. Použijte ji, když znáte
+globálně unikátní identifikátor entity, ale nevíte, do které kolekce patří. Dotaz vrátí objekt, jehož struktura
+odpovídá zjištěnému typu entity.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -760,10 +770,9 @@ Dotaz pak vrátí cílový objekt entity podle určeného typu entity vrácené 
 
 ### `list` dotazy
 
-Endpointy `/list` podporují plnou filtrační a řadicí část dotazu evitaDB, ale požadavková část je omezena pouze
-na načítání těl entit, nikoliv extra výsledků. Výsledkem je, že získáte jednoduchý seznam entit bez nutnosti řešit
-složitější odpověď s stránkováním a extra výsledky jako u endpointu `/query`.
-Tyto dotazy jsou určeny jako rychlý způsob/zkratka pro získání seznamu entit, pokud nejsou potřeba extra výsledky nebo pokročilejší stránkování.
+Endpoint `/list` podporuje všechny možnosti filtrování a řazení evitaDB. Požadavky na obsah se omezují na těla
+entit, takže dostanete jednoduchý seznam. Hodí se, pokud nepotřebujete doplňkové výsledky ani pokročilejší
+stránkování, které nabízí endpoint `/query`.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -773,11 +782,10 @@ Tyto dotazy jsou určeny jako rychlý způsob/zkratka pro získání seznamu ent
 
 #### `/entity/list` dotaz
 
-Existuje také speciální varianta dotazů `list` s pevným klasifikátorem `entity` -> `/entity/list`. Tento dotaz
-je v podstatě rozšířením [`/entity/get`](#entityget-dotaz), který přijímá více identifikátorů a je určen pro případy,
-kdy potřebujete načíst jednu nebo více entit, ale máte pouze globálně unikátní identifikátory a neznáte cílovou kolekci entit.
-Protože dotaz `/entity/list` přijímá více identifikátorů, každá vrácená entita může být z jiné kolekce entit.
-Dotaz pak vrátí seznam cílových objektů entit podle určeného typu entity každé entity:
+Zvláštní varianta dotazu `list` s pevnou částí `entity` v cestě je `/entity/list`. Oproti dotazu
+[`/entity/get`](#entityget-dotaz) přijímá více identifikátorů. Použijte ji, když znáte globálně unikátní
+identifikátory jedné nebo více entit a nevíte, do kterých kolekcí patří. Dotaz `/entity/list` může vrátit
+entity z různých kolekcí. Struktura každého objektu odpovídá typu příslušné entity.
 
 <SourceCodeTabs langSpecificTabOnly>
 
@@ -787,10 +795,9 @@ Dotaz pak vrátí seznam cílových objektů entit podle určeného typu entity 
 
 ### `query` dotazy
 
-Endpointy `/query` podporují plnohodnotné dotazy, které byste měli používat hlavně v případech,
-kdy počet entit není předem znám nebo jsou potřeba extra výsledky, protože podporují
-všechny funkce dotazování evitaDB. Kvůli všem těmto funkcím jsou odpovědi těchto endpointů složitější než u ostatních dvou typů endpointů.
-Kromě těl entit však v jednom dotazu získáte i metadata stránkování a extra výsledky.
+Pokud předem neznáte počet entit nebo potřebujete doplňkové výsledky, použijte endpoint `/query`. Podporuje
+všechny možnosti dotazování evitaDB a jeho odpověď má složitější strukturu než odpovědi ostatních endpointů.
+V jednom dotazu můžete získat těla entit, metadata stránkování i doplňkové výsledky.
 
 <SourceCodeTabs langSpecificTabOnly>
 

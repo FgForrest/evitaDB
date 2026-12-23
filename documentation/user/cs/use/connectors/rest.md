@@ -1,92 +1,88 @@
 ---
 title: REST
-perex: Protokol Representational State Transfer (REST) je standardizovaný přístup k vytváření webových služeb, které využívají HTTP metody pro vytváření, čtení, aktualizaci a mazání dat. Protokol je navržen kolem zdrojů, což jsou jakékoliv objekty, data nebo služby, ke kterým může klient přistupovat. Díky své jednoduchosti, škálovatelnosti a výkonu je REST nejpopulárnějším protokolem pro API, široce využívaným v cloudových službách, mobilních aplikacích a sociálních sítích.
+perex: Protokol Representational State Transfer (REST) je standardizovaný přístup k vytváření webových služeb, které využívají HTTP metody pro vytváření, čtení, aktualizaci a mazání dat. Protokol je navržen kolem zdrojů, což jsou jakékoliv objekty, data nebo služby, ke kterým může klient přistupovat. Díky své jednoduchosti, škálovatelnosti a výkonu je REST nejpopulárnějším protokolem pro API a je široce využíván v cloudových službách, mobilních aplikacích a sociálních sítích.
 date: '24.3.2023'
 author: Lukáš Hornych
 preferredLang: rest
 translated: 'true'
-commit: '151ed5c62c63f3e087500e5f2d76d7ffad686420'
+commit: f93edd10b1141277077853a61f012a5c86c60755
 ---
 <LS to="e,j,c,g">
-Tato kapitola popisuje REST protokol pro evitaDB a nedává smysl pro jiné jazyky. Pokud vás zajímají
-podrobnosti implementace REST, změňte prosím preferovaný jazyk v pravém horním rohu.
+Tato kapitola se týká pouze rozhraní REST v evitaDB. Pokud vás zajímají podrobnosti implementace REST,
+změňte preferovaný jazyk v pravém horním rohu.
 </LS>
 <LS to="r">
-[REST](https://restfulapi.net/) API s [OpenAPI schématem](https://swagger.io/specification/v3/) v evitaDB bylo
-vyvinuto tak, aby uživatelům a vývojářům umožnilo snadno dotazovat doménově specifická data z evitaDB prostřednictvím univerzálního a dobře známého
-API standardu, který REST API poskytují.
+Přes [REST](https://restfulapi.net/) API se [schématem OpenAPI](https://swagger.io/specification/v3/) se můžete snadno
+dotazovat na data z konkrétní domény v evitaDB pomocí obecného a dobře známého standardu.
 
-Hlavní myšlenkou naší implementace REST API je, že [OpenAPI schéma](https://swagger.io/specification/v3/) je dynamicky generováno na základě
-[interních schémat](/documentation/user/en/use/schema.md) evitaDB. To znamená, že uživatelé vidí pouze ta data, která
-mohou skutečně získat. Například pokud jste v evitaDB definovali entitu `product` s atributy `code` a
-`name`, OpenAPI schéma bude obsahovat pouze tyto dva atributy v modelu entity `Product` s datovými typy
-odpovídajícími těm, které jsou specifikovány v evitaDB, místo nějakých obecných typů.
+REST API dynamicky sestavuje [schéma OpenAPI](https://swagger.io/specification/v3/) podle
+[interních schémat](/documentation/user/en/use/schema.md) evitaDB. Vidíte tak jen ta data, která můžete skutečně
+získat. Pokud například v evitaDB definujete entitu `product` s atributy `code` a
+`name`, bude model entity `Product` ve schématu OpenAPI obsahovat jen tyto dva atributy s konkrétními datovými typy
+odpovídajícími definici v evitaDB.
 
-## REST API instance
+## Instance REST API
 
 <UsedTerms>
     <h4>Použité pojmy</h4>
 	<dl>
-		<dt>catalog API</dt>
+		<dt>katalogové API</dt>
 		<dd>
-			REST API instance, která poskytuje způsoby, jak dotazovat a aktualizovat skutečná data (typicky entity a související data)
-			jednoho katalogu, stejně jako způsoby, jak získat a upravit interní strukturu jednoho katalogu.
+			Instance REST API, přes kterou můžete číst a měnit data jednoho katalogu (obvykle entity
+			a související data) i jeho vnitřní strukturu.
 
 			Vzor URL: `/rest/{catalog-name}`
 		</dd>
-		<dt>system API</dt>
+		<dt>systémové API</dt>
 		<dd>
-			REST API instance, která poskytuje způsoby, jak spravovat samotnou evitaDB.
+			Instance REST API pro správu samotné evitaDB.
 
 			Vzor URL: `/rest/system`
 		</dd>
 	</dl>
 </UsedTerms>
 
-Neexistuje jedna REST API instance pro celou instanci evitaDB. Místo toho má každý [katalog](/documentation/user/en/use/data-model.md#catalog) evitaDB
-své vlastní REST API na své vlastní URL s daty pouze z tohoto konkrétního katalogu.
-Navíc existuje ještě jedna REST API instance, která je vyhrazena pro administraci evitaDB
-(například vytváření nových katalogů, mazání existujících katalogů), nazývaná <Term>system API</Term>.
+Každý [katalog](/documentation/user/en/use/data-model.md#catalog) v evitaDB má vlastní REST API na samostatné URL.
+Toto API zpřístupňuje pouze data daného katalogu. Pro správu evitaDB slouží samostatná instance REST API,
+<Term>systémové API</Term>, přes které můžete například vytvářet a mazat katalogy.
 
-Každá URL instance REST API začíná `/rest`, následovanou URL-formátovaným názvem katalogu pro konkrétní
-catalog API, nebo vyhrazeným klíčovým slovem `system` pro výše zmíněné <Term>system API</Term>.
-[OpenAPI schéma](https://swagger.io/specification/v3/) každé REST API instance si můžete stáhnout zavoláním HTTP požadavku `GET`
-na tuto základní URL, která pak vypíše všechny dostupné endpointy.
+Základní URL každé instance REST API začíná `/rest`. Za ním následuje název katalogu ve formátu vhodném pro URL,
+případně vyhrazené slovo `system` pro <Term>systémové API</Term>.
+[Schéma OpenAPI](https://swagger.io/specification/v3/) se seznamem všech dostupných endpointů dané instance
+stáhnete požadavkem HTTP `GET` na její základní URL.
 
-URL těchto REST API instancí s výše zmíněnými základními URL jsou dále rozšířeny o konkrétní zdroje.
-V případě <Term>system API</Term> jsou to typicky katalogy. V případě <Term>catalog API</Term>
-jsou zde zdroje pro jednotlivé [kolekce](/documentation/user/en/use/data-model.md#collection)
-a jejich akce.
+Za základní URL následuje cesta ke konkrétnímu zdroji. U <Term>systémového API</Term> jsou těmito zdroji
+obvykle katalogy. <Term>Katalogové API</Term> má zdroje pro jednotlivé
+[kolekce](/documentation/user/en/use/data-model.md#collection) a operace nad nimi.
 
 <Note type="example">
 
 <NoteTitle toggles="true">
 
-##### Jaké URL budou zpřístupněny pro sadu definovaných katalogů?
+##### Jaké URL zpřístupní evitaDB pro jednotlivé katalogy?
 </NoteTitle>
 
-Předpokládejme, že máte katalogy `fashion` a `electronics`. evitaDB by zpřístupnila následující REST API instance, každou
-s vlastním relevantním [OpenAPI schématem](https://swagger.io/specification/v3/):
+Představte si, že máte katalogy `fashion` a `electronics`. evitaDB zpřístupní následující instance REST API,
+každou s vlastním [schématem OpenAPI](https://swagger.io/specification/v3/):
 
-- `/rest/fashion` - <Term>catalog API</Term> pro dotazování nebo aktualizaci skutečných dat katalogu `fashion` nebo jeho struktury
-- `/rest/electronic` - <Term>catalog API</Term> pro dotazování nebo aktualizaci skutečných dat katalogu `electronic` nebo jeho struktury
-- `/rest/system` - <Term>system API</Term> pro správu samotné evitaDB
+- `/rest/fashion` – <Term>katalogové API</Term> pro čtení a změny dat katalogu `fashion` i jeho struktury
+- `/rest/electronic` – <Term>katalogové API</Term> pro čtení a změny dat katalogu `electronic` i jeho struktury
+- `/rest/system` – <Term>systémové API</Term> pro správu samotné evitaDB
 
 </Note>
 
 ## Struktura API
 
-### Struktura catalog API
+### Struktura katalogového API
 
-Jedno <Term>catalog API</Term> pro jeden katalog obsahuje pouze několik typů endpointů pro získání a aktualizaci dat nebo jeho
-interního schématu, ale většina z nich je „duplikována“ pro
-každou [kolekci](/documentation/user/en/use/data-model.md#collection) v rámci tohoto katalogu.
-Také existuje sada endpointů pro získání a aktualizaci schématu nadřazeného [katalogu](/documentation/user/en/use/data-model.md#catalog).
-Každý endpoint pak přijímá argumenty a vrací data specifická pro danou kolekci a [její schéma](/documentation/user/en/use/schema.md#entity).
+<Term>Katalogové API</Term> má jen několik typů endpointů pro čtení a změny dat nebo jejich vnitřního schématu.
+Většina z nich se opakuje pro každou [kolekci](/documentation/user/en/use/data-model.md#collection) v katalogu.
+Další sada endpointů slouží ke čtení a změnám schématu nadřazeného [katalogu](/documentation/user/en/use/data-model.md#catalog).
+Endpointy pro kolekce přijímají argumenty a vracejí data podle dané kolekce a [jejího schématu](/documentation/user/en/use/schema.md#entity).
 
-Kromě uživatelsky definovaných kolekcí existuje v REST API pro každý katalog „virtuální“ zjednodušená kolekce s názvem `entity`,
-která umožňuje uživatelům získávat entity podle globálních atributů bez znalosti cílové kolekce. Kolekce `entity`
-má však k dispozici pouze omezenou sadu endpointů.
+Kromě kolekcí, které si definujete sami, má REST API každého katalogu také zjednodušenou virtuální kolekci `entity`.
+Přes ni můžete načítat entity podle globálních atributů, i když neznáte cílovou kolekci.
+Kolekce `entity` má k dispozici jen omezenou sadu endpointů.
 
 #### Model
 
@@ -94,47 +90,55 @@ Schéma se skládá především z:
 
 - dynamických typů objektů entit
     - samostatné typy objektů pro každou kolekci na základě interního schématu evitaDB
-- dynamických typů objektů schématu
-- vstupních typů pro dotazovací omezení
-    - kontejnery pro dotazování entit na základě definic omezení evitaDB a interního schématu evitaDB
+- dynamických typů objektů schémat
+- typů vstupů pro dotazovací omezení
+    - kontejnery pro dotazy na entity podle definic omezení a interního schématu evitaDB
 - společných pomocných typů
     - výčty, mutace atd.
 
-##### Znovupoužitelnost
+##### Opakovaně použitelná rozhraní
 
-Ačkoli je většina typů generována na základě uživatelsky definovaného schématu bez vzájemných vazeb, existují oblasti,
-kde můžeme automaticky vypočítat znovupoužitelné typy rozhraní. To může výrazně pomoci klientskému kódu
-vytvářet znovupoužitelné komponenty.
+Většinu typů generujeme ze schématu definovaného uživatelem bez vzájemných vazeb. V některých případech
+ale můžeme automaticky odvodit společná rozhraní, která usnadňují opakované použití komponent v klientském kódu.
 
-Znovupoužitelné typy rozhraní lze nalézt v:
+Taková rozhraní najdete u datových bloků.
 
-**Datových blocích**. Existují dvě základní implementace: stránkované seznamy
-a pásové seznamy. Obvykle entity a reference implementují své vlastní rozšíření těchto rozhraní.
+**Datové bloky** mají dvě základní implementace, stránkované seznamy a úseky seznamů (strip).
+Entity a reference obvykle implementují vlastní rozšíření těchto rozhraní.
 
 <Note type="info">
 
-Zkoumáme další místa, kde bychom mohli generovat znovupoužitelné typy rozhraní na základě reálných případů použití.
-Nechceme schéma API zbytečně komplikovat jen kvůli této možnosti.
+Další místa pro generování společných rozhraní hledáme podle toho, jak lidé API používají v praxi.
+Schéma API nechceme zbytečně komplikovat.
 
 </Note>
 
-### Struktura system API
+### Struktura systémového API
 
-Na <Term>system API</Term> není nic zvláštního, pouze sada základních endpointů.
+<Term>Systémové API</Term> obsahuje jen sadu základních endpointů.
 
 ## Dotazovací jazyk
 
-evitaDB je dodávána s vlastním [dotazovacím jazykem](/documentation/user/en/query/basics.md), pro který má naše REST API vlastní fasádu.
-Hlavní rozdíl mezi těmito dvěma je, že původní jazyk evitaDB má obecnou sadu omezení a
-nezajímá se o konkrétní datovou strukturu [kolekce](/documentation/user/en/use/data-model.md#collection), kdežto
-REST verze má stejná omezení, ale přizpůsobená podle datové struktury [kolekce](/documentation/user/en/use/data-model.md#collection),
-aby poskytla konkrétní dostupná omezení pro definovanou datovou strukturu.
+API vynechá pole omezení s hodnotou null. V seznamech hodnot API položky null přeskočí. Pokud seznam obsahuje jen
+takové položky, považuje ho za prázdný. Filtr s prázdným seznamem hodnot nic nenajde. V seznamech názvů a hodnot
+výčtu API odmítne položky null s chybou HTTP 400. V seznamech názvů odmítne i prázdné názvy. Prázdné hodnoty
+v seznamu ceníků přeskočí stejně jako položky null.
+Pokud jako hodnotu pole, například `accompanyingPriceName`, `outputName` nebo `histogramName`, zadáte prázdný
+název, API vrátí chybu HTTP 400. Pokud název nezadáte, použije výchozí hodnotu uvedenou v dokumentaci. Pokud
+po vynechání všech potomků kontejner zůstane prázdný, API vynechá i kontejner.
+Příklady najdete v části o [zpracování hodnot null](../../../en/use/connectors/assets/dynamic-api-query-language-syntax.md#handling-null-values).
 
-Tato vlastní verze dotazovacího jazyka je možná, protože v našem REST API je dotazovací jazyk dynamicky generován
-na základě [interních schémat kolekcí](/documentation/user/en/use/schema.md#entity), aby zobrazoval pouze omezení, která
-lze skutečně použít pro dotazování dat (což se také mění v závislosti na kontextu vnořených omezení). To také poskytuje argumenty omezení s datovými typy, které odpovídají
-interním datům. To pomáhá se samo-dokumentací, protože nemusíte nutně znát
-doménový model, protože [OpenAPI](https://swagger.io/specification/v3/) schéma lze použít k automatickému doplňování dostupných omezení.
+evitaDB má vlastní [dotazovací jazyk](/documentation/user/en/query/basics.md), který REST API zpřístupňuje
+ve vlastní podobě. Původní jazyk používá obecnou sadu omezení bez ohledu na datovou strukturu
+[kolekce](/documentation/user/en/use/data-model.md#collection). Verze pro REST vychází ze stejných omezení,
+ale přizpůsobuje je struktuře konkrétní [kolekce](/documentation/user/en/use/data-model.md#collection)
+a nabízí jen omezení dostupná pro tuto strukturu.
+
+REST API dynamicky sestavuje dotazovací jazyk podle
+[interních schémat kolekcí](/documentation/user/en/use/schema.md#entity). Nabízí jen omezení, která skutečně
+můžete použít, a zohledňuje přitom i kontext vnořených omezení. Datové typy argumentů odpovídají interním datům.
+Schéma [OpenAPI](https://swagger.io/specification/v3/) tak můžete využít k automatickému doplňování dostupných omezení,
+i když doménový model neznáte.
 
 ### Syntaxe dotazu a omezení
 
@@ -142,21 +146,20 @@ doménový model, protože [OpenAPI](https://swagger.io/specification/v3/) sché
 
 ## Doporučené použití
 
-Naším cílem je navrhnout REST API tak, aby odpovídala [RESTful best practices](https://restfulapi.net/), nicméně to není
-vždy jednoduché, zejména pokud je v pozadí poměrně obecná databáze, a proto zde existují některé ne zcela RESTful endpointy.
-Nicméně REST API lze používat jako jakékoli jiné běžné REST API, tj. se
-standardními nástroji. Níže však uvádíme naše doporučení na nástroje atd., které používáme v evitaDB.
+Při návrhu REST API se řídíme [doporučenými postupy pro REST](https://restfulapi.net/). U obecné databáze se jich
+nelze vždy plně držet, takže se od nich některé endpointy odchylují. S API přesto můžete pracovat pomocí
+běžných nástrojů pro REST. Níže najdete ty, které používáme i my.
 
-### Doporučená vývojová prostředí (IDE)
+### Doporučené IDE
 
-Pro desktopové IDE k testování a prozkoumávání REST API můžete použít [Insomnia](https://insomnia.rest/) nebo [Postman](https://www.postman.com/).
-Pro generování dokumentace z [OpenAPI schématu](https://swagger.io/specification/v3/) doporučujeme buď
-nástroj [Redocly](https://redocly.com/docs/cli/commands/preview-docs/) nebo oficiální [Swagger Editor](https://github.com/swagger-api/swagger-editor),
-který dokonce umožňuje generovat klienty pro váš programovací jazyk.
+Pro zkoušení a procházení REST API můžete použít desktopové nástroje [Insomnia](https://insomnia.rest/) nebo [Postman](https://www.postman.com/).
+Ke generování dokumentace ze [schématu OpenAPI](https://swagger.io/specification/v3/) doporučujeme nástroj
+[Redocly](https://redocly.com/docs/cli/commands/preview-docs/) nebo oficiální [Swagger Editor](https://github.com/swagger-api/swagger-editor),
+který umí také vygenerovat klienta pro váš programovací jazyk.
 
 ### Doporučené klientské knihovny
 
-Můžete použít jakýkoli základní HTTP klient, který váš programovací jazyk podporuje. Pokud hledáte něco více, existují
-generátory kódu, které mohou vygenerovat celý typovaný klient ve vašem preferovaném jazyce z OpenAPI schémat evitaDB.
-Oficiální způsob, jak to udělat, je použití [Swagger Codegen](https://swagger.io/tools/swagger-codegen/).
+Můžete použít jakéhokoli běžného klienta HTTP, kterého váš programovací jazyk podporuje. Ze schémat OpenAPI evitaDB
+si také můžete nechat vygenerovat celého typovaného klienta ve zvoleném jazyce.
+Oficiálním nástrojem pro tento postup je [Swagger Codegen](https://swagger.io/tools/swagger-codegen/).
 </LS>

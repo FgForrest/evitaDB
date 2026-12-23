@@ -1,12 +1,12 @@
 ---
-title: Schema API
-perex: 'V současné době můžete definovat schéma pomocí rozhraní Java, C#, REST a GraphQL API. Všechny tři přístupy jsou popsány v této kapitole.'
+title: API pro práci se schématem
+perex: 'V současné době můžete definovat schéma pomocí rozhraní API pro Javu, C#, REST a GraphQL. Tato kapitola popisuje všechny uvedené možnosti.'
 date: '17.1.2023'
 author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '939634b9ad902a7fb058d9e91ef6e2b6c637964d'
+commit: dcf0391bf9f0d015db204c75b0c3963ac4abfec0
 ---
 <LS to="j">
 
@@ -21,145 +21,141 @@ Schéma lze programově definovat tímto způsobem:
 
 ## Deklarativní definice schématu
 
-evitaDB nabízí alternativní způsob, jak definovat schéma typu entity. Můžete definovat modelovou třídu anotovanou
-anotacemi evitaDB, které popisují strukturu entity, se kterou chcete ve svém projektu pracovat. Poté stačí požádat
-<SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass> o definování schématu entity
-za vás:
+evitaDB umožňuje definovat schéma typu entity i deklarativně. Strukturu entity, se kterou chcete pracovat, popište
+v modelové třídě pomocí anotací evitaDB. Z modelu pak sestavíte schéma entity přes rozhraní
+<SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass>:
 
 <SourceCodeTabs setup="/documentation/user/en/use/api/example/declarative-model-example.java,/documentation/user/en/get-started/example/define-test-catalog.java" local>
 
 [Deklarativní definice schématu přes Java API](/documentation/user/en/use/api/example/declarative-schema-definition.java)
 </SourceCodeTabs>
 
-Šablona modelu může být:
+Jako šablonu modelu můžete použít:
 
 - [rozhraní](https://www.baeldung.com/java-interfaces)
 - [třída](https://www.baeldung.com/java-pojo-class)
 - [record](https://www.baeldung.com/java-record-keyword)
 
-### Anotace pro řízení schématu
+### Anotace pro definici schématu
 
-Očekává se, že model bude anotován následujícími anotacemi:
+K popisu modelu slouží následující anotace:
 
 <dl>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Entity.java</SourceClass></dt>
     <dd>
-        Anotace může být umístěna pouze na typ Java (interface / třída / record) a označuje typ entity.
+        Anotace označuje typ entity. Patří pouze na typ v Javě (rozhraní, třídu nebo record).
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/PrimaryKey.java</SourceClass></dt>
     <dd>
-        Anotace může být umístěna na [int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)
-        pole / getter metodu / komponentu recordu a označuje [primární klíč](../schema.md#generování-primárního-klíče) entity.
+        Anotace označuje [primární klíč](../schema.md#generování-primárního-klíče) entity. Patří na pole, getter
+        nebo komponentu recordu typu [int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html).
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Attribute.java</SourceClass></dt>
     <dd>
-        Anotace může být umístěna na pole / getter metodu / komponentu recordu a označuje [atribut](../schema.md#atributy) entity.
-        Výchozí hodnoty v případě rozhraní lze poskytnout pomocí výchozí implementace metody (viz příklad
-        níže).
+        Anotace na poli, getteru nebo komponentě recordu označuje [atribut](../schema.md#atributy) entity.
+        U rozhraní můžete výchozí hodnotu zadat ve výchozí implementaci metody (viz příklad níže).
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/SortableAttributeCompound.java</SourceClass></dt>
     <dd>
-        Anotace může být umístěna na třídu / record a označuje [sloučený atribut pro řazení](../schema.md#složené-atributy-pro-řazení) entity,
-        který agreguje více atributů třídy do jednoho složeného atributu pro řazení, který nelze přímo přistupovat, ale lze jej použít v dotazu
-        pro řazení.
+        Anotace na třídě nebo recordu označuje [složený atribut pro řazení](../schema.md#složené-atributy-pro-řazení)
+        entity. Spojuje několik atributů třídy do jednoho složeného atributu. Ten lze použít k řazení v dotazu,
+        přímo k němu však přistupovat nelze.
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/SortableAttributeCompounds.java</SourceClass></dt>
     <dd>
-        Anotace může být umístěna na třídu / record jako kontejner pro více anotací `@SortableAttributeCompound`.
+        Anotace na třídě nebo recordu sdružuje více anotací `@SortableAttributeCompound`.
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AssociatedData.java</SourceClass></dt>
     <dd>
-        Anotace může být umístěna na pole / getter metodu / komponentu recordu a označuje
-        [asociovaná data](../schema.md#přidružená-data) entity.
+        Anotace na poli, getteru nebo komponentě recordu označuje
+        [asociovaná data](../schema.md#asociovaná-data) entity.
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/ParentEntity.java</SourceClass></dt>
     <dd>
-        Anotace může být umístěna na pole / getter metodu / komponentu recordu a označuje referenci na jinou entitu,
-        která představuje hierarchického rodiče této entity. Modelová třída by měla být stejná jako třída entity
+        Anotace na poli, getteru nebo komponentě recordu označuje referenci na rodičovskou entitu v hierarchii.
+        Modelová třída by měla být stejná jako třída entity
         (viz anotace `@Entity`).
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Price.java</SourceClass></dt>
     <dd>
-        Anotace může být umístěna na pole / getter metodu / komponentu recordu kolekce / pole typu
-        <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceContract.java</SourceClass>,
-        které poskytuje přístup ke všem cenám entity. Použití této anotace v modelové třídě entity povolí
+        Anotace patří na pole, getter nebo komponentu recordu, které zpřístupňují všechny ceny entity jako kolekci
+        či pole prvků typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceContract.java</SourceClass>.
+        Touto anotací v modelové třídě entity povolíte
         [ceny](../schema.md#ceny) ve schématu entity.
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/PriceForSale.java</SourceClass></dt>
     <dd>
-        Anotace může být umístěna na pole / getter metodu / komponentu recordu typu
+        Anotace patří na pole, getter nebo komponentu recordu typu
         <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceContract.java</SourceClass>,
-        které poskytuje přístup k prodejní ceně entity. Použití této anotace v modelové třídě entity povolí
+        které zpřístupňují prodejní cenu entity. Touto anotací v modelové třídě entity povolíte
         [ceny](../schema.md#ceny) ve schématu entity.
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Reference.java</SourceClass></dt>
     <dd>
-        <p>Anotace může být umístěna na pole / getter metodu / komponentu recordu a označuje entitu jako
-        [referenci](../schema.md#reference) na jinou entitu. Může odkazovat na jinou modelovou třídu (interface/třída/record),
-        která obsahuje vlastnosti pro anotace `@ReferencedEntity` a `@ReferencedEntityGroup` a relační
-        atributy.</p>
+        <p>Anotace na poli, getteru nebo komponentě recordu označuje [referenci](../schema.md#reference) na jinou entitu.
+        Může odkazovat na jiný model (rozhraní, třídu nebo record) s vlastnostmi anotovanými pomocí
+        `@ReferencedEntity` a `@ReferencedEntityGroup` a s atributy reference.</p>
         <p>Kromě základní konfigurace reference (`indexed`, `faceted`) anotace podporuje
-        [podmíněné indexování facet](../schema.md#podmíněné-indexování-pomocí-výrazů) pomocí `facetedPartially`
+        [podmíněné indexování faset](../schema.md#podmíněné-indexování-pomocí-výrazů) pomocí `facetedPartially`
         a [podmíněné histogramové indexování](../schema.md#histogramy-referencí) pomocí `bucketed`
-        a `bucketedPartially`. Přepsání pro konkrétní scope lze specifikovat pomocí vnořené anotace `@ScopeReferenceSettings`.</p>
+        a `bucketedPartially`. Nastavení jednotlivých rozsahů můžete přepsat vnořenými anotacemi `@ScopeReferenceSettings`.</p>
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/ReflectedReference.java</SourceClass></dt>
     <dd>
-        <p>Anotace může být umístěna na pole / getter metodu / komponentu recordu a označuje entitu jako 
-        [reflektovanou referenci](../schema.md#reference) na jinou entitu. Může odkazovat na jinou modelovou třídu (interface/třída/record),
-        která obsahuje vlastnosti pro anotace `@ReferencedEntity` a `@ReferencedEntityGroup` a relační
-        atributy.</p>
-        <p>Původní reference nemusí být ve schématu ještě definována, ale musí být definována před potvrzením transakce
-        nebo uzavřením session (ve fázi warm-up).</p>
+        <p>Anotace na poli, getteru nebo komponentě recordu označuje [reflektovanou referenci](../schema.md#reference)
+        na jinou entitu. Může odkazovat na jiný model (rozhraní, třídu nebo record) s vlastnostmi anotovanými pomocí
+        `@ReferencedEntity` a `@ReferencedEntityGroup` a s atributy reference.</p>
+        <p>Původní reference ještě nemusí ve schématu existovat. Musíte ji však definovat před potvrzením transakce
+        nebo uzavřením relace (ve fázi zahřívání).</p>
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/ReferencedEntity.java</SourceClass></dt>
     <dd>
-        Anotace může být umístěna na pole / getter metodu / komponentu recordu a označuje referenci na jinou entitu,
-        která představuje referencovanou entitu pro tuto entitu. Modelová třída by měla reprezentovat model třídy entity
+        Anotace na poli, getteru nebo komponentě recordu označuje odkaz na referencovanou entitu.
+        Modelová třída by měla odpovídat modelu této entity
         (viz anotace `@Entity`).
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/ReferencedEntityGroup.java</SourceClass></dt>
     <dd>
-        Anotace může být umístěna na pole / getter metodu / komponentu recordu a označuje referenci na jinou entitu,
-        která představuje skupinu referencovaných entit pro tuto entitu. Modelová třída by měla reprezentovat model třídy
-        entity (viz anotace `@Entity`).
+        Anotace na poli, getteru nebo komponentě recordu označuje odkaz na entitu představující skupinu referencí.
+        Modelová třída by měla odpovídat modelu této entity
+        (viz anotace `@Entity`).
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Expression.java</SourceClass></dt>
     <dd>
-        <p>Anotace reprezentující hodnotu [EvitaEL výrazu](../../query/expression-language.md). Používá se v rámci
-        jiných anotací — `@Reference` / `@ScopeReferenceSettings` — k definici vypočítaných hodnot nebo boolean podmínek.</p>
+        <p>Anotace představuje hodnotu [výrazu v EvitaEL](../../query/expression-language.md). V anotacích
+        `@Reference` a `@ScopeReferenceSettings` určuje vypočítané hodnoty nebo logické podmínky.</p>
         <p>Například `@Expression("$reference.referencedEntity.attributes['status'] == 'ACTIVE'")` definuje podmínku
-        pro [podmíněné indexování facet](../schema.md#podmíněné-indexování-pomocí-výrazů), a
+        pro [podmíněné indexování faset](../schema.md#podmíněné-indexování-pomocí-výrazů) a
         `@Expression("$reference.referencedEntity.attributes['basicUnitValue'] ?? 0.0")` definuje hodnotu
-        pro [histogramové indexování](../schema.md#histogramy-referencí). Prázdný řetězec (výchozí) znamená,
-        že není definován žádný výraz.</p>
+        pro [histogramové indexování](../schema.md#histogramy-referencí). Výchozí prázdný řetězec znamená,
+        že výraz chybí.</p>
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Histogram.java</SourceClass></dt>
     <dd>
-        <p>Konfiguruje [histogramové (bucketované) indexování](../schema.md#histogramy-referencí) na referenci.
-        Pokud je použito v rámci `@Reference` nebo `@ScopeReferenceSettings`, definuje pojmenovaný histogramový index s volitelným
-        výrazem hodnoty, který vypočítává hodnotu bucketu pro každou referencovanou entitu.</p>
-        <p>Atribut `nameOfTheIndex` identifikuje slot histogramu (jedna reference může mít více pojmenovaných histogramů).
-        Atribut `value` přijímá `@Expression`, který se vyhodnotí na číselný atribut — například,
+        <p>Nastavuje [histogramové indexování](../schema.md#histogramy-referencí) reference.
+        V anotaci `@Reference` nebo `@ScopeReferenceSettings` definuje pojmenovaný histogramový index s volitelným
+        výrazem, který pro každou referencovanou entitu vypočítá hodnotu pro zařazení do bucketu.</p>
+        <p>Atribut `nameOfTheIndex` určuje název histogramu. Jedna reference může mít více pojmenovaných histogramů.
+        Atribut `value` přijímá `@Expression`, který se vyhodnotí jako číselný atribut, například
         `@Histogram(nameOfTheIndex = "priceHistogram", value = @Expression("$reference.referencedEntity.attributes['price']"))`.</p>
-        <p>Výraz `value` může být vyhodnocen na skalární číselný atribut **nebo** na číselný atribut typu `NumberRange`
-        (`ByteNumberRange` … `BigDecimalNumberRange`); zdroj rozsahu rozdělí každou instanci do všech bucketů, které jeho
-        interval překrývá, a nesmí používat výchozí hodnotu `??` (viz [Reference histograms](../schema.md#histogramy-referencí)).
-        Volitelný prvek `assignedWhen` přijímá `@Expression`, který funguje jako selektor partice pro daný histogram — mezi
-        instancemi způsobilými přes `bucketedPartially` pouze ty, pro které `assignedWhen` vyhodnotí na `true`, vstupují do tohoto
-        konkrétního histogramu.</p>
+        <p>Výraz `value` může vrátit skalární číselný atribut **nebo** číselný atribut typu `NumberRange`
+        (`ByteNumberRange` až `BigDecimalNumberRange`). Pokud vrací interval, každá instance se započítá
+        do všech bucketů, s nimiž se její interval překrývá, a výraz nesmí používat výchozí hodnotu přes `??`
+        (viz [histogramy referencí](../schema.md#histogramy-referencí)). Volitelný prvek `assignedWhen` přijímá
+        `@Expression`, který určuje, které instance budou do daného histogramu přispívat. Z instancí, které vyhoví
+        `bucketedPartially`, se započítají jen ty, u nichž se `assignedWhen` vyhodnotí jako `true`.</p>
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/ScopeReferenceSettings.java</SourceClass></dt>
     <dd>
-        <p>Používá se v rámci `@Reference` nebo `@ReflectedReference` k definici přepsání nastavení indexování referencí
-        pro konkrétní scope. Každá instance konfiguruje jeden scope (např. `LIVE` nebo `ARCHIVED`) a může přepsat `indexed`,
-        `faceted`, `facetedPartially`, `bucketed` a `bucketedPartially` nezávisle na výchozích hodnotách.</p>
-        <p>Pokud jsou nastavení scope specifikována pro `LIVE`, obecná nastavení na `@Reference` jsou zcela ignorována.</p>
+        <p>V anotaci `@Reference` nebo `@ReflectedReference` přepisuje nastavení indexování referencí pro jednotlivé
+        rozsahy. Každá instance platí pro jeden rozsah (např. `LIVE` nebo `ARCHIVED`) a může nezávisle přepsat
+        `indexed`, `faceted`, `facetedPartially`, `bucketed` a `bucketedPartially` oproti výchozím hodnotám.</p>
+        <p>Pokud nastavíte rozsah `LIVE` samostatně, obecné nastavení v `@Reference` se vůbec nepoužije.</p>
     </dd>
 </dl>
 
-Metody / pole / komponenty recordu, které nejsou anotovány, jsou při definici schématu ignorovány. Pro lepší představu
-si ukažme ukázku návrhu rozhraní produktové entity.
+Při definici schématu se metody, pole a komponenty recordu bez anotací vynechají. Následující příklad ukazuje,
+jak může vypadat rozhraní entity produktu.
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java" local>
 
@@ -169,10 +165,9 @@ si ukažme ukázku návrhu rozhraní produktové entity.
 
 <Note type="info">
 
-Smlouvu můžete použít také pro definici schématu v [query API](query-data.md) jako očekávaný typ výsledku
-a evitaDB automaticky vygeneruje vhodnou proxy třídu, která mapuje generickou podkladovou datovou strukturu
-na smlouvu podle vaší představy. Více informací k tomuto tématu najdete
-v kapitole [Java Connector](../connectors/java.md#vlastní-kontrakty).
+Model použitý k definici schématu můžete v [dotazovacím API](query-data.md) zadat jako očekávaný typ výsledku.
+evitaDB automaticky vygeneruje proxy třídu, která podkladovou obecnou datovou strukturu mapuje na váš kontrakt.
+Podrobnosti najdete v [kapitole o konektoru pro Javu](../connectors/java.md#vlastní-kontrakty).
 
 </Note>
 
@@ -180,27 +175,26 @@ v kapitole [Java Connector](../connectors/java.md#vlastní-kontrakty).
 
 <LS to="g">
 
-Na rozdíl od přístupu v Javě podporuje GraphQL API pouze imperativní definici schématu. Schéma je definováno pomocí
-atomických mutací, kde každá mutace přidává, mění nebo odebírá malou část celého schématu. Pro definici celého schématu
-je obvykle potřeba předat sadu více mutací.
+Na rozdíl od API pro Javu podporuje GraphQL API pouze imperativní definici schématu. K definici slouží atomické
+mutace. Každá přidává, mění nebo odebírá malou část schématu. Při definici celého schématu obvykle předáváte
+více mutací najednou.
 
 <Note type="question">
 
 <NoteTitle toggles="true">
 
-##### Proč používáme pro definici schématu přístup s mutacemi?
+##### Proč schéma definujeme pomocí mutací?
 </NoteTitle>
 
-Víme, že tento přístup není příliš uživatelsky přívětivý. Myšlenkou tohoto přístupu je však poskytnout jednoduchý a univerzální
-způsob, jak programově definovat schéma (ve skutečnosti takto funguje evitaDB interně,
-takže kolekce mutací je předána přímo do enginu na serveru). Očekává se, že vývojář
-používající GraphQL API si vytvoří knihovnu např. s buildry schémat entit, které vygenerují kolekci mutací pro
-definici schématu.
+Víme, že tento přístup není příliš uživatelsky přívětivý. Je to však jednoduchý a univerzální způsob, jak schéma
+definovat programově. evitaDB s mutacemi pracuje i interně, takže jejich kolekci předává přímo databázovému stroji
+na serveru. Počítáme s tím, že si vývojář používající GraphQL API vytvoří například knihovnu s buildery schémat entit,
+které potřebné mutace vygenerují.
 
 </Note>
 
-Nové schéma katalogu můžete definovat nebo existující aktualizovat pomocí
-[catalog schema API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)
+Schéma katalogu můžete vytvořit nebo aktualizovat přes
+[API pro schéma katalogu](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)
 na adrese `https://your-server:5555/gql/evita/schema`:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
@@ -208,7 +202,7 @@ na adrese `https://your-server:5555/gql/evita/schema`:
 [Imperativní definice schématu katalogu přes GraphQL API](/documentation/user/en/use/api/example/imperative-catalog-schema-definition.graphql)
 </SourceCodeTabs>
 
-nebo aktualizovat schéma konkrétní kolekce entit na stejné adrese pomocí GraphQL mutace vybrané kolekce například takto:
+Na stejné adrese můžete také aktualizovat schéma konkrétní kolekce entit pomocí příslušné mutace GraphQL:
 
 <SourceCodeTabs setup="/documentation/user/en/use/api/example/imperative-schema-definition.java" langSpecificTabOnly local>
 
@@ -219,27 +213,26 @@ nebo aktualizovat schéma konkrétní kolekce entit na stejné adrese pomocí Gr
 
 <LS to="r">
 
-Na rozdíl od přístupu v Javě podporuje REST API pouze imperativní definici schématu. Schéma je definováno pomocí
-atomických mutací, kde každá mutace přidává, mění nebo odebírá malou část celého schématu. Pro definici celého schématu
-je obvykle potřeba předat sadu více mutací.
+Na rozdíl od API pro Javu podporuje REST API pouze imperativní definici schématu. K definici slouží atomické
+mutace. Každá přidává, mění nebo odebírá malou část schématu. Při definici celého schématu obvykle předáváte
+více mutací najednou.
 
 <Note type="question">
 
 <NoteTitle toggles="true">
 
-##### Proč používáme pro definici schématu přístup s mutacemi?
+##### Proč schéma definujeme pomocí mutací?
 </NoteTitle>
 
-Víme, že tento přístup není příliš uživatelsky přívětivý. Myšlenkou tohoto přístupu je však poskytnout jednoduchý a univerzální
-způsob, jak programově definovat schéma s ohledem na transakce (ve skutečnosti takto funguje evitaDB interně,
-takže kolekce mutací je předána přímo do enginu na serveru). Očekává se, že vývojář
-používající REST API si vytvoří knihovnu např. s buildry schémat entit, které vygenerují kolekci mutací pro
-definici schématu.
+Víme, že tento přístup není příliš uživatelsky přívětivý. Je to však jednoduchý a univerzální způsob, jak schéma
+definovat programově s ohledem na transakce. evitaDB s mutacemi pracuje i interně, takže jejich kolekci předává přímo
+databázovému stroji na serveru. Počítáme s tím, že si vývojář používající REST API vytvoří například knihovnu
+s buildery schémat entit, které potřebné mutace vygenerují.
 
 </Note>
 
-Nové schéma katalogu můžete definovat nebo existující aktualizovat pomocí
-[catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)
+Schéma katalogu můžete vytvořit nebo aktualizovat přes
+[API katalogu](/documentation/user/en/use/connectors/rest.md#rest-api-instances)
 na adrese `https://your-server:5555/rest/evita/schema`:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
@@ -247,21 +240,25 @@ na adrese `https://your-server:5555/rest/evita/schema`:
 [Imperativní definice schématu katalogu přes REST API](/documentation/user/en/use/api/example/imperative-catalog-schema-definition.rest)
 </SourceCodeTabs>
 
-nebo aktualizovat schéma konkrétní kolekce entit například na adrese `https://your-server:5555/rest/evita/product/schema`
-pro kolekci `Product` pomocí REST mutace vybrané kolekce například takto:
+Schéma konkrétní kolekce entit můžete aktualizovat mutací přes REST API. Pro kolekci `Product` použijte například
+adresu `https://your-server:5555/rest/evita/product/schema`:
 
 <SourceCodeTabs setup="/documentation/user/en/use/api/example/imperative-schema-definition.java" langSpecificTabOnly local>
 
 [Imperativní definice schématu kolekce přes REST API](/documentation/user/en/use/api/example/imperative-collection-schema-definition.rest)
 </SourceCodeTabs>
 
+V odpovědích se schématem REST API vynechává nevyplněná volitelná pole, jako jsou popisy, upozornění na zastaralost,
+výchozí hodnoty atributů, typy skupin referencí a varianty jejich názvů nebo histogramové výrazy. Chybějící
+`conflictResolution` znamená, že katalog nebo kolekce politiku řešení konfliktů dědí.
+
 </LS>
 
 <LS to="c">
 
-Na rozdíl od přístupu v Javě podporuje C# klient pouze imperativní definici schématu.
-Schéma je definováno pomocí builder patternu, který poskytuje rozhraní <SourceClass>EvitaDB.Client/Models/Schemas/IEntitySchemaBuilder.cs</SourceClass>.
-Na pozadí je instance takového builderu převedena na kolekci mutací, které jsou odeslány na server.
+Na rozdíl od klienta pro Javu podporuje klient pro C# pouze imperativní definici schématu. Schéma sestavujete
+pomocí builderu s rozhraním <SourceClass>EvitaDB.Client/Models/Schemas/IEntitySchemaBuilder.cs</SourceClass>.
+Klient pak builder převede na kolekci mutací a odešle je na server.
 
 ## Imperativní definice schématu
 
@@ -269,12 +266,12 @@ Schéma lze programově definovat tímto způsobem:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
 
-[Imperativní definice schématu přes AP evitaDB API](/documentation/user/en/use/api/example/imperative-schema-definition.cs)
+[Imperativní definice schématu přes API klienta pro C#](/documentation/user/en/use/api/example/imperative-schema-definition.cs)
 </SourceCodeTabs>
 
 </LS>
 
 <LS to="e">
-Bohužel v současné době není možné definovat schéma pomocí EvitaQL. Tato rozšíření také nejsou v blízké budoucnosti plánována,
-protože věříme, že pro definici schématu jsou k dispozici dostatečné možnosti (Java, GraphQL, REST API).
+Schéma v současnosti nelze definovat pomocí EvitaQL. Tuto možnost v nejbližší době neplánujeme, protože pro definici
+schématu podle nás stačí stávající možnosti (Java, GraphQL, REST API).
 </LS>

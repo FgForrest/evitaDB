@@ -6,24 +6,24 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: b3c4f6bcff9298e84d32347dc9a483db9544bb8e
+commit: '5dbeaf06e5e3a02937a74ce86fe296b7adf1985b'
 ---
-Tento dokument uvádí všechny datové typy podporované evitaDB, které lze použít v
-[atributech](data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované) nebo [asociovaných datech](data-model.md#přidružená-data)
-pro ukládání informací relevantních pro klienta.
+Tento dokument uvádí všechny datové typy, které v evitaDB můžete použít k uložení dat pro klienta do
+[atributů](data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované)
+nebo [asociovaných dat](data-model.md#asociovaná-data).
 
 Existují dvě kategorie datových typů:
 
 1. [jednoduché datové typy](#jednoduché-datové-typy), které lze použít jak pro
     [atributy](data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované), tak pro
-    [asociovaná data](data-model.md#přidružená-data)
-2. [komplexní datové typy](#komplexní-datové-typy), které lze použít pouze pro [asociovaná data](data-model.md#přidružená-data)
+    [asociovaná data](data-model.md#asociovaná-data)
+2. [komplexní datové typy](#komplexní-datové-typy), které lze použít pouze pro [asociovaná data](data-model.md#asociovaná-data)
 
 ## Jednoduché datové typy
 
 <LS to="e,j">
 
-Datové typy evitaDB jsou omezeny na následující seznam:
+evitaDB podporuje následující datové typy:
 
 - [String](#string),
     formátovaný jako `"string"`
@@ -73,7 +73,7 @@ Datové typy evitaDB jsou omezeny na následující seznam:
 </LS>
 <LS to="c">
 
-Datové typy evitaDB jsou omezeny na následující seznam:
+evitaDB podporuje následující datové typy:
 
 - [string](#string),
   formátovaný jako `"string"`
@@ -123,8 +123,8 @@ Datové typy evitaDB jsou omezeny na následující seznam:
 </LS>
 <LS to="g,r">
 
-Datové typy jsou založeny na datových typech Javy, protože takto jsou ukládány v pozadí. Jediný rozdíl
-je v tom, jak jsou formátovány. Datové typy evitaDB jsou omezeny na následující seznam:
+Datové typy vycházejí z typů Javy, které evitaDB používá interně. Liší se pouze způsobem zápisu.
+evitaDB podporuje následující datové typy:
 
 - [String](#string),
     formátovaný jako `'string'`
@@ -175,16 +175,15 @@ je v tom, jak jsou formátovány. Datové typy evitaDB jsou omezeny na následuj
 
 <LS to="j,g,r,c">
 
-Pole jednoduchého typu je stále jednoduchý datový typ. Všechny jednoduché typy mohou být zabaleny do pole. Není možné míchat
-pole a ne-pole typy v rámci jednoho *atributu* / *asociovaného data* schématu. Jakmile schéma *atributu* nebo *asociovaného data*
-určí, že přijímá pole celých čísel, nemůže ukládat jednotlivou celočíselnou hodnotu a naopak.
-Celočíselný atribut/asociované data nikdy nepřijmou pole celých čísel.
+Pole hodnot jednoduchého typu je také jednoduchý datový typ. Do pole lze uložit hodnoty kteréhokoli jednoduchého
+typu. Schéma jednoho *atributu* nebo položky *asociovaných dat* však určuje buď typ pole, nebo typ jednotlivé hodnoty.
+Pokud schéma očekává pole celých čísel, nelze uložit samotné celé číslo. A pokud očekává jednotlivé celé číslo,
+nelze uložit pole.
 
 <Note type="warning">
-Protože evitaDB uchovává všechna data v indexech v hlavní paměti, důrazně doporučujeme používat nejkratší/nejmenší datové typy,
-které mohou pojmout vaše data. Děláme maximum pro minimalizaci paměťové náročnosti databáze, ale klíčová rozhodnutí jsou na vaší straně,
-takže pečlivě zvažte, jaký datový typ zvolíte a zda jej nastavíte jako filtrovatelný/tříditelný,
-takže bude vyžadovat paměťový index.
+evitaDB uchovává veškerá indexovaná data v operační paměti. Důrazně proto doporučujeme vybírat nejmenší datové
+typy, které se pro vaše data hodí. Spotřebu paměti se snažíme snížit, ale volba datového typu i toho, zda atribut
+potřebujete filtrovat nebo podle něj řadit, je na vás. Filtrování i řazení vyžaduje index v paměti.
 </Note>
 
 </LS>
@@ -214,57 +213,67 @@ Aplikační logika spojená s datovými typy evitaDB se nachází ve třídě
 ### String
 
 <LS to="j,e,g,r">
-[Typ string](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html) je interně kódován znakovou sadou [UTF-8](https://en.wikipedia.org/wiki/UTF-8). Dotazovací jazyk evitaDB
-a další I/O metody evitaDB implicitně používají toto kódování.
+evitaDB interně používá pro [řetězce](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)
+kódování [UTF-8](https://en.wikipedia.org/wiki/UTF-8). Totéž kódování implicitně používá dotazovací jazyk i další
+vstupní a výstupní rozhraní evitaDB.
 </LS>
 <LS to="c">
-[Typ string](https://learn.microsoft.com/en-us/dotnet/api/system.string) je interně kódován znakovou sadou [UTF-8](https://en.wikipedia.org/wiki/UTF-8). Dotazovací jazyk evitaDB
-a další I/O metody evitaDB implicitně používají toto kódování.
+evitaDB interně používá pro [řetězce](https://learn.microsoft.com/en-us/dotnet/api/system.string)
+kódování [UTF-8](https://en.wikipedia.org/wiki/UTF-8). Totéž kódování implicitně používá dotazovací jazyk i další
+vstupní a výstupní rozhraní evitaDB.
 </LS>
 
 <LS to="g,r">
 
 ### Long
 
-Protože datový typ [64bitové celé číslo long](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Long.html) pochází z Javy,
-některé jazyky (např. [JavaScript](https://stackoverflow.com/a/17320771)) mohou mít problémy s jeho velikostí při
-parsování velkých čísel z JSON do svých výchozích číselných datových typů.
-Proto jsme se rozhodli formátovat datový typ long jako řetězec. Tímto způsobem není žádný limit velikosti a
-klient může vždy číslo long správně naparsovat, aniž by se musel obávat, že výchozí číselný datový typ není dostatečně velký pro naparsované číslo.
+Datový typ [long](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Long.html) představuje v Javě
+64bitové celé číslo. Při čtení velkých čísel z JSONu může v některých jazycích, například v
+[JavaScriptu](https://stackoverflow.com/a/17320771), výchozí číselný typ ztratit přesnost.
+Hodnoty typu long proto zapisujeme jako řetězce. Klient tak může načíst celé číslo bez omezení daných výchozím
+číselným typem svého jazyka.
 
 ### BigDecimal
 
 evitaDB podporuje datový typ [BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html)
-namísto základních datových typů float nebo double, které se nacházejí ve většině programovacích jazyků. Hlavním důvodem je, že datové typy float a double
-nejsou dostatečně přesné pro finanční výpočty. Z tohoto důvodu jsou hodnoty BigDecimal formátovány jako řetězce.
-I když formát JSON má způsoby, jak do určité míry zajistit správnou přesnost, nemůžeme zaručit, že programovací jazyk klienta
-při parsování čísla použije správný datový typ, který zachová přesnost.
+místo typů float a double, běžných ve většině programovacích jazyků. Pro finanční výpočty totiž typy float a double
+nemají dostatečnou přesnost. Ze stejného důvodu zapisujeme hodnoty BigDecimal jako řetězce. JSON sice do určité
+míry dovoluje přesnost zachovat, ale nemůžeme zaručit, že klient číslo načte do typu s potřebnou přesností.
 
 </LS>
 
 ### Datum a čas
 
 <LS to="j,e,g,r">
-*Lokální* varianty data a času — jako například
-[LocalDateTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/LocalDateTime.html) — jsou
-prvotřídní datové typy atributů. Atribut deklarovaný jako `LocalDateTime` ukládá a vrací přesně hodnotu na hodinách,
-kterou jste zadali, a schéma entity zaznamenává `LocalDateTime` jako svůj datový typ — ať už jste atribut deklarovali
-předem, nebo nechali schéma vyvinout z první zapsané hodnoty.
+*Lokální* varianty data a času, například
+[LocalDateTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/LocalDateTime.html),
+lze přímo použít jako datové typy atributů. Atribut typu `LocalDateTime` ukládá a vrací zadané lokální datum a čas.
+Schéma entity uvádí typ `LocalDateTime`, ať ho nadefinujete předem, nebo ho databáze odvodí z první zapsané hodnoty.
 
-Lokální datum a čas nenese žádný offset, takže samo o sobě neidentifikuje konkrétní okamžik v čase — dva klienti v různých
-časových zónách čtou stejnou hodnotu jako stejný čas na hodinách, nikoli jako stejný okamžik. To je přesně to, co chcete pro
-údaje typu "na hodinách", jako jsou otevírací doby nebo opakující se rozvrh. Pokud jsou vaše data *specifická pro časové pásmo*,
-pracujte přímo s
-[OffsetDateTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/OffsetDateTime.html) na straně
-klienta a buďte explicitní ohledně offsetu již od prvního dne.
+Lokální datum a čas neobsahuje posun vůči UTC, takže samo o sobě neurčuje konkrétní okamžik. Klienti v různých
+časových pásmech přečtou stejný údaj na hodinách, který v každém pásmu označuje jiný okamžik. To se hodí například
+pro otevírací dobu nebo opakující se rozvrh. Pokud data závisejí na časovém pásmu, použijte na straně klienta přímo
+[OffsetDateTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/OffsetDateTime.html)
+a od začátku zadávejte posun vůči UTC výslovně.
+
+Hodnoty `OffsetDateTime` evitaDB porovnává, řadí a indexuje podle okamžiku, který označují. Hodnoty se stejným
+okamžikem a různým posunem vůči UTC, například `2024-01-01T11:00+02:00` a `2024-01-01T10:00+01:00`, mají při řazení
+stejnou váhu, ať řadíte podle samotného atributu, nebo podle složeného atributu pro řazení, který ho obsahuje.
+Při shodě rozhodne další složka složeného atributu nebo primární klíč v daném směru řazení. Načtená hodnota si
+zachová zadaný posun.
 </LS>
 <LS to="c">
-Ačkoliv evitaDB podporuje *lokální* varianty data a času jako
-[DateTime](https://learn.microsoft.com/en-us/dotnet/api/system.datetime), vždy
-používá výchozí časové pásmo systému serveru evitaDB. Výchozí časové pásmo Javy můžete ovlivnit
-[několika způsoby](https://www.baeldung.com/java-jvm-time-zone). Pokud jsou vaše data specifická pro časové pásmo, doporučujeme pracovat
-přímo s [DateTimeOffset](https://learn.microsoft.com/en-us/dotnet/api/system.datetimeoffset)
-na straně klienta a být explicitní ohledně offsetu již od prvního dne.
+Pro *lokální* varianty data a času, jako je [DateTime](https://learn.microsoft.com/en-us/dotnet/api/system.datetime),
+používá evitaDB vždy výchozí systémové časové pásmo serveru. Výchozí časové pásmo Javy můžete nastavit
+[několika způsoby](https://www.baeldung.com/java-jvm-time-zone). Pokud data závisejí na časovém pásmu, doporučujeme
+na straně klienta pracovat přímo s [DateTimeOffset](https://learn.microsoft.com/en-us/dotnet/api/system.datetimeoffset)
+a od začátku výslovně zadávat posun vůči UTC.
+
+Hodnoty `DateTimeOffset` evitaDB porovnává, řadí a indexuje podle okamžiku, který označují. Hodnoty se stejným
+okamžikem a různým posunem vůči UTC, například `2024-01-01T11:00+02:00` a `2024-01-01T10:00+01:00`, mají při řazení
+stejnou váhu, ať řadíte podle samotného atributu, nebo podle složeného atributu pro řazení, který ho obsahuje.
+Při shodě rozhodne další složka složeného atributu nebo primární klíč v daném směru řazení. Načtená hodnota si
+zachová zadaný posun.
 </LS>
 
 <Note type="question">
@@ -272,43 +281,151 @@ na straně klienta a být explicitní ohledně offsetu již od prvního dne.
 <LS to="j,e,g,r">
 <NoteTitle toggles="true">
 
-##### Proč interně používáme OffsetDateTime pro časové informace?
+##### Proč pro časové údaje interně používáme OffsetDateTime?
 </NoteTitle>
 </LS>
 
 <LS to="c">
 <NoteTitle toggles="true">
 
-##### Proč interně používáme DateTimeOffset pro časové informace?
+##### Proč pro časové údaje interně používáme DateTimeOffset?
 </NoteTitle>
 </LS>
 
-Zpracování offsetu/časového pásma se liší databázi od databáze. Chtěli jsme se vyhnout nastavování časového pásma v session nebo
-konfiguračních vlastnostech databáze, protože tento mechanismus je náchylný k chybám a nepraktický. Ukládání/nahrávání dat a časů s
-informací o časovém pásmu by bylo nejlepší možností, ale narážíme na problémy s
-[parsováním](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/parse) v určitých
-prostředích a pouze datum s informací o offsetu se zdá být široce podporováno. Informace o offsetu je pro náš případ dostatečná – identifikuje globálně platný čas, který je znám v okamžiku, kdy je datová hodnota uložena.
+Databáze se liší v tom, jak pracují s časovými pásmy a posunem vůči UTC. Nastavovat časové pásmo v relaci nebo
+v konfiguraci databáze nám připadalo nepraktické a náchylné k chybám. Nejlepší by bylo ukládat a načítat datum
+a čas s časovým pásmem, některá prostředí však mají potíže s
+[parsováním](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Date/parse).
+Širokou podporu má podle všeho jen datum s posunem vůči UTC. Pro naše účely posun stačí, protože už při zápisu
+umožňuje jednoznačně určit okamžik.
 
 </Note>
+
+#### Přesnost na milisekundy
+
+<LS to="j,e,g,r">
+evitaDB ukládá a porovnává časové hodnoty s **milisekundovou** přesností. Hodnoty `OffsetDateTime`, `LocalDateTime`
+a `LocalTime` zkrátí na celé milisekundy při zápisu atributu i při použití v argumentu omezení dotazu.
+Číslice za hranicí milisekund zahodí a už je nelze načíst.
+
+Zkrácení se v obou případech provádí záměrně. Kdyby se zkracovala jen ukládaná hodnota, dotaz s nanosekundovou
+přesností by hledal hodnotu, která už v databázi není, a filtr by bez upozornění vrátil prázdný výsledek. Hodnotu
+`2026-05-20T12:19:26.123456789Z` evitaDB uloží jako `2026-05-20T12:19:26.123Z`. Dotaz ji najde i s původní hodnotou,
+protože oba údaje mají při porovnání stejnou přesnost. Hodnoty, které se liší jen v číslicích za hranicí milisekund,
+se při porovnání a řazení považují za shodné a sdílejí jednu položku indexu.
+
+Stejné pravidlo platí pro [DateTimeRange](#datetimerange). Při porovnávání, řazení a hledání shod pracuje databáze
+s hranicemi v milisekundové přesnosti. Dva intervaly, jejichž hranice se liší jen v číslicích za hranicí milisekund,
+jsou si při porovnání i řazení rovny a sdílejí jednu položku indexu. Interval uchovává i přesnější číslice zadaných
+hranic, ale databáze k nim nepřihlíží. Pokud se hranice liší o milisekundu nebo více, jde o různé intervaly,
+i když hranice spadají do stejné sekundy.
+
+Výjimkou je `LocalDate`, který obsahuje pouze datum, takže u něj není co zkracovat.
+
+evitaDB uchovává každou časovou hodnotu jako 64bitový celočíselný počet milisekund od epochy. Rozsah sahá přibližně
+292 milionů let na obě strany od roku 1970, takže pokrývá všechna běžná kalendářní data. Hodnotu mimo rozsah
+databáze nahradí hodnotou nejbližší hranice. V praxi jde jen o krajní hodnoty JDK, například `OffsetDateTime.MAX`,
+které tak fungují jako značky „odjakživa“ nebo „do nekonečna“.
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Co se přesně stane s hodnotou mimo tento rozsah?
+</NoteTitle>
+
+Rozsah sahá od `-292275055-05-16T16:47:06Z` do `+292278994-08-17T07:12:54.999Z`. Hodnoty typu `OffsetDateTime`
+nebo `LocalDateTime` mimo tento rozsah databáze nahradí nejbližší podporovanou hodnotou, ať jde o atribut, nebo
+argument omezení dotazu. Týká se to krajních hodnot JDK `LocalDateTime.MIN` a `LocalDateTime.MAX` i jejich
+protějšků v typu `OffsetDateTime`. Hodnotu `OffsetDateTime.MAX` databáze uloží a načte jako nejpozdější podporovaný
+okamžik a zachová její posun `-18:00` (`+292278994-08-16T13:12:54.999-18:00`). Omezení
+`attributeEquals("validUntil", OffsetDateTime.MAX)` ji najde, protože se jeho argument upraví na stejnou hodnotu.
+U typu `LocalDateTime` se lokální datum a čas pro tento účel bere jako čas v UTC. Také hranice `DateTimeRange`
+mimo podporovaný rozsah se omezí na nejbližší krajní hodnotu a chová se stejně jako nezadaná hranice.
+
+</Note>
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Jak API gRPC přenáší extrémní hodnoty?
+</NoteTitle>
+
+API gRPC má užší rozsah. Časové hodnoty přenáší jako typ protobuf `Timestamp`, který pokrývá hodnoty od
+`0001-01-01T00:00:00Z` do `9999-12-31T23:59:59.999999999Z`. Hodnotu mimo rozsah server odešle jako první
+nebo poslední sekundu rozsahu. Při příjmu server převede přesnou hodnotu `0001-01-01T00:00:00Z` a každou hodnotu
+v poslední sekundě rozsahu na krajní hodnotu `MIN` nebo `MAX` příslušného typu. U typu `LocalDate` takto
+zpracuje první nebo poslední den rozsahu. Ostatní okamžiky roku 1 nebo 9999 uloží v podobě, v jaké dorazily.
+Klient pro Javu tedy po zápisu `OffsetDateTime.MAX` načte zpět `OffsetDateTime.MAX`, zatímco vestavěné API
+vrátí hodnotu omezenou na interní rozsah.
+
+</Note>
+
+</LS>
+<LS to="c">
+evitaDB ukládá a porovnává časové hodnoty s **milisekundovou** přesností. Hodnoty `DateTimeOffset`, `DateTime`
+a `TimeOnly` zkrátí na celé milisekundy při zápisu atributu i při použití v argumentu omezení dotazu.
+Číslice za hranicí milisekund zahodí a už je nelze načíst.
+
+Zkrácení se v obou případech provádí záměrně. Kdyby se zkracovala jen ukládaná hodnota, přesnější dotaz by hledal
+hodnotu, která už v databázi není, a filtr by bez upozornění vrátil prázdný výsledek. Hodnotu
+`2026-05-20T12:19:26.1234567Z` evitaDB uloží jako `2026-05-20T12:19:26.123Z`. Dotaz ji najde i s původní hodnotou,
+protože oba údaje mají při porovnání stejnou přesnost. Hodnoty, které se liší jen v číslicích za hranicí milisekund,
+se při porovnání a řazení považují za shodné a sdílejí jednu položku indexu.
+
+Stejné pravidlo platí pro [DateTimeRange](#datetimerange). Při porovnávání, řazení a hledání shod pracuje databáze
+s hranicemi v milisekundové přesnosti. Dva intervaly, jejichž hranice se liší jen v číslicích za hranicí milisekund,
+jsou si při porovnání i řazení rovny a sdílejí jednu položku indexu. Interval uchovává i přesnější číslice zadaných
+hranic, ale databáze k nim nepřihlíží. Pokud se hranice liší o milisekundu nebo více, jde o různé intervaly,
+i když hranice spadají do stejné sekundy.
+
+Výjimkou je `DateOnly`, který obsahuje pouze datum, takže u něj není co zkracovat.
+
+evitaDB uchovává každou časovou hodnotu jako 64bitový celočíselný počet milisekund od epochy. Rozsah sahá přibližně
+292 milionů let na obě strany od roku 1970, takže pokrývá všechny hodnoty typů `DateTime` a `DateTimeOffset`.
+Hodnoty `DateTime.MinValue` a `DateTime.MaxValue` fungují jako značky „odjakživa“ a „do nekonečna“.
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Jak se ukládají hodnoty `DateTime.MinValue` a `DateTime.MaxValue`?
+</NoteTitle>
+
+Časové hodnoty se na server posílají jako typ protobuf `Timestamp` s rozsahem od `0001-01-01T00:00:00Z` do
+`9999-12-31T23:59:59.999999999Z`. Přesná hodnota `0001-01-01T00:00:00Z` (`DateTime.MinValue`) nebo kterákoli hodnota
+z poslední sekundy rozsahu (včetně `DateTime.MaxValue`) znamená „odjakživa“ nebo „do nekonečna“. Server ji převede
+na nejbližší hranici svého interního rozsahu, ať jde o atribut, nebo argument omezení dotazu. Dotaz s hodnotou
+`DateTime.MaxValue` proto najde atribut zapsaný s hodnotou `DateTime.MaxValue`. Server takovou hodnotu odešle zpět
+jako `0001-01-01T00:00:00Z` nebo `9999-12-31T23:59:59Z`. Pro typ `DateOnly` platí stejné pravidlo na úrovni dnů.
+Zvláštní význam mají hodnoty `0001-01-01` a `9999-12-31`. Ostatní okamžiky roku 1 nebo 9999 server uloží
+v podobě, v jaké dorazily.
+
+</Note>
+
+</LS>
 
 ### DateTimeRange
 
 <LS to="j,e,g,r">
-DateTimeRange představuje specifickou implementaci
-<SourceClass>evita_common/src/main/java/io/evitadb/dataType/Range.java</SourceClass>, která definuje hranice od a do
-pomocí datových typů [OffsetDateTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/OffsetDateTime.html).
-Offset date times jsou zapsány ve formátu ISO.
+DateTimeRange představuje konkrétní implementaci
+<SourceClass>evita_common/src/main/java/io/evitadb/dataType/Range.java</SourceClass>, která používá pro obě hranice
+typ [OffsetDateTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/OffsetDateTime.html).
+Datum a čas s posunem vůči UTC se zapisují ve formátu ISO. Databáze obě hranice porovnává s
+[milisekundovou přesností](#přesnost-na-milisekundy).
 </LS>
 <LS to="c">
-DateTimeRange představuje specifickou implementaci
-<SourceClass>EvitaDB.Client/DataTypes/Range.cs</SourceClass>, která definuje hranice od a do
-pomocí datových typů [DateTimeOffset](https://learn.microsoft.com/en-us/dotnet/api/system.datetimeoffset).
-Offset date times jsou zapsány ve formátu ISO.
+DateTimeRange představuje konkrétní implementaci
+<SourceClass>EvitaDB.Client/DataTypes/Range.cs</SourceClass>, která používá pro obě hranice
+typ [DateTimeOffset](https://learn.microsoft.com/en-us/dotnet/api/system.datetimeoffset).
+Datum a čas s posunem vůči UTC se zapisují ve formátu ISO. Databáze obě hranice porovnává s
+[milisekundovou přesností](#přesnost-na-milisekundy).
 </LS>
 
-**Rozsah je zapsán jako:**
+**Zápis intervalu**
 
-- když jsou zadány obě hranice:
+- pokud jsou zadány obě hranice:
 
 <LS to="e,j,c">
 
@@ -325,7 +442,7 @@ Offset date times jsou zapsány ve formátu ISO.
 
 </LS>
 
-- když je zadána levá hranice (od):
+- pokud je zadána levá hranice (od):
 
 <LS to="e,j,c">
 
@@ -342,7 +459,7 @@ Offset date times jsou zapsány ve formátu ISO.
 
 </LS>
 
-- když je zadána pravá hranice (do):
+- pokud je zadána pravá hranice (do):
 
 <LS to="e,j,c">
 
@@ -362,29 +479,28 @@ Offset date times jsou zapsány ve formátu ISO.
 ### NumberRange
 
 <LS to="j,e,g,r">
-NumberRange představuje specifickou implementaci
-<SourceClass>evita_common/src/main/java/io/evitadb/dataType/Range.java</SourceClass>,
-která definuje hranice od a do pomocí datových typů [Number](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Number.html).
-Podporované číselné typy jsou: Byte, Short, Integer, Long a BigDecimal.
+NumberRange představuje konkrétní implementaci
+<SourceClass>evita_common/src/main/java/io/evitadb/dataType/Range.java</SourceClass>
+definující hranice pomocí typů odvozených od [Number](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Number.html).
+Podporuje typy Byte, Short, Integer, Long a BigDecimal.
 
-Obě hranice číselného rozsahu musí být stejného typu – není možné například použít BigDecimal jako dolní hranici
+Obě hranice číselného intervalu musí mít stejný typ. Nelze například použít BigDecimal jako dolní hranici
 a Byte jako horní hranici.
 
 </LS>
 <LS to="c">
-NumberRange představuje specifickou implementaci
-<SourceClass>EvitaDB.Client/DataTypes/Range.cs</SourceClass>,
-která definuje hranice od a do pomocí libovolného podporovaného
-datového typu. Podporované číselné typy jsou: byte, short, int, long a decimal.
+NumberRange představuje konkrétní implementaci
+<SourceClass>EvitaDB.Client/DataTypes/Range.cs</SourceClass>
+definující hranice pomocí podporovaných číselných typů. Patří mezi ně byte, short, int, long a decimal.
 
-Obě hranice číselného rozsahu musí být stejného typu – není možné například použít decimal jako dolní hranici
+Obě hranice číselného intervalu musí mít stejný typ. Nelze například použít decimal jako dolní hranici
 a byte jako horní hranici.
 
 </LS>
 
-**Rozsah je zapsán jako:**
+**Zápis intervalu**
 
-- když jsou zadány obě hranice:
+- pokud jsou zadány obě hranice:
 
 <LS to="e,j,c">
 
@@ -400,7 +516,7 @@ a byte jako horní hranici.
 ```
 </LS>
 
-- když je zadána levá hranice (od):
+- pokud je zadána levá hranice (od):
 
 <LS to="e,j,c">
 
@@ -417,7 +533,7 @@ a byte jako horní hranici.
 
 </LS>
 
-- když je zadána pravá hranice (do):
+- pokud je zadána pravá hranice (do):
 
 <LS to="e,j,c">
 
@@ -438,145 +554,160 @@ a byte jako horní hranici.
 
 <LS to="e,j,r,g"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/Predecessor.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/DataTypes/Predecessor.cs</SourceClass></LS> je speciální datový typ,
-který slouží k definování jednosměrného orientovaného propojeného seznamu entit stejného typu. Představuje ukazatel na předchozí entitu
-v seznamu. Prvním prvkem je speciální případ a je reprezentován konstantou `Predecessor#HEAD`. Atribut predecessor
-lze použít pouze v [atributech](data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované) entity nebo její reference na jinou entitu. Nelze jej použít k filtrování entit, ale je velmi užitečný pro řazení.
+který v jednosměrně vázaném seznamu entit stejného typu ukazuje na předchozí entitu. Pro první prvek seznamu
+se používá konstanta `Predecessor#HEAD`. Tento typ lze použít pouze v
+[atributech](data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované) entity nebo její reference
+na jinou entitu. Hodí se k řazení entit, filtrování podle něj však není možné.
 
-#### Motivace pro propojené seznamy při řazení v databázi
+<LS to="g,r">
 
-Propojený seznam je velmi optimální datová struktura pro řazení entit v databázi, která uchovává velké množství dat.
-Vložení nového prvku do propojeného seznamu je operace v konstantním čase a vyžaduje pouze dvě aktualizace:
+Pro atributy `Predecessor` a `ReferencedEntityPredecessor` GraphQL a REST přijímají a vracejí primární klíč předchůdce
+jako celé číslo. Pro první prvek řetězce použijte hodnotu `-1`.
 
-1) vložení nového prvku do seznamu, který ukazuje na existující prvek jako na svého předchůdce
-2) aktualizace původního prvku ukazujícího na předchůdce tak, aby ukazoval na nový prvek.
+</LS>
 
-Přesunutí (aktualizace) prvku nebo odstranění existujícího prvku z propojeného seznamu je také operace v konstantním čase,
-vyžadující podobné dvě aktualizace. Nevýhodou propojeného seznamu je jeho špatný výkon při náhodném přístupu (získání prvku
-na n-tém indexu) a průchod seznamem, který vyžaduje mnoho náhodných přístupů do různých částí paměti. Tyto nevýhody však lze
-zmírnit tím, že se propojený seznam bude uchovávat ve formě pole nebo binárního stromu správně umístěných primárních klíčů.
+#### Proč při řazení používáme spojové seznamy
+
+Spojový seznam se hodí k řazení entit v databázi s velkým množstvím dat. Vložení nového prvku do spojového seznamu
+trvá konstantní čas a vyžaduje jen dvě změny:
+
+1) Vložíte nový prvek, který ukazuje na existující prvek jako na svého předchůdce.
+2) Původního následníka upravíte tak, aby ukazoval na nový prvek.
+
+Přesun nebo odebrání prvku spojového seznamu také trvá konstantní čas a vyžaduje podobné dvě změny. Náhodný
+přístup (například získání prvku na n-té pozici) i průchod seznamem jsou pomalé, protože vyžadují mnoho přístupů
+do různých částí paměti. Tyto nevýhody lze zmírnit uložením primárních klíčů ve správném pořadí do pole
+nebo binárního stromu.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Nejsou lepší přístupy pro udržení seřazeného seznamu entit?
+##### Existuje lepší způsob, jak udržovat seřazený seznam entit?
 </NoteTitle>
 
-Existují alternativní přístupy k tomuto problému, ale všechny mají své nevýhody. Některé z nich jsou shrnuty v
-[článku "Keeping an ordered collection in PostgreSQL" od Nicolase Goye](https://medium.com/the-missing-bit/keeping-an-ordered-collection-in-postgresql-9da0348c4bbe). Prošli jsme podobnou cestou a
-došli jsme k závěru, že propojený seznam je nejmenší zlo:
+Existují i jiné způsoby, ale každý má své nevýhody. Některé shrnuje
+[článek „Keeping an ordered collection in PostgreSQL“ od Nicolase Goye](https://medium.com/the-missing-bit/keeping-an-ordered-collection-in-postgresql-9da0348c4bbe).
+Došli jsme k podobnému závěru a vybrali spojový seznam:
 
-- Nevyžaduje hromadné aktualizace okolních entit nebo občasné „přeskupení“.
-- nenutí klientskou logiku být složitou (a dobře spolupracuje s UI drag'n'drop přemisťováním)
-- je velmi datově efektivní – vyžaduje pouze jeden <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>
-  (4B) na jednu položku v seznamu
+- Nevyžaduje hromadné aktualizace okolních entit ani občasné přeskupování.
+- Nekomplikuje logiku klienta a dobře funguje s přetahováním položek v uživatelském rozhraní.
+- Na každý prvek seznamu potřebuje jen jednu hodnotu typu <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS><LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS>
+  (4 B).
 
 </Note>
 
-#### Udržování konzistence propojeného seznamu
+#### Udržování konzistence spojového seznamu
 
-Sestavení propojeného seznamu může být z pohledu konzistence složitý proces – zejména ve
-[fázi warm-up](api/write-data.md#hromadné-indexování), kdy je potřeba rekonstruovat data z externího primárního úložiště.
-Abyste byli konzistentní za všech okolností, museli byste začít entitou, která představuje hlavu řetězce, pak vložit
-jejího následníka a naopak. To často není triviální, a pokud máte dva atributy predecessor s různým „pořadím“ pro stejné entity, je to naprosto nemožné.
+Při sestavování spojového seznamu může být obtížné zachovat konzistenci, zejména ve
+[fázi prvotního plnění](api/write-data.md#hromadné-indexování), kdy obnovujete data z externího primárního úložiště.
+Aby byl seznam konzistentní po každém zápisu, museli byste vložit nejprve první entitu, potom jejího následníka
+a tak dále. To bývá obtížné, a pokud dvěma atributy předchůdce určujete různé pořadí týchž entit, nelze to provést.
 
-Proto jsme navrhli naši implementaci propojeného seznamu tak, aby tolerovala částečné nekonzistence a aby se při vkládání chybějících dat konvergovala do konzistentního stavu. Podporujeme tyto scénáře nekonzistence:
+Spojový seznam proto snese dočasné nekonzistence a po doplnění chybějících dat se vrátí do konzistentního stavu.
+Připouští následující případy:
 
-- více hlavních prvků
+- více počátečních prvků
 - více následníků pro jednoho předchůdce
-- kruhové závislosti, kdy hlavní prvek ukazuje na prvek na svém konci
+- cyklické závislosti, kdy počáteční prvek ukazuje na některého ze svých následníků
 
-Řazení podle nekonzistentního atributu predecessor řadí entity podle řetězců v následujícím pořadí:
+Pokud atribut předchůdce není konzistentní, databáze seřadí entity podle následujícího pořadí řetězců:
 
-1) řetězce začínající hlavním prvkem (od řetězce s nejvíce prvky po řetězec s nejméně prvky)
-2) řetězce s prvky sdílejícími stejného předchůdce (od řetězce s nejvíce prvky po řetězec s nejméně prvky)
-3) řetězce s kruhovými závislostmi (od řetězce s nejvíce prvky po řetězec s nejméně prvky)
+1) Řetězce začínající počátečním prvkem (od nejdelšího po nejkratší).
+2) Řetězce s prvky se stejným předchůdcem (od nejdelšího po nejkratší).
+3) Řetězce s cyklickými závislostmi (od nejdelšího po nejkratší).
 
-Jakmile jsou závislosti opraveny, pořadí řazení se konverguje ke správnému.
+Po opravě závislostí se obnoví správné pořadí.
 <SourceClass>evita_engine/src/main/java/io/evitadb/index/attribute/ChainIndex.java</SourceClass> bude obsahovat pouze
-jeden řetězec správně seřazených prvků a vrátí true při volání metody `isConsistent()`.
+jeden řetězec správně seřazených prvků a jeho metoda `isConsistent()` vrátí hodnotu true.
 
-Nekonzistentní stav je povolen i v transakční fázi, ale doporučujeme se mu vyhnout a aktualizovat všechny
-zúčastněné prvky (v libovolném pořadí) v rámci jedné transakce, což zajistí, že propojený seznam zůstane
-konzistentní pro všechny ostatní transakce.
+Databáze připouští nekonzistentní stav i v transakční fázi. Doporučujeme však všechny dotčené prvky aktualizovat
+v jedné transakci. Na pořadí aktualizací nezáleží. Spojový seznam tak zůstane konzistentní pro všechny ostatní
+transakce.
 
 ## Komplexní datové typy
 
 <LS to="e,j,c">
 
-Komplexní typy jsou typy, které nesplňují podmínky [jednoduchých typů evitaDB](#jednoduché-datové-typy) (nebo pole jednoduchých
-typů evitaDB). Komplexní typy jsou ukládány ve struktuře
+Mezi komplexní typy patří typy, které neodpovídají žádnému z [jednoduchých typů evitaDB](#jednoduché-datové-typy)
+ani jejich polím. Databáze komplexní typy ukládá do struktury
 <LS to="e,j"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/ComplexDataObject.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/DataTypes/ComplexDataObject.cs</SourceClass></LS>, která je
-záměrně podobná struktuře JSON, takže ji lze snadno převést do formátu JSON a také přijmout
-a uložit jakýkoli platný JSON dokument.
+<LS to="c"><SourceClass>EvitaDB.Client/DataTypes/ComplexDataObject.cs</SourceClass></LS>. Struktura se záměrně podobá
+formátu JSON, aby šla snadno převést do JSONu a také přijmout a uložit libovolný platný dokument JSON.
 
 </LS>
 
 <LS to="g,r">
 
-Komplexní typy jsou všechny typy, které nesplňují podmínky [jednoduchých typů evitaDB](#jednoduché-datové-typy) (nebo pole jednoduchých
-typů evitaDB). Komplexní typy jsou zapsány jako JSON objekty, aby umožnily libovolnou strukturu objektu s jednoduchou serializací a deserializací.
-To však přináší určitá omezení – datové typy vlastností komplexního typu jsou aktuálně omezeny pouze na datové typy
-podporované čistým JSON. To znamená, že můžete například uložit datum a čas jako řetězec, jak byste to běžně dělali s
-[jednoduchými datovými typy](#jednoduché-datové-typy), ale interně bude uloženo pouze jako řetězec (protože nemáme
-informaci o konkrétním datovém typu) a je na vás, abyste provedli manuální konverzi na straně klienta.
+Mezi komplexní typy patří typy, které neodpovídají žádnému z [jednoduchých typů evitaDB](#jednoduché-datové-typy)
+ani jejich polím. Zapisují se jako objekty JSON, takže mohou mít libovolnou strukturu a lze je snadno serializovat
+i deserializovat. Vlastnosti komplexního typu mohou mít jen typy, které podporuje samotný JSON. Datum a čas
+můžete například zapsat jako řetězec stejně jako u [jednoduchých datových typů](#jednoduché-datové-typy). Databáze
+ho však uloží jako obyčejný řetězec, protože nezná konkrétní datový typ, a na straně klienta ho musíte převést ručně.
 
 </LS>
 
 <LS to="j">
 
-Komplexní typ v Javě je třída, která implementuje rozhraní Serializable a nepatří do balíčku `java` nebo není přímo podporována
-[jednoduchými datovými typy](#jednoduché-datové-typy) (tj. `java.lang.URL` je zakázáno ukládat do evitaDB, i když je serializovatelná a patří do balíčku `java`, protože není přímo podporována [jednoduchými datovými typy](#jednoduché-datové-typy)). Komplexní typy jsou určeny pro klientské POJO třídy pro přenos větších dat nebo pro asociaci jednoduché logiky s daty.
+Komplexní typ v Javě je serializovatelná třída mimo balíček `java`, pro kterou neexistuje přímá podpora jako pro
+[jednoduché datové typy](#jednoduché-datové-typy). Do evitaDB například nelze uložit `java.lang.URL`. Je sice
+serializovatelná, ale patří do balíčku `java` a mezi [jednoduché datové typy](#jednoduché-datové-typy) nepatří.
+Komplexní typy slouží pro klientské třídy POJO, které nesou větší objem dat nebo k datům přidávají jednoduchou logiku.
 
 </LS>
 <LS to="c">
 
-Komplexní typ v C# je record, který nepatří mezi `built-in` typy C#,
-a není přímo podporován [jednoduchými datovými typy](#jednoduché-datové-typy) (tj. `System.Uri` je zakázáno ukládat do evitaDB, i když je serializovatelný (implementuje rozhraní ISerializable) a patří mezi `built-in` typy C#, protože není přímo podporován [jednoduchými datovými typy](#jednoduché-datové-typy)).
-Komplexní typy jsou určeny pro klientské POCO třídy pro přenos větších dat nebo pro asociaci jednoduché logiky s daty.
+Komplexní typ v C# je record mimo `built-in` typy C#, pro který neexistuje přímá podpora jako pro
+[jednoduché datové typy](#jednoduché-datové-typy). Do evitaDB například nelze uložit `System.Uri`, přestože
+implementuje rozhraní ISerializable. Patří totiž mezi `built-in` typy `C#` a mezi
+[jednoduché datové typy](#jednoduché-datové-typy) nepatří. Komplexní typy slouží pro klientské třídy POCO,
+které nesou větší objem dat nebo k datům přidávají jednoduchou logiku.
 
 </LS>
 
 <LS to="e,j">
 
 <Note type="info">
-Asociovaná data mohou obsahovat i pole komplexních objektů. Taková data budou automaticky převedena na pole typů
-`ComplexDataObject` – tj. `ComplexDataObject[]`.
+Asociovaná data mohou obsahovat i pole komplexních objektů. Databáze takové pole uloží jako jeden `ComplexDataObject`,
+který má v kořeni pole s jednou položkou pro každý objekt. Komplexní objekty nemají vlastní typ pole a schéma
+asociovaných dat uvádí typ `ComplexDataObject`. Buildery entit převedou pole objektů do této podoby automaticky.
+Proxy objekty entit takto převádějí pole i kolekce. Pole instancí `ComplexDataObject` (`ComplexDataObject[]`)
+databáze jako hodnotu asociovaných dat odmítne.
 </Note>
 
-### Komplexní typ může obsahovat vlastnosti
+### Podporované typy vlastností
 
-- jakéhokoli [jednoduchého typu evitaDB](#jednoduché-datové-typy)
-- jakéhokoli jiného komplexního typu (další vnořená POJO)
-- generických [Listů](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
-- generických [Setů](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)
-- generických [Map](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html)
-- libovolného pole [jednoduchých typů evitaDB](#jednoduché-datové-typy) nebo [komplexních typů](#komplexní-datové-typy)
+- jakýkoliv [jednoduchý typ evitaDB](#jednoduché-datové-typy)
+- jakýkoliv jiný komplexní typ (další vnitřní POJO)
+- generické [seznamy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
+- generické [množiny](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)
+- generické [mapy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html)
+- jakékoliv pole [jednoduchých typů evitaDB](#jednoduché-datové-typy) nebo [komplexních typů](#komplexní-datové-typy)
 
 </LS>
 <LS to="c">
 
 <Note type="info">
-Asociovaná data mohou obsahovat i pole komplexních objektů. Taková data budou automaticky převedena na pole typů
-`ComplexDataObject` – tj. `ComplexDataObject[]`.
+Asociovaná data mohou obsahovat i pole komplexních objektů. Databáze takové pole uloží jako jeden `ComplexDataObject`,
+který má v kořeni pole s jednou položkou pro každý objekt. Komplexní objekty nemají vlastní typ pole a schéma
+asociovaných dat uvádí typ `ComplexDataObject`.
 </Note>
 
-### Komplexní typ může obsahovat vlastnosti
+### Podporované typy vlastností
 
-- jakéhokoli [jednoduchého typu evitaDB](#jednoduché-datové-typy)
-- jakéhokoli jiného komplexního typu (další vnořená POCO)
-- generických [Listů](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.ilist-1)
-- generických [Setů](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.iset-1)
-- generických [Dictionaries](https://learn.microsoft.com/cs-cz/dotnet/api/system.collections.idictionary)
-- libovolného pole [jednoduchých typů evitaDB](#jednoduché-datové-typy) nebo [komplexních typů](#komplexní-datové-typy)
+- jakýkoliv [jednoduchý typ evitaDB](#jednoduché-datové-typy)
+- jakýkoliv jiný komplexní typ (další vnitřní POCO)
+- generické [seznamy](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.ilist-1)
+- generické [množiny](https://learn.microsoft.com/en-us/dotnet/api/system.collections.generic.iset-1)
+- generické [slovníky](https://learn.microsoft.com/cs-cz/dotnet/api/system.collections.idictionary)
+- jakékoliv pole [jednoduchých typů evitaDB](#jednoduché-datové-typy) nebo [komplexních typů](#komplexní-datové-typy)
 
 </LS>
 <LS to="g,r">
 
 <Note type="info">
-Asociovaná data mohou obsahovat i pole komplexních objektů. Taková data budou automaticky převedena na pole typů
-`ComplexDataObject` – tj. `ComplexDataObjectArray`.
+Asociovaná data mohou obsahovat i pole komplexních objektů. Databáze takové pole uloží jako jedinou hodnotu
+`ComplexDataObject` s polem uvnitř. Komplexní objekty nemají vlastní typ pole.
 </Note>
 
 </LS>
@@ -585,15 +716,15 @@ Asociovaná data mohou obsahovat i pole komplexních objektů. Taková data budo
 
 ### Serializace
 
-Všechny veřejné vlastnosti s veřejnými gettery a settery jsou serializovány do komplexního typu, pokud nejsou dekorovány
-a nejsou anotovány <SourceClass>EvitaDB.Client/DataTypes/Data/NonSerializableDataAttribute.cs</SourceClass>.
+Do komplexního typu se serializují všechny veřejné vlastnosti s veřejným getterem i setterem, pokud nemají
+atribut <SourceClass>EvitaDB.Client/DataTypes/Data/NonSerializableDataAttribute.cs</SourceClass>.
 Viz následující příklad:
 
 <SourceCodeTabs local>
-[Asociovaná data POCO](/documentation/user/en/use/examples/dto.cs)
+[Asociovaná data jako POCO](/documentation/user/en/use/examples/dto.cs)
 </SourceCodeTabs>
 
-Uložení komplexního typu do entity se provádí následovně:
+Komplexní typ uložíte do entity takto:
 
 <SourceCodeTabs requires="/documentation/user/en/use/examples/dto.java,/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java,/documentation/user/en/get-started/example/define-catalog-with-schema.java,/documentation/user/en/use/api/example/open-session-manually.java" local>
 
@@ -601,12 +732,12 @@ Uložení komplexního typu do entity se provádí následovně:
 
 </SourceCodeTabs>
 
-Pokud proces serializace narazí na vlastnost, kterou nelze serializovat,
-je vyhozena výjimka <SourceClass>EvitaDB.Client/Exceptions/EvitaInvalidUsageException.cs</SourceClass>.
+Pokud některou vlastnost nelze serializovat, klient vyvolá výjimku
+<SourceClass>EvitaDB.Client/Exceptions/EvitaInvalidUsageException.cs</SourceClass>.
 
 ### Deserializace
 
-Načtení komplexního typu z entity se provádí následovně:
+Komplexní typ z entity načtete takto:
 
 <SourceCodeTabs requires="/documentation/user/en/use/examples/storing.java" local>
 
@@ -614,18 +745,18 @@ Načtení komplexního typu z entity se provádí následovně:
 
 </SourceCodeTabs>
 
-Komplexní typy jsou interně převedeny na typ
+Komplexní typy se interně převádějí na typ
 <SourceClass>EvitaDB.Client/DataTypes/ComplexDataObject.cs</SourceClass>,
-který lze bezpečně uložit do úložiště evitaDB. Proces (de)serializace je navržen tak, aby zabránil ztrátě dat a
-umožnil evoluci modelu.
+který lze bezpečně uložit do úložiště evitaDB. Serializace a deserializace chrání před ztrátou dat a umožňují
+měnit datový model.
 
-Proces deserializace může selhat dvěma výjimkami:
+Při deserializaci mohou nastat dvě výjimky:
 
 - [FormatException](https://learn.microsoft.com/en-us/dotnet/api/System.FormatException)
-  je vyhozena, pokud některou vlastnost nelze deserializovat kvůli nekompatibilitě
-  se specifikovaným [kontraktem](#komplexní-typ-může-obsahovat-vlastnosti)
+  nastane, pokud některá vlastnost neodpovídá zadanému [kontraktu](#podporované-typy-vlastností)
+  a nelze ji deserializovat.
 - [InvalidCastException](https://learn.microsoft.com/en-us/dotnet/api/System.InvalidCastException)
-  je vyhozena, pokud některá ze serializovaných dat nebyla deserializována kvůli absenci mutační metody na třídě, do které je převáděna
+  nastane, pokud některá data nelze deserializovat, protože cílové třídě chybí metoda pro nastavení hodnoty.
 
 </LS>
 
@@ -633,16 +764,16 @@ Proces deserializace může selhat dvěma výjimkami:
 
 ### Serializace
 
-Všechny [vlastnosti odpovídající JavaBean konvencím pojmenování](https://www.baeldung.com/java-pojo-class#what-is-a-javabean) a
-mají jak accessor, tak mutator metodu (tj. `get` a `set` metody pro vlastnost) a nejsou anotovány
-<SourceClass>evita_common/src/main/java/io/evitadb/dataType/data/NonSerializedData.java</SourceClass>
-anotací, jsou serializovány do komplexního typu. Viz následující příklad:
+Do komplexního typu se serializují všechny
+[vlastnosti splňující pravidla pojmenování JavaBean](https://www.baeldung.com/java-pojo-class#what-is-a-javabean),
+které mají getter i setter (metody `get` a `set`) a nemají anotaci
+<SourceClass>evita_common/src/main/java/io/evitadb/dataType/data/NonSerializedData.java</SourceClass>. Ukazuje to příklad:
 
 <SourceCodeTabs local>
-[Asociovaná data POJO](/documentation/user/en/use/examples/dto.java)
+[Asociovaná data jako POJO](/documentation/user/en/use/examples/dto.java)
 </SourceCodeTabs>
 
-Uložení komplexního typu do entity se provádí následovně:
+Komplexní typ uložíte do entity takto:
 
 <SourceCodeTabs requires="/documentation/user/en/use/examples/dto.java,/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java,/documentation/user/en/get-started/example/define-catalog-with-schema.java,/documentation/user/en/use/api/example/open-session-manually.java" local>
 
@@ -650,36 +781,38 @@ Uložení komplexního typu do entity se provádí následovně:
 
 </SourceCodeTabs>
 
-Jak vidíte, anotace lze umístit buď na metody, nebo na pole vlastnosti, takže pokud používáte
-[podporu Lombok](https://projectlombok.org/), můžete stále snadno definovat třídu jako:
+Anotace můžete umístit na metody i na pole. Pokud používáte [Lombok](https://projectlombok.org/),
+můžete třídu jednoduše definovat takto:
 
 <SourceCodeTabs local>
-[Asociovaná data Lombok POJO](/documentation/user/en/use/examples/dto-lombok.java)
+[Asociovaná data jako POJO s Lombokem](/documentation/user/en/use/examples/dto-lombok.java)
 </SourceCodeTabs>
 
-Pokud proces serializace narazí na vlastnost, kterou nelze serializovat,
-je vyhozena výjimka <SourceClass>evita_common/src/main/java/io/evitadb/dataType/exception/SerializationFailedException.java</SourceClass>.
+Pokud některou vlastnost nelze serializovat, evitaDB vyvolá výjimku
+<SourceClass>evita_common/src/main/java/io/evitadb/dataType/exception/SerializationFailedException.java</SourceClass>.
 
 #### Generické kolekce
 
-V komplexních typech můžete používat kolekce, ale konkrétní typy kolekcí musí být zjistitelné z generik kolekce v době deserializace. Podívejte se na následující příklad:
+V komplexních typech můžete používat kolekce, pokud lze při deserializaci z jejich generických parametrů určit
+konkrétní typy. Ukazuje to následující příklad:
 
 <SourceCodeTabs local>
-[Asociovaná data POJO s kolekcemi](/documentation/user/en/use/examples/dto-collection.java)
+[Asociovaná data jako POJO s kolekcemi](/documentation/user/en/use/examples/dto-collection.java)
 </SourceCodeTabs>
 
-Tato třída se bude (de)serializovat bez problémů.
+Instanci této třídy lze serializovat i deserializovat.
 
 <Note type="warning">
-Generika kolekcí musí být rozpoznatelná na přesnou třídu (to znamená, že generika s wildcard nejsou podporována). Komplexní
-typ může být také neměnná třída, přijímající vlastnosti prostřednictvím parametrů konstruktoru. Neměnné třídy musí být
-zkompilovány s argumentem javac `-parameters` a jejich názvy v konstruktoru musí odpovídat názvům vlastností getterů. To velmi dobře funguje s [Lombok @Data anotací](https://projectlombok.org/features/Data).
+Každý generický parametr kolekce musí určovat konkrétní třídu. Zástupné typové parametry nejsou podporovány.
+Komplexním typem může být i neměnná třída, která přijímá hodnoty vlastností v konstruktoru. Takovou třídu zkompilujte
+pomocí javac s argumentem `-parameters` a parametry konstruktoru pojmenujte stejně jako vlastnosti zpřístupněné
+gettery. Tento postup dobře funguje s [anotací @Data z Lomboku](https://projectlombok.org/features/Data).
 </Note>
 
 #### Doporučení pro testování
 
-Protože metody, které neodpovídají JavaBeans kontraktu, jsou tiše přeskočeny, je vysoce doporučeno vždy
-uložit a načíst asociovaná data v unit testu a ověřit, že všechna důležitá data jsou skutečně uložena:
+Serializace metody, které nedodržují konvence JavaBeans, bez upozornění přeskočí. Důrazně proto doporučujeme
+v jednotkovém testu asociovaná data uložit, znovu načíst a ověřit, že se uložily všechny potřebné údaje:
 
 ``` java
 @Test
@@ -687,21 +820,21 @@ void verifyProductStockAvailabilityIsProperlySerialized() {
     final EntityBuilder entity = new InitialEntityBuilder("product");
     final ProductStockAvailability beforeStore = new ProductStockAvailability();
     entity.setAssociatedData("stockAvailability", beforeStore);
-    //nějaká vlastní logika pro načtení entity
+    //some custom logic to load proper entity
     final SealedEntity loadedEntity = entity();
     final ProductStockAvailability afterLoad = loadedEntity.getAssociatedData(
         "stockAvailability", ProductStockAvailability.class
     );
     assertEquals(
         beforeStore, afterLoad,
-        "ProductStockAvailability nebyl kompletně serializován!"
+        "ProductStockAvailability was not entirely serialized!"
     );
 }
 ```
 
 ### Deserializace
 
-Načtení komplexního typu z entity se provádí následovně:
+Komplexní typ z entity načtete takto:
 
 <SourceCodeTabs requires="/documentation/user/en/use/examples/storing.java" local>
 
@@ -709,33 +842,33 @@ Načtení komplexního typu z entity se provádí následovně:
 
 </SourceCodeTabs>
 
-Komplexní typy jsou interně převedeny na typ
+Komplexní typy se interně převádějí na typ
 <SourceClass>evita_common/src/main/java/io/evitadb/dataType/ComplexDataObject.java</SourceClass>,
-který lze bezpečně uložit do úložiště evitaDB. Proces (de)serializace je navržen tak, aby zabránil ztrátě dat a
-umožnil evoluci modelu.
+který lze bezpečně uložit do úložiště evitaDB. Serializace a deserializace chrání před ztrátou dat a umožňují
+měnit datový model.
 
-Proces deserializace může selhat dvěma výjimkami:
+Při deserializaci mohou nastat dvě výjimky:
 
 - <SourceClass>evita_common/src/main/java/io/evitadb/dataType/exception/UnsupportedDataTypeException.java</SourceClass>
-  je vyhozena, pokud některou vlastnost nelze deserializovat kvůli nekompatibilitě
-  se specifikovaným [kontraktem](#komplexní-typ-může-obsahovat-vlastnosti)
+  nastane, pokud některá vlastnost neodpovídá zadanému [kontraktu](#podporované-typy-vlastností)
+  a nelze ji deserializovat.
 - <SourceClass>evita_common/src/main/java/io/evitadb/dataType/exception/IncompleteDeserializationException.java</SourceClass>
-  je vyhozena, pokud některá ze serializovaných dat nebyla deserializována kvůli absenci mutační metody na třídě, do které je převáděna
+  nastane, pokud některá data nelze deserializovat, protože cílové třídě chybí metoda pro nastavení hodnoty.
 
-#### Podpora evoluce modelu
+#### Podpora změn modelu
 
 ##### Odstranění pole
 
 Výjimka <SourceClass>evita_common/src/main/java/io/evitadb/dataType/exception/IncompleteDeserializationException.java</SourceClass>
-chrání vývojáře před nechtěnou ztrátou dat při chybě v Java modelu a následném provedení:
+chrání vývojáře před neúmyslnou ztrátou dat, pokud je v modelu v Javě chyba a následují tyto kroky:
 
 - načtení existujícího komplexního typu
-- změně několika vlastností
-- opětovném uložení do evitaDB
+- úprava několika vlastností
+- opětovné uložení do evitaDB
 
-Pokud existuje legální důvod pro odstranění některých dat uložených spolu s jejich komplexním typem v předchozích verzích aplikace,
-můžete použít anotaci <SourceClass>evita_common/src/main/java/io/evitadb/dataType/data/DiscardedData.java</SourceClass>
-na jakékoli třídě komplexního typu k deklaraci, že je v pořádku při deserializaci data zahodit.
+Pokud chcete záměrně odstranit některá data uložená se starší verzí aplikace, můžete na třídu komplexního typu
+přidat anotaci <SourceClass>evita_common/src/main/java/io/evitadb/dataType/data/DiscardedData.java</SourceClass>.
+Tím určíte, která data smí deserializace zahodit.
 
 <Note type="example">
 Asociovaná data byla uložena s touto definicí třídy:
@@ -748,9 +881,10 @@ public class ProductStockAvailability implements Serializable {
 }
 ```
 
-V budoucích verzích se vývojář rozhodne, že pole `id` již není potřeba a může být odstraněno. Ale je zde
-mnoho dat zapsaných předchozí verzí aplikace. Při odstraňování pole je tedy potřeba dát evitaDB najevo, že přítomnost jakýchkoli dat `id` je v pořádku, i když pro ně již neexistuje pole. Tato data budou
-zahozena, když se asociovaná data přepíšou novou verzí třídy:
+Vývojář se v další verzi rozhodne pole `id` odstranit. Ve starších datech ho ale předchozí verze aplikace stále
+má uložené. Při odstranění pole proto musí databázi povolit, aby při deserializaci hodnotu `id` ignorovala,
+přestože pro ni nová verze třídy už nemá pole. O hodnotu definitivně přijdete, až nová verze třídy přepíše
+asociovaná data:
 
 ``` java
 @Data
@@ -763,15 +897,14 @@ public class ProductStockAvailability implements Serializable {
 
 ##### Přejmenování pole a řízená migrace
 
-Existují také situace, kdy potřebujete pole přejmenovat (například jste udělali překlep v předchozí verzi
-Java Bean typu). V takovém případě také narazíte na
+Pole můžete potřebovat přejmenovat například kvůli překlepu ve starší verzi typu JavaBean. I v tomto případě
+narazíte na výjimku
 <SourceClass>evita_common/src/main/java/io/evitadb/dataType/exception/IncompleteDeserializationException.java</SourceClass>
-když se pokusíte deserializovat typ s opravenou definicí Java Bean. V této situaci můžete použít
-anotaci <SourceClass>evita_common/src/main/java/io/evitadb/dataType/data/RenamedData.java</SourceClass> k migraci
-starších verzí dat.
+při deserializaci typu s opravenou definicí JavaBean. K migraci starších verzí dat můžete použít anotaci
+<SourceClass>evita_common/src/main/java/io/evitadb/dataType/data/RenamedData.java</SourceClass>.
 
 <Note type="example">
-První verze Java typu s chybou:
+První verze typu v Javě s překlepem:
 
 ``` java
 @Data
@@ -780,7 +913,7 @@ public class ProductStockAvailability implements Serializable {
 }
 ```
 
-Příště se pokusíme překlep opravit:
+V další verzi se pokusíme překlep opravit:
 
 ``` java
 @Data
@@ -790,7 +923,7 @@ public class ProductStockAvailability implements Serializable {
 }
 ```
 
-Ale uděláme další chybu, takže potřebujeme další opravu:
+V opravě však uděláme další chybu, proto ji opravíme ještě jednou:
 
 ``` java
 @Data
@@ -801,9 +934,9 @@ public class ProductStockAvailability implements Serializable {
 ```
 </Note>
 
-Těchto anotací se můžeme zbavit, až si budeme jisti, že v evitaDB nejsou žádná data se starým obsahem.
+Anotace můžeme odebrat, až budeme mít jistotu, že v evitaDB nezůstala data ve staré podobě.
 Anotace <SourceClass>evita_common/src/main/java/io/evitadb/dataType/data/RenamedData.java</SourceClass>
-může být také použita pro evoluci modelu – tj. automatický překlad starého datového formátu na nový.
+umožňuje také při změně modelu automaticky převést data ze starého formátu do nového.
 
 <Note type="example">
 Starý model:

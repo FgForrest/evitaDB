@@ -1,186 +1,186 @@
 ---
 translated: 'true'
-commit: ab1f0b542c8221dfa52db009d89f0ff2305e278f
+commit: '5d3e6c74d0eddd9cd8fa1c2ed9f71f5dd2be8588'
 ---
 ### Události Java Flight Recorder (JFR)
 
 #### API
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/event/Http2GoAwayEvent.java</SourceClass> HTTP/2 spojení uzavřeno s GOAWAY</dt>
-  <dd>Událost, která je vyvolána, když je HTTP/2 spojení uzavřeno chybovým rámcem GOAWAY, buď odeslaným serverem, nebo přijatým od protistrany.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/event/Http2RstFloodEvent.java</SourceClass> HTTP/2 RST_STREAM záplava</dt>
-  <dd>Událost, která je vyvolána, když jedno HTTP/2 spojení odešle více rámců RST_STREAM (zrušený požadavek) v jednom okně, než dovoluje prahová hodnota pro hlášení.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/event/ReadinessEvent.java</SourceClass> Readiness probe</dt>
-  <dd>Událost, která je vyvolána, když je readiness probe buď provedena klientem, nebo vyvolána na straně serveru.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/event/RequestEvent.java</SourceClass> Požadavek</dt>
-  <dd>Událost, která je vyvolána po dokončení požadavku, sleduje počty úspěchů/chyb, časování a velikosti dat.</dd>
+  <dt><SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/event/Http2GoAwayEvent.java</SourceClass> Ukončení spojení HTTP/2 rámcem GOAWAY</dt>
+  <dd>Událost nastane, když spojení HTTP/2 ukončí chybový rámec GOAWAY, který server buď odešle, nebo přijme od protistrany.</dd>
+  <dt><SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/event/Http2RstFloodEvent.java</SourceClass> Záplava rámců RST_STREAM ve spojení HTTP/2</dt>
+  <dd>Událost nastane, když v jediném spojení HTTP/2 překročí počet rámců RST_STREAM (zrušených požadavků) odeslaných v jednom časovém okně práh pro hlášení.</dd>
+  <dt><SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/event/ReadinessEvent.java</SourceClass> Readiness probe</dt>
+  <dd>Událost nastane, když kontrolu připravenosti spustí klient nebo server.</dd>
+  <dt><SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/event/RequestEvent.java</SourceClass> Požadavek</dt>
+  <dd>Událost nastane po dokončení požadavku a zaznamená počty úspěchů a chyb, časy a velikosti přenesených dat.</dd>
 </dl>
 
 #### API / GraphQL / Instance / Schéma
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/graphql/metric/event/instance/BuiltEvent.java</SourceClass> GraphQL instance vytvořena</dt>
-  <dd>Událost, která je vyvolána při vytvoření GraphQL instance.</dd>
+  <dt><SourceClass>evita_external_api/evita_external_api_graphql/src/main/java/io/evitadb/externalApi/graphql/metric/event/instance/BuiltEvent.java</SourceClass> Vytvoření instance GraphQL</dt>
+  <dd>Událost nastane při vytvoření instance GraphQL.</dd>
 </dl>
 
 #### API / gRPC
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/grpc/metric/event/EvitaProcedureCalledEvent.java</SourceClass> gRPC evitaDB procedura volána</dt>
-  <dd>Událost, která je vyvolána při volání evitaDB gRPC procedury.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/grpc/metric/event/SessionProcedureCalledEvent.java</SourceClass> gRPC session procedura volána</dt>
-  <dd>Událost, která je vyvolána při volání session gRPC procedury.</dd>
+  <dt><SourceClass>evita_external_api/evita_external_api_grpc/server/src/main/java/io/evitadb/externalApi/grpc/metric/event/EvitaProcedureCalledEvent.java</SourceClass> Volání procedury gRPC evitaDB</dt>
+  <dd>Událost nastane při volání procedury gRPC evitaDB.</dd>
+  <dt><SourceClass>evita_external_api/evita_external_api_grpc/server/src/main/java/io/evitadb/externalApi/grpc/metric/event/SessionProcedureCalledEvent.java</SourceClass> Volání procedury gRPC pro relaci</dt>
+  <dd>Událost nastane při volání procedury gRPC pro relaci.</dd>
 </dl>
 
 #### CDC
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/cdc/ChangeCatalogCaptureStatisticsEvent.java</SourceClass> Celkové CDC - statistiky katalogu</dt>
-  <dd>Událost, která je v pravidelných intervalech vyvolána za účelem zachycení základních statistik CDC.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/cdc/ChangeCatalogCaptureStatisticsPerAreaEvent.java</SourceClass> CDC statistiky katalogu dle oblasti</dt>
-  <dd>Událost, která je v pravidelných intervalech vyvolána za účelem zachycení základních statistik CDC dle oblasti.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/cdc/ChangeCatalogCaptureStatisticsPerEntityTypeEvent.java</SourceClass> CDC statistiky katalogu dle typu entity</dt>
-  <dd>Událost, která je v pravidelných intervalech vyvolána za účelem zachycení základních statistik CDC dle typu entity.</dd>
-</dl>
-
-#### Cache
-
-<dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/cache/AnteroomRecordStatisticsUpdatedEvent.java</SourceClass> Statistiky čekárny aktualizovány</dt>
-  <dd>Událost, která je periodicky vyvolána pro aktualizaci statistik o záznamech čekajících v čekárně.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/cache/AnteroomWastedEvent.java</SourceClass> Obsah čekárny zahozen</dt>
-  <dd>Událost, která je vyvolána, když je celý obsah čekárny zahozen.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/cdc/ChangeCatalogCaptureStatisticsEvent.java</SourceClass> Celkové statistiky CDC katalogu</dt>
+  <dd>Událost v pravidelných intervalech zaznamenává základní statistiky CDC.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/cdc/ChangeCatalogCaptureStatisticsPerAreaEvent.java</SourceClass> Statistiky CDC katalogu podle oblasti</dt>
+  <dd>Událost v pravidelných intervalech zaznamenává základní statistiky CDC podle oblasti.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/cdc/ChangeCatalogCaptureStatisticsPerEntityTypeEvent.java</SourceClass> Statistiky CDC katalogu podle typu entity</dt>
+  <dd>Událost v pravidelných intervalech zaznamenává základní statistiky CDC podle typu entity.</dd>
 </dl>
 
 #### ExternalAPI / GraphQL / Požadavek
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/graphql/metric/event/request/ExecutedEvent.java</SourceClass> GraphQL požadavek vykonán</dt>
-  <dd>Událost, která je vyvolána při vykonání GraphQL požadavku.</dd>
+  <dt><SourceClass>evita_external_api/evita_external_api_graphql/src/main/java/io/evitadb/externalApi/graphql/metric/event/request/ExecutedEvent.java</SourceClass> Zpracování požadavku GraphQL</dt>
+  <dd>Událost nastane při zpracování požadavku GraphQL.</dd>
 </dl>
 
 #### ExternalAPI / REST / Instance / Schéma
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/rest/metric/event/instance/BuiltEvent.java</SourceClass> REST API instance vytvořena</dt>
-  <dd>Událost, která je vyvolána při vytvoření REST API instance.</dd>
+  <dt><SourceClass>evita_external_api/evita_external_api_rest/src/main/java/io/evitadb/externalApi/rest/metric/event/instance/BuiltEvent.java</SourceClass> Vytvoření instance REST API</dt>
+  <dd>Událost nastane při vytvoření instance REST API.</dd>
 </dl>
 
 #### ExternalAPI / REST / Požadavek
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/rest/metric/event/request/ExecutedEvent.java</SourceClass> REST požadavek vykonán</dt>
-  <dd>Událost, která je vyvolána při vykonání REST požadavku.</dd>
+  <dt><SourceClass>evita_external_api/evita_external_api_rest/src/main/java/io/evitadb/externalApi/rest/metric/event/request/ExecutedEvent.java</SourceClass> Zpracování požadavku REST</dt>
+  <dd>Událost nastane při zpracování požadavku REST.</dd>
+</dl>
+
+#### Cache výsledků vzorců
+
+<dl>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/cache/FormulaCacheMismatchEvent.java</SourceClass> Neshoda cache vzorce</dt>
+  <dd>Výsledek z cache se lišil od výsledku nezávislého přepočtu.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/cache/FormulaCacheStatisticsEvent.java</SourceClass> Statistika cache vzorců</dt>
+  <dd>Změny hodnot počítadel a aktuální hodnoty měřidel cache výsledků vzorců.</dd>
 </dl>
 
 #### Dotaz
 
 <dl>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/query/EntityEnrichEvent.java</SourceClass> Entita obohacena</dt>
-  <dd>Událost vyvolaná při přímém obohacení entity.</dd>
+  <dd>Událost nastane při přímém obohacení entity.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/query/EntityFetchEvent.java</SourceClass> Entita načtena</dt>
-  <dd>Událost vyvolaná při přímém načtení entity.</dd>
+  <dd>Událost nastane při přímém načtení entity.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/query/FinishedEvent.java</SourceClass> Dotaz dokončen</dt>
-  <dd>Událost, která je vyvolána při dokončení dotazu.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/store/traffic/event/TrafficRecorderSkippedRecordsEvent.java</SourceClass> Traffic recorder přeskočené záznamy</dt>
-  <dd>Událost, která hlásí záznamy a relace provozu, které byly přeskočeny nebo zahozeny, rozdělené podle důvodu.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/store/traffic/event/TrafficRecorderStatisticsEvent.java</SourceClass> Statistiky traffic recorderu</dt>
-  <dd>Událost, která pravidelně monitoruje statistiky traffic recorderu.</dd>
+  <dd>Událost nastane při dokončení dotazu.</dd>
+  <dt><SourceClass>evita_store/evita_traffic_engine/src/main/java/io/evitadb/store/traffic/event/TrafficRecorderSkippedRecordsEvent.java</SourceClass> Vynechané záznamy provozu</dt>
+  <dd>Událost hlásí přeskočené nebo zahozené záznamy provozu a relace podle důvodu vynechání.</dd>
+  <dt><SourceClass>evita_store/evita_traffic_engine/src/main/java/io/evitadb/store/traffic/event/TrafficRecorderStatisticsEvent.java</SourceClass> Statistiky záznamu provozu</dt>
+  <dd>Událost pravidelně zaznamenává statistiky záznamu provozu.</dd>
 </dl>
 
 #### Relace
 
 <dl>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/session/ClosedEvent.java</SourceClass> Relace uzavřena</dt>
-  <dd>Událost, která je vyvolána při uzavření relace.</dd>
+  <dd>Událost nastane při uzavření relace.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/session/KilledEvent.java</SourceClass> Relace ukončena</dt>
-  <dd>Událost, která je vyvolána při ukončení relace z důvodu vypršení časového limitu.</dd>
+  <dd>Událost nastane, když relace skončí po vypršení časového limitu.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/session/OpenedEvent.java</SourceClass> Relace otevřena</dt>
-  <dd>Událost, která je vyvolána při zahájení relace.</dd>
+  <dd>Událost nastane při zahájení relace.</dd>
 </dl>
 
 #### Úložiště
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/CatalogCheckpointEvent.java</SourceClass> Katalog checkpointován</dt>
-  <dd>Událost, která je vyvolána, když jsou soubory dat katalogu zajištěny a je zapsán bootstrap záznam.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/CatalogStatisticsEvent.java</SourceClass> Katalog vyprázdněn</dt>
-  <dd>Událost, která je vyvolána při vyprázdnění nové verze katalogu.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/DataFileCompactEvent.java</SourceClass> Komprimace OffsetIndex</dt>
-  <dd>Událost, která je vyvolána při komprimaci souboru OffsetIndex.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/ObservableOutputChangeEvent.java</SourceClass> Buffery ObservableOutput</dt>
-  <dd>Událost, která je vyvolána při změně počtu bufferů ObservableOutput.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/OffsetIndexFlushEvent.java</SourceClass> OffsetIndex vyprázdněn na disk</dt>
-  <dd>Událost, která je vyvolána při vyprázdnění souboru OffsetIndex.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/OffsetIndexHistoryKeptEvent.java</SourceClass> OffsetIndex poslední záznam uchován</dt>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/CatalogCheckpointEvent.java</SourceClass> Checkpoint katalogu</dt>
+  <dd>Událost nastane, když úložiště zajistí trvalý zápis datových souborů katalogu a zapíše inicializační záznam.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/CatalogStatisticsEvent.java</SourceClass> Katalog zapsán</dt>
+  <dd>Událost nastane při zápisu nové verze katalogu na disk.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/DataFileCompactEvent.java</SourceClass> Kompakce souboru OffsetIndex</dt>
+  <dd>Událost nastane při kompakci souboru OffsetIndex.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/ObservableOutputChangeEvent.java</SourceClass> Sdílené buffery rámců</dt>
+  <dd>Událost hlásí alokaci a uvolňování bufferů rámců ve všech databázových strojích a katalozích.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/OffsetIndexFlushEvent.java</SourceClass> OffsetIndex zapsán na disk</dt>
+  <dd>Událost nastane při zápisu souboru OffsetIndex na disk.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/OffsetIndexHistoryKeptEvent.java</SourceClass> Uchování posledního záznamu v OffsetIndex</dt>
   <dd>Událost vyvolaná při změně dat historie uložených v paměti.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/OffsetIndexNonFlushedEvent.java</SourceClass> OffsetIndex nevyprázdněné záznamy</dt>
-  <dd>Událost vyvolaná při změně počtu nevyprázdněných záznamů v offset indexu.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/OffsetIndexRecordTypeCountChangedEvent.java</SourceClass> OffsetIndex změna počtu typů záznamů</dt>
-  <dd>Událost, která je vyvolána při změně počtu záznamů určitého typu v souboru OffsetIndex.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/ReadOnlyHandleClosedEvent.java</SourceClass> Čtecí handly souborů uzavřeny</dt>
-  <dd>Událost, která je vyvolána při uzavření čtecího handle souboru.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/ReadOnlyHandleOpenedEvent.java</SourceClass> Čtecí handly souborů otevřeny</dt>
-  <dd>Událost, která je vyvolána při otevření nového čtecího handle souboru.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/OffsetIndexNonFlushedEvent.java</SourceClass> Nezapsané záznamy v OffsetIndex</dt>
+  <dd>Událost nastane při změně počtu nezapsaných záznamů v OffsetIndex.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/OffsetIndexRecordTypeCountChangedEvent.java</SourceClass> Změna počtu záznamů určitého typu v OffsetIndex</dt>
+  <dd>Událost nastane při změně počtu záznamů určitého typu v souboru OffsetIndex.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/ReadOnlyHandleClosedEvent.java</SourceClass> Uzavření deskriptoru souboru pro čtení</dt>
+  <dd>Událost nastane při uzavření deskriptoru souboru pro čtení.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/storage/ReadOnlyHandleOpenedEvent.java</SourceClass> Otevření deskriptoru souboru pro čtení</dt>
+  <dd>Událost nastane při otevření nového deskriptoru souboru pro čtení.</dd>
 </dl>
 
 #### Systém
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/BackgroundTaskFinishedEvent.java</SourceClass> Pozadí úloha dokončena</dt>
-  <dd>Událost, která je vyvolána při dokončení úlohy na pozadí.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/BackgroundTaskRejectedEvent.java</SourceClass> Pozadí úloha odmítnuta</dt>
-  <dd>Událost vyvolaná při odmítnutí úlohy na pozadí z důvodu plných front.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/BackgroundTaskStartedEvent.java</SourceClass> Pozadí úloha spuštěna</dt>
-  <dd>Událost, která je vyvolána při spuštění úlohy na pozadí.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/BackgroundTaskTimedOutEvent.java</SourceClass> Pozadí úloha vypršela</dt>
-  <dd>Událost, která je vyvolána, když úloze na pozadí vyprší čas a je zrušena.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/BackgroundTaskFinishedEvent.java</SourceClass> Dokončení úlohy na pozadí</dt>
+  <dd>Událost nastane při dokončení úlohy na pozadí.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/BackgroundTaskRejectedEvent.java</SourceClass> Odmítnutí úlohy na pozadí</dt>
+  <dd>Událost nastane, když jsou fronty plné a systém úlohu na pozadí odmítne.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/BackgroundTaskStartedEvent.java</SourceClass> Spuštění úlohy na pozadí</dt>
+  <dd>Událost nastane při spuštění úlohy na pozadí.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/BackgroundTaskTimedOutEvent.java</SourceClass> Vypršení časového limitu úlohy na pozadí</dt>
+  <dd>Událost nastane, když úloze na pozadí vyprší časový limit a systém ji zruší.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/EvitaStatisticsEvent.java</SourceClass> Evita spuštěna</dt>
-  <dd>Událost, která je spuštěna při startu instance evitaDB.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/RequestThreadPoolStatisticsEvent.java</SourceClass> Statistiky vykonavatele požadavků</dt>
-  <dd>Událost, která je v pravidelných intervalech vyvolána pro sledování statistik vykonavatele požadavků.</dd>
+  <dd>Událost nastane při spuštění instance evitaDB.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/RequestThreadPoolStatisticsEvent.java</SourceClass> Statistiky thread poolu pro požadavky</dt>
+  <dd>Událost v pravidelných intervalech zaznamenává statistiky thread poolu pro zpracování požadavků.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/RingBufferStatisticsEvent.java</SourceClass> Statistiky kruhového bufferu</dt>
-  <dd>Událost, která pravidelně monitoruje statistiky kruhového bufferu v paměti.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/ScheduledExecutorStatisticsEvent.java</SourceClass> Statistiky plánovaného vykonavatele</dt>
-  <dd>Událost, která je v pravidelných intervalech vyvolána pro sledování statistik plánovaného vykonavatele.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/TransactionThreadPoolStatisticsEvent.java</SourceClass> Statistiky vykonavatele transakcí</dt>
-  <dd>Událost, která je v pravidelných intervalech vyvolána pro sledování statistik vykonavatele transakcí.</dd>
+  <dd>Událost pravidelně zaznamenává statistiky kruhového bufferu v paměti.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/ScheduledExecutorStatisticsEvent.java</SourceClass> Statistiky executoru pro plánované úlohy</dt>
+  <dd>Událost v pravidelných intervalech zaznamenává statistiky executoru pro plánované úlohy.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/system/TransactionThreadPoolStatisticsEvent.java</SourceClass> Statistiky thread poolu pro transakce</dt>
+  <dd>Událost v pravidelných intervalech zaznamenává statistiky thread poolu pro zpracování transakcí.</dd>
 </dl>
 
 #### Transakce
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/CatalogGoesLiveEvent.java</SourceClass> Katalog spuštěn</dt>
-  <dd>Událost, která je vyvolána, když je katalog spuštěn (stává se transakčním).</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/IsolatedWalFileClosedEvent.java</SourceClass> Izolovaný WAL soubor uzavřen</dt>
-  <dd>Událost vyvolaná při uzavření a smazání souboru pro izolované WAL úložiště.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/IsolatedWalFileOpenedEvent.java</SourceClass> Izolovaný WAL soubor otevřen</dt>
-  <dd>Událost vyvolaná při otevření nového souboru pro izolované WAL úložiště.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/NewCatalogVersionPropagatedEvent.java</SourceClass> Nová verze katalogu propagována</dt>
-  <dd>Událost, která je vyvolána, když je nová verze katalogu propagována do sdíleného pohledu.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/OffHeapMemoryAllocationChangeEvent.java</SourceClass> Změna alokace off-heap paměti</dt>
-  <dd>Událost, která je vyvolána při změně alokace off-heap paměti.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/CatalogGoesLiveEvent.java</SourceClass> Přepnutí katalogu do provozu</dt>
+  <dd>Událost nastane při přepnutí katalogu do provozu, kdy katalog začne podporovat transakce.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/IsolatedWalFileClosedEvent.java</SourceClass> Uzavření souboru izolovaného WAL</dt>
+  <dd>Událost nastane při uzavření a smazání souboru izolovaného úložiště WAL.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/IsolatedWalFileOpenedEvent.java</SourceClass> Otevření souboru izolovaného WAL</dt>
+  <dd>Událost nastane při otevření nového souboru izolovaného úložiště WAL.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/NewCatalogVersionPropagatedEvent.java</SourceClass> Zpřístupnění nové verze katalogu</dt>
+  <dd>Událost nastane, když se nová verze katalogu promítne do sdíleného pohledu.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/OffHeapMemoryAllocationChangeEvent.java</SourceClass> Změna alokace paměti mimo haldu</dt>
+  <dd>Událost nastane při změně alokace paměti mimo haldu.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionAcceptedEvent.java</SourceClass> Transakce přijata</dt>
   <dd>Událost vyvolaná, když transakce projde fází řešení konfliktů.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionAppendedToWalEvent.java</SourceClass> Transakce přidána do WAL</dt>
   <dd>Událost vyvolaná, když transakce projde fází řešení konfliktů.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionConflictEvent.java</SourceClass> Konflikt transakce</dt>
-  <dd>Událost vyvolaná, když je transakce vrácena zpět, protože její změny byly v konfliktu s paralelně potvrzenou transakcí dle platné politiky řešení konfliktů. Rozděleno podle hrubé politiky, vrstvy schématu a rozsahu konfliktu.</dd>
+  <dd>Událost nastane, když evitaDB vrátí transakci zpět, protože podle platné politiky řešení konfliktů byly její změny v konfliktu se souběžně potvrzenou transakcí. Události se člení podle použité politiky na obecné úrovni, vrstvy schématu, ze které politika pochází, a rozsahu konfliktu.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionFinishedEvent.java</SourceClass> Transakce dokončena</dt>
-  <dd>Událost vyvolaná při dokončení transakce, buď potvrzením nebo vrácením zpět, a uzavření příslušné relace. Zahrnuje čekání na dosažení požadovaného stavu zpracování transakce.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionIncorporatedToTrunkEvent.java</SourceClass> Transakce začleněna do stromu</dt>
-  <dd>Událost vyvolaná při začlenění transakce do sdílené datové struktury.</dd>
+  <dd>Událost nastane, když se transakce dokončí potvrzením nebo vrácením zpět a příslušná relace se uzavře. Zahrnuje i čekání na požadovaný stav zpracování transakce.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionIncorporatedToTrunkEvent.java</SourceClass> Transakce začleněna do trunku</dt>
+  <dd>Událost nastane při začlenění transakce do sdílené datové struktury.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionProcessedEvent.java</SourceClass> Transakce zpracována a viditelná</dt>
-  <dd>Událost vyvolaná, když transakce dosáhne sdíleného pohledu.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionQueuedEvent.java</SourceClass> Transakce čekající ve frontě</dt>
-  <dd>Událost vyvolaná v každé fázi zpracování transakce, která indikuje dobu čekání transakce ve frontě před jejím zpracováním.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionStartedEvent.java</SourceClass> Transakce zahájena</dt>
-  <dd>Událost, která je vyvolána při zahájení transakce.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/WalCacheSizeChangedEvent.java</SourceClass> Změna velikosti WAL cache</dt>
-  <dd>Událost vyvolaná při změně velikosti cache sdíleného WAL umístění.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/WalRotationEvent.java</SourceClass> WAL rotován</dt>
-  <dd>Událost, která je vyvolána při rotaci sdíleného WAL.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/WalStatisticsEvent.java</SourceClass> Statistiky WAL</dt>
-  <dd>Událost, která je vyvolána při načtení katalogu a kontrole WAL.</dd>
+  <dd>Událost nastane, když se transakce promítne do sdíleného pohledu.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionQueuedEvent.java</SourceClass> Transakce čeká ve frontě</dt>
+  <dd>Událost v každé fázi zpracování ukazuje, jak dlouho transakce čekala ve frontě, než na ni přišla řada.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionStartedEvent.java</SourceClass> Transakce spuštěna</dt>
+  <dd>Událost nastane při spuštění transakce.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/WalCacheSizeChangedEvent.java</SourceClass> Změna velikosti cache WAL</dt>
+  <dd>Událost nastane při změně velikosti cache sdíleného umístění WAL.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/WalRotationEvent.java</SourceClass> Rotace WAL</dt>
+  <dd>Událost nastane při rotaci sdíleného WAL.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/WalStatisticsEvent.java</SourceClass> Statistika WAL</dt>
+  <dd>Událost nastane při načtení katalogu a kontrole WAL.</dd>
 </dl>
