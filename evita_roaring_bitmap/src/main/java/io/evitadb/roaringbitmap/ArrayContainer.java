@@ -45,6 +45,12 @@ public final class ArrayContainer extends Container implements Cloneable {
 	private static final int ARRAY_LAZY_LOWERBOUND = 1024;
 
 	/**
+	 * Largest smaller operand for which {@link #or(ArrayContainer)} counts the new values as it adds them to
+	 * the bitmap, instead of recounting all 1,024 words afterwards.
+	 */
+	private static final int MAX_CARDINALITY_FOR_EAGER_OR = 65;
+
+	/**
 	 * Maximum cardinality kept as an `ArrayContainer`; at or above this the container is promoted to
 	 * a denser {@link BitmapContainer}. A chunk holding this many values or fewer is cheaper as a
 	 * sorted array than as a bitmap.
@@ -1343,6 +1349,28 @@ public final class ArrayContainer extends Container implements Cloneable {
 		final ArrayContainer value1 = this;
 		int totalCardinality = value1.getCardinality() + value2.getCardinality();
 		if (totalCardinality > DEFAULT_MAX_SIZE) {
+			ArrayContainer base = value1;
+			ArrayContainer additions = value2;
+			if (base.getCardinality() < additions.getCardinality()) {
+				base = value2;
+				additions = value1;
+			}
+			if (additions.getCardinality() <= MAX_CARDINALITY_FOR_EAGER_OR) {
+				if (additions.getCardinality() == 1
+					&& base.getCardinality() <= DEFAULT_MAX_SIZE
+					&& base.contains(additions.content[0])) {
+					return base.clone();
+				}
+				final BitmapContainer answer = base.toBitmapContainer();
+				answer.ior(additions);
+				if (answer.getCardinality() <= DEFAULT_MAX_SIZE) {
+					return answer.toArrayContainer();
+				}
+				if (answer.isFull()) {
+					return RunContainer.full();
+				}
+				return answer;
+			}
 			return toBitmapContainer().lazyIOR(value2).repairAfterLazy();
 		}
 		ArrayContainer answer = new ArrayContainer(totalCardinality);

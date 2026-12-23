@@ -116,24 +116,6 @@ public class LongUtils {
 	/**
 	 * get the long from the big endian representation bytes
 	 *
-	 * @param work the byte array
-	 * @return the long data
-	 */
-	public static long fromBDBytes(@Nonnull byte[] work) {
-		return (long) (work[0]) << 56
-			/* long cast needed or shift done modulo 32 */
-			| (long) (work[1] & 0xff) << 48
-			| (long) (work[2] & 0xff) << 40
-			| (long) (work[3] & 0xff) << 32
-			| (long) (work[4] & 0xff) << 24
-			| (long) (work[5] & 0xff) << 16
-			| (long) (work[6] & 0xff) << 8
-			| (long) (work[7] & 0xff);
-	}
-
-	/**
-	 * get the long from the big endian representation bytes
-	 *
 	 * @param key the byte array. Always at least 6 bytes
 	 * @return the long data
 	 */

@@ -191,26 +191,28 @@ public class Node16 extends BranchNode {
 	@Override
 	@Nonnull
 	protected BranchNode insert(@Nonnull Node child, byte key) {
-		if (this.count < 8) {
-			// first
-			final byte[] bytes = LongUtils.toBDBytes(this.firstV);
-			bytes[this.count] = key;
-			this.children[this.count] = child;
-			sortSmallByteArray(bytes, this.children, 0, this.count);
+		if (this.count < 16) {
+			// The existing keys are sorted in unsigned order: find the insertion point, then shift the
+			// larger keys and their children one slot to the right.
+			final int n = this.count;
+			final int unsignedKey = Byte.toUnsignedInt(key);
+			int pos = n;
+			while (pos > 0 && unsignedByteAt(pos - 1) > unsignedKey) {
+				pos--;
+			}
+			if (n < 8) {
+				this.firstV = insertByte(this.firstV, pos, n, key);
+			} else if (pos >= 8) {
+				this.secondV = insertByte(this.secondV, pos - 8, n - 8, key);
+			} else {
+				// the last key of the first long moves to the front of the second long
+				final byte carried = (byte) this.firstV;
+				this.secondV = insertByte(this.secondV, 0, n - 8, carried);
+				this.firstV = insertByte(this.firstV, pos, 7, key);
+			}
+			System.arraycopy(this.children, pos, this.children, pos + 1, n - pos);
+			this.children[pos] = child;
 			this.count++;
-			this.firstV = LongUtils.fromBDBytes(bytes);
-			return this;
-		} else if (this.count < 16) {
-			// second
-			final ByteBuffer byteBuffer = ByteBuffer.allocate(16).order(ByteOrder.BIG_ENDIAN);
-			byteBuffer.putLong(this.firstV);
-			byteBuffer.putLong(this.secondV);
-			byteBuffer.put(this.count, key);
-			this.children[this.count] = child;
-			sortSmallByteArray(byteBuffer.array(), this.children, 0, this.count);
-			this.count++;
-			this.firstV = byteBuffer.getLong(0);
-			this.secondV = byteBuffer.getLong(8);
 			return this;
 		} else {
 			final Node48 node48 = new Node48(this.prefixLength());
@@ -232,6 +234,33 @@ public class Node16 extends BranchNode {
 			node48.count = this.count;
 			return node48.insert(child, key);
 		}
+	}
+
+	/**
+	 * Returns the key byte at a child position as an unsigned value.
+	 */
+	private int unsignedByteAt(final int pos) {
+		final long v = pos < 8 ? this.firstV : this.secondV;
+		return (int) (v >>> ((7 - (pos & 7)) << 3)) & 0xFF;
+	}
+
+	/**
+	 * Inserts a byte into a long holding big-endian bytes: the bytes at positions `from` to `end - 1` move one
+	 * position to the right, overwriting the byte at `end`, and the byte at `from` becomes `b`. The bytes after
+	 * `end` are unchanged.
+	 *
+	 * @param v    the long holding 8 bytes, the first one in the most significant position
+	 * @param from the position of the inserted byte, from 0 to `end`
+	 * @param end  the last position overwritten, from `from` to 7
+	 * @param b    the byte to insert
+	 * @return the updated long
+	 */
+	private static long insertByte(final long v, final int from, final int end, final byte b) {
+		final long fromMask = 0xFF00000000000000L >>> (from << 3);
+		// the bytes from position from to position end, inclusive
+		final long changed = (-1L >>> (from << 3)) & (-1L << ((7 - end) << 3));
+		final long shifted = (v >>> 8) & (changed & ~fromMask);
+		return (v & ~changed) | shifted | ((b & 0xFFL) << ((7 - from) << 3));
 	}
 
 	@Override

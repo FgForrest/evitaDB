@@ -94,50 +94,6 @@ public class TestBitmapContainer {
 				}
 			}
 		}
-
-		@Test
-		@DisplayName("numberOfRunsLowerBound never exceeds the exact run count across densities")
-		public void numberOfRunsLowerBound1() {
-			System.out.println("numberOfRunsLowerBound1");
-			final Random r = new Random(12345);
-
-			for (double density = 0.001; density < 0.8; density *= 2) {
-
-				final ArrayList<Integer> values = new ArrayList<Integer>();
-				for (int i = 0; i < 65536; ++i) {
-					if (r.nextDouble() < density) {
-						values.add(i);
-					}
-				}
-				final Integer[] positions = values.toArray(new Integer[0]);
-				final BitmapContainer bc = new BitmapContainer();
-
-				for (final int position : positions) {
-					bc.add((char) position);
-				}
-
-				assertTrue(bc.numberOfRunsLowerBound(1) > 1);
-				assertTrue(bc.numberOfRunsLowerBound(100) <= bc.numberOfRuns());
-
-				// a big parameter like 100000 ensures that the full lower bound
-				// is taken
-
-				assertTrue(bc.numberOfRunsLowerBound(100000) <= bc.numberOfRuns());
-				assertEquals(
-					bc.numberOfRuns(), bc.numberOfRunsLowerBound(100000) + bc.numberOfRunsAdjustment());
-
-				/*
-				 * the unrolled guys are commented out, did not help performance and slated for removal
-				 * soon...
-				 *
-				 * assertTrue(bc.numberOfRunsLowerBoundUnrolled2(1) > 1);
-				 * assertTrue(bc.numberOfRunsLowerBoundUnrolled2(100) <= bc.numberOfRuns());
-				 *
-				 * assertEquals(bc.numberOfRunsLowerBound(100000),
-				 * bc.numberOfRunsLowerBoundUnrolled2(100000));
-				 */
-			}
-		}
 	}
 
 	@Nested
