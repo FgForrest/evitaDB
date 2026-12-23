@@ -1,6 +1,6 @@
 ---
 translated: 'true'
-commit: '28e1564db471c48f73e635505584729fc09476c4'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 # Výrazový jazyk (EvitaEL)
 
@@ -253,8 +253,8 @@ $entity.references['categories'].any($.attributes['name'] != null)
 Pokud objekt, na kterém voláte metodu, může mít hodnotu `null`, použijte `?.` před názvem metody.
 
 ```
-$entity.references['brand']?.size()
-// returns null if there are no brand references, otherwise returns the count
+$entity.attributes['tags']?.size()
+// returns null if the attribute is not set, otherwise returns the number of its items
 ```
 
 ## Rozšiřovací operátor (`.*[expr]`)
@@ -296,7 +296,7 @@ $entity.references['categories'].*![$.attributes['categoryTag']]
 Porovnejte s nekompaktní variantou:
 
 ```
-$entity.references['categories'].*![$.attributes['categoryTag']]
+$entity.references['categories'].*[$.attributes['categoryTag']]
 // includes nulls -> ["new", null]
 ```
 

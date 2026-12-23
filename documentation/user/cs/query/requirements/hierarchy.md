@@ -8,7 +8,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: ec3d647ccf015bdafb4534c5beb4a80e3ea8cb2f
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 E-shopy používají různé typy menu. Od různých podob velkých rozbalovacích menu…
 
@@ -515,7 +515,7 @@ jako výpis výsledků a uživatel vidí odpovídající počty.
 <LS to="e,j,c,r">
 
 ```evitaql-syntax
-children
+children(
     argument:string!,
     requireConstraint:(entityFetch|stopAt|statistics)*
 )
@@ -606,7 +606,7 @@ je také respektuje. [Statistiky](#statistiky) v menu tak respektují stejná pr
 <LS to="e,j,c,r">
 
 ```evitaql-syntax
-parents
+parents(
     argument:string!,
     requireConstraint:(siblings|entityFetch|stopAt|statistics)*
 )
@@ -655,7 +655,7 @@ a celkový počet produktů, které do dané kategorie spadají.
 
 <SourceCodeTabs  requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Příklad použití požadavku `children`](/documentation/user/en/query/requirements/examples/hierarchy/hierarchy-parents.java)
+[Příklad použití požadavku `parents`](/documentation/user/en/query/requirements/examples/hierarchy/hierarchy-parents.java)
 </SourceCodeTabs>
 
 Výsledek *parentAxis* vypadá takto:
@@ -686,7 +686,7 @@ Při průchodu ke kořeni můžete u každého předka vypsat i jeho sourozence:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Příklad použití požadavku `children`](/documentation/user/en/query/requirements/examples/hierarchy/hierarchy-parents-siblings.java)
+[Příklad použití požadavku `parents`](/documentation/user/en/query/requirements/examples/hierarchy/hierarchy-parents-siblings.java)
 </SourceCodeTabs>
 
 Výsledek *parentAxis* se sourozenci vypadá takto:
@@ -1176,8 +1176,8 @@ Výsledek *subMenu* ve formátu JSON:
 
 ```evitaql-syntax
 statistics(
-    argument:enum(COMPLETE_FILTER|WITHOUT_USER_FILTER|COMPLETE_FILTER_EXCLUDING_SELF_IN_USER_FILTER)),
-    argument:enum(CHILDREN_COUNT|QUERIED_ENTITY_COUNT)+,
+    argument:enum(COMPLETE_FILTER|WITHOUT_USER_FILTER|COMPLETE_FILTER_EXCLUDING_SELF_IN_USER_FILTER),
+    argument:enum(CHILDREN_COUNT|QUERIED_ENTITY_COUNT)+
 )
 ```
 

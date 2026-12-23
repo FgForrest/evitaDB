@@ -5,7 +5,7 @@ date: '14.7.2024'
 author: Ing. Jan Novotný
 proofreading: done
 translated: 'true'
-commit: '5d3e6c74d0eddd9cd8fa1c2ed9f71f5dd2be8588'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 Server evitaDB se konfiguruje ve formátu YAML. Následující ukázka obsahuje výchozí nastavení:
 
@@ -286,7 +286,7 @@ Následující tabulky uvádějí také zkratky pro čas:
     </Thead>
     <Tbody>
         <Tr>
-            <Td>1s</Td>
+            <Td>s</Td>
             <Td>jedna sekunda</Td>
             <Td>1s &rightarrow; 1 sek.</Td>
         </Tr>
@@ -306,7 +306,7 @@ Následující tabulky uvádějí také zkratky pro čas:
             <Td>1d &rightarrow; 86 400 sek.</Td>
         </Tr>
         <Tr>
-            <Td>d</Td>
+            <Td>w</Td>
             <Td>jeden týden</Td>
             <Td>1w &rightarrow; 604 800 sek.</Td>
         </Tr>
@@ -1209,7 +1209,7 @@ Společná nastavení najdete v sekci `certificate` pod `api`:
     </NoteTitle>
 
       Doporučuje se zadávat heslo k soukromému klíči pomocí argumentu příkazové řádky (proměnné prostředí) 
-      `api.certificate.custom.privateKeyPasssword` a uložit jej v trezoru tajemství CI serveru.
+      `api.certificate.custom.privateKeyPassword` a uložit jej v trezoru tajemství CI serveru.
     </Note>
 
     <Note type="question">

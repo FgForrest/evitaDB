@@ -5,7 +5,7 @@ date: '1.3.2023'
 author: Bc. Tomáš Pozler
 proofreading: done
 translated: 'true'
-commit: '5b3889243f9c6cc88c5bc7360875a72804d1126e'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 <UsedTerms>
     <h4>Použité pojmy</h4>

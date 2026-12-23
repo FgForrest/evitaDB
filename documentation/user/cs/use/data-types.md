@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '5dbeaf06e5e3a02937a74ce86fe296b7adf1985b'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 Tento dokument uvádí všechny datové typy, které v evitaDB můžete použít k uložení dat pro klienta do
 [atributů](data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované)
@@ -89,16 +89,16 @@ evitaDB podporuje následující datové typy:
   formátovaný jako `true`
 - [char](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/char),
   formátovaný jako `'c'`
-- [decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decima),
+- [decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decimal),
   formátovaný jako `1.124`
 - [DateTimeOffset](https://learn.microsoft.com/en-us/dotnet/api/system.datetimeoffset),
   formátovaný jako `2021-01-01T00:00:00+01:00`
 - [DateTime](https://learn.microsoft.com/en-us/dotnet/api/system.datetime),
   formátovaný jako `2021-01-01T00:00:00`
 - [DateOnly](https://learn.microsoft.com/en-us/dotnet/api/system.dateonly),
-  formátovaný jako `00:00:00`
-- [TimeOnly](https://learn.microsoft.com/en-us/dotnet/api/system.timeonly),
   formátovaný jako `2021-01-01`
+- [TimeOnly](https://learn.microsoft.com/en-us/dotnet/api/system.timeonly),
+  formátovaný jako `00:00:00`
 - [DateTimeRange](#datetimerange),
   formátovaný jako `[2021-01-01T00:00:00+01:00,2022-01-01T00:00:00+01:00]`
 - [DecimalNumberRange](#numberrange),
@@ -147,9 +147,9 @@ evitaDB podporuje následující datové typy:
 - [LocalDateTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/LocalDateTime.html),
     formátovaný jako `"2021-01-01T00:00:00"`
 - [LocalDate](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/LocalDate.html),
-    formátovaný jako `"00:00:00"`
-- [LocalTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/LocalTime.html),
     formátovaný jako `"2021-01-01"`
+- [LocalTime](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/LocalTime.html),
+    formátovaný jako `"00:00:00"`
 - [DateTimeRange](#datetimerange),
     formátovaný jako `["2021-01-01T00:00:00+01:00", "2022-01-01T00:00:00+01:00"]`
 - [BigDecimalNumberRange](#numberrange),
@@ -650,7 +650,7 @@ ho však uloží jako obyčejný řetězec, protože nezná konkrétní datový 
 <LS to="j">
 
 Komplexní typ v Javě je serializovatelná třída mimo balíček `java`, pro kterou neexistuje přímá podpora jako pro
-[jednoduché datové typy](#jednoduché-datové-typy). Do evitaDB například nelze uložit `java.lang.URL`. Je sice
+[jednoduché datové typy](#jednoduché-datové-typy). Do evitaDB například nelze uložit `java.net.URL`. Je sice
 serializovatelná, ale patří do balíčku `java` a mezi [jednoduché datové typy](#jednoduché-datové-typy) nepatří.
 Komplexní typy slouží pro klientské třídy POJO, které nesou větší objem dat nebo k datům přidávají jednoduchou logiku.
 

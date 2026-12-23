@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '9105d20264609b9d1b2d55fd853af9dc30460c24'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 
 [Dotaz v evitaDB](../../query/basics.md) má podobu stromu vnořených omezení a dělí se na čtyři <LS to="g">_logické_</LS> části.
@@ -635,14 +635,14 @@ Dotaz evitaDB se v GraphQL API zapisuje do dvou částí, které mají každá v
 
 - argumenty polí dotazu
   - určují hlavně filtrování a řazení
-  - mohou také obsahovat požadavky, které mění způsob zpracování dotazu a přímo neovlivňují jeho výstup, například `facetGroupsConjuction`
+  - mohou také obsahovat požadavky, které mění způsob zpracování dotazu a přímo neovlivňují jeho výstup, například `facetGroupsConjunction`
 - výstupní pole dotazu
   - určují strukturu odpovědi. GraphQL API z nich automaticky odvodí požadavky pro evitaDB, takže je nemusíte vypisovat ručně
 
 Každý GraphQL dotaz používá některou z těchto forem zápisu. Každá [kolekce entit](/documentation/user/en/use/data-model.md#collection)
 má k dispozici následující GraphQL dotazy:
 
-- `getCollecionName`
+- `getCollectionName`
 - `listCollectionName`
 - `queryCollectionName`
 
@@ -650,7 +650,7 @@ kde `CollectionName` je název konkrétní [kolekce entit](/documentation/user/e
 
 ### `get` dotazy
 
-Dotazy `getCollecionName` mají omezené možnosti filtrování, ale můžete si v nich vyžádat podrobné údaje o entitě.
+Dotazy `getCollectionName` mají omezené možnosti filtrování, ale můžete si v nich vyžádat podrobné údaje o entitě.
 Vrátí jediný objekt entity. Hodí se hlavně při vývoji a seznamování s API, když potřebujete rychle najít entitu
 podle unikátního klíče.
 

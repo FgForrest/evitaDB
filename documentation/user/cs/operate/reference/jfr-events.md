@@ -1,6 +1,6 @@
 ---
 translated: 'true'
-commit: '5d3e6c74d0eddd9cd8fa1c2ed9f71f5dd2be8588'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 ### Události Java Flight Recorder (JFR)
 
@@ -164,7 +164,7 @@ commit: '5d3e6c74d0eddd9cd8fa1c2ed9f71f5dd2be8588'
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionAcceptedEvent.java</SourceClass> Transakce přijata</dt>
   <dd>Událost vyvolaná, když transakce projde fází řešení konfliktů.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionAppendedToWalEvent.java</SourceClass> Transakce přidána do WAL</dt>
-  <dd>Událost vyvolaná, když transakce projde fází řešení konfliktů.</dd>
+  <dd>Událost vyvolaná, když se transakce zapíše do sdíleného WAL.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionConflictEvent.java</SourceClass> Konflikt transakce</dt>
   <dd>Událost nastane, když evitaDB vrátí transakci zpět, protože podle platné politiky řešení konfliktů byly její změny v konfliktu se souběžně potvrzenou transakcí. Události se člení podle použité politiky na obecné úrovni, vrstvy schématu, ze které politika pochází, a rozsahu konfliktu.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionFinishedEvent.java</SourceClass> Transakce dokončena</dt>

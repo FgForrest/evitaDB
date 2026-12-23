@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '08a75dc602fea3048f59766975168673446d65c0'
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 <UsedTerms>
     <h4>Použité pojmy v tomto dokumentu</h4>
@@ -102,7 +102,7 @@ existuje samostatný index. Entitu daného typu jednoznačně určíte
 
 Primární klíč musí být <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS>
 <LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS> kladné
-číslo (max. 2<sup>63</sup>-1). Slouží k rychlému vyhledávání entit. Primární klíč musí být jedinečný
+číslo (max. 2<sup>31</sup>-1). Slouží k rychlému vyhledávání entit. Primární klíč musí být jedinečný
 v rámci stejného [typu entity](#typ-entity).
 
 Pokud má databáze klíč vygenerovat automaticky, ponechte ho jako `NULL`. Podle primárního klíče evitaDB rozhoduje,

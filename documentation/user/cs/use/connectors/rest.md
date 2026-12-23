@@ -5,7 +5,7 @@ date: '24.3.2023'
 author: Lukáš Hornych
 preferredLang: rest
 translated: 'true'
-commit: f93edd10b1141277077853a61f012a5c86c60755
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 <LS to="e,j,c,g">
 Tato kapitola se týká pouze rozhraní REST v evitaDB. Pokud vás zajímají podrobnosti implementace REST,
@@ -66,7 +66,7 @@ Představte si, že máte katalogy `fashion` a `electronics`. evitaDB zpřístup
 každou s vlastním [schématem OpenAPI](https://swagger.io/specification/v3/):
 
 - `/rest/fashion` – <Term>katalogové API</Term> pro čtení a změny dat katalogu `fashion` i jeho struktury
-- `/rest/electronic` – <Term>katalogové API</Term> pro čtení a změny dat katalogu `electronic` i jeho struktury
+- `/rest/electronics` – <Term>katalogové API</Term> pro čtení a změny dat katalogu `electronics` i jeho struktury
 - `/rest/system` – <Term>systémové API</Term> pro správu samotné evitaDB
 
 </Note>

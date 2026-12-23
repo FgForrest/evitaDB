@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: needed
 preferredLang: evitaql
 translated: 'true'
-commit: d4f0e7539e69f89c4fb85ed2e524f589ec144ddd
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 Omezení pro konstantní řazení se hodí, když externí systém dodá seřazené hodnoty unikátních atributů
 nebo přímo primární klíče entit a evitaDB má toto pořadí zachovat. Může například jít o pořadí podle relevance
@@ -74,7 +74,7 @@ entityPrimaryKeyExact(
 </dl>
 
 Toto omezení seřadí entity podle primárních klíčů přesně v tom pořadí,
-v jakém je uvedete ve druhém až posledním argumentu.
+v jakém je uvedete v argumentech.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -131,7 +131,7 @@ attributeSetInFilter(
 </dl>
 
 Toto omezení seřadí entity přesně podle pořadí hodnot zadaného atributu ve filtru.
-Ve filtrační části dotazu musí být právě jedno omezení [`attribute-in-set`](../filtering/comparable.md#hodnota-atributu-v-množině)
+Ve filtrační části dotazu musí být právě jedno omezení [`attributeInSet`](../filtering/comparable.md#hodnota-atributu-v-množině)
 pro atribut se stejným názvem, jaký uvedete v prvním argumentu omezení řazení.
 Pořadí výsledku určuje pole hodnot atributu zadané ve filtru.
 

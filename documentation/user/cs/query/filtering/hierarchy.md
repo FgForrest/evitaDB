@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 Filtrování podle hierarchie lze použít pouze na entity [označené jako hierarchické](../../use/data-model.md#hierarchické-umístění)
 nebo na entity, které na ně [odkazují](../../use/data-model.md#reference). Můžete tak vyhledat všechny přímé či nepřímé
@@ -49,7 +49,7 @@ hierarchyWithin(
     <dt>filterConstraint:any!</dt>
     <dd>
         jedno povinné omezení, které určuje **jeden nebo více** uzlů sloužících jako kořeny pro vyhodnocení filtru.
-        Pokud potřebujete více omezení, seskupte je pomocí [AND](../logical.md#and) nebo [OR](../logical.md#or)
+        Pokud potřebujete více omezení, seskupte je pomocí [AND](logical.md#and) nebo [OR](logical.md#or)
     </dd>
     <dt>filterConstraint:(directRelation|having|excluding|excludingRoot)*</dt>
     <dd>
@@ -168,7 +168,7 @@ hierarchyWithin(
     <dt>filterConstraint:any!</dt>
     <dd>
         jedno povinné omezení, které určuje **jeden nebo více** uzlů sloužících jako kořeny pro vyhodnocení filtru.
-        Pokud potřebujete více omezení, seskupte je pomocí [AND](../logical.md#and) nebo [OR](../logical.md#or)
+        Pokud potřebujete více omezení, seskupte je pomocí [AND](logical.md#and) nebo [OR](logical.md#or)
     </dd>
     <dt>filterConstraint:(directRelation|having|excluding|excludingRoot)*</dt>
     <dd>

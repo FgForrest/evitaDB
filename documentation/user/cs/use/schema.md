@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: fab5d5cfdcc3b6a3fa978a8340669b93c290e0d4
+commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
 ---
 evitaDB si interně udržuje schéma každé [kolekce entit](data-model.md#kolekce) i každého [katalogu](data-model.md#katalog).
 Podporuje také [volnější režim](#evoluce), ve kterém schéma vytváří automaticky podle dat vkládaných do databáze.
@@ -309,7 +309,7 @@ rodiče a libovolný počet potomků. Hloubka stromu ani počet sourozenců na j
 Po povolení hierarchie vytvoří evitaDB pro daný typ entity nový
 <SourceClass>evita_engine/src/main/java/io/evitadb/index/hierarchy/HierarchyIndex.java</SourceClass>.
 Pokud je reference na entitu v hierarchii označená jako *indexed*, evitaDB pro každý uzel indexuje odkazující
-entity zvlášť. Díky tomu rychle vyhodnotí [filtrovací omezení `withinHierarchy`](../query/filtering/hierarchy.md).
+entity zvlášť. Díky tomu rychle vyhodnotí [filtrovací omezení `hierarchyWithin`](../query/filtering/hierarchy.md).
 Při [úrovni indexování](#indexování-referencí) `FOR_FILTERING_AND_PARTITIONING` má každá referencovaná entita
 v hierarchii vlastní <SourceClass>evita_engine/src/main/java/io/evitadb/index/ReducedEntityIndex.java</SourceClass>
 s redukovanými indexy atributů a cen odkazujících entit. Na úrovni `FOR_FILTERING` má entita v hierarchii,
