@@ -863,6 +863,48 @@ class ReferenceEditorProxyingFunctionalTest {
 			});
 		}
 
+		/** @param evita embedded engine with the reference editor dataset */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Primitive alternatives select links by priority and allow an empty selection")
+		void shouldFilterByPrimitivePriorities(@Nonnull Evita evita) {
+			editProductWithParameters(evita, nextProductId(), (session, product) -> {
+				assertEquals(List.of(2), product.getParameterIdsByPriorities(1L, 20L));
+				assertTrue(product.getParameterIdsByPriorities().isEmpty());
+			});
+		}
+
+		/** @param evita embedded engine with the reference editor dataset */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("An enum selector writes its name on creation and selects the stored link")
+		void shouldCreateAndFindParameterByNote(@Nonnull Evita evita) {
+			final SealedEntity stored = editProductWithParameters(evita, nextProductId(), (session, product) -> {
+				product.linkParameterByNote(3, ParameterNote.FEATURED, link -> link.setPriority(30L));
+				assertEquals(List.of(3), product.getParameterIdsByNote(ParameterNote.FEATURED));
+			});
+			assertEquals("FEATURED", stored.getReference(PARAMETERS, 3).orElseThrow().<String>getAttribute(NOTE));
+		}
+
+		/** @param evita embedded engine with the reference editor dataset */
+		@Test
+		@UseDataSet(REFERENCE_EDITOR_DATA_SET)
+		@DisplayName("Invalid null selectors identify the contract method")
+		void shouldIdentifyNullReferenceSelectors(@Nonnull Evita evita) {
+			editProductWithParameters(evita, nextProductId(), (session, product) -> {
+				assertAll(
+					() -> assertTrue(assertThrows(EvitaInvalidUsageException.class,
+						() -> product.getParameterIdsByNote(null)).getMessage().contains("getParameterIdsByNote")),
+					() -> assertTrue(assertThrows(EvitaInvalidUsageException.class,
+						() -> product.getParameterIdsByPriorities((long[]) null))
+						.getMessage().contains("getParameterIdsByPriorities")),
+					() -> assertTrue(assertThrows(EvitaInvalidUsageException.class,
+						() -> product.linkParameterByNote(3, null, link -> fail()))
+						.getMessage().contains("linkParameterByNote"))
+				);
+			});
+		}
+
 
 		/**
 		 * Verifies that an owner keeps the value written by its standalone reference editor.
@@ -3130,6 +3172,9 @@ class ReferenceEditorProxyingFunctionalTest {
 		VendorEditor getOrCreateVendorGroup();
 	}
 
+	/** Note stored as a string on the parameter link. */
+	public enum ParameterNote { FEATURED }
+
 	/**
 	 * Read contract of the product.
 	 */
@@ -3142,6 +3187,23 @@ class ReferenceEditorProxyingFunctionalTest {
 		@ReferenceRef(PARAMETERS)
 		@Nonnull
 		List<Integer> getParameterIdsByPriority(@AttributeRef(PRIORITY) long priority);
+
+		/**
+		 * @param priorities alternative priorities on the link
+		 * @return matching target keys in reference order
+		 */
+		@ReferenceRef(PARAMETERS)
+		@Nonnull
+		List<Integer> getParameterIdsByPriorities(@AttributeRef(PRIORITY) @Nonnull long... priorities);
+
+		/**
+		 * @param note note on the link
+		 * @return matching target keys in reference order
+		 */
+		@ReferenceRef(PARAMETERS)
+		@Nonnull
+		List<Integer> getParameterIdsByNote(@AttributeRef(NOTE) @Nonnull ParameterNote note);
+
 
 		/**
 		 * @param priority priority on the link
@@ -3890,6 +3952,18 @@ class ReferenceEditorProxyingFunctionalTest {
 		@ReferenceRef(PARAMETERS)
 		@CreateWhenMissing
 		void linkParameter(int id, @Nonnull Consumer<ProductParameterEditor> consumer);
+
+		/**
+		 * @param id target key
+		 * @param note note to match or assign to the new link
+		 * @param consumer edits the link
+		 */
+		@ReferenceRef(PARAMETERS)
+		@CreateWhenMissing
+		void linkParameterByNote(
+			int id, @AttributeRef(NOTE) @Nonnull ParameterNote note, @Nonnull Consumer<ProductParameterEditor> consumer
+		);
+
 
 		/**
 		 * Does the same through another contract.

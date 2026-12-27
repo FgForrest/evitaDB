@@ -28,12 +28,14 @@ import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceEditor;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.utils.Assert;
 import io.evitadb.utils.Functions;
 import one.edee.oss.proxycian.trait.ProxyStateAccessor;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
+import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Objects;
@@ -91,6 +93,9 @@ public record ReferenceAttributePredicate(
 		if (attributes == null) {
 			return predicate == null ? Functions.alwaysTrue() : predicate;
 		}
+		for (ReferenceAttributePredicate attribute = attributes; attribute != null; attribute = attribute.previous) {
+			attribute.validateArgument(args);
+		}
 		return ref -> attributes.matches(args, ref) && (predicate == null || predicate.test(ref));
 	}
 
@@ -113,8 +118,20 @@ public record ReferenceAttributePredicate(
 			throw unsupportedReference();
 		}
 		final Serializable stored = link.getAttribute(this.name);
-		return this.type.isArray() ?
-			Arrays.asList((Object[]) args[this.index]).contains(stored) : Objects.equals(value(args), stored);
+		if (!this.type.isArray()) {
+			return Objects.equals(value(args), stored);
+		}
+		final Object alternatives = args[this.index];
+		if (alternatives instanceof Object[] values) {
+			return Arrays.asList(values).contains(stored);
+		}
+		final int length = Array.getLength(alternatives);
+		for (int i = 0; i < length; i++) {
+			if (Objects.equals(stored, Array.get(alternatives, i))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -122,6 +139,7 @@ public record ReferenceAttributePredicate(
 	 * @param created newly created reference editor or its proxy
 	 */
 	public void onCreate(@Nonnull Object[] args, @Nonnull Object created) {
+		validateArgument(args);
 		if (this.previous != null) {
 			this.previous.onCreate(args, created);
 		}
@@ -135,6 +153,20 @@ public record ReferenceAttributePredicate(
 			throw unsupportedReference();
 		}
 		editor.setAttribute(this.name, value(args));
+	}
+
+	/**
+	 * Rejects null selectors whose enum name or array elements are required.
+	 *
+	 * @param args current invocation arguments
+	 */
+	private void validateArgument(@Nonnull Object[] args) {
+		if (this.type.isEnum() || this.type.isArray()) {
+			Assert.notNull(
+				args[this.index],
+				() -> "Reference attribute selector `" + this.name + "` must not be null in " + this.method
+			);
+		}
 	}
 
 	/**
