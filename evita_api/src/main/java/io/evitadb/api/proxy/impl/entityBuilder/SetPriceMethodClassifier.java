@@ -139,7 +139,7 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 		@Nonnull Price priceAnnotation
 	) {
 		return createPriceExtractor(method, proxyClass, priceAnnotation)
-			.map(extract -> editorMutation(returnType == proxyClass, (args, state) ->
+			.map(extract -> editorMutation(returnType == proxyClass, (Object[] args, SealedEntityProxyState state) ->
 				state.entityBuilder().setPrice(extract.apply(args))
 			))
 			.orElse(null);

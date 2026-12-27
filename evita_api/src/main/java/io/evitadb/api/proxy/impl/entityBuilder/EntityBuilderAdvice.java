@@ -91,13 +91,14 @@ public class EntityBuilderAdvice implements Advice<SealedEntityProxy> {
 	 * Adapts the same mutation to both fluent and void editor methods. Only capture schema metadata
 	 * and argument positions in the mutation because the handler is shared across editor instances.
 	 *
+	 * @param <S> entity or reference proxy state
 	 * @param fluent whether the method returns the editor for chaining
 	 * @param mutation operation on the current invocation's arguments and editor state
 	 * @return the handler cached for the method
 	 */
 	@Nonnull
-	static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> editorMutation(
-		boolean fluent, @Nonnull BiConsumer<Object[], SealedEntityProxyState> mutation
+	public static <S> CurriedMethodContextInvocationHandler<Object, S> editorMutation(
+		boolean fluent, @Nonnull BiConsumer<Object[], S> mutation
 	) {
 		return (proxy, method, args, state, invokeSuper) -> {
 			mutation.accept(args, state);
