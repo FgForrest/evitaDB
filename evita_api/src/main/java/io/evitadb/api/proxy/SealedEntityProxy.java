@@ -117,7 +117,8 @@ public interface SealedEntityProxy extends
 	 *
 	 * The `propagation` parameter controls whether to return the builder only if this is the "original" proxy
 	 * that initiated the mutation chain (SHALLOW), or to also consider secondary proxies created from the same
-	 * entity (DEEP).
+	 * entity (DEEP). Changes made through the reference editors that the entity has handed out belong to the entity,
+	 * so both modes include them. A reference editor opened separately is included only by DEEP.
 	 *
 	 * @param propagation determines whether to include builders from derived proxies or only the primary proxy
 	 * @return optional containing the builder and callback if mutations were performed, empty otherwise

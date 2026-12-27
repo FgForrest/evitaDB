@@ -198,7 +198,7 @@ Na menších obrazovkách se přepínač preferovaného jazyka zobrazí po klikn
 ---
 </LS>
 
-Další vlastní komponenta, která je si vědoma uživatelského preferovaného jazyka, je [výše uvedená `<SourceCodeTabs/>`](#vsledek).
+Další vlastní komponenta, která je si vědoma uživatelského preferovaného jazyka, je [výše uvedená `<SourceCodeTabs/>`](#výsledek).
 
 ## Indexace stránek a podpora tisku
 

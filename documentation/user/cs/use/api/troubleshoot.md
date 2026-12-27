@@ -8,7 +8,7 @@ preferredLang: java
 translated: 'true'
 commit: ccb0d5d50900bc53b89db18c46df73ddf40e95db
 ---
-**Práce na dokumentu probíhají**
+**Kapitolu ještě dopracováváme**
 
 ## Funkční problémy
 
@@ -26,30 +26,35 @@ commit: ccb0d5d50900bc53b89db18c46df73ddf40e95db
 
 Nejprve se podívejte na [nástroje pro pozorovatelnost](../../operate/observe.md) a ověřte:
 
-- kolik dotazů je zpracováno za sekundu
-- jaké background joby běží a jak dlouho
-- kolik položek je načítáno z diskového úložiště
-- jak moc jsou vyčerpány thread pooly
+- kolik dotazů databáze zpracuje za sekundu
+- které úlohy běží na pozadí a jak dlouho
+- kolik položek databáze načítá z disku
+- jak vytížené jsou thread pooly
 - které dotazy jsou nejpomalejší a která část zpracování dotazu zabírá nejvíce času
 
 ## Problémy se zdroji
 
 ### Datový adresář příliš narůstá
 
-evitaDB používá [append-only storage](https://en.wikipedia.org/wiki/Append-only) vzor, a proto soubory databáze pouze narůstají a průběžně se plní historickými a smazanými daty. Aby se zabránilo zaplnění disku, je v jádru zabudován proces vakuování, který asynchronně čistí stará data, o kterých ví, že již nikdy nebudou použita nebo jsou mimo rozsah historických záznamů, které chce vlastník uchovávat.
+evitaDB používá [úložiště, do kterého data jen připisuje](https://en.wikipedia.org/wiki/Append-only). Databázové
+soubory proto rostou a postupně se v nich hromadí historická i smazaná data. Aby se disk nezaplnil, databázový stroj
+při vakuování asynchronně odstraňuje data, která už nikdy nebude potřebovat nebo která jsou mimo rozsah historie,
+již chce vlastník uchovávat.
 
-Pokud adresář narůstá příliš nad očekávanou velikost pracovního datového souboru, je třeba zkontrolovat dvě věci:
+Pokud je adresář výrazně větší, než by odpovídalo očekávané velikosti pracovní datové sady, zkontrolujte následující:
 
-1. **jaká [nastavení](../../operate/configure.md) jsou nastavena pro politiku vakuování** – pokud je evitaDB nakonfigurována tak, že uchovává příliš mnoho odpadu v datech nebo příliš dlouhou historii záznamů, může soubor narůst nad vaše očekávání
-2. **zda proces vakuování [běží pravidelně](../../operate/observe.md)** – pokud je na systém vyvíjen velký tlak nebo je zpracováváno příliš mnoho zápisů, proces vakuování nemusí stíhat
+1. **Jaké je [nastavení](../../operate/configure.md) vakuování.** Pokud si evitaDB ponechává příliš mnoho nepotřebných
+   dat nebo uchovává historii záznamů příliš dlouho, soubor může narůst víc, než čekáte.
+2. **Zda vakuování [běží pravidelně](../../operate/observe.md).** Při vysokém zatížení nebo velkém počtu zápisů
+   nemusí vakuování stíhat.
 
-Množství starých a nepotřebných dat spolu se statistikami procesu vakuování lze najít v [monitorovacím dashboardu](../../operate/observe.md).
+Množství starých a nepotřebných dat i statistiky vakuování najdete na [panelu monitoringu](../../operate/observe.md).
 
 <Note type="warning">
-Proces vakuování zatím není implementován – sledujte [issue #41](https://github.com/FgForrest/evitaDB/issues/41).
-Jakmile bude proces vakuování dokončen, budou do této kapitoly přidány přesné konfigurační možnosti a monitorovací metriky.
+Vakuování zatím není implementované. Vývoj můžete sledovat v [úloze č. 41](https://github.com/FgForrest/evitaDB/issues/41).
+Jakmile vakuování dokončíme, doplníme do této kapitoly konkrétní možnosti nastavení a dostupné metriky.
 </Note>
 
-### Je hlášeno nedostatek paměti
+### Hlášení o nedostatku paměti
 
-### Proces evitaDB je ukončen operačním systémem
+### Operační systém ukončuje proces evitaDB

@@ -11,7 +11,7 @@ Technická dokumentace psaná vývojáři evitaDB vyžaduje odlišný přístup 
 
 ![Dokumentace na portálu](../en/assets/images/08-documentation-on-portal.png "Documentation on portal")
 
-Náš dokumentační portál byl silně inspirován [prezentací HashiCorp](https://www.youtube.com/watch?v=4dqPA4FF15A) a je postaven na frameworku [Next.js](https://nextjs.org/). Je hostován v jiném privátním repozitáři a poskytuje přístup k dokumentaci v repozitáři evitaDB umístěné ve složce <SourceClass>documentation/user</SourceClass>. Je napsán ve formátu [MDX](05-building-documentation-portal.md#pro-jsem-zvolil-nextjs--mdx), což je kombinace MarkDown a Reactu, i když přípona je `.md`.
+Náš dokumentační portál byl silně inspirován [prezentací HashiCorp](https://www.youtube.com/watch?v=4dqPA4FF15A) a je postaven na frameworku [Next.js](https://nextjs.org/). Je hostován v jiném privátním repozitáři a poskytuje přístup k dokumentaci v repozitáři evitaDB umístěné ve složce <SourceClass>documentation/user</SourceClass>. Je napsán ve formátu [MDX](05-building-documentation-portal.md#proč-jsem-zvolil-nextjs--mdx), což je kombinace MarkDown a Reactu, i když přípona je `.md`.
 
 ![Zdrojový MarkDown formát](../en/assets/images/08-source-markdown.png "Source MarkDown format")
 

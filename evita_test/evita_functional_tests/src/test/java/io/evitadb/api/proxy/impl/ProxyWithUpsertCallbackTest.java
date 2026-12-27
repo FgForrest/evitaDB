@@ -29,7 +29,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
-import java.util.Collection;
 import java.util.Optional;
 import org.junit.jupiter.api.Tag;
 
@@ -142,44 +141,6 @@ class ProxyWithUpsertCallbackTest {
 			final Optional<Integer> result =
 				holder.proxyIfPossible(Integer.class);
 			assertTrue(result.isEmpty());
-		}
-	}
-
-	@Nested
-	@DisplayName("proxies() collection")
-	class ProxiesCollection {
-
-		@Test
-		@DisplayName("SHALLOW should return only first proxy")
-		void shallowShouldReturnOnlyFirstProxy() {
-			final String proxy = "hello";
-			final ProxyWithUpsertCallback holder =
-				new ProxyWithUpsertCallback(proxy);
-			// Add another proxy type
-			holder.proxy(
-				Integer.class, () -> new ProxyWithUpsertCallback(42)
-			);
-
-			final Collection<Object> result =
-				holder.proxies(Propagation.SHALLOW);
-			assertEquals(1, result.size());
-			assertSame(proxy, result.iterator().next());
-		}
-
-		@Test
-		@DisplayName("DEEP should return all proxies")
-		void deepShouldReturnAllProxies() {
-			final String proxy = "hello";
-			final ProxyWithUpsertCallback holder =
-				new ProxyWithUpsertCallback(proxy);
-			// Add another proxy type
-			holder.proxy(
-				Integer.class, () -> new ProxyWithUpsertCallback(42)
-			);
-
-			final Collection<Object> result =
-				holder.proxies(Propagation.DEEP);
-			assertEquals(2, result.size());
 		}
 	}
 

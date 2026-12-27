@@ -128,9 +128,9 @@ to select a query part to visualize.
 
 #### Facet summary
 
-One of the supported extra results that are supported in the visualizer is the [facet summary](https://evitadb.io/documentation/query/requirements/facet).
-If you execute an evitaQL or GraphQL query with [facetSummary](https://evitadb.io/documentation/query/requirements/facet#facet-summary)
-or [facetSummaryOfReference](https://evitadb.io/documentation/query/requirements/facet#facet-summary-of-reference)
+One of the supported extra results that are supported in the visualizer is the [facet summary](https://evitadb.io/documentation/query/requirements/reference).
+If you execute an evitaQL or GraphQL query with [facetSummary](https://evitadb.io/documentation/query/requirements/reference#reference-summary)
+or [facetSummaryOfReference](https://evitadb.io/documentation/query/requirements/reference#reference-summary-of-reference)
 require constraint, a facet summary visualization will be available in the visualization panel.
 
 <Note type="warning">
@@ -148,7 +148,7 @@ the input query, which is a bit more complicated and time consuming than we are 
 </Note>
 
 After executing the query, you will first see a list of all faceted references based on the used require constraint. 
-Each item contains several useful numbers, which you can read more about in our [documentation](https://evitadb.io/documentation/query/requirements/facet#evitalab-visualization). If your faceted
+Each item contains several useful numbers, which you can read more about in our [documentation](https://evitadb.io/documentation/query/requirements/reference#evitalab-visualization). If your faceted
 references are grouped, you will see the actual groups on the second level of the list, and individual facets on the next 
 level. If there are no groups for a particular reference, the facets are listed directly under the reference.
 

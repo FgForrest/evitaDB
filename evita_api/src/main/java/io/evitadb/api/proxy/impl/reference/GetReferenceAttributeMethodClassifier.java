@@ -25,7 +25,6 @@ package io.evitadb.api.proxy.impl.reference;
 
 import io.evitadb.api.exception.AttributeNotFoundException;
 import io.evitadb.api.proxy.impl.ProxyUtils;
-import io.evitadb.api.proxy.impl.ProxyUtils.OptionalProducingOperator;
 import io.evitadb.api.proxy.impl.ProxyUtils.ResultWrapper;
 import io.evitadb.api.proxy.impl.SealedEntityReferenceProxyState;
 import io.evitadb.api.requestResponse.data.EntityContract;
@@ -36,6 +35,7 @@ import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
 import io.evitadb.api.requestResponse.data.annotation.CreateWhenMissing;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
+import io.evitadb.api.requestResponse.data.structure.ExistingReferenceBuilder;
 import io.evitadb.api.requestResponse.data.structure.ReferenceDecorator;
 import io.evitadb.api.requestResponse.data.structure.predicate.LocaleSerializablePredicate;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
@@ -182,7 +182,7 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 				valueWhenNotFetched = Collections.emptyList();
 			}
 			return (entity, reference) ->
-				reference instanceof ReferenceDecorator && !reference.attributeAvailable(cleanAttributeName) ?
+				!attributeAvailable(reference, cleanAttributeName, null) ?
 					valueWhenNotFetched : extractor.apply((SealedEntity) entity, reference);
 		}
 	}
@@ -730,6 +730,11 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 		@Nonnull String attributeName,
 		@Nullable Locale locale
 	) {
+		if (reference instanceof ExistingReferenceBuilder builder) {
+			// the builder itself claims that all attributes are available
+			return attributeAvailable(builder.getBaseReference(), attributeName, locale) ||
+				attributeAvailable(SealedEntityReferenceProxyState.copyReference(builder), attributeName, locale);
+		}
 		if (locale == null) {
 			return reference.attributeAvailable(attributeName);
 		}
@@ -863,16 +868,20 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 						}
 					}
 
-					if (!(resultWrapper instanceof OptionalProducingOperator)) {
-						return getter;
-					}
 					final boolean takesLocale = method.getParameterCount() == 1;
 					return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
 						final ReferenceContract reference = theState.getReference();
 						final Locale locale = takesLocale ? (Locale) args[0] : null;
 						return attributeAvailable(reference, cleanAttributeName, locale) ?
 							getter.invoke(entityClassifier, theMethod, args, theState, invokeSuper) :
-							resultWrapper.wrap(() -> null);
+							// the read of the fetched reference reports what exactly is missing
+							resultWrapper.wrap(() -> {
+								final ReferenceContract fetched =
+									SealedEntityReferenceProxyState.copyReference(reference);
+								return locale == null ?
+									fetched.getAttribute(cleanAttributeName) :
+									fetched.getAttribute(cleanAttributeName, locale);
+							});
 					};
 				}
 			}

@@ -7,11 +7,11 @@ proofreading: done
 translated: 'true'
 commit: '21a5e24c2e0820f1bca79eb810e72b21dfee0332'
 ---
-evitaDB je licencována pod [Business Source License 1.1](https://github.com/FgForrest/evitaDB/blob/dev/LICENSE). 
-Technicky vzato se nejedná o open source licenci, ale je to [open source přátelská](https://itsfoss.com/making-the-business-source-license-open-source-compliant/) licence, protože se po uplynutí určité doby specifikované v licenci automaticky převádí na open source licenci.
+Na evitaDB se vztahuje [Business Source License 1.1](https://github.com/FgForrest/evitaDB/blob/dev/LICENSE).
+Technicky vzato se nejedná o open source licenci, ale je to licence [přátelská k open source](https://itsfoss.com/making-the-business-source-license-open-source-compliant/), protože se po uplynutí doby stanovené v licenci automaticky změní na open source licenci.
 
-Jsme fanoušci open source a z open source softwaru velmi těžíme (dokonce i databázový engine některé z nich využívá). 
-Implementace databáze si vyžádala tisíce člověkodnů a pokud bude úspěšná, bude stát ještě několik tisíc dalších. 
+Jsme fanoušci open source a z open source softwaru velmi těžíme (část z něj využívá i samotný databázový stroj).
+Implementace databáze si vyžádala tisíce člověkodnů, a pokud bude úspěšná, bude stát ještě několik tisíc dalších.
 Měli jsme štěstí a získali [grant EU](https://evitadb.io/project-info), který částečně financoval počáteční implementaci,
 ale z dlouhodobého hlediska potřebujeme vybudovat soběstačný projekt. [Naše společnost](https://www.fg.cz/en) používá
 evitaDB pro své vlastní komerční projekty, takže vývoj databáze je zaručen, ale bez dodatečných příjmů by byl vývoj 
@@ -20,7 +20,7 @@ omezen. Proto jsme zvolili tento typ licence, ale nakonec vám — našim uživa
 **Ve zkratce:**
 
 - licence BSL pokrývá období 4 let od data vydání softwaru
-- 4 roky stará verze evitaDB se stává [permisivní licencí Apache License, v.2](https://fossa.com/blog/open-source-licenses-101-apache-license-2-0/)
+- po 4 letech se na danou verzi evitaDB začne vztahovat [permisivní licence Apache License, v.2](https://fossa.com/blog/open-source-licenses-101-apache-license-2-0/)
 - obě licence, BSL i Apache, vám umožňují používat evitaDB pro OSS a/nebo komerční projekty zdarma
 - existuje pouze jedna výjimka — nesmíte nabízet a prodávat evitaDB jako službu třetím stranám
 
@@ -34,11 +34,11 @@ To je vše.
 
 </NoteTitle>
 
-Můžete jej používat pro vývoj, testování a produkční nasazení jakéhokoli softwaru — nekomerčního i komerčního — který
-vyvíjíte a distribuujete svým zákazníkům. Můžete zahrnout evitaDB do své softwarové distribuce nebo jej používat jako
+Můžete ji používat pro vývoj, testování a produkční nasazení jakéhokoli softwaru — nekomerčního i komerčního — který
+vyvíjíte a distribuujete svým zákazníkům. Můžete zahrnout evitaDB do své softwarové distribuce nebo ji používat jako
 samostatně běžící službu v režimu klient-server.
 
-Nemůžete vzít evitaDB a prodávat jej jako [DBaaS](https://www.geeksforgeeks.org/overview-of-database-as-a-service/) bez 
+Nemůžete evitaDB prodávat jako [DBaaS](https://www.geeksforgeeks.org/overview-of-database-as-a-service/) bez
 sjednání licence s námi.
 
 </Note>
@@ -66,7 +66,7 @@ evitaDB. Neshromažďujeme ani nezískáváme žádné statistiky z běžícího
 </NoteTitle>
 
 Ano, můžete, pokud nekopírujete obsah zdrojového kódu evitaDB do své knihovny a používáte pouze API evitaDB 
-prostřednictvím připojené knihovny nebo webového API. Pokud forknete repozitář evitaDB a provedete změny v zdrojovém
+prostřednictvím připojené knihovny nebo webového API. Pokud forknete repozitář evitaDB a provedete změny ve zdrojovém
 kódu, stále se na něj vztahuje licence BSL.
 
 </Note>
@@ -94,8 +94,8 @@ Vaše jméno bude přidáno do našeho seznamu přispěvatelů s poděkováním.
 </NoteTitle>
 
 Pak se možná budete chtít podívat na [Otázky a odpovědi na webu MariaDB](https://mariadb.com/bsl-faq-adopting/). 
-MariaDB je autorem a průkopníkem licence BSL. Mohlo by vás také zajímat [článek](https://blog.adamretter.org.uk/business-source-license-adoption/), 
+MariaDB je autorem a průkopníkem licence BSL. Mohl by vás také zajímat [článek](https://blog.adamretter.org.uk/business-source-license-adoption/),
 který reflektuje licencování databází a jeho změny v posledních letech. 
-Samozřejmě se můžete vždy [zeptat nás přímo](https://evitadb.io/contacts).
+Samozřejmě se [nás vždy můžete zeptat přímo](https://evitadb.io/contacts).
 
 </Note>

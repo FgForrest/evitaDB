@@ -133,11 +133,21 @@ public class Node4 extends BranchNode {
 	@Nonnull
 	protected BranchNode insert(@Nonnull Node childNode, byte key) {
 		if (this.count < 4) {
-			// insert leaf into current node
-			this.key = IntegerUtil.setByte(this.key, key, this.count);
-			this.children[this.count] = childNode;
+			// The existing keys are sorted in unsigned order. Shift only the larger keys and their
+			// children, keeping the keys packed in the int.
+			int pos = this.count;
+			while (pos > 0) {
+				final byte previous = getChildKey(pos - 1);
+				if (Byte.toUnsignedInt(previous) <= Byte.toUnsignedInt(key)) {
+					break;
+				}
+				this.key = IntegerUtil.setByte(this.key, previous, pos);
+				this.children[pos] = this.children[pos - 1];
+				pos--;
+			}
+			this.key = IntegerUtil.setByte(this.key, key, pos);
+			this.children[pos] = childNode;
 			this.count++;
-			insertionSort(this);
 			return this;
 		} else {
 			// grow to Node16
@@ -212,17 +222,5 @@ public class Node4 extends BranchNode {
 	@Override
 	public void replaceChildren(@Nonnull Node[] children) {
 		System.arraycopy(children, 0, this.children, 0, this.count);
-	}
-
-	/**
-	 * Re-sorts the packed {@link #key} bytes (and their children) into ascending unsigned order after
-	 * an append, so that the ordered-traversal and nearest-key lookups stay correct.
-	 *
-	 * @param node4 the node whose freshly appended key needs to be sorted into place
-	 */
-	private static void insertionSort(@Nonnull Node4 node4) {
-		final byte[] key = IntegerUtil.toBDBytes(node4.key);
-		final byte[] sortedKey = sortSmallByteArray(key, node4.children, 0, node4.count - 1);
-		node4.key = IntegerUtil.fromBDBytes(sortedKey);
 	}
 }

@@ -246,7 +246,7 @@ All methods annotated with the evitaDB test annotations can declare the followin
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass></dt>
     <dd>
         A reference to an open evitaDB read-write session. The session is marked as
-        [dry-run](write-data.md#dry-run-session) if it's used in a test method annotated with `@UseDataSet' annotation.
+        [dry-run](write-data.md#dry-run-session) if it's used in a test method annotated with the `@UseDataSet` annotation.
         Sessions <Term name="autowiring">autowired</Term> to init or teardown methods are purely read-write.
     </dd>
     <dt><SourceClass>evita_server/src/main/java/io/evitadb/server/EvitaServer.java</SourceClass></dt>

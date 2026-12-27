@@ -22,7 +22,7 @@ Pro řešení těchto problémů evitaDB zavádí nativní podporu soft mazání
 
 Vývojáři však mohou definovat vlastní indexační pravidla pro archivované entity, což jim umožňuje optimalizovat spotřebu paměti podle konkrétních potřeb aplikace a zároveň zachovat možnost vyhledávání archivovaných entit podle vybraných atributů nebo vztahů.
 
-Při získávání entit mohou vývojáři použít filtrační omezení [`scope(LIVE, ARCHIVED)`](https://evitadb.io/documentation/query/filtering/behavioral#scope) k určení, zda chtějí do dotazů zahrnout živé entity, archivované entity nebo obojí. Tato flexibilita umožňuje přesnou kontrolu nad získávanými daty bez zvyšování složitosti aplikačního kódu. Filtrování zajišťuje databáze interně, což zaručuje konzistenci a snižuje riziko chyb.
+Při získávání entit mohou vývojáři použít filtrační omezení [`scope(LIVE, ARCHIVED)`](https://evitadb.io/documentation/query/filtering/constant#scope) k určení, zda chtějí do dotazů zahrnout živé entity, archivované entity nebo obojí. Tato flexibilita umožňuje přesnou kontrolu nad získávanými daty bez zvyšování složitosti aplikačního kódu. Filtrování zajišťuje databáze interně, což zaručuje konzistenci a snižuje riziko chyb.
 
 ## Správa unikátních omezení napříč scope
 Jednou z výzev při správě archivovaných entit je správa unikátních omezení. V evitaDB jsou unikátní omezení vynucována v rámci stejného scope. Entita ve scope `ARCHIVED` však může sdílet unikátní hodnotu s entitou ve scope `LIVE` a naopak. Tato vlastnost umožňuje vývojářům znovu použít identifikátory, jako jsou kódy produktů nebo URL, pro nové entity bez konfliktu s archivovanými. Zjednodušuje to správu dat a zajišťuje, že aplikace může nadále používat smysluplné a konzistentní identifikátory.
