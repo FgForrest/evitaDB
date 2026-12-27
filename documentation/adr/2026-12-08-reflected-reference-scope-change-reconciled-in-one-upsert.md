@@ -1,7 +1,7 @@
 ---
 title: A scope change and reference edits in one upsert reconcile the reflected ends inside that upsert, gated on the move
 date: 2026-12-08
-updated: 2026-12-11 14:24
+updated: 2026-12-18 00:52
 status: accepted
 kind: fix
 issues: [2223, 2238, 2239]
@@ -15,7 +15,8 @@ areas:
 supersedes: []
 superseded-by: []
 relates: [2026-11-24-self-reference-work-runs-on-the-entity-executor,
-  2026-09-28-indexed-reference-scope-requires-entity-component]
+  2026-09-28-indexed-reference-scope-requires-entity-component,
+  2026-12-18-replaced-reference-row-removed-first-in-execution-order]
 ---
 
 # A scope change and reference edits in one upsert reconcile the reflected ends inside that upsert, gated on the move
@@ -256,6 +257,9 @@ These results were recorded for PR #2243.
 - [Indexed reference scope requires the entity component](2026-09-28-indexed-reference-scope-requires-entity-component.md):
   the scope-span rule that decides whether a relation is maintained in a scope, which drives which mirrors the move
   keeps.
+- [A replaced reference row is removed first, in execution order only](2026-12-18-replaced-reference-row-removed-first-in-execution-order.md):
+  executes an upsert in an order other than its WAL record, where the order cannot change the stored rows or what
+  uniqueness accepts, unlike Option B here.
 
 ## Timeline
 
