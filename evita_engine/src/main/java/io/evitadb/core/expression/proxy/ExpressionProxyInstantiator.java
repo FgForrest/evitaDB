@@ -31,6 +31,7 @@ import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReference;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
+import io.evitadb.api.requestResponse.data.mutation.reference.ComparableReferenceKey;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
@@ -286,10 +287,14 @@ public final class ExpressionProxyInstantiator {
 			return null;
 		}
 
-		// find the specific reference by key
+		// equals lets a key without an assigned internal primary key match any row of the target.
+		// Duplicate-capable references need the exact row.
+		final boolean allowsDuplicates = referenceSchema.getCardinality().allowsDuplicates();
 		ReferenceContract matchingRef = null;
 		for (final ReferenceContract ref : refsForName) {
-			if (ref.getReferenceKey().equals(referenceKey)) {
+			final ReferenceKey storedKey = ref.getReferenceKey();
+			if (allowsDuplicates ?
+				ComparableReferenceKey.isEquivalent(storedKey, referenceKey) : storedKey.equals(referenceKey)) {
 				matchingRef = ref;
 				break;
 			}
