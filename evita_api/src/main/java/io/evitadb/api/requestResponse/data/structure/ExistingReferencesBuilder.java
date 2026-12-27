@@ -1488,8 +1488,11 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 			))
 		);
 		final List<ReferenceMutation<?>> effectiveChanges;
-		if (refInBase != null && this.removedReferences != null &&
-			this.removedReferences.remove(new FullyComparableReferenceKey(referenceKey))) {
+		if (refInBase != null && (
+			this.removedReferences != null &&
+				this.removedReferences.remove(new FullyComparableReferenceKey(referenceKey)) ||
+				referenceBuilder instanceof InitialReferenceBuilder && referenceKey.isKnownInternalPrimaryKey()
+		)) {
 			effectiveChanges = collectMergedReferenceMutations(
 				changeSet, priorMutationsSnapshot, refInBase, referenceKey, referenceSchema
 			);

@@ -44,6 +44,13 @@ public final class RunContainer extends Container implements Cloneable {
 	private static final int DEFAULT_INIT_SIZE = 4;
 
 	/**
+	 * The largest number of runs a run container keeps after an in-place update. One more run would take
+	 * more than 8 kB serialized (`2 + 4 * 2048` bytes), so a bitmap container, or an array container, is
+	 * always smaller.
+	 */
+	static final int MAX_RUNS = 2047;
+
+	/**
 	 * Compile-time switch for galloping (exponential) skips in run intersection; kept `false` because
 	 * benchmarks on real data showed a minor net loss versus a plain sequential advance.
 	 */
@@ -332,7 +339,7 @@ public final class RunContainer extends Container implements Cloneable {
 	 * may shift up to `nbrruns` pairs.
 	 *
 	 * @param k value to add
-	 * @return this container (mutated); already a run container, never converts here
+	 * @return this container (mutated), or an array or bitmap container once it exceeds {@link #MAX_RUNS} runs
 	 */
 	@Nonnull
 	@Override
@@ -388,7 +395,7 @@ public final class RunContainer extends Container implements Cloneable {
 		makeRoomAtIndex(index + 1);
 		setValue(index + 1, k);
 		setLength(index + 1, (char) 0);
-		return this;
+		return toBitmapOrArrayIfTooManyRuns();
 	}
 
 	/**
@@ -1349,55 +1356,13 @@ public final class RunContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Hash of the value set, computed over the chunk's canonical word form — see {@link ContainerHash}, which
-	 * carries the reasoning and the three upstream defects this replaces.
-	 *
-	 * Each run paints the words it spans: the first and last word of a run get a partial mask, the words
-	 * wholly inside it are saturated. Runs are ascending and disjoint, so word indices never decrease and a
-	 * word is folded once — but two runs may share a word (one ending and the next starting inside it), which
-	 * is why the fold waits for the index to change rather than happening per run. The cost is one step per
-	 * word each run touches, so it is `nbrruns + 1023` at worst: neither term bounds it alone, because runs are
-	 * disjoint and ascending — one run covering the whole chunk crosses all 1,023 internal word boundaries, and
-	 * 32,768 single-value runs cross none. The number of *folds* stays at most 1,024, since a fold happens only
-	 * when the word index changes.
-	 *
-	 * **This diverges from upstream deliberately and must survive a re-sync.** Upstream folds the interleaved
-	 * `value, length` run pairs with `hash += 31 * hash + entry`, which hashes the *encoding* rather than the
-	 * set: the same values stored as an {@link ArrayContainer} produced a different number, even though
-	 * {@link #equals(Object)} reports the two equal. The `+=` additionally makes the base 32, annihilating
-	 * every entry before the last seven.
+	 * Hash of the value set. The three encodings of one set hash alike; see {@link ContainerHash}.
 	 */
 	@Override
 	// nbrruns and valueslength are mutable by design
 	@SuppressWarnings("NonFinalFieldReferencedInHashCode")
 	public int hashCode() {
-		int hash = ContainerHash.seed();
-		int pendingWordIndex = -1;
-		long pendingWord = 0L;
-		for (int rlepos = 0; rlepos < this.nbrruns; ++rlepos) {
-			final int runStart = this.valueslength[2 * rlepos];
-			// the stored length is the run length minus one, so the run covers runStart .. runEnd inclusive
-			final int runEnd = runStart + this.valueslength[2 * rlepos + 1];
-			final int firstWord = runStart >>> 6;
-			final int lastWord = runEnd >>> 6;
-			for (int wordIndex = firstWord; wordIndex <= lastWord; ++wordIndex) {
-				final int lowestBit = wordIndex == firstWord ? runStart & 63 : 0;
-				final int highestBit = wordIndex == lastWord ? runEnd & 63 : 63;
-				final long mask = (-1L >>> (63 - (highestBit - lowestBit))) << lowestBit;
-				if (wordIndex != pendingWordIndex) {
-					if (pendingWordIndex >= 0) {
-						hash = ContainerHash.fold(hash, pendingWordIndex, pendingWord);
-					}
-					pendingWordIndex = wordIndex;
-					pendingWord = 0L;
-				}
-				pendingWord |= mask;
-			}
-		}
-		if (pendingWordIndex >= 0) {
-			hash = ContainerHash.fold(hash, pendingWordIndex, pendingWord);
-		}
-		return hash;
+		return ContainerHash.hashRuns(this.valueslength, this.nbrruns);
 	}
 
 	/**
@@ -1407,7 +1372,7 @@ public final class RunContainer extends Container implements Cloneable {
 	 *
 	 * @param begin inclusive range start
 	 * @param end   exclusive range end
-	 * @return this container (mutated)
+	 * @return this container (mutated), or an array or bitmap container once it exceeds {@link #MAX_RUNS} runs
 	 * @throws IllegalArgumentException if `begin > end` or `end > 2^16`
 	 */
 	@Nonnull
@@ -1423,8 +1388,7 @@ public final class RunContainer extends Container implements Cloneable {
 		}
 
 		if (begin == end - 1) {
-			add((char) begin);
-			return this;
+			return add((char) begin);
 		}
 
 		int bIndex = unsignedInterleavedBinarySearch(this.valueslength, 0, this.nbrruns, (char) begin);
@@ -1476,7 +1440,7 @@ public final class RunContainer extends Container implements Cloneable {
 							makeRoomAtIndex(eIndex + 1);
 							setValue(eIndex + 1, (char) begin);
 							setLength(eIndex + 1, (char) (end - 1 - begin));
-							return this;
+							return toBitmapOrArrayIfTooManyRuns();
 
 						} else {
 							bIndex++;
@@ -1505,7 +1469,7 @@ public final class RunContainer extends Container implements Cloneable {
 					setValue(0, (char) begin);
 					setLength(0, (char) (end - 1 - begin));
 				}
-				return this;
+				return toBitmapOrArrayIfTooManyRuns();
 			}
 		}
 	}
@@ -1985,7 +1949,7 @@ public final class RunContainer extends Container implements Cloneable {
 	 *
 	 * @param begin inclusive range start
 	 * @param end   exclusive range end
-	 * @return this container (mutated)
+	 * @return this container (mutated), or an array or bitmap container once it exceeds {@link #MAX_RUNS} runs
 	 * @throws IllegalArgumentException if `begin > end` or `end > 2^16`
 	 */
 	@Nonnull
@@ -2000,8 +1964,7 @@ public final class RunContainer extends Container implements Cloneable {
 			throw new IllegalArgumentException("Invalid range [" + begin + "," + end + ")");
 		}
 		if (begin == end - 1) {
-			remove((char) begin);
-			return this;
+			return remove((char) begin);
 		}
 
 		int bIndex = unsignedInterleavedBinarySearch(this.valueslength, 0, this.nbrruns, (char) begin);
@@ -2060,7 +2023,7 @@ public final class RunContainer extends Container implements Cloneable {
 								makeRoomAtIndex(bIndex);
 								closeValueLength(begin - 1, bIndex);
 								initValueLength(end, bIndex + 1);
-								return this;
+								return toBitmapOrArrayIfTooManyRuns();
 							}
 							// removed area extends beyond run.
 							closeValueLength(begin - 1, bIndex);
@@ -2601,7 +2564,7 @@ public final class RunContainer extends Container implements Cloneable {
 	 * `x` is absent.
 	 *
 	 * @param x value to remove
-	 * @return this container (mutated)
+	 * @return this container (mutated), or an array or bitmap container once it exceeds {@link #MAX_RUNS} runs
 	 */
 	@Nonnull
 	@Override
@@ -2629,7 +2592,7 @@ public final class RunContainer extends Container implements Cloneable {
 				makeRoomAtIndex(index + 1);
 				this.setValue(index + 1, (char) newvalue);
 				this.setLength(index + 1, (char) newlength);
-				return this;
+				return toBitmapOrArrayIfTooManyRuns();
 
 			} else if (offset == le) {
 				decrementLength(index);
@@ -2936,6 +2899,21 @@ public final class RunContainer extends Container implements Cloneable {
 		}
 		answer.cardinality = card;
 		return answer;
+	}
+
+	/**
+	 * Converts to a bitmap or an array container once an in-place update leaves more than {@link #MAX_RUNS}
+	 * runs. Cheaper than {@link #toEfficientContainer()}, since the cardinality is computed only when
+	 * converting.
+	 *
+	 * @return this container, or its conversion when it holds too many runs
+	 */
+	@Nonnull
+	private Container toBitmapOrArrayIfTooManyRuns() {
+		if (this.nbrruns > MAX_RUNS) {
+			return toBitmapOrArrayContainer(this.getCardinality());
+		}
+		return this;
 	}
 
 	/**

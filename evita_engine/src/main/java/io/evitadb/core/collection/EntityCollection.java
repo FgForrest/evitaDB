@@ -4185,7 +4185,7 @@ public final class EntityCollection implements
 	 * Collects requested scopes while checking inserts to the key reserved to mean no entity.
 	 * Replay still applies inserts committed before the reserved-key check was introduced.
 	 *
-	 * @param entityMutation the upsert whose local mutations will be executed in their submitted order
+	 * @param entityMutation the upsert whose local mutations are inspected
 	 * @param validateInserts whether to enforce the reserved target key rule on this write
 	 * @return bit mask of scopes explicitly requested anywhere in the upsert
 	 * @throws InvalidMutationException when a checked insert targets the reserved primary key

@@ -24,7 +24,6 @@
 package io.evitadb.api.proxy.impl.reference;
 
 import io.evitadb.api.exception.AttributeNotFoundException;
-import io.evitadb.api.proxy.impl.ProxyUtils.OptionalProducingOperator;
 import io.evitadb.api.proxy.impl.SealedEntityReferenceProxyState;
 import io.evitadb.api.proxy.impl.entity.GetterResult;
 import io.evitadb.api.requestResponse.data.EntityContract;
@@ -33,6 +32,7 @@ import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.annotation.Attribute;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
+import io.evitadb.api.requestResponse.data.structure.ExistingReferenceBuilder;
 import io.evitadb.api.requestResponse.data.structure.ReferenceDecorator;
 import io.evitadb.api.requestResponse.data.structure.predicate.LocaleSerializablePredicate;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
@@ -125,7 +125,7 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 			extractor = singleLocalizedResult(name, valueType, decimalPlaces, defaults);
 		}
 		return (entity, reference) -> {
-			final boolean unavailable = reference instanceof ReferenceDecorator && !reference.attributeAvailable(name);
+			final boolean unavailable = !attributeAvailable(reference, name, null);
 			final Object value = unavailable ?
 				(type == boolean.class ? Boolean.FALSE : null) : extractor.apply((SealedEntity) entity, reference);
 			return collection ? GetterResult.asCollection(type, (Object[]) value) : value;
@@ -336,7 +336,7 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 	}
 
 	/**
-	 * Checks whether an optional getter can read its reference attribute in the requested context.
+	 * Checks whether a getter can read its reference attribute in the requested context.
 	 *
 	 * @param reference the reference being read
 	 * @param attributeName the attribute to read
@@ -348,6 +348,11 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 		@Nonnull String attributeName,
 		@Nullable Locale locale
 	) {
+		if (reference instanceof ExistingReferenceBuilder builder) {
+			// the builder itself claims that all attributes are available
+			return attributeAvailable(builder.getBaseReference(), attributeName, locale) ||
+				attributeAvailable(SealedEntityReferenceProxyState.copyReference(builder), attributeName, locale);
+		}
 		if (locale == null) {
 			return reference.attributeAvailable(attributeName);
 		}
@@ -379,7 +384,6 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 				}
 				final GetterResult result = GetterResult.resolve(method, proxyState.getProxyClass());
 				final boolean takesLocale = method.getParameterCount() == 1;
-				final boolean optional = result.wrapper() instanceof OptionalProducingOperator;
 				final String name = attributeSchema.getName();
 				final int decimalPlaces = attributeSchema.getIndexedDecimalPlaces();
 				final UnaryOperator<Serializable> defaults =
@@ -394,8 +398,10 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 				return (proxy, invokedMethod, args, state, invokeSuper) -> result.wrapper().wrap(() -> {
 					final ReferenceContract reference = state.getReference();
 					final Locale locale = takesLocale ? (Locale) args[0] : null;
-					if (optional && !attributeAvailable(reference, name, locale)) {
-						return null;
+					if (!attributeAvailable(reference, name, locale)) {
+						// Let the fetched reference report the missing context to the result wrapper.
+						final ReferenceContract fetched = SealedEntityReferenceProxyState.copyReference(reference);
+						return locale == null ? fetched.getAttribute(name) : fetched.getAttribute(name, locale);
 					}
 					final Serializable value = takesLocale ?
 						reference.getAttribute(name, locale) : reference.getAttribute(name);

@@ -26,7 +26,6 @@ package io.evitadb.api.proxy.impl.entityBuilder;
 import io.evitadb.api.proxy.impl.SealedEntityProxyState;
 import one.edee.oss.proxycian.DirectMethodClassification;
 
-import static io.evitadb.api.proxy.impl.entityBuilder.AttributeMutation.classify;
 import static io.evitadb.api.proxy.impl.entity.GetAttributeMethodClassifier.getAttributeSchema;
 
 /**
@@ -44,7 +43,7 @@ public class SetAttributeMethodClassifier extends DirectMethodClassification<Obj
 	public SetAttributeMethodClassifier() {
 		super(
 			"setAttribute",
-			(method, state) -> classify(
+			(method, state) -> AttributeMutation.classify(
 				method, state.getProxyClass(),
 				() -> getAttributeSchema(
 					method, state.getReflectionLookup(), state.getEntitySchema()

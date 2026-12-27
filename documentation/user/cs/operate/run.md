@@ -5,34 +5,34 @@ date: '17.1.2023'
 author: Ing. Jan Novotný
 proofreading: done
 translated: 'true'
-commit: cef96d8320d36c91c100c5dfc9c45020b5a7ad0d
+commit: '5b3889243f9c6cc88c5bc7360875a72804d1126e'
 ---
-Docker image je založen na RedHat JDK / Linux (viz <SourceClass>docker/Dockerfile</SourceClass>) základním
-image (rodina Fedora) a je publikován na [Docker Hub](https://hub.docker.com/repository/docker/evitadb/evitadb/general).
+Docker image pro evitaDB vychází z image Azul Zulu OpenJDK 21 (viz <SourceClass>docker/Dockerfile</SourceClass>)
+a najdete ho na [Docker Hubu](https://hub.docker.com/repository/docker/evitadb/evitadb/general).
 
 ### Instalace Dockeru
 
-Než začneme, musíte si nainstalovat Docker. Návod pro vaši platformu najdete v
+Nejprve si nainstalujte Docker. Návod pro svou platformu najdete v
 [dokumentaci Dockeru](https://docs.docker.com/get-docker/).
 
 ### Stažení a spuštění image
 
-Jakmile máte Docker nainstalovaný, potřebujete stáhnout image evitaDB z
-[Docker Hubu](https://hub.docker.com/repository/docker/evitadb/evitadb/general) a vytvořit kontejner.
-Obojí můžete provést jedním příkazem pomocí `docker run`. Toto je nejjednodušší způsob, jak spustit evitaDB pro testovací účely:
+Po instalaci Dockeru stáhněte image evitaDB z
+[Docker Hubu](https://hub.docker.com/repository/docker/evitadb/evitadb/general) a vytvořte kontejner.
+Obojí zvládnete příkazem `docker run`. Je to nejjednodušší způsob, jak spustit evitaDB pro testování:
 
 ```shell
-# Varianta pro Linux: běh v popředí, zničení kontejneru po ukončení, použití portů hostitele bez NAT
+# Varianta pro Linux: běžet v popředí, zničit kontejner po ukončení, použít hostitelské porty bez NAT
 docker run --name evitadb -i --rm --net=host \       
        index.docker.io/evitadb/evitadb:latest
 
-# Windows / MacOS: je zde otevřený problém https://github.com/docker/roadmap/issues/238
+# Windows / MacOS: je zde otevřený issue https://github.com/docker/roadmap/issues/238
 # a je třeba ručně otevřít porty a propagovat IP adresu hostitele do kontejneru
 docker run --name evitadb -i --rm -p 5555:5555 \       
        index.docker.io/evitadb/evitadb:latest
 ```
 
-Po spuštění serveru evitaDB byste měli v konzoli vidět následující informace:
+Když spustíte server evitaDB, měli byste v konzoli vidět následující informace:
 
 ```plain
             _ _        ____  ____
@@ -44,7 +44,7 @@ Po spuštění serveru evitaDB byste měli v konzoli vidět následující infor
 You'll see some version here
 Visit us at: https://evitadb.io
 
-Root CA Certificate fingerprint:        You'll see some fingerprint here
+Server certificate fingerprint:         You'll see some fingerprint here
 API `graphQL` listening on              https://your-server:5555/gql/
 API `rest` listening on                 https://your-server:5555/rest/
 API `gRPC` listening on                 https://your-server:5555/
@@ -69,45 +69,45 @@ API `system` listening on               http://your-server:5555/system/
         <Tr>
             <Td>`--name`</Td>
             <Td>
-                přiřadí kontejneru jméno `evitadb`.
+                Přiřadí kontejneru jméno `evitadb`.
 
-                pokud kontejneru jméno nedáte, Docker mu vygeneruje náhodné jméno.
+                Pokud kontejner nepojmenujete, Docker mu vygeneruje náhodné jméno.
             </Td>
         </Tr>
         <Tr>
             <Td>`-i`</Td>
             <Td>
-                ponechá STDIN otevřený – kontejner poběží v popředí a uvidíte jeho standardní/chybový výstup v konzoli.
-                Kontejner můžete zastavit odesláním signálu do terminálu (obvykle klávesová kombinace `Ctrl`+`C`, nebo `Command`+`.` na MacOS).
+                Ponechá otevřený standardní vstup. Kontejner poběží v popředí a v konzoli uvidíte jeho standardní
+                i chybový výstup. Kontejner můžete zastavit signálem z terminálu, obvykle klávesovou zkratkou
+                `Ctrl`+`C` nebo na macOS `Command`+`.`.
             </Td>
         </Tr>
         <Tr>
             <Td>`--rm`</Td>
             <Td>
-                odstraní souborový systém (data) vytvořený evitaDB, po ukončení evitaDB nezůstane na vašem systému nic,
-                tento argument je zvláště užitečný pro testovací účely.
+                Po zastavení evitaDB odstraní kontejner i data, která evitaDB vytvořila v jeho souborovém systému.
+                Přepínač se hodí zejména při testování.
             </Td>
         </Tr>
         <Tr>
             <Td>`--net=host`</Td>
             <Td>
-            instruuje Docker, aby použil přímo síťový stack hostitelského systému, tímto způsobem se evitaDB chová,
-            jako by běžela přímo na síti hostitele. Pokud je port nastavený v konfiguraci evitaDB již na systému obsazen,
-            Evita se nedokáže nastavit příslušné webové API (viz další kapitola pro přemapování portů nebo
-            [konfigurace evitaDB](configure.md) pro specifikaci otevřených portů).
+            Docker použije přímo síť hostitele, takže se evitaDB chová, jako by v ní běžela přímo. Pokud už port
+            zadaný v konfiguraci někdo na hostiteli používá, evitaDB příslušné webové API nespustí. Porty
+            můžete přemapovat podle následující části nebo je nastavit v [konfiguraci evitaDB](configure.md).
             </Td>
         </Tr>
     </Tbody>
 </Table>
 </Note>
 
-#### Otevření / přemapování portů
+#### Otevření a přemapování portů
 
-Zjednodušený příkaz sdílí síť s hostitelem, což není vždy nejlepší řešení. Můžete selektivně
-otevírat/přemapovávat porty otevřené uvnitř Docker kontejneru následujícím způsobem:
+V jednoduché variantě příkazu kontejner sdílí síť hostitele, což se nehodí vždy. Vybrané porty z kontejneru
+můžete zpřístupnit nebo přemapovat takto:
 
 ```shell
-# běh v popředí, zničení kontejneru po ukončení, přesné mapování portů hostitele
+# běžet v popředí, zničit kontejner po ukončení, použít přesné mapování portů hostitele
 docker run --name evitadb -i --rm \
         -p 5555:5555 \              
         index.docker.io/evitadb/evitadb:latest
@@ -115,11 +115,11 @@ docker run --name evitadb -i --rm \
 
 <Note type="info">
 
-Argument `-e "EVITA_ARGS=api.endpointDefaults.exposeOn=localhost"` by měl být použit, pokud je evitaLab a/nebo Open API 
-schéma generováno a používáno z hostitelského systému, na kterém běží Docker kontejner. Tento argument není nutný, 
-pokud kontejner sdílí síť s hostitelem pomocí argumentu `--net=host`. Argument říká evitaDB běžící v kontejneru, 
-aby pro generované URL ve schématech a síťové požadavky evitaLab použila jako doménu `localhost`. Jinak by použila
-vnitřní hostname kontejneru, který není z hostitelského systému dostupný.
+Argument `-e "EVITA_ARGS=api.endpointDefaults.exposeOn=localhost"` použijte, pokud z hostitelského systému
+používáte evitaLab, vygenerované schéma OpenAPI nebo obojí. Pokud kontejner sdílí síť s hostitelem přes
+`--net=host`, argument nepotřebujete. Nastavení říká evitaDB, aby jako doménu pro generované URL ve schématech
+a v síťových požadavcích evitaLab použila `localhost`. Jinak použije interní název kontejneru,
+který z hostitelského systému není dostupný.
 
 </Note>
 
@@ -141,33 +141,33 @@ vnitřní hostname kontejneru, který není z hostitelského systému dostupný.
         <Tr>
             <Td>`-p`</Td>
             <Td>
-            přemapování portů ve formátu `port hostitele`:`port kontejneru`, takže můžete přemapovat výchozí porty
-            otevřené evitaDB uvnitř kontejneru na jiné porty hostitelského systému.
+            Mapuje porty ve formátu `host port`:`container port`. Výchozí porty, které evitaDB otevírá
+            uvnitř kontejneru, tak můžete zpřístupnit na jiných portech hostitele.
             </Td>
         </Tr>
     </Tbody>
 </Table>
 </Note>
 
-### Nastavení perzistentního úložiště databáze
+### Konfigurace perzistentního úložiště databáze
 
-Pro běžné použití budete pravděpodobně chtít určit složku pro ukládání dat evitaDB a snadno k nim přistupovat
-ve struktuře souborového systému hostitele. Můžete zadat libovolnou (původně) prázdnou složku hostitele pro ukládání
-databázových souborů evitaDB:
+Pro běžný provoz se hodí zvolit složku pro data evitaDB tak, abyste k nim měli snadný přístup ze souborového
+systému hostitele. Pro databázové soubory evitaDB můžete vybrat libovolnou složku hostitele, která je na začátku
+prázdná:
 
 ```shell
-## běh v popředí, použití portů hostitele bez NAT, vlastní datový adresář
+## běžet v popředí, použít hostitelské porty bez NAT, určit vlastní datový adresář
 docker run -i --net=host \
 -v "__data_dir__:/evita/data" \
 index.docker.io/evitadb/evitadb:latest
 ```
 
 <Note type="info">
-Musíte nahradit `__data_dir__` cestou ke složce na vašem hostitelském systému.
+Nahraďte `__data_dir__` cestou ke složce na hostitelském systému.
 </Note>
 
-Složka se začne plnit daty, jakmile vytvoříte první katalogy a kolekce entit. Organizace
-složky bude vypadat takto:
+Složka se začne plnit daty, jakmile vytvoříte první katalogy a kolekce entit. Její struktura
+bude vypadat takto:
 
 ```plain
 ├── catalogA
@@ -175,26 +175,26 @@ složky bude vypadat takto:
 └── catalogC
 ```
 
-Každá složka bude obsahovat jeden nebo více souborů představujících obsah katalogu.
+Každá složka bude obsahovat jeden nebo více souborů s daty katalogu.
 
 <Note type="question">
 
 <NoteTitle toggles="true">
 
-##### Chcete vědět více o DB souborech, zálohování a obnově?
+##### Chcete vědět více o databázových souborech, zálohování a obnově?
 </NoteTitle>
 
-Více informací o struktuře složek a obsahu souborů je popsáno v kapitole
-[zálohování a obnova](backup-restore.md).
+Podrobnosti o struktuře složek a obsahu souborů najdete v kapitole o
+[zálohování a obnově](backup-restore.md).
 
 </Note>
 
 ### Konfigurace evitaDB v kontejneru
 
-Všechna nastavení evitaDB v kontejneru můžete ovládat pomocí proměnných prostředí zadaných v příkazu `run`:
+Všechna nastavení evitaDB v kontejneru můžete měnit pomocí proměnných prostředí zadaných v příkazu `run`:
 
 ```shell
-## běh interaktivně, použití portů hostitele bez NAT, vlastní datový adresář a další konfigurační možnosti
+## běžet interaktivně, použít hostitelské porty bez NAT, určit vlastní datový adresář a další konfigurační možnosti
 docker run --name evitadb -i --net=host \
 -v "__data_dir__:/evita/data" \
 -v "__certificate_dir__:/evita/certificates" \
@@ -204,11 +204,11 @@ index.docker.io/evitadb/evitadb:latest
 ```
 
 <Note type="info">
-Ukázkový příkaz výše spustí evitaDB a otevře Java debug na portu `5000`. Také zakáže GraphQL a gRPC webová API
-a ponechá pouze REST API (ve výchozím nastavení evitaDB spouští všechna dostupná API).
+Příkaz spouští evitaDB a zpřístupňuje ladění Javy na portu `5000`. Vypíná webová API GraphQL a gRPC
+a ponechává běžet pouze REST API (ve výchozím nastavení evitaDB spouští všechna dostupná API).
 </Note>
 
-Můžete využít všechny následující proměnné:
+K dispozici jsou tyto proměnné prostředí:
 
 <Table caption="Seznam všech konfigurovatelných proměnných prostředí">
     <Thead>
@@ -219,42 +219,93 @@ Můžete využít všechny následující proměnné:
     </Thead>
     <Tbody>
         <Tr>
-            <Td>**`EVITA_CONFIG_FILE`**</Td>
-            <Td>Cesta ke konfiguračnímu souboru, výchozí: `/evita/conf/evita-configuration.yaml`</Td>
+            <Td>**`EVITA_CONFIG_DIR`**</Td>
+            <Td>Cesta ke složce s konfiguračními soubory, výchozí: `/evita/conf/`</Td>
         </Tr>
         <Tr>
             <Td>**`EVITA_STRICT_CONFIG_FILE_CHECK`**</Td>
-            <Td>Volitelný příznak, který může nastavit validaci konfiguračního souboru na přísnou. Výchozí: `false`</Td>
+            <Td>Volitelný příznak pro přísnou kontrolu konfiguračních souborů. Výchozí hodnota je `false`.</Td>
         </Tr>
         <Tr>
             <Td>**`EVITA_STORAGE_DIR`**</Td>
-            <Td>Cesta k adresáři pro úložiště, výchozí: `/evita/data`</Td>
+            <Td>Cesta ke složce pro ukládání dat, výchozí: `/evita/data/`</Td>
+        </Tr>
+        <Tr>
+            <Td>**`EVITA_EXPORT_DIR`**</Td>
+            <Td>Cesta ke složce pro export (dočasné úložiště pro zálohy a exporty), výchozí: `/evita/export/`</Td>
         </Tr>
         <Tr>
             <Td>**`EVITA_CERTIFICATE_DIR`**</Td>
-            <Td>Cesta k adresáři s automaticky generovanými serverovými certifikáty. Výchozí: `/evita/certificates`</Td>
+            <Td>Cesta ke složce s automaticky generovanými serverovými certifikáty. Výchozí: `/evita/certificates/`</Td>
+        </Tr>
+        <Tr>
+            <Td>**`EVITA_LOG_FILE`**</Td>
+            <Td>Cesta ke konfiguračnímu souboru Logback, výchozí: `/evita/logback.xml`</Td>
         </Tr>
         <Tr>
             <Td>**`EVITA_JAVA_OPTS`**</Td>
-            <Td>Java příkazové argumenty
-            (seznam základních argumentů [najdete zde](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html#overview-of-java-options)),
-            výchozí: žádné (prázdný řetězec)</Td>
+            <Td>Argumenty příkazové řádky Javy (viz
+            [seznam základních argumentů](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html#overview-of-java-options)).
+            Výchozí hodnota je prázdný řetězec. Příznaky `--add-opens`, které evitaDB potřebuje, už předává
+            spouštěcí skript image. Pokud spouštíte `evita-server.jar` sami, předejte stejné příznaky jako
+            `docker/entrypoint.sh`. Jinak na JDK 21 selže vkládání nebo aktualizace referencí s výrazem ve schématu.</Td>
         </Tr>
         <Tr>
             <Td>**`EVITA_ARGS`**</Td>
             <Td>
-            Příkazové argumenty serveru evitaDB, výchozí: žádné (prázdný řetězec)
+            Argumenty příkazové řádky serveru evitaDB. Výchozí hodnota je prázdný řetězec.
 
-            seznam všech dostupných argumentů je uveden v konfiguračním souboru:
+            Seznam dostupných argumentů najdete v konfiguračním souboru
             <SourceClass>evita_server/src/main/resources/evita-configuration.yaml</SourceClass>
-            formát argumentu je viditelný ve tvaru proměnných `${argument_name:default_value}`
+            ve formě proměnných `${argument_name:default_value}`.
 
-            pro předání argumentu Java aplikaci je třeba jej předřadit `-D`, správný název argumentu pro
-            proměnnou `${storage.lockTimeoutSeconds:50}` je `-Dstorage.lockTimeoutSeconds=90`
+            Při předání argumentu aplikaci v Javě použijte předponu `-D`. Například hodnotu proměnné
+            `${storage.lockTimeoutSeconds:50}` nastavíte argumentem `-Dstorage.lockTimeoutSeconds=90`.
             </Td>
         </Tr>
     </Tbody>
 </Table>
+
+### SIMD jádra pro bitmapové operace
+
+Image spouští server s přepínačem `--add-modules jdk.incubator.vector`, který zpřístupňuje inkubační modul JDK
+[Vector API](https://openjdk.org/jeps/448). Bitmapové indexy evitaDB ho využívají k počítání jedničkových bitů
+a k logickým operacím potřebným pro průnik, sjednocení a rozdíl dvou hustých bitmap. Na procesorech s vektorovými
+registry širokými alespoň 256 bitů pak tyto operace využívají instrukce SIMD.
+
+Modul je volitelný. Pokud chybí, procesor podporuje jen užší vektory nebo JVM běží bez optimalizujícího
+kompilátoru JIT (`-Xint`, `-XX:TieredStopAtLevel` pod 4), výpočet provede skalární kód se stejnými výsledky.
+Aktivní režim ohlásí jeden řádek při startu:
+
+```
+roaring vector kernels: bitmap=vector(512-bit) array=scalar (bitmap: jdk.incubator.vector present, JIT compiler available, self-test passed; array: no usable vector implementation)
+```
+
+JVM také vypíše řádek `WARNING: Using incubator modules: jdk.incubator.vector`, kterým oznamuje použití
+inkubačního modulu.
+
+Pro diagnostiku můžete režim zvolit pomocí dvou systémových vlastností:
+
+<Table caption="Systémové vlastnosti pro výběr bitmapových jader">
+    <Thead>
+        <Tr>
+            <Th>Vlastnost</Th>
+            <Th>Význam</Th>
+        </Tr>
+    </Thead>
+    <Tbody>
+        <Tr>
+            <Td>**`-Devita.roaring.vector=false`**</Td>
+            <Td>Použije skalární kód bez ohledu na možnosti běhového prostředí</Td>
+        </Tr>
+        <Tr>
+            <Td>**`-Devita.roaring.vector.bitmap=false`**</Td>
+            <Td>Použije skalární kód pouze pro operace s hustými bitmapami</Td>
+        </Tr>
+    </Tbody>
+</Table>
+
+Obojí lze předat přes `EVITA_JAVA_OPTS`.
 
 <Note type="info">
 
@@ -263,12 +314,12 @@ Můžete využít všechny následující proměnné:
 ##### Alternativní způsob konfigurace evitaDB
 </NoteTitle>
 
-Celý konfigurační YAML soubor můžete také poskytnout pomocí speciálního svazku tímto způsobem:
+Celý konfigurační soubor YAML můžete také připojit jako samostatný svazek:
 
 </Note>
 
 ```shell
-## běh interaktivně, zničení kontejneru po ukončení, použití portů hostitele bez NAT, vlastní datový adresář a konfigurační soubor
+## běžet interaktivně, zničit kontejner po ukončení, použít hostitelské porty bez NAT, určit vlastní datový adresář a konfigurační soubor
 docker run --name evitadb -i --net=host \
 -v "__config_file__:/evita/conf/evita-configuration.yaml" \
 -v "__data_dir__:/evita/data" \
@@ -276,20 +327,20 @@ docker run --name evitadb -i --net=host \
 index.docker.io/evitadb/evitadb:latest
 ```
 
-Musíte nahradit `__config_file__` cestou k YAML souboru a `__data_dir__`, `__certificate_dir__` existujícími složkami
-na hostitelském systému.
+Nahraďte `__config_file__` cestou k souboru YAML a `__data_dir__` a `__certificate_dir__`
+cestami k existujícím složkám na hostitelském systému.
 
 <Note type="info">
 
 Obsah by měl odpovídat výchozímu konfiguračnímu souboru
-<SourceClass>evita_server/src/main/resources/evita-configuration.yaml</SourceClass>, ale v některých nastaveních můžete
-uvádět konstanty místo proměnných.
+<SourceClass>evita_server/src/main/resources/evita-configuration.yaml</SourceClass>, ale v některých nastaveních
+můžete uvádět konstanty místo proměnných.
 
 </Note>
 
 ### Kontrola stavu kontejneru
 
-Stav kontejneru můžete zkontrolovat spuštěním příkazu `docker ps`, a uvidíte podobný výstup:
+Stav kontejneru zkontrolujete příkazem `docker ps`. Výstup bude vypadat přibližně takto:
 
 ```shell
 host@username:~ $ docker ps
@@ -299,17 +350,18 @@ CONTAINER ID   IMAGE                    COMMAND            CREATED         STATU
 
 <Note type="info">
 
-Pokud používáte síťový stack hostitele (`--net=host`), v tomto výstupu neuvidíte žádné porty. Pokud použijete [přemapování/otevření portů](#otevření--přemapování-portů),
-uvidíte zde také konfiguraci portů.
+Pokud kontejner používá síť hostitele (`--net=host`), ve výstupu žádné porty neuvidíte. Pokud porty
+[otevřete nebo přemapujete](#otevření-a-přemapování-portů), výstup ukáže i jejich nastavení.
 
 </Note>
 
-### Kontrola stavů API
+### Kontrola stavu API
 
-Pro kontrolu stavu všech povolených API použijte příkaz `curl` a naši [readiness probe](observe.md#readiness-probe).
-Tato sonda ověřuje, že API jsou připravena obsluhovat požadavky prostřednictvím interních HTTP volání a vrací jejich stav v jedné odpovědi.
+Stav všech povolených API můžete zkontrolovat příkazem `curl` přes [sondu připravenosti](observe.md#sonda-připravenosti).
+Sonda interními požadavky HTTP ověří, zda jsou API připravena obsluhovat požadavky, a vrátí jejich stav v jedné
+odpovědi.
 
-Stavy GraphQL a REST API můžete také zkontrolovat ručně pomocí příkazu `curl`.
+Stav GraphQL a REST API můžete příkazem `curl` ověřit i jednotlivě.
 
 #### GraphQL
 
@@ -319,7 +371,7 @@ curl -k -X POST "https://localhost:5555/gql/system" \
   -H 'Content-Type: application/json' \
   -d '{"query":"{liveness}"}'
 ```
-to by mělo vrátit následující potvrzení o stavu liveness GraphQL API:
+Pokud GraphQL API běží, vrátí následující odpověď:
 ```json
 {"data":{"liveness":true}}
 ```
@@ -331,22 +383,22 @@ Pro REST API spusťte (platí pro výchozí konfiguraci evitaDB):
 curl -k "https://localhost:5555/rest/system/liveness" \
   -H 'Content-Type: application/json'
 ```
-to by mělo vrátit následující potvrzení o stavu liveness REST API:
+Pokud REST API běží, vrátí následující odpověď:
 ```json
 {"liveness":true}
 ```
 
 ### Řízení logování
 
-evitaDB používá [Slf4j](https://www.slf4j.org/) logovací fasádu s implementací [Logback](https://logback.qos.ch/), ale
-můžete ji libovolně změnit. Výchozí konfigurace logbacku je definována v souboru
+evitaDB používá logovací fasádu [Slf4j](https://www.slf4j.org/) s implementací [Logback](https://logback.qos.ch/),
+kterou můžete změnit. Výchozí konfiguraci Logbacku najdete v souboru
 <SourceClass>evita_server/src/main/resources/META-INF/logback.xml</SourceClass>.
 
-Výchozí konfiguraci logbacku můžete zcela přepsat poskytnutím vlastního
-[logback konfiguračního souboru](https://logback.qos.ch/manual/configuration.html#syntax) ve svazku:
+Výchozí konfiguraci Logbacku můžete zcela nahradit připojením vlastního
+[konfiguračního souboru Logbacku](https://logback.qos.ch/manual/configuration.html#syntax) jako svazku:
 
 ```shell
-## běh interaktivně, zničení kontejneru po ukončení, použití portů hostitele bez NAT, vlastní datový adresář a konfigurační soubor
+## běžet interaktivně, zničit kontejner po ukončení, použít hostitelské porty bez NAT, určit vlastní datový adresář a konfigurační soubor
 docker run --name evitadb -i --net=host \
 -v "__config_file__:/evita/conf/evita-configuration.yaml" \
 -v "__data_dir__:/evita/data" \
@@ -355,19 +407,19 @@ docker run --name evitadb -i --net=host \
 index.docker.io/evitadb/evitadb:latest
 ```
 
-Musíte nahradit `__path_to_log_file__` cestou ke svému logback konfiguračnímu souboru.
+Nahraďte `__path_to_log_file__` cestou ke svému konfiguračnímu souboru Logbacku.
 
 ### Restartování existujícího kontejneru
 
-Běžící (a pojmenovaný) kontejner lze zastavit a znovu spustit pomocí následujících příkazů:
+Běžící pojmenovaný kontejner můžete zastavit a znovu spustit tímto příkazem:
 
 ```shell
 # restart běžícího kontejneru
 docker restart evitadb
 ```
 
-Případně můžete použít `docker ps` pro získání ID běžícího kontejneru a restartovat jej pomocí
-[krátkého UUID identifikátoru](https://docs.docker.com/engine/reference/run/#name---name):
+ID běžícího kontejneru můžete také zjistit příkazem `docker ps` a restartovat kontejner pomocí
+[zkráceného ID](https://docs.docker.com/engine/reference/run/#name---name):
 
 ```shell
 docker restart b0c7b140c6a7
@@ -375,8 +427,8 @@ docker restart b0c7b140c6a7
 
 ### Docker Compose
 
-Pokud chcete používat evitaDB v orchestrace s dalšími službami nebo vlastní Dockerizovanou aplikací, můžete
-evitaDB použít v Docker compose souboru. Základní konfigurace může vypadat takto:
+Pokud chcete evitaDB spouštět společně s dalšími službami nebo s vlastní aplikací v Dockeru, přidejte ji
+do konfiguračního souboru Docker Compose. Základní konfigurace může vypadat takto:
 
 ```yaml
 version: "3.7"
@@ -393,8 +445,8 @@ services:
       - 5555:5555
 ```
 
-Všechny dříve dokumentované možnosti použití Dockeru platí i pro Docker Compose:
+Všechny dříve popsané možnosti použití Dockeru platí i pro Docker Compose:
 
-- použijte [proměnné prostředí](#konfigurace-evitadb-v-kontejneru) pro konfiguraci evitaDB
-- použijte [svazky](#nastavení-perzistentního-úložiště-databáze) pro nastavení datové složky
-- použijte [porty](#otevření--přemapování-portů) pro mapování portů v docker kompozici
+- [proměnnými prostředí](#konfigurace-evitadb-v-kontejneru) nastavíte evitaDB
+- [svazky](#konfigurace-perzistentního-úložiště-databáze) připojíte datovou složku
+- v nastavení [portů](#otevření-a-přemapování-portů) určíte jejich mapování

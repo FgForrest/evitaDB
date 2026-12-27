@@ -106,7 +106,7 @@ public final class AttributeMutation {
 			};
 		}
 
-		final int valueIndex = arguments.valueParameterPosition();
+		final int valueIndex = remove ? -1 : arguments.valueParameterPosition();
 		final boolean collection = !remove && Collection.class.isAssignableFrom(method.getParameterTypes()[valueIndex]);
 		final Class<? extends Serializable> type = schema.getPlainType();
 		return (proxy, invoked, args, state, invokeSuper) -> {

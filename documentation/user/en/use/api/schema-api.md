@@ -1,7 +1,7 @@
 ---
 title: Schema API
 perex: |
-    Currently, you can define the schema using the Java, C#, REST, and GraphQL APIs. All three approaches are covered in
+    Currently, you can define the schema using the Java, C#, REST, and GraphQL APIs. All of these approaches are covered in
     this chapter.
 date: '17.1.2023'
 author: 'Ing. Jan Novotný'
@@ -54,7 +54,7 @@ The model is expected to be annotated with following annotations:
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Attribute.java</SourceClass></dt>
     <dd>
-        Annotation can be placed on field / getter method / record component and marks an entity [attribute](../../use/schema.md#attribute).
+        Annotation can be placed on field / getter method / record component and marks an entity [attribute](../../use/schema.md#attributes).
         Default values in case of interfaces can be provided using default method implementation (see the example
         below).
     </dd>

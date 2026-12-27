@@ -841,6 +841,33 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
+	 * Fans out the write, using the selected partitions of same-target duplicate rows.
+	 *
+	 * @param indexType minimum reference-index level, which must be `FOR_FILTERING_AND_PARTITIONING`
+	 * @param consumer callback for each qualifying reference
+	 * @param referencePredicate additional filter after the schema-level check
+	 * @param referencePresenceExpected whether the reference must already exist
+	 * @param path entity, group or both iteration paths
+	 * @param writeKind whether the write can add to a partition or only remove from it
+	 * @param duplicateTarget target whose duplicate rows use their selected partition, or `null`
+	 */
+	public void fanOutPerReference(
+		@Nonnull ReferenceIndexType indexType,
+		@Nonnull ReferenceIndexConsumer consumer,
+		@Nonnull Predicate<ReferenceContract> referencePredicate,
+		boolean referencePresenceExpected,
+		@Nonnull ReferenceIndexMutator.IterationPath path,
+		@Nonnull PartitionWriteKind writeKind,
+		@Nullable ReferenceKey duplicateTarget
+	) {
+		assertPartitioningFanOut(indexType);
+		ReferenceIndexMutator.forEachReferenceIndex(
+			indexType, this, consumer, referencePredicate, referencePresenceExpected, path, writeKind,
+			duplicateTarget, null
+		);
+	}
+
+	/**
 	 * Fan-out helper used by handlers whose work is entity-scoped relative to the (possibly
 	 * shared) reduced index: entity-level attribute cardinality, set-semantic price leaves,
 	 * locale tracking. Thin wrapper around `ReferenceIndexMutator.forEachUniqueReferenceIndex`
@@ -1870,16 +1897,41 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Computes the two representative keys of a reference: the stored one, which the index holds the reference under
-	 * now, and the current one, which it will hold once the local mutations of this run apply. Without duplicates both
+	 * Resolves the representative partition to visit without migrating the row.
+	 *
+	 * @param referenceKey row whose partition the fan-out will visit
+	 * @param referencePresenceExpected whether the row must exist in storage
+	 * @param duplicateTarget target whose sibling rows may have migrated ahead of storage, or `null`
+	 * @return the selected partition for a same-target sibling, or the key resolved from storage and lookahead
+	 */
+	@Nonnull
+	RepresentativeReferenceKey getFanOutRepresentativeKey(
+		@Nonnull ReferenceKey referenceKey,
+		boolean referencePresenceExpected,
+		@Nullable ReferenceKey duplicateTarget
+	) {
+		if (duplicateTarget != null && duplicateTarget.equalsInGeneral(referenceKey)) {
+			final RepresentativeReferenceKeys selected =
+				this.memoizedRepresentativeAttributes.get(new ComparableReferenceKey(referenceKey));
+			if (selected != null) {
+				return selected.current();
+			}
+		}
+		final RepresentativeReferenceKeys keys =
+			getRepresentativeReferenceKeys(referenceKey, referencePresenceExpected);
+		return referenceKey.isKnownInternalPrimaryKey() ? keys.stored() : keys.current();
+	}
+
+	/**
+	 * Computes the representative keys from the stored row and from the batch lookahead. Without duplicates both
 	 * are the plain reference key. With duplicates the stored key carries the stored row's representative attribute
 	 * values (defaults when there is no row yet) and the current key applies the run's representative attribute edits
 	 * to them; a reference the run inserts is also recorded as created.
 	 *
-	 * An existing reference the run edits and then removes keeps the stored key as its current key, so the edit and
-	 * the removal address the same partition. That does not hold when another mutation, other than a removal of
-	 * another row with the same name and target, runs between the edit and the removal, because it may read the
-	 * edited key.
+	 * An existing reference the run edits and then removes keeps the stored key as its current key so both writes
+	 * address the same partition. An intervening removal of a same-target sibling either skips this row in fan-out
+	 * or reaches it through the memoized key if the reference is faceted. Other intervening mutations may read
+	 * the edited key from storage, so the removal must use that key in those cases.
 	 *
 	 * @param referenceKey the key of the reference whose representative keys are computed
 	 * @param referencePresenceExpected whether the reference must already be present in storage; an absent reference
@@ -1946,8 +1998,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 						}
 						if (localMutation instanceof RemoveReferenceMutation &&
 							rm.getReferenceKey().equalsInGeneral(referenceKey)) {
-							// a removal of another row with this name and target never reads this row's key: it
-							// addresses its own memoized key and its fan-out skips rows to the same target
+							// Sibling removal either skips this row in fan-out or uses its memoized key.
 							continue;
 						}
 					}
@@ -4024,11 +4075,19 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 					ReferenceIndexMutator.removeHistogramFromIndex(
 						this, referenceKey, groupId, epk, scope
 					);
-					// global: always — remove facet from global index
-					ReferenceIndexMutator.referenceRemovalGlobal(
-						epk, referenceSchema, globalIndex, referenceKey,
-						this
-					);
+					// Every row is leaving this scope, so each stored group can be removed directly.
+					if (referenceSchema.getCardinality().allowsDuplicates()) {
+						if (referenceSchema.isFacetedInScope(scope)) {
+							ReferenceIndexMutator.removeFacetInIndexInternal(
+								globalIndex, referenceSchema, epk, reference
+							);
+						}
+						reportReferenceTouched(referenceSchema, scope);
+					} else {
+						ReferenceIndexMutator.referenceRemovalGlobal(
+							epk, referenceSchema, globalIndex, referenceKey, this
+						);
+					}
 					// entity component: entity type index + entity reduced index (only when configured)
 					if (indexedForEntityComponent) {
 						final ReferencedTypeEntityIndex referenceTypeIndex =
@@ -4905,11 +4964,11 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Finds the other live rows sharing the removed row's partition in a catalog that previously accepted
-	 * forbidden duplicates. Only the matching target's contiguous run is examined.
+	 * Finds the other live rows with the same target as `key`. A reference that forbids duplicates can
+	 * still have such rows in data written by an older version.
 	 *
 	 * @param key exact key of the row being removed
-	 * @return surviving rows for this target, empty when the owner leaves the partition
+	 * @return other live rows for the same target
 	 */
 	@Nonnull
 	private List<ReferenceContract> findOtherRowsOfTarget(@Nonnull ReferenceKey key) {
@@ -5012,12 +5071,32 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
+	 * Checks for a live sibling in the deferred action after the storage write, and re-evaluates if one remains.
+	 * The caller checks that the reference has a facet trigger.
+	 *
+	 * @param entityIndex global index of the current scope
+	 * @param epk owner of the facets
+	 * @param removedRow identity of the row being withdrawn
+	 */
+	void deferFacetExpressionReEvaluation(
+		@Nonnull GlobalEntityIndex entityIndex, int epk, @Nonnull ReferenceKey removedRow
+	) {
+		deferExpressionReEvaluation(() -> {
+			if (!findOtherRowsOfTarget(removedRow).isEmpty()) {
+				ReferenceIndexMutator.reEvaluateFacetExpressionsInAllIndexes(
+					entityIndex, this, epk,
+					trigger -> removedRow.referenceName().equals(trigger.getReferenceName()), true
+				);
+			}
+		});
+	}
+
+	/**
 	 * Defers re-evaluation of facet expression triggers for the given reference name.
 	 * The deferred action runs after storage write so expressions can read updated data.
 	 *
 	 * This is used by mutations that modify reference data without removing the facet
-	 * index entry (SetGroup, RemoveGroup, Insert). {@link RemoveReferenceMutation} does
-	 * not need this because it removes the facet entry synchronously.
+	 * index entry (SetGroup, RemoveGroup, Insert).
 	 *
 	 * @param entityIndex   the global entity index
 	 * @param epk           entity primary key
