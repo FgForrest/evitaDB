@@ -1,11 +1,12 @@
 ---
 title: Řazení podle největší slevy v evitaDB
 perex: S potěšením představujeme výkonnou novou funkci v evitaDB — omezující podmínku řazení `priceDiscount`. Tato funkce vám umožňuje řadit produktové nabídky podle výše slevy, což vám pomůže zvýraznit ty nejlepší nabídky pro vaše zákazníky. V tomto příspěvku si ukážeme, jak tuto funkci efektivně využívat, včetně reálných příkladů, praktických ukázek dotazů a pohledů na různé cenové strategie, včetně práce s produkty s variantami a sadami produktů.
+category: deep-dive
 date: '23.09.2024'
 author: Ing. Jan Novotný
 motive: ../en/assets/images/14-price-discount-ordering.png
 proofreading: done
-commit: f640dfcd764f7ef87a771ce62b6f437743278ace
+commit: 5d364c31e78116ab2c31b2767329016e6aff8045
 ---
 V neustále konkurenčním prostředí e-commerce může prezentace nejlepších nabídek vašim zákazníkům znamenat zásadní rozdíl. 
 Abychom vám v tom pomohli, s nadšením představujeme výkonnou novou funkci v evitaDB —

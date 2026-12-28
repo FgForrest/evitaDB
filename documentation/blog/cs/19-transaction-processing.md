@@ -2,11 +2,12 @@
 title: Naslouchání tepu při zpracování transakcí
 perex: |
   Jak dlouho musí klient čekat na potvrzení transakce? V evitaDB považujeme data zapsaná na disku za neměnná. Každou změnu proto připisujeme na konec datového souboru. Postupně se v něm ale hromadí zastaralé záznamy. Jakmile se jich nahromadí příliš mnoho, může databáze při zpracování transakce synchronně provést kompakci dat. Klient si tak na potvrzení transakce může počkat déle než obvykle. Ukážeme si, kdy si můžeme čekání zkrátit a jak z aplikace sledovat průběh transakce.
+category: deep-dive
 date: '16.05.2025'
 author: 'Jan Novotný'
 motive: ../en/assets/images/19-transaction-processing.png
 proofreading: 'done'
-commit: 34052b9c666c9009d233448f58c2b3589938271f
+commit: 5d364c31e78116ab2c31b2767329016e6aff8045
 ---
 
 Začněme tím nejjednodušším způsobem, jak v evitaDB zapsat data v rámci transakce.

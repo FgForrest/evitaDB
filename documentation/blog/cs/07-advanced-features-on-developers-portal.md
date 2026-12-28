@@ -1,11 +1,12 @@
 ---
 title: Objevte pokročilé funkce na našem portálu pro vývojáře
 perex: 'Ve svém [předchozím blogovém příspěvku](https://evitadb.io/blog/05-building-documentation-portal) jsem vysvětlil, proč jsem si pro zpracování Markdown souborů dokumentujících hlavní funkce a vlastnosti evitaDB a jejich výhody vybral Next.js a MDX. V tomto článku se podrobněji podíváme na některé komponenty, které používáme ke zlepšení zkušeností vývojářů a uživatelů.'
+category: tooling
 date: '1.6.2023'
 author: Miro Alt
 motive: ../en/assets/images/07-advanced-features-on-developers-portal.jpg
 proofreading: done
-commit: f640dfcd764f7ef87a771ce62b6f437743278ace
+commit: 5d364c31e78116ab2c31b2767329016e6aff8045
 ---
 ## Podpora inovací – Brainstorming
 

@@ -1,11 +1,12 @@
 ---
 title: Testovatelná dokumentace
 perex: Tento článek je pokračováním série článků o dokumentačním portálu naší databáze. Tentokrát se na něj podíváme z jiného úhlu pohledu – z pohledu vývojáře, který dokumentaci vytváří a jehož zájmem je, aby byla napsaná dokumentace správná a časem nezastarala.
+category: tooling
 date: '20.10.2023'
 author: Jan Novotný
 motive: ../en/assets/images/08-testable-documentation.png
 proofreading: done
-commit: 80ec61cdfa78cd32beebeb38b327e3fe1374c462
+commit: 5d364c31e78116ab2c31b2767329016e6aff8045
 ---
 Technická dokumentace psaná vývojáři evitaDB vyžaduje odlišný přístup než dokumentace psaná marketingovým nebo obchodním týmem. Vývojáři jsou úzce spojeni se svým integrovaným vývojovým prostředím (IDE) a chtějí, aby dokumentace byla blízko zdrojovému kódu, na kterém pracují, a byla s ním propojena. Nechtějí žádné okázalé editory ani trávit příliš času úpravou stylu – obyčejný MarkDown je pro ně obvykle nejlepší volbou. Chtějí mít dokumentaci ve stejném repozitáři jako zdrojový kód, aby mohli snadno vytvořit pull request a nechat si dokumentaci zkontrolovat kolegy. A také chtějí, aby dokumentace byla recenzována, aby měli jistotu, že je přesná a aktuální.
 

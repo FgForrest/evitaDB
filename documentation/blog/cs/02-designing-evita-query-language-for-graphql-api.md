@@ -1,10 +1,11 @@
 ---
 title: Návrh dotazovacího jazyka Evita pro GraphQL API
 perex: V evitaDB (stejně jako v mnoha dalších databázích) musíte pro získání jakýchkoli dat nějakým způsobem určit, o která data máte zájem. Jazyk GraphQL je však specifický a vyžaduje specifickou syntaxi.
+category: deep-dive
 date: '12.1.2022'
 author: Lukáš Hornych
 motive: ../en/assets/images/02-designing-evita-query-language-for-graphql-api.png
-commit: '652bbcf668cc8c46d8e413ebc422fb7f5c455e65'
+commit: '5d364c31e78116ab2c31b2767329016e6aff8045'
 ---
 Sada těchto otázek se nazývá _dotaz_ (_query_). Každý _dotaz_ obsahuje několik otázek nebo nějaké nápovědy pro filtrování, řazení,
 vrácení nebo formátování požadovaných dat. Tyto nazýváme _omezeními_ (_constraints_). Máme 4 základní typy _omezení_: _head_, _filter_,

@@ -3,11 +3,12 @@ title: evitaLab po 6 měsících
 perex: |
   evitaLab je stále aktivně vyvíjen spolu s evitaDB a existuje mnoho nových funkcí, které stojí za zmínku.
   Jsou zde funkce pro učení se evitaDB i pro ladění dat.
+category: evitalab
 date: '26.1.2024'
 author: Lukáš Hornych
 motive: ../en/assets/images/12-evitalab-after-6-months.png
 proofreading: done
-commit: '2149dde945f9cc2cb1778e7766d30baa8f9195bb'
+commit: '5d364c31e78116ab2c31b2767329016e6aff8045'
 ---
 V [jednom z našich předchozích blogových příspěvků](https://evitadb.io/blog/09-our-new-web-client-evitalab) jsme se věnovali prvnímu vydání evitaLab. Od té doby běží evitaLab interně na všech našich nových e-commerce aplikacích využívajících novou databázi evitaDB a naši vývojáři si jej zatím velmi oblíbili. Původní skromná myšlenka, která stála za vznikem evitaLab – pomoci vývojářům občas ladit jejich data v evitaDB – se stala natolik klíčovou součástí workflow našich nově vyvíjených e-commerce aplikací, že si naši vývojáři už nedokážou představit práci bez něj.
 

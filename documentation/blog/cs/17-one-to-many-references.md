@@ -2,11 +2,12 @@
 title: Těžký život s vysokou kardinalitou
 perex: |
   S referencemi typu „jeden k mnoha“ se v datových modelech setkáváme často. Práce s nimi ale přináší řadu problémů, které nejsou na první pohled patrné. Pokud databáze nenabízí dostatek nástrojů a výrazových prostředků k jejich řešení, musí si vývojář poradit v aplikaci. To mu obvykle přidělá spoustu práce a může se to projevit i na výkonu aplikace. Ve verzi `2025.2` přináší evitaDB nové možnosti práce s těmito referencemi, které nám usnadní řešení běžných úloh při vývoji e-shopů.
+category: deep-dive
 date: '25.03.2025'
 author: 'Ing. Jan Novotný'
 motive: ../en/assets/images/17-one-to-many-references.png
 proofreading: 'done'
-commit: 497d4a33390ad75f115c160a74469b8054886b0e
+commit: 5d364c31e78116ab2c31b2767329016e6aff8045
 ---
 
 ## Řazení podle referencí typu 1:N

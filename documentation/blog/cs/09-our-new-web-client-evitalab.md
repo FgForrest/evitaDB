@@ -1,11 +1,12 @@
 ---
 title: Náš nový webový klient, evitaLab
 perex: Je vždy trochu bolestivé řešit problémy s produkčními daty v databázi, pokud nemáte po ruce šikovný nástroj, který by vám umožnil snadno nahlédnout dovnitř, a místo toho musíte psát různé druhy dotazů v různých nástrojích, abyste získali potřebné informace. Cítíme to stejně. Proto jsme vytvořili snad užitečného GUI klienta pro evitaDB s názvem evitaLab, abyste měli parťáka, ať už si s evitaDB jen hrajete, nebo už ladíte produkční data.
+category: evitalab
 date: '21.10.2023'
 author: Lukáš Hornych
 motive: ../en/assets/images/09-our-new-web-client-evitalab.png
 proofreading: done
-commit: f9d877e085e43cd12c23e157b99d986cecaf6e2a
+commit: 5d364c31e78116ab2c31b2767329016e6aff8045
 ---
 Myšlenka evitaLab je jednoduchá: poskytnout společné prostředí pro všechny vaše instance evitaDB, ke kterým potřebujete přistupovat a spravovat je. V současné době jsou hlavní dostupné nástroje:
 

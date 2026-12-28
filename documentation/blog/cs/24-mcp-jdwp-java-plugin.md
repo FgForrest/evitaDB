@@ -2,6 +2,7 @@
 title: Když AI agent dostane do rukou debugger
 perex: |
   Agentní programování je fascinující, ale má jednu zásadní slabinu — agent nevidí, co se v běžící aplikaci skutečně děje. Pustili jsme se do vývoje MCP serveru, který dává AI agentům plnohodnotný přístup k Java debuggeru přes JDWP protokol. V tomto článku se podíváme, jak to funguje, jak si to můžete sami vyzkoušet, a proč nám to pomáhá při vývoji evitaDB.
+category: tooling
 date: '9.4.2026'
 author: 'Jan Novotný'
 motive: ../en/assets/images/24-mcp-jdwp-java-plugin.png
