@@ -289,11 +289,11 @@ For more information, see the [write API description](../use/api/write-data.md#u
 
 </LS>
 
-<LS to="j">
+<LS to="j,c">
 
 ## Delete any of existing entities
 
-You can delete entity by is primary key:
+You can delete an entity by its primary key:
 
 <LS to="j">
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/create-small-dataset.java" langSpecificTabOnly local>

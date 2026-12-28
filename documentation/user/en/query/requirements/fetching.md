@@ -796,11 +796,6 @@ The query returns the following associated data of the `Brand` entity:
 <MDInclude sourceVariable="recordPage">[The result of an entity fetch with all the associated data](/documentation/user/en/query/requirements/examples/fetching/associatedDataContentAll.evitaql.json.md)</MDInclude>
 
 </LS>
-<LS to="g">
-
-<MDInclude sourceVariable="data.queryBrand.recordPage">[The result of an entity fetch with all the associated data](/documentation/user/en/query/requirements/examples/fetching/associatedDataContentAll.graphql.json.md)</MDInclude>
-
-</LS>
 <LS to="r">
 
 <MDInclude sourceVariable="recordPage">[The result of an entity fetch with all the associated data](/documentation/user/en/query/requirements/examples/fetching/associatedDataContentAll.rest.json.md)</MDInclude>
@@ -808,6 +803,29 @@ The query returns the following associated data of the `Brand` entity:
 </LS>
 
 All the localized associated data are missing, because there is no localization context present in the query.
+
+</Note>
+
+</LS>
+
+<LS to="g">
+
+In GraphQL, list the fields you need under `associatedData`. This query requests two non-localized fields
+of the `Brand` entity.
+
+<SourceCodeTabs langSpecificTabOnly>
+
+[Fetching non-localized associated data](/documentation/user/en/query/requirements/examples/fetching/associatedDataContentAll.graphql)
+</SourceCodeTabs>
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Fetching non-localized associated data
+</NoteTitle>
+
+<MDInclude sourceVariable="data.queryBrand.recordPage">[The result of an entity fetch with all the associated data](/documentation/user/en/query/requirements/examples/fetching/associatedDataContentAll.graphql.json.md)</MDInclude>
 
 </Note>
 
@@ -951,11 +969,6 @@ The query returns the following localized attributes of the `Brand` entity:
 <MDInclude sourceVariable="recordPage">[The result of an entity fetch in all available locales](/documentation/user/en/query/requirements/examples/fetching/dataInLocalesAll.evitaql.md)</MDInclude>
 
 </LS>
-<LS to="g">
-
-<MDInclude sourceVariable="data.queryBrand.recordPage">[The result of an entity fetch in all available locales](/documentation/user/en/query/requirements/examples/fetching/dataInLocalesAll.graphql.json.md)</MDInclude>
-
-</LS>
 <LS to="r">
 
 <MDInclude sourceVariable="recordPage">[The result of an entity fetch in all available locales](/documentation/user/en/query/requirements/examples/fetching/dataInLocalesAll.rest.json.md)</MDInclude>
@@ -964,6 +977,29 @@ The query returns the following localized attributes of the `Brand` entity:
 
 As you can see, the entity is returned with the Czech and English locales for which the localized attributes or
 associated data are available.
+
+</Note>
+
+</LS>
+
+<LS to="g">
+
+In GraphQL, use aliases to request the same attribute in several locales. This query requests the brand name
+in Czech, German and English. The German name is unavailable, so `attributesDe` is `null`.
+
+<SourceCodeTabs langSpecificTabOnly>
+
+[Fetching the brand name in several locales](/documentation/user/en/query/requirements/examples/fetching/dataInLocalesAll.graphql)
+</SourceCodeTabs>
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Fetching the brand name in several locales
+</NoteTitle>
+
+<MDInclude sourceVariable="data.queryBrand.recordPage">[The result of an entity fetch in all available locales](/documentation/user/en/query/requirements/examples/fetching/dataInLocalesAll.graphql.json.md)</MDInclude>
 
 </Note>
 

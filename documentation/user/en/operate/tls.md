@@ -86,22 +86,6 @@ To generate a certificate, we will use the [OpenSSL](https://www.openssl.org/) t
 Linux distributions, as well as on newer versions of the MacOS system. On Windows operating systems, you will need
 to download and install the tool.
 
-<LS to="jscript">
-
-<Note type="info">
-If you need to connect to a server that provides a self-signed certificate from the Node.js application, you need to set
-the variable `NODE_TLS_REJECT_UNAUTHORIZED` to the value `0`. However, this setting will cause Node.JS to log a warning
-message:
-
-```plain
-Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections and HTTPS requests insecure
-by disabling certificate verification.
-```
-
-</Note>
-
-</LS>
-
 #### Creating certificate authority
 
 To create <Term>certificate authority</Term> execute following command:
@@ -116,6 +100,18 @@ openssl req -x509 \
 
 It generates a <Term>certificate</Term> `rootCA.crt` and a <Term>private key</Term> `rootCA.key` for
 the <Term>certificate authority</Term> (after confirmation you have to enter a password).
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Trusting your certificate authority in Node.js
+</NoteTitle>
+
+To let a Node.js application trust certificates signed by this authority, set
+[`NODE_EXTRA_CA_CERTS`](https://nodejs.org/api/cli.html#node_extra_ca_certsfile) to the absolute path of
+`rootCA.crt` before starting the application. This keeps TLS certificate verification enabled.
+</Note>
 
 <Note type="warning">
 After running the commands in steps 1 and 2, you must enter a password - if you want an unencrypted certificate without
