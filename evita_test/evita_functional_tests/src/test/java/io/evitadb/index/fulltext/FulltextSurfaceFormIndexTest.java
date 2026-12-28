@@ -90,6 +90,31 @@ class FulltextSurfaceFormIndexTest {
 			assertTrue(entries(index, testAnalyzer().fingerprint().wordPhase(), "").isEmpty());
 		}
 
+		/** Removing an array must leave the original display on pairs still referenced by another entity. */
+		@Test
+		@DisplayName("should remove repeated terms across array elements once and keep the first spelling")
+		void shouldKeepOriginalSpellingWhenRemovingRepeatedTerms() {
+			final FulltextIndex index = new FulltextIndex();
+			final FulltextFieldKey name = attribute("name");
+			final CompiledFulltextAnalyzer analyzer = testAnalyzer();
+			final String[] values = {"Černé Praha", "praha černé", "ČERNÉ"};
+			index.addValue(name, 1, analyzer, 25, null, values);
+			index.addValue(name, 2, analyzer, 25, null, "cerne");
+			final int fieldId = index.getFieldId(name);
+			assertEquals(3, count(index));
+
+			index.removeValue(name, 1, analyzer, 25, values);
+			assertFalse(index.hasIndexedValue(fieldId, 1));
+			assertTrue(postingsOf(index, fieldId, "prah").isEmpty());
+			assertArrayEquals(new int[]{2}, postingsOf(index, fieldId, "cern").getArray());
+			assertEquals(1, count(index));
+			assertPersistedEntries(index, analyzer.fingerprint().wordPhase(), List.of("cerne/cern/černé"));
+
+			index.removeValue(name, 2, analyzer, 25, "cerne");
+			assertTrue(entries(index, analyzer.fingerprint().wordPhase(), "").isEmpty());
+			assertTrue(postingsOf(index, fieldId, "cern").isEmpty());
+		}
+
 		/** An unstemmed, nonfolding profile has its own lane range. */
 		@Test
 		@DisplayName("should isolate word phases and preserve accents when the profile does not fold")

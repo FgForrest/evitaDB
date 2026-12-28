@@ -52,6 +52,7 @@ import io.evitadb.index.map.TransactionalMap;
 import io.evitadb.index.page.PageEmission;
 import io.evitadb.index.page.PageStreamRegistry;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FulltextFieldLengthBlockPart;
+import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.MemoryMeasuringConstants;
@@ -1512,7 +1513,7 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 *
 	 * @param analyzer the compiled index chain of the field
 	 * @param pivot the field length pivot used for each value
-	 * @param calculateImpacts whether to compute ranking impacts; false collects only terms for removal
+	 * @param calculateImpacts whether to collect impacts and display spellings, both unused on removal
 	 * @param values the elements to analyze
 	 * @return the analysis
 	 */
@@ -1524,10 +1525,12 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 		final Map<SurfacePair, String> distinctPairs = CollectionUtils.createLinkedHashMap(16);
 		final SurfacePair lookup = new SurfacePair("", "");
 		int totalLength = 0;
-		final Map<String, int[]> termFrequencies = CollectionUtils.createHashMap(16);
+		final Map<String, int[]> termFrequencies = calculateImpacts ? CollectionUtils.createHashMap(16) : Map.of();
 		final int[] length = new int[1];
 		for (final String value : values) {
-			termFrequencies.clear();
+			if (calculateImpacts) {
+				termFrequencies.clear();
+			}
 			length[0] = 0;
 			Assert.isPremiseValid(value != null, "A fulltext value must not contain a null element!");
 			// We rely on analysis extensions to start each stream with a positive position increment
@@ -1536,21 +1539,27 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 				if (increment > 0) {
 					length[0]++;
 				}
-				termFrequencies.computeIfAbsent(term, t -> new int[1])[0]++;
+				if (calculateImpacts) {
+					termFrequencies.computeIfAbsent(term, t -> new int[1])[0]++;
+				} else {
+					// Removal needs each distinct posting once across all elements.
+					termImpacts.put(term, ArrayUtils.EMPTY_INT_ARRAY);
+				}
 				if (folded != null) {
 					// Borrowed capture buffers are compared without strings; stored keys own immutable copies.
 					lookup.reset(folded, term);
 					if (!distinctPairs.containsKey(lookup)) {
 						// Display alone uses source offsets. Drop NUL and retain every other original character.
-						final String accented = surface.get().toLowerCase(Locale.ROOT).replace("\0", "");
+						final String accented = calculateImpacts ?
+							surface.get().toLowerCase(Locale.ROOT).replace("\0", "") : "";
 						distinctPairs.put(lookup.freeze(), accented);
 					}
 				}
 			});
 			totalLength += length[0];
-			for (final Map.Entry<String, int[]> entry : termFrequencies.entrySet()) {
-				final int[] best = termImpacts.computeIfAbsent(entry.getKey(), ignored -> new int[1]);
-				if (calculateImpacts) {
+			if (calculateImpacts) {
+				for (final Map.Entry<String, int[]> entry : termFrequencies.entrySet()) {
+					final int[] best = termImpacts.computeIfAbsent(entry.getKey(), ignored -> new int[1]);
 					final int impact = computeImpact(entry.getValue()[0], length[0], pivot);
 					best[0] = Math.max(best[0], impact);
 				}
@@ -2391,8 +2400,8 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	/**
 	 * One value after analysis.
 	 *
-	 * @param termImpacts each distinct term with its best per-value impact in a one-element array
-	 * @param surfacePairs distinct frozen folded/stem pairs with their first accented spelling
+	 * @param termImpacts each term with its best impact in a one-element array, or an empty array on removal
+	 * @param surfacePairs distinct frozen folded/stem pairs with their first spelling, or an empty string on removal
 	 * @param length          the value's length in token positions, summed over its elements
 	 */
 	private record AnalyzedValue(
