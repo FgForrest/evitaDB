@@ -24,6 +24,7 @@
 
 package io.evitadb.index.mutation.local;
 
+import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataKey;
 import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataValue;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
@@ -42,6 +43,7 @@ import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceMut
 import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
+import io.evitadb.api.requestResponse.schema.FulltextAnalyzerSchemaContract;
 import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
@@ -320,6 +322,7 @@ public interface FulltextIndexMutator {
 	) {
 		final int primaryKey = entity.getPrimaryKeyOrThrowException();
 		final Scope scope = globalIndex.getIndexKey().scope();
+		removeUndeclaredAssociatedData(executor, globalIndex);
 		reconcileEntityReferences(executor, globalIndex, entity, false);
 		forEachSearchableValue(
 			executor.getEntitySchema(), globalIndex, entity,
@@ -356,13 +359,14 @@ public interface FulltextIndexMutator {
 	}
 
 	/**
-	 * Clears reference-field enrollment at final entity deletion, after its individual reference removals.
+	 * Clears hidden associated data and reference-field enrollment after the individual removals.
 	 * @param executor mutation executor with all row deltas already applied
 	 * @param globalIndex executor-acquired scope index
 	 */
 	static void removeEntityEnrollment(
 		@Nonnull EntityIndexLocalMutationExecutor executor, @Nonnull GlobalEntityIndex globalIndex
 	) {
+		removeUndeclaredAssociatedData(executor, globalIndex);
 		for (final UnionKey key : referenceFields(globalIndex, List.of(), null)) {
 			if (!isReferenceFieldSearchable(executor, globalIndex, key)) {
 				continue;
@@ -370,6 +374,55 @@ public interface FulltextIndexMutator {
 			reconcileReferenceField(executor, globalIndex, key.locale(),
 				FulltextFieldKey.referenceAttribute(key.referenceName(), key.attributeName()),
 				List.of(), List.of(), false);
+		}
+	}
+
+	/**
+	 * Removes postings for associated data whose definition was dropped before the owner left this scope.
+	 * The entity API hides these values, so neither the scope-change walk nor the local mutations generated for
+	 * deletion can see them. The length table identifies which values to read from the cached storage parts.
+	 * Use the recorded analysis to preserve other owners' postings. If it is unavailable, retire the generation
+	 * so that re-declaring the field cannot expose stale matches.
+	 *
+	 * @param executor the executor of the entity mutation
+	 * @param globalIndex the global index of the scope the owner leaves
+	 */
+	private static void removeUndeclaredAssociatedData(
+		@Nonnull EntityIndexLocalMutationExecutor executor, @Nonnull GlobalEntityIndex globalIndex
+	) {
+		final EntitySchema schema = executor.getEntitySchema();
+		final int owner = executor.getPrimaryKeyToIndex(IndexType.ENTITY_INDEX, Target.EXISTING);
+		for (final Locale locale : globalIndex.getFulltextIndexLocales()) {
+			final FulltextIndex index = Objects.requireNonNull(globalIndex.getFulltextIndex(locale));
+			for (int id = 0; id < index.getFieldCount(); id++) {
+				final FulltextFieldKey key = Objects.requireNonNull(index.getFieldKey(id));
+				if (key.kind() != FulltextFieldKind.ASSOCIATED_DATA || index.isFieldRetired(id) ||
+					schema.getAssociatedData(key.name()).isPresent() || !index.hasIndexedValue(id, owner)) {
+					continue;
+				}
+				final String name = index.getAnalyzerName(id);
+				final AssociatedDataValue stored = executor.getAssociatedDataStoragePart(
+					new AssociatedDataKey(key.name(), locale)).getValue();
+				if (stored == null || !stored.exists() || stored.value() == null ||
+					(!FulltextAnalyzerSchemaContract.BUILT_IN_ANALYZERS.contains(name) &&
+						executor.getCatalogSchema().getFulltextAnalyzer(name).isEmpty())) {
+					index.retireField(key);
+					continue;
+				}
+				final CompiledFulltextAnalyzer analyzer = executor.getFulltextAnalyzerRegistry()
+					.getCompiledAnalyzer(executor.getCatalogSchema(), name, locale);
+				final String expression = index.getTextExpression(id);
+				final Set<String> texts = SearchableTextExtractor.extract(
+					stored.value(), expression == null ? null : ExpressionFactory.parse(expression),
+					schema.getName(), key.name(), ExtractionMode.LENIENT
+				);
+				// removeValue also retires a field whose analyzer now has a different fingerprint.
+				index.removeValue(key, owner, analyzer, index.getLengthPivot(id), texts.toArray(String[]::new));
+				if (!index.isFieldRetired(id) && index.hasIndexedValue(id, owner)) {
+					// The stored value no longer yields any indexable text.
+					index.retireField(key);
+				}
+			}
 		}
 	}
 

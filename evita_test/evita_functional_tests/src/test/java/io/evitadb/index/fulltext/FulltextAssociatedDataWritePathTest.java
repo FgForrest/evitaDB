@@ -24,6 +24,7 @@
 package io.evitadb.index.fulltext;
 
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataKey;
@@ -58,6 +59,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -564,6 +567,83 @@ class FulltextAssociatedDataWritePathTest implements EvitaTestSupport {
 			assertIndexed(Scope.LIVE, Locale.ENGLISH, associatedData(ARTICLE), 1, "leaf block");
 		}
 
+	}
+
+	/** A removed associated-data definition hides stored values from the entity API. */
+	@Nested
+	@DisplayName("Leaving a scope with an undeclared body")
+	class UndeclaredBody {
+
+		/** A body removed in the archive must stay absent when the owner re-enters the live scope. */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Restoring a product indexes only the body it still holds")
+		void shouldRestoreAfterDroppingBodyDefinition(boolean removeInArchive) {
+			if (removeInArchive) {
+				goLive();
+			}
+			dropBodyDefinition();
+			write(session -> session.archiveEntity(PRODUCT, 1));
+			restoreBodyDefinition();
+			if (removeInArchive) {
+				write(session -> session.getEntity(PRODUCT, 1, new Scope[]{Scope.ARCHIVED}, entityFetchAllContent())
+					.orElseThrow().openForWrite().removeAssociatedData(BODY, Locale.ENGLISH).upsertVia(session));
+			}
+			write(session -> session.restoreEntity(PRODUCT, 1));
+
+			assertBodies(!removeInArchive);
+			restart();
+			assertBodies(!removeInArchive);
+		}
+
+		/** A rollback retains the original postings, while a committed deletion removes just its owner's terms. */
+		@Test
+		@DisplayName("Deleting an owner with a hidden body respects rollback and restart")
+		void shouldRemoveHiddenBodyOnOwnerDeletion() {
+			goLive();
+			dropBodyDefinition();
+			assertThrows(RollbackException.class, () -> write(session -> {
+				session.deleteEntity(PRODUCT, 1);
+				session.setRollbackOnly();
+			}));
+			assertFalse(termsOf(Scope.LIVE, Locale.ENGLISH, associatedData(BODY), 1).isEmpty());
+			write(session -> session.deleteEntity(PRODUCT, 1));
+			restoreBodyDefinition();
+
+			assertBodies(false);
+			restart();
+			assertBodies(false);
+		}
+
+		/** Keep English on both products independently of the body and keep a second owner in the same index. */
+		private void dropBodyDefinition() {
+			write(session -> {
+				for (int id = 1; id <= 2; id++) {
+					session.createNewEntity(PRODUCT, id)
+						.setAssociatedData(MEMO, Locale.ENGLISH, "memo")
+						.setAssociatedData(BODY, Locale.ENGLISH, "kitchen")
+						.upsertVia(session);
+				}
+			});
+			write(session -> session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
+				.withoutAssociatedData(BODY).updateVia(session));
+		}
+
+		/** Restore the exact analyzer and scopes of the original field. */
+		private void restoreBodyDefinition() {
+			alterBody(body -> body.localized().nullable().searchableInScope(Scope.LIVE, Scope.ARCHIVED)
+				.analyzer("html-text"));
+		}
+
+		/** Both owners shared the same posting before one left the live scope. */
+		private void assertBodies(boolean firstPresent) {
+			if (firstPresent) {
+				assertIndexed(Scope.LIVE, Locale.ENGLISH, associatedData(BODY), 1, "kitchen");
+			} else {
+				assertNotIndexed(Scope.LIVE, Locale.ENGLISH, associatedData(BODY), 1);
+			}
+			assertIndexed(Scope.LIVE, Locale.ENGLISH, associatedData(BODY), 2, "kitchen");
+		}
 	}
 
 	@Nested
