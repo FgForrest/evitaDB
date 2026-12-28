@@ -5,7 +5,7 @@ date: '21.5.2023'
 author: Jan Novotný
 motive: ../en/assets/images/06-document-examples-testing.png
 proofreading: needed
-commit: f640dfcd764f7ef87a771ce62b6f437743278ace
+commit: 80ec61cdfa78cd32beebeb38b327e3fe1374c462
 ---
 Protože evitaDB je postavena na platformě Java, má všechny výhody i nevýhody Javy. Java je staticky typovaný a kompilovaný jazyk. Než můžete spustit kus kódu, musíte jej zkompilovat a načíst do class loaderu. Naše ukázky kódu jsou roztroušeny v různých MarkDown souborech – někdy jsou vložené přímo, jindy odkazují na samostatný soubor v repozitáři. Zpočátku jsme si mysleli, že neexistuje jednoduchý způsob, jak ověřit platnost a konzistenci ukázek kódu v dokumentaci. Prvotní úvahy byly napsat vlastní Maven plugin, který by generoval testovací kód, zabalil ukázky do Java šablony, zkompiloval je pomocí Javac a poté je spustil jako součást naší testovací sady.
 
@@ -17,7 +17,7 @@ Pojďme se tedy ponořit do detailů.
 
 <Note type="info">
 Kompletní funkční kód je dostupný v našem repozitáři ve třídě 
-<SourceClass>evita_functional_tests/src/test/java/io/evitadb/documentation/UserDocumentationTest.java</SourceClass>.
+<SourceClass>evita_test/evita_documentation_tests/src/test/java/io/evitadb/documentation/UserDocumentationTest.java</SourceClass>.
 </Note>
 
 <Note type="question">
@@ -102,7 +102,7 @@ executeJShellCommands(jShell, toJavaSnippets(jShell, STATIC_IMPORT));
 Všimněte si, že explicitně injektujeme *LocalExecutionControlProvider*. Ve výchozím nastavení JVM vytváří samostatný proces (fork) pro vyhodnocení útržků v Javě. I když je to dobré pro izolaci a bezpečnost, pro nás je to nepraktické, protože nemůžeme nastavit debug breakpointy na kód spuštěný skriptovým blokem. Možnost ladění nám umožňuje opravovat chyby v našich ukázkách kódu mnohem rychleji a snadněji.
 
 Dále inicializujeme classpath pro instanci JShell zkopírováním celé classpath JVM, ve které běží JUnit testovací sada, a nakonec inicializujeme všechny importy, které naše ukázky v Javě potřebují, pomocí tohoto souboru:
-<SourceClass>evita_test/evita_functional_tests/src/test/resources/META-INF/documentation/imports.java</SourceClass>. 
+<SourceClass>evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/imports.java</SourceClass>.
 Pro inicializaci importů používáme stejnou logiku jako pro samotné spouštění zdrojového kódu.
 
 ### Příprava a spuštění zdrojového kódu

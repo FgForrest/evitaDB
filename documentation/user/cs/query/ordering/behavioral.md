@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: e8e06af7e9b2183c73ba8a77c6bc034e39ac6129
+commit: 3081ea7579f746b7c43c2945d09c3e547bb3ca82
 ---
 ## In Scope
 
@@ -31,7 +31,7 @@ inScope(
 </dl>
 
 Kontejner pro řazení `inScope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/order/OrderInScope.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/Queries/Ordering/OrderInScope.cs</SourceClass></LS>) omezuje platnost
+<LS to="c"><SourceClass>EvitaDB.Client/Queries/Order/OrderInScope.cs</SourceClass></LS>) omezuje platnost
 zadaných omezení řazení na konkrétní rozsah.
 
 evitaDB při řazení podle atributů, referencí a dalších dat vyžaduje předem vytvořený index, aby dotaz nezpomalovalo

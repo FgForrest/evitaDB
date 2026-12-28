@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0'
+commit: '3081ea7579f746b7c43c2945d09c3e547bb3ca82'
 ---
 
 <LS to="e">
@@ -167,7 +167,7 @@ Protože je entita *neměnná* a *verzovaná*, výchozí implementace metod `has
 2. primární klíč
 3. verze
 
-Pokud potřebujete porovnat všechna data modelu, použijte metodu <LS to="j">`differsFrom`</LS><LS to="c">`DiffersFrom`</LS> definovanou v rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/ContentComparator.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IContentComparator.cs</SourceClass></LS> a dostupnou přes <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityContract.java</SourceClass></LS><LS to="c"><SourceClass><SourceClass>EvitaDB.Client/Models/Data/IEntity.cs</SourceClass></SourceClass></LS>.
+Pokud potřebujete porovnat všechna data modelu, použijte metodu <LS to="j">`differsFrom`</LS><LS to="c">`DiffersFrom`</LS> definovanou v rozhraní <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/ContentComparator.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IContentComparator.cs</SourceClass></LS> a dostupnou přes <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IEntity.cs</SourceClass></LS>.
 
 </Note>
 

@@ -109,7 +109,7 @@ in that catalog. Because entity collections can reference each other and thus sh
 a <SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/api/catalog/dataApi/builder/constraint/ConstraintSchemaBuildingContext.java</SourceClass> 
 is shared by all builders in a single catalog to be able to cache and reuse previously built parts of a schema.
 The cacheable elements are represented by specific keys each implementing the 
-<SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/api/catalog/dataApi/builder/constraint/CachableElementKey.java</SourceClass>
+<SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/api/catalog/dataApi/builder/constraint/CacheableElementKey.java</SourceClass>
 
 ### Determining allowed child constraints
 

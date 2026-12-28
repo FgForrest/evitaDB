@@ -31,7 +31,7 @@ inScope(
 </dl>
 
 The `inScope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/order/OrderInScope.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/Queries/Ordering/OrderInScope.cs</SourceClass></LS>) order container is used
+<LS to="c"><SourceClass>EvitaDB.Client/Queries/Order/OrderInScope.cs</SourceClass></LS>) order container is used
 to restrict order conditions so that they only apply to a specific scope.
 
 The evitaDB query engine is strict about indexes and does not allow you to order or sort on data (attributes, references,
