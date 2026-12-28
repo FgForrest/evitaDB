@@ -37,7 +37,6 @@ import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.N
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScorerBinding;
 import io.evitadb.dataType.Scope;
-import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 
@@ -202,39 +201,27 @@ public final class TextMatchesOccurrenceBinder {
 	/**
 	 * Links surviving scorer positions of the registered target formula to the original having subtree.
 	 * Relative text ordinals are preserved when preparing the target filter, even when it adds an AND or scope frame.
-	 * A position contributes only in scopes shared by its registration and the retained scorer.
+	 * The visitor reuses a scorer only for the same owner scopes, so every visited scope receives credit.
 	 *
 	 * @param place retained reference slot key with the original having container
 	 * @param origin original having container of this registration, tested by identity
 	 * @param ownerScopes scopes captured by the incoming registration
 	 * @param scorer retained accessor sourcing scores from the target formula
 	 * @param targetScorerIds target-local ids linked to the retained target formula
-	 * @param newlyRetained whether the incoming registration supplied the retained accessor
 	 */
 	public void bindMappedScorers(
 		@Nonnull ReferencedFulltextPlace place, @Nonnull FilterConstraint origin, @Nonnull Scope[] ownerScopes,
-		@Nonnull ReferenceOwnerFulltextScoreAccessor scorer, @Nonnull BitSet targetScorerIds, boolean newlyRetained
+		@Nonnull ReferenceOwnerFulltextScoreAccessor scorer, @Nonnull BitSet targetScorerIds
 	) {
 		assertMutable();
 		final RankingScorerBindings ranking = this.rankingScorers;
 		Assert.isPremiseValid(ranking != null, "Mapped scorer scopes require ranking bindings!");
-		if (newlyRetained) {
-			if (ranking.mappedScorerScopes == null) {
-				ranking.mappedScorerScopes = new IdentityHashMap<>();
-			}
-			ranking.mappedScorerScopes.put(scorer, ownerScopes);
-		}
-		final Scope[] retainedOwnerScopes = ranking.mappedScorerScopes == null ?
-			null : ranking.mappedScorerScopes.get(scorer);
-		Assert.isPremiseValid(retainedOwnerScopes != null, "A retained mapped scorer must have captured owner scopes!");
 		final CursorFrame current = this.cursor.peek();
 		if (current != null && current != OFF_TREE) {
 			visitNestedOccurrences(current.node, current.path, origin, null, (occurrence, relativeId) -> {
 				if (targetScorerIds.get(relativeId)) {
 					for (final Scope scope : ownerScopes) {
-						if (ArrayUtils.contains(retainedOwnerScopes, scope)) {
-							addScorerBinding(ranking, scorer, new ScorerBinding(occurrence.id(), scope, place));
-						}
+						addScorerBinding(ranking, scorer, new ScorerBinding(occurrence.id(), scope, place));
 					}
 				}
 			});
@@ -450,12 +437,10 @@ public final class TextMatchesOccurrenceBinder {
 		return FilterConstraint.EMPTY_ARRAY;
 	}
 
-	/** Holds the identity tables used only while binding scorer provenance. */
+	/** Holds the identity table used only while binding scorer provenance. */
 	private static final class RankingScorerBindings {
 		/** Occurrences linked to retained reference accessors. */
 		@Nonnull private final Map<FulltextScoreAccessor, List<ScorerBinding>> bindings = new IdentityHashMap<>();
-		/** Owner scopes captured by retained mapped accessors. */
-		@Nullable private Map<ReferenceOwnerFulltextScoreAccessor, Scope[]> mappedScorerScopes;
 
 		/** Starts with no reference scorer registrations. */
 		private RankingScorerBindings() {

@@ -926,13 +926,12 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 *
 	 * A place is the reference, the nested text kind, the mapping kind and the originating constraint compared by
 	 * structural equality; direct reference text registers through {@link #registerOwnerFulltextScores} instead. A
-	 * registration repeating both the place and the very same target filter instance is dropped, so a nested filter
-	 * translated once per reduced index is recorded once. Other target filters of the same place are kept and
-	 * collapse to their best scores when the sources are requested.
+	 * repeated visit can reuse an accessor only if the target filter instance and the captured owner scopes also
+	 * agree. A shared target plan can map to different owners in different branches. Keep these lookups separate
+	 * and collapse their scores to the best copy of the place when the sources are requested.
 	 *
-	 * When this candidate tracks ranking provenance, a dropped repetition still credits its target-local scorer
-	 * positions to the retained accessor - but only in the owner scopes both its own lookup and the retained
-	 * accessor's lookup visit, because the retained accessor cannot supply scores anywhere else.
+	 * When tracking ranking provenance, every visit credits its target-local scorer positions in the owner scopes
+	 * of the retained lookup.
 	 *
 	 * @param referenceName name of the reference the owners reach the targets through
 	 * @param mappingKind whether the target keys denote referenced entities or groups
@@ -951,23 +950,24 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	) {
 		final ReferencedFulltextPlace place = new ReferencedFulltextPlace(
 			referenceName, ReferenceTextPlaceKind.NESTED_REFERENCE_TEXT, mappingKind, origin);
+		final Set<Scope> lookupScopes = Set.of(ownerScopes);
 		final boolean bindScorers = this.textMatchesOccurrenceBinder != null && targetScorerIds != null;
 		for (final ReferencedFulltextScores registered : this.referencedFulltextScores) {
 			if (registered.accessor() instanceof ReferenceOwnerFulltextScoreAccessor nested &&
-				nested.getTargetFilter() == accessor.getTargetFilter() &&
+				nested.getTargetFilter() == accessor.getTargetFilter() && registered.scope().equals(lookupScopes) &&
 				registered.place().equals(place)) {
 				if (bindScorers) {
 					this.textMatchesOccurrenceBinder.bindMappedScorers(
-						registered.place(), origin, ownerScopes, nested, targetScorerIds, false
+						registered.place(), origin, ownerScopes, nested, targetScorerIds
 					);
 				}
 				return;
 			}
 		}
-		this.referencedFulltextScores.add(new ReferencedFulltextScores(place, null, accessor));
+		this.referencedFulltextScores.add(new ReferencedFulltextScores(place, lookupScopes, accessor));
 		if (bindScorers) {
 			this.textMatchesOccurrenceBinder.bindMappedScorers(
-				place, origin, ownerScopes, accessor, targetScorerIds, true
+				place, origin, ownerScopes, accessor, targetScorerIds
 			);
 		}
 	}
@@ -990,7 +990,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 			reference.getName(), ReferenceTextPlaceKind.DIRECT_REFERENCE_TEXT, null, origin);
 		final boolean bindScorer = contributesOwners && this.textMatchesOccurrenceBinder != null;
 		for (final ReferencedFulltextScores registered : this.referencedFulltextScores) {
-			if (registered.place().equals(place) && registered.scope() == scope &&
+			if (registered.place().equals(place) && registered.scope().contains(scope) &&
 				registered.accessor() instanceof ReferenceFulltextScoreAccessor direct) {
 				direct.merge(accessor);
 				if (bindScorer) {
@@ -999,7 +999,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 				return;
 			}
 		}
-		this.referencedFulltextScores.add(new ReferencedFulltextScores(place, scope, accessor));
+		this.referencedFulltextScores.add(new ReferencedFulltextScores(place, Set.of(scope), accessor));
 		if (bindScorer) {
 			this.textMatchesOccurrenceBinder.bindDirectScorer(place, scope, accessor);
 		}
@@ -2757,13 +2757,13 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	}
 
 	/**
-	 * A fulltext score source of one reference place in one scope.
+	 * A fulltext score source of one reference place in its owner scope.
 	 * @param place reference name, text kind, mapping kind (nested text only) and originating constraint value
-	 * @param scope direct-text owner scope, null for a nested target source
+	 * @param scope owner scopes visited by the lookup, a singleton for direct reference text
 	 * @param accessor score source in the owner primary-key space
 	 */
 	private record ReferencedFulltextScores(
-		@Nonnull ReferencedFulltextPlace place, @Nullable Scope scope, @Nonnull FulltextScoreAccessor accessor
+		@Nonnull ReferencedFulltextPlace place, @Nonnull Set<Scope> scope, @Nonnull FulltextScoreAccessor accessor
 	) {
 	}
 

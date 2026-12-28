@@ -2868,53 +2868,49 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		}
 
 		/**
-		 * A reused target plan cannot extend the retained materialized mapping to another owner scope.
-		 *
-		 * @param evita engine holding the shared dataset
+		 * Both owners reach the same target. Only the wider occurrence can supply the archived ordering.
 		 */
 		@Test
 		@Tag(REFERENCE)
 		@UseDataSet(DATASET)
-		@DisplayName("Credits mapped text only in the retained accessor's owner scopes")
-		void shouldRespectRetainedMappedAccessorScopes(@Nonnull Evita evita) {
+		@DisplayName("Keeps the archived owner's mapped score in either branch order")
+		void shouldKeepMappedScoresWhenOwnerScopesOverlap(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final FilterConstraint target = referenceHaving("r", entityHaving(textMatches("quartz ")));
-				final QueryPlan plan = rankingPlan(evita, session, query(collection("ScopedMappedText"),
-					filterBy(
-						scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), or(inScope(LIVE, target), target)
-					),
-					orderBy(inScope(ARCHIVED, relevanceText()), relevanceText())));
-				final List<OrderingOccurrence> orderings = plan.getOrderingOccurrences();
-				assertEquals(1, orderings.getFirst().accessors().length);
-				assertArrayEquals(new int[0], orderings.getFirst().slotOccurrenceIds()[0]);
-				assertArrayEquals(new int[]{0, 1}, orderings.getLast().slotOccurrenceIds()[0]);
+				final FilterConstraint narrow = inScope(LIVE, target);
+				for (final int widePosition : new int[]{0, 1}) {
+					final Query query = query(collection("ScopedMappedText"),
+						filterBy(scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH),
+							widePosition == 0 ? or(target, narrow) : or(narrow, target)),
+						orderBy(inScope(ARCHIVED, relevanceText()), relevanceText()));
+					assertReferencePages(session, query);
+					final List<OrderingOccurrence> orderings = rankingPlan(evita, session, query)
+						.getOrderingOccurrences();
+					assertEquals(1, orderings.getFirst().accessors().length);
+					assertArrayEquals(new int[]{widePosition}, orderings.getFirst().slotOccurrenceIds()[0]);
+					assertArrayEquals(new int[]{0, 1}, orderings.getLast().slotOccurrenceIds()[0]);
+					final OrderingOccurrence all = orderings.getLast();
+					final long[] scores = all.accessors()[0].getFulltextScores(new int[]{1, 2}, all.weights())
+						.composites();
+					assertTrue(scores[0] != 0);
+					assertEquals(scores[0], scores[1]);
+					assertRankingDemandParity(evita, session, query);
+				}
 			});
 		}
 
-		/**
-		 * A narrower registration can supply scores only in the owner scopes it visited.
-		 *
-		 * @param evita engine holding the shared dataset
-		 */
-		@Test
-		@Tag(REFERENCE)
-		@UseDataSet(DATASET)
-		@DisplayName("Credits the narrower mapped registration only in its own owner scopes")
-		void shouldRespectIncomingMappedScopesWhenWiderAccessorIsRetained(@Nonnull Evita evita) {
-			evita.queryCatalog(TEST_CATALOG, session -> {
-				final FilterConstraint target = referenceHaving("r", entityHaving(textMatches("quartz ")));
-				final Query query = query(collection("ScopedMappedText"),
-					filterBy(
-						scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), or(target, inScope(LIVE, target))
-					),
-					orderBy(inScope(ARCHIVED, relevanceText()), relevanceText()));
-				final QueryPlan plan = rankingPlan(evita, session, query);
-				assertRankingDemandParity(evita, session, query);
-				final List<OrderingOccurrence> orderings = plan.getOrderingOccurrences();
-				assertEquals(1, orderings.getFirst().accessors().length);
-				assertArrayEquals(new int[]{0}, orderings.getFirst().slotOccurrenceIds()[0]);
-				assertArrayEquals(new int[]{0, 1}, orderings.getLast().slotOccurrenceIds()[0]);
-			});
+		/** Checks the winning owner and the complete order both with and without a ranking explanation. */
+		private static void assertReferencePages(@Nonnull EvitaSessionContract session, @Nonnull Query query) {
+			for (final int size : new int[]{1, 2}) {
+				final Query pageQuery = query(query.getCollection(), query.getFilterBy(), query.getOrderBy(),
+					require(page(1, size)));
+				final List<EntityReference> owners = session.query(pageQuery, EntityReference.class).getRecordData();
+				assertEquals(List.of(2, 1).subList(0, size),
+					owners.stream().map(EntityReference::getPrimaryKey).toList());
+				assertEquals(owners, session.query(
+					withRankingFixtureTelemetry(pageQuery, textRanking()), EntityReference.class
+				).getRecordData());
+			}
 		}
 
 		/**
