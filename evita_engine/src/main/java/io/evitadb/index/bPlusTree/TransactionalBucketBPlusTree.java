@@ -1974,6 +1974,24 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	}
 
 	/**
+	 * Replaces the payload of an existing bucket without moving its key or changing its value id.
+	 * Only available on a tree built via {@link #withLongPayload}.
+	 *
+	 * @param value key of the bucket that must already exist
+	 * @param payload new long payload
+	 */
+	public void replaceLongRecord(@Nonnull K value, long payload) {
+		Assert.isPremiseValid(this.longPayload, "Long-payload API is only available on a long-payload tree!");
+		final BPlusLeafTreeNode<K> leaf = findLeafNode(value);
+		final int index = leaf.getValueIndex(value);
+		Assert.isPremiseValid(index >= 0, "Cannot replace the payload of an absent bucket!");
+		final BPlusLeafTreeNode<K> writable = leaf.forRecordUpdate();
+		writable.records.setAt(index, payload);
+		writable.dirty = true;
+		registerDirtyLeafInScope(leaf);
+	}
+
+	/**
 	 * Returns the `long` payload of the bucket identified by the given value, or {@link OptionalLong#empty()} when the
 	 * value is absent (or `null`). Only available on a tree built via {@link #withLongPayload}.
 	 *
@@ -6556,15 +6574,22 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		 */
 		@Nonnull
 		public RecordColumn getRecordsForUpdate() {
+			return forRecordUpdate().records;
+		}
+
+		/**
+		 * @return the writable leaf with a private record column, retaining the shared keys
+		 */
+		@Nonnull
+		private BPlusLeafTreeNode<M> forRecordUpdate() {
 			final BPlusLeafTreeNode<M> layer = writeLayer(this, this.transactionalLayer);
 			if (layer == null) {
-				return this.records;
-			} else {
-				if (layer.records == this.records) {
-					layer.records = this.records.duplicate();
-				}
-				return layer.records;
+				return this;
 			}
+			if (layer.records == this.records) {
+				layer.records = this.records.duplicate();
+			}
+			return layer;
 		}
 
 		/**

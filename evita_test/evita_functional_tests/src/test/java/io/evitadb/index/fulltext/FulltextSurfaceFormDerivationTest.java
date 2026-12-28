@@ -202,6 +202,32 @@ class FulltextSurfaceFormDerivationTest {
 				FulltextSurfaceFormIndexTest.entriesExact(index, exactAnalyzer().fingerprint().wordPhase(), "cafe"));
 		}
 
+		/** A second document changes only the count, but that change must reach the next incremental flush. */
+		@Test
+		@DisplayName("Re-emits a previously flushed spelling when only its reference count changes")
+		void shouldFlushCountChangesForOneOwner() {
+			final FulltextIndex index = new FulltextIndex();
+			final FulltextFieldKey name = attribute("name");
+			index.addValue(name, 1, testAnalyzer(), 25, null, "Černé");
+			final FulltextIndex.SurfaceFormPage first =
+				index.collectChangedSurfaceFormPages().changedPages().getFirst();
+			assertArrayEquals(new long[]{1}, first.referenceCounts());
+
+			index.addValue(name, 2, testAnalyzer(), 25, null, "cerne");
+			final FulltextIndex.SurfaceFormPage added =
+				index.collectChangedSurfaceFormPages().changedPages().getFirst();
+			assertEquals(first.pageSequence(), added.pageSequence());
+			assertArrayEquals(first.keys(), added.keys());
+			assertArrayEquals(new long[]{2}, added.referenceCounts());
+
+			index.removeValue(name, 1, testAnalyzer(), 25, "Černé");
+			final FulltextIndex.SurfaceFormPage removed =
+				index.collectChangedSurfaceFormPages().changedPages().getFirst();
+			assertEquals(first.pageSequence(), removed.pageSequence());
+			assertArrayEquals(first.keys(), removed.keys());
+			assertArrayEquals(new long[]{1}, removed.referenceCounts());
+		}
+
 		/** A shared spelling outlives removal in one field, but only its remaining field may still expand it. */
 		@Test
 		@DisplayName("Retains the spelling counts of each field generation across a reload")

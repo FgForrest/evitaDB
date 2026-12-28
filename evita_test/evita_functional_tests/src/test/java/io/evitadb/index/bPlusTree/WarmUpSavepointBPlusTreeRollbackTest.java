@@ -1400,6 +1400,25 @@ class WarmUpSavepointBPlusTreeRollbackTest {
 			assertConsistent(tree.getConsistencyReport(), "after a committed long-payload insertion");
 		}
 
+		/** A later whole-leaf capture must still unwind the earlier per-slot insertion. */
+		@Test
+		@DisplayName("Rollback restores the old count after a new key and two payload changes on one leaf")
+		void shouldUndoLongPayloadChangesFollowingAnInsert() {
+			final TransactionalBucketBPlusTree<Integer> tree = newLongTree(6);
+			final TreeMap<Integer, Long> expected = longContents(tree);
+
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
+			tree.addLongRecord(50, 4242L);
+			tree.replaceLongRecord(3, Long.MAX_VALUE);
+			tree.replaceLongRecord(50, Long.MIN_VALUE);
+			assertEquals(Long.MAX_VALUE, tree.getLongRecordEqualTo(3).orElseThrow());
+			assertEquals(Long.MIN_VALUE, tree.getLongRecordEqualTo(50).orElseThrow());
+			savepoint.rollback();
+
+			assertEquals(expected, longContents(tree));
+			assertConsistent(tree.getConsistencyReport(), "after restoring a changed long payload");
+		}
+
 		@Test
 		@DisplayName("Rollback restores a long-payload bucket the savepoint removed")
 		void shouldRestoreALongPayloadBucketRemovedInsideTheSavepoint() {

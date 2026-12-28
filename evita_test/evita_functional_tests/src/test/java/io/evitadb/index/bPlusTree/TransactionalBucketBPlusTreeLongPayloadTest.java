@@ -227,6 +227,34 @@ class TransactionalBucketBPlusTreeLongPayloadTest {
 	@DisplayName("transactional")
 	class Transactional {
 
+		/** Replacing only the payload must isolate readers and preserve the original key set. */
+		@Test
+		@Tag(FULLTEXT)
+		@DisplayName("Commits a scalar replacement without changing the prior snapshot or its neighbours")
+		void shouldIsolateReplacementAcrossVersions() {
+			final TransactionalBucketBPlusTree<Integer> tree = newLongTree(3);
+			for (int key = 0; key < 16; key++) {
+				tree.addLongRecord(key, payloadFor(key));
+			}
+			assertThrows(GenericEvitaInternalError.class, () -> tree.replaceLongRecord(16, 1));
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					tested.replaceLongRecord(8, Long.MAX_VALUE);
+					assertEquals(Long.MAX_VALUE, tested.getLongRecordEqualTo(8).orElseThrow());
+					tested.replaceLongRecord(8, Long.MIN_VALUE);
+				},
+				(original, committed) -> {
+					assertEquals(16, committed.size());
+					for (int key = 0; key < 16; key++) {
+						assertEquals(payloadFor(key), original.getLongRecordEqualTo(key).orElseThrow());
+						assertEquals(key == 8 ? Long.MIN_VALUE : payloadFor(key),
+							committed.getLongRecordEqualTo(key).orElseThrow());
+					}
+				}
+			);
+		}
+
 		@Test
 		@DisplayName("removing the long record of an absent key in a transaction opens no write layer on its leaf")
 		void shouldOpenNoWriteLayerWhenRemovingAbsentLongRecord() {
@@ -486,6 +514,7 @@ class TransactionalBucketBPlusTreeLongPayloadTest {
 			);
 			tree.addRecord(1, 100);
 			assertThrows(GenericEvitaInternalError.class, () -> tree.addLongRecord(2, 222L));
+			assertThrows(GenericEvitaInternalError.class, () -> tree.replaceLongRecord(1, 222L));
 			assertThrows(GenericEvitaInternalError.class, () -> tree.removeLongRecord(1));
 			assertThrows(GenericEvitaInternalError.class, () -> tree.getLongRecordEqualTo(1));
 		}

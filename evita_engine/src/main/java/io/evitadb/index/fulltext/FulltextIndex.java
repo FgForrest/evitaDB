@@ -1700,6 +1700,11 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 				final long total = cursor.longRecordId();
 				count = Math.addExact(total, delta);
 				key = updateSurfaceFields(previous, total, fieldId, delta);
+				// A count change for the same sole owner leaves the entire encoded key intact.
+				if (count > 0 && key.equals(previous)) {
+					this.surfaceForms.replaceLongRecord(previous, count);
+					continue;
+				}
 				this.surfaceForms.removeLongRecord(previous);
 			} else {
 				final String spelling = entry.getValue();
