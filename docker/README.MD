@@ -25,7 +25,7 @@ docker run -i --rm --net=host \
 ```
 
 ## Java version
-The image is based on `azul/zulu-openjdk:21` - the evitaDB server requires Java 21. Client applications that
+The image is based on `azul/zulu-openjdk:27-latest`. The server requires Java 25 or newer. Client applications that
 connect to it through the Java driver (`evita_java_driver`) only need Java 17 or newer.
 
 ## Environment variables

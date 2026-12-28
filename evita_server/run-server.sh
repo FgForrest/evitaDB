@@ -32,7 +32,7 @@ exec "${JAVA_BIN:-${JAVA_HOME:+${JAVA_HOME}/bin/}java}" \
         -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8005 \
         -XX:+UnlockDiagnosticVMOptions -XX:+DebugNonSafepoints \
         --add-modules jdk.incubator.vector \
-        --add-opens java.base/jdk.internal.misc=ALL-UNNAMED \
+        --enable-native-access=ALL-UNNAMED \
         --add-opens java.base/java.lang=ALL-UNNAMED \
         --add-opens java.base/java.lang.invoke=ALL-UNNAMED \
         --add-opens java.base/java.math=ALL-UNNAMED \

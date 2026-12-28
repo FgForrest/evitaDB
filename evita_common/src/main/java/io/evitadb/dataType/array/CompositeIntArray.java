@@ -25,6 +25,7 @@ package io.evitadb.dataType.array;
 
 import io.evitadb.dataType.iterator.BatchArrayIterator;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.VMLayout;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
@@ -392,6 +393,7 @@ public class CompositeIntArray implements Serializable {
 	 * @return the owned heap footprint in bytes, including alignment padding
 	 */
 	public int getSizeInBytes() {
+		final VMLayout layout = VMLayout.current();
 		final int chunkCount = this.chunks.size();
 		return (int) (
 			// this object: the `chunks` and `currentChunk` references, `monotonic` and `chunkPeek`
@@ -400,9 +402,9 @@ public class CompositeIntArray implements Serializable {
 				// AbstractList - the last of which is easy to overlook and is a whole alignment step wide
 				+ align(OBJECT_HEADER_SIZE + REFERENCE_SIZE + 2L * INT_SIZE)
 				// its backing Object[] at the capacity it actually grew to, not at the element count
-				+ align(ARRAY_BASE_SIZE + (long) arrayListCapacityFor(chunkCount) * REFERENCE_SIZE)
+				+ layout.sizeOfArray(arrayListCapacityFor(chunkCount), REFERENCE_SIZE)
 				// every chunk, each exactly CHUNK_SIZE ints wide
-				+ chunkCount * align(ARRAY_BASE_SIZE + (long) CHUNK_SIZE * INT_SIZE)
+				+ chunkCount * layout.sizeOfArray(CHUNK_SIZE, INT_SIZE)
 		);
 	}
 

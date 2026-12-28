@@ -24,14 +24,11 @@
 package io.evitadb.store.shared.kryo;
 
 import com.esotericsoftware.kryo.Kryo;
-import com.esotericsoftware.kryo.util.DefaultClassResolver;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.store.kryo.VersionedKryo;
 
 import javax.annotation.Nonnull;
 import java.util.function.Consumer;
-
-import static io.evitadb.store.shared.kryo.KryoFactory.initializeKryo;
 
 /**
  * This class mimics {@link KryoFactory} but produces {@link VersionedKryo} instances
@@ -46,11 +43,7 @@ public class VersionedKryoFactory {
 	 * should be able to (de)serialize all {@link EvitaDataTypes#getSupportedDataTypes()} data types.
 	 */
 	public static VersionedKryo createKryo(long version) {
-		return initializeKryo(
-			new VersionedKryo(
-				version, new DefaultClassResolver(), null
-			)
-		);
+		return KryoFactory.createVersionedKryo(version);
 	}
 
 	/**

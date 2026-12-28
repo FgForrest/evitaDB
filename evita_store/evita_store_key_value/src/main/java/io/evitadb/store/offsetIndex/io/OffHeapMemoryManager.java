@@ -32,10 +32,8 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Closeable;
 import java.io.OutputStream;
-import java.lang.invoke.MethodHandle;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
-import java.lang.reflect.Field;
+import java.lang.foreign.Arena;
+import java.lang.ref.Cleaner;
 import java.nio.ByteBuffer;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -48,20 +46,18 @@ import java.util.concurrent.locks.ReentrantLock;
  * free regions to acquire OutputStreams for writing data.
  *
  * The memory block is allocated when the first region is acquired, so an engine or a catalog that never runs
- * a transaction holds no off-heap memory. It is freed explicitly, where the JDK allows it, once the manager is closed
- * and every region has been released: the garbage collector would release it only when it collects the buffer object,
- * which may happen long after the catalog closed. A region still in use when the manager closes keeps the whole block
+ * a transaction holds no off-heap memory. Its shared arena closes once the manager is closed and every region
+ * has been released. A region still in use when the manager closes keeps the whole block
  * allocated - a WAL reference may still be copying the region's slice - and the region released last frees it.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
 @Slf4j
 public class OffHeapMemoryManager implements Closeable {
-	/**
-	 * Frees the memory of a direct buffer at once - `sun.misc.Unsafe#invokeCleaner` bound to the `Unsafe` instance -
-	 * or `null` when this JDK offers no such method, in which case the buffer is left to the garbage collector.
-	 */
-	@Nullable private static final MethodHandle INVOKE_CLEANER = lookupInvokeCleaner();
+	/** Fallback for an abandoned manager. Normal shutdown releases the arena synchronously. */
+	private static final Cleaner CLEANER = Cleaner.create();
+	/** Guarded by {@link #memoryBlockLock}. The cleanup action only retains the arena. */
+	@Nullable private Cleaner.Cleanable releaseArena;
 	/**
 	 * Factory for creating checksums for off-heap memory output streams.
 	 * Each {@link OffHeapMemoryOutputStream} acquired from this manager receives a checksum instance
@@ -108,48 +104,6 @@ public class OffHeapMemoryManager implements Closeable {
 	 * a lot and this simple mechanism proved to be very easy to implement and not so worse than the randomization.
 	 */
 	private int lastIndex = 0;
-
-	/**
-	 * Looks up `sun.misc.Unsafe#invokeCleaner` and binds it to the `Unsafe` instance.
-	 *
-	 * @return the bound method handle, or `null` when this JDK does not offer it
-	 */
-	@Nullable
-	private static MethodHandle lookupInvokeCleaner() {
-		try {
-			final Class<?> unsafeClass = Class.forName("sun.misc.Unsafe");
-			final Field theUnsafe = unsafeClass.getDeclaredField("theUnsafe");
-			theUnsafe.setAccessible(true);
-			return MethodHandles.lookup()
-				.findVirtual(unsafeClass, "invokeCleaner", MethodType.methodType(void.class, ByteBuffer.class))
-				.bindTo(theUnsafe.get(null));
-		} catch (ReflectiveOperationException | RuntimeException ex) {
-			log.warn(
-				"Off-heap transaction memory cannot be freed explicitly on this JDK, closed catalogs release it only " +
-					"when the garbage collector collects it: " + ex.getMessage()
-			);
-			return null;
-		}
-	}
-
-	/**
-	 * Frees the memory of the given direct buffer at once. When this JDK does not allow it, or freeing fails, the
-	 * buffer is left to the garbage collector, which releases its memory when it collects the buffer object.
-	 *
-	 * @param memoryBlock the buffer allocated by {@link ByteBuffer#allocateDirect(int)}, never a slice of it, that no
-	 *                    region uses any more
-	 */
-	private static void free(@Nonnull ByteBuffer memoryBlock) {
-		if (INVOKE_CLEANER != null) {
-			try {
-				INVOKE_CLEANER.invokeExact(memoryBlock);
-			} catch (Error ex) {
-				throw ex;
-			} catch (Throwable ex) {
-				log.warn("Failed to free off-heap transaction memory, it is left to the garbage collector.", ex);
-			}
-		}
-	}
 
 	/**
 	 * Creates a manager of a memory block split into equal regions. No memory is allocated here - the block is
@@ -315,7 +269,16 @@ public class OffHeapMemoryManager implements Closeable {
 			if (currentBlock != null) {
 				return currentBlock;
 			}
-			final ByteBuffer newBlock = ByteBuffer.allocateDirect(this.memoryBlockSize);
+			// Region writers and the thread returning the last WAL reference can all be different.
+			final Arena arena = Arena.ofShared();
+			final ByteBuffer newBlock;
+			try {
+				newBlock = arena.allocate(this.memoryBlockSize).asByteBuffer();
+				this.releaseArena = CLEANER.register(this, arena::close);
+			} catch (RuntimeException | Error ex) {
+				arena.close();
+				throw ex;
+			}
 			this.memoryBlock.set(newBlock);
 			return newBlock;
 		} finally {
@@ -341,7 +304,8 @@ public class OffHeapMemoryManager implements Closeable {
 			}
 			final ByteBuffer block = this.memoryBlock.getAndSet(null);
 			if (block != null) {
-				free(block);
+				this.releaseArena.clean();
+				this.releaseArena = null;
 				emitAllocationEvent(0L, 0L);
 			}
 			return true;

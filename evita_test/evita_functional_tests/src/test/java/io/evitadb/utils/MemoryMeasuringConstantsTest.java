@@ -67,19 +67,6 @@ class MemoryMeasuringConstantsTest {
 	class ConstantsTests {
 
 		@Test
-		@DisplayName("Should run under the compressed layout every other expectation assumes")
-		void shouldRunUnderCompressedLayout() {
-			// stated first and on its own so a run on an unusual VM reports THIS instead of a dozen numeric
-			// mismatches that give the reader no clue why they all moved at once
-			assertEquals(
-				VMLayout.COMPRESSED, VMLayout.current(),
-				"The absolute sizes asserted here were measured under compressed references and compressed class " +
-					"pointers, which the VM applies below ~32 GB of heap. This VM reports " + VMLayout.current() +
-					" - re-measure with JOL before trusting any failure below."
-			);
-		}
-
-		@Test
 		@DisplayName("Should have correct object header size")
 		void shouldHaveCorrectObjectHeaderSize() {
 			assertEquals(VM.current().objectHeaderSize(), MemoryMeasuringConstants.OBJECT_HEADER_SIZE);
@@ -210,8 +197,8 @@ class MemoryMeasuringConstantsTest {
 		@Test
 		@DisplayName("Should compute array size for empty array")
 		void shouldComputeArraySizeForEmptyArray() {
-			final int size = MemoryMeasuringConstants.computeArraySize(new Serializable[0]);
-			assertEquals(MemoryMeasuringConstants.ARRAY_BASE_SIZE, size);
+			final Serializable[] array = new Serializable[0];
+			assertEquals(JolHeapSize.shallowSize(array), MemoryMeasuringConstants.computeArraySize(array));
 		}
 
 		@Test
@@ -229,6 +216,19 @@ class MemoryMeasuringConstantsTest {
 			// a reference AND an int per element, which is where the 3x over-estimate came from
 			final int[] array = new int[]{1, 2, 3, 4, 5};
 			assertEquals(JolHeapSize.shallowSize(array), MemoryMeasuringConstants.computeArraySize(array));
+		}
+
+		@Test
+		@DisplayName("Should align wide array elements independently of object alignment")
+		void shouldAlignWideArrayElementsIndependently() {
+			final VMLayout compact = VMLayout.of(4, 8, 12, 8);
+			assertEquals(16, compact.sizeOfArray(1, Integer.BYTES));
+			assertEquals(24, compact.sizeOfArray(1, Long.BYTES));
+
+			// Four-byte slots can begin at byte 12 even when allocations are rounded to 32 bytes.
+			final VMLayout compactWithLargerAlignment = VMLayout.of(4, 8, 12, 32);
+			assertEquals(32, compactWithLargerAlignment.sizeOfArray(5, Integer.BYTES));
+			assertEquals(64, compactWithLargerAlignment.sizeOfArray(3, Long.BYTES));
 		}
 
 		@Test

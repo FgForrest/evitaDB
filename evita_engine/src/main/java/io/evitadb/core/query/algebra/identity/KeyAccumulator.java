@@ -29,15 +29,13 @@ import io.evitadb.core.query.algebra.attribute.ThresholdComparison;
 import io.evitadb.core.query.algebra.attribute.ThresholdRange;
 import io.evitadb.core.query.algebra.price.termination.PriceEvaluationContext;
 import io.evitadb.index.price.model.PriceIndexKey;
-import net.openhft.hashing.Access;
-import net.openhft.hashing.LongHashFunction;
+import io.evitadb.utils.Xxh3;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.NotThreadSafe;
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.nio.ByteOrder;
 import java.time.OffsetDateTime;
 import java.util.Currency;
 import java.util.List;
@@ -52,10 +50,6 @@ import java.util.Locale;
  */
 @NotThreadSafe
 public final class KeyAccumulator {
-	/** Hashes the content of text and decimal key components. */
-	private static final LongHashFunction CONTENT_HASH = LongHashFunction.xx3();
-	/** Shared character view for allocation-free hashing of any character sequence. */
-	private static final Access<CharSequence> CHAR_ACCESS = Access.toCharSequence(ByteOrder.LITTLE_ENDIAN);
 	/** Current structural hash. */
 	private long hash;
 	/** Saturating weight, including the owning key. */
@@ -108,7 +102,7 @@ public final class KeyAccumulator {
 	 * @return the 64-bit content hash computed through the shared little-endian character view
 	 */
 	public static long contentHash(@Nonnull CharSequence text) {
-		return CONTENT_HASH.hash(text, CHAR_ACCESS, 0, (long) text.length() * Character.BYTES);
+		return Xxh3.hashLittleEndianChars(text);
 	}
 
 	/**
@@ -376,7 +370,7 @@ public final class KeyAccumulator {
 	 */
 	static long decimalHash(@Nonnull BigInteger unscaled, int scale) {
 		final long magnitudeHash = unscaled.bitLength() <= 63 ? mix(0, unscaled.longValue()) :
-			CONTENT_HASH.hashBytes(unscaled.toByteArray());
+			Xxh3.hashBytes(unscaled.toByteArray());
 		return mix(mix(0, scale), magnitudeHash);
 	}
 

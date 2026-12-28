@@ -28,7 +28,7 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.price.model.priceRecord.PriceRecord;
 import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.index.price.model.priceRecord.PriceRecordInnerRecordSpecific;
-import io.evitadb.utils.VMLayout;
+import io.evitadb.utils.JolHeapSize;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -998,11 +998,8 @@ class EntityPricesTest {
 			// the price record body belongs to the super index's price-record tree, never to this holder
 			assertMatchesMeasuredHeap(single.getHeapSizeInBytes(), single, "price");
 
-			// stated outright: a reference plus an int on a 12-byte header, padded - and no array of either kind.
-			// Before the price and its internal id became fields this was 72 bytes: the same 24-byte shell plus a
-			// one-element PriceRecordContract[] and a one-element int[] at 24 bytes each
-			final long expected = VMLayout.COMPRESSED.equals(VMLayout.current()) ? 24L : 32L;
-			assertEquals(expected, single.getHeapSizeInBytes());
+			// The estimate charges only the holder itself, so there is no one-element price or id array.
+			assertEquals(JolHeapSize.shallowSize(single), single.getHeapSizeInBytes());
 		}
 
 		@Test

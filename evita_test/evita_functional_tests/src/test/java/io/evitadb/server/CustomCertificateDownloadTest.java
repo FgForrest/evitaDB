@@ -24,7 +24,10 @@
 package io.evitadb.server;
 
 import com.linecorp.armeria.client.ClientFactory;
+import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.client.WebClient;
+import com.linecorp.armeria.common.SessionProtocol;
+import com.linecorp.armeria.common.util.TlsEngineType;
 import io.evitadb.core.Evita;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.certificate.ServerCertificateManager;
@@ -35,13 +38,18 @@ import io.evitadb.externalApi.http.ExternalApiServer;
 import io.evitadb.externalApi.system.SystemProvider;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.CertificateUtils;
+import io.evitadb.utils.ExceptionUtils;
+import io.netty.handler.ssl.OpenSsl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import javax.annotation.Nonnull;
+import javax.net.ssl.SSLHandshakeException;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -52,16 +60,19 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.security.cert.CertificateException;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static io.evitadb.test.TestTags.MANAGEMENT;
 import static io.evitadb.test.TestTags.SERVER;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Exercises public certificate downloads and client bootstrapping through a real server in both certificate modes.
@@ -177,18 +188,39 @@ class CustomCertificateDownloadTest implements EvitaTestSupport {
 		}
 	}
 
-	/** The normal auto-download client trusts the custom certificate and completes an actual TLS request. */
-	@Test
-	@DisplayName("Bootstraps a TLS client from the custom server certificate")
-	void shouldDownloadCustomCertificateInClientAndConnect() throws Exception {
+	/**
+	 * Verifies the downloaded certificate with both TLS engines and keeps hostname verification active.
+	 *
+	 * @param engine the TLS engine used by the client for both requests
+	 */
+	@ParameterizedTest
+	@EnumSource(TlsEngineType.class)
+	@DisplayName("Trusts the downloaded server certificate and verifies its hostname")
+	void shouldVerifyHostnameWithDownloadedCertificate(@Nonnull TlsEngineType engine) throws Exception {
+		assumeTrue(engine != TlsEngineType.OPENSSL || OpenSsl.isAvailable(), "Netty OpenSSL is unavailable");
 		startServer(false, false);
 		final ClientCertificateManager manager = clientBuilder(false).build();
-		assertArrayEquals(Files.readAllBytes(this.certificate),
-			Files.readAllBytes(manager.getUsedRootCaCertificatePath()));
-		try (final ClientFactory factory = manager.buildClientSslContext(null, ClientFactory.builder()).build()) {
+		assertArrayEquals(
+			Files.readAllBytes(this.certificate),
+			Files.readAllBytes(manager.getUsedRootCaCertificatePath())
+		);
+		try (final ClientFactory factory = manager.buildClientSslContext(
+			null, ClientFactory.builder().tlsEngineType(engine)
+		).build()) {
 			final WebClient client = WebClient.builder("https://localhost:" + this.ports[1])
-				.factory(factory).responseTimeout(Duration.ofSeconds(10)).build();
-			assertEquals(200, client.get("/rest/system").aggregate().get(15, TimeUnit.SECONDS).status().code());
+				.factory(factory).responseTimeout(Duration.ofSeconds(30)).build();
+			assertEquals(200, client.get("/rest/system").aggregate().get(30, TimeUnit.SECONDS).status().code());
+
+			// Use the same TLS listener and certificate, changing only the hostname presented to the verifier.
+			final Endpoint wrongHost = Endpoint.of("wrong.invalid", this.ports[1]).withIpAddr("127.0.0.1");
+			final WebClient wrongHostClient = WebClient.builder(SessionProtocol.HTTPS, wrongHost)
+				.factory(factory).responseTimeout(Duration.ofSeconds(30)).build();
+			final ExecutionException failure = assertThrows(
+				ExecutionException.class,
+				() -> wrongHostClient.get("/rest/system").aggregate().get(30, TimeUnit.SECONDS)
+			);
+			assertTrue(ExceptionUtils.causeChainContains(failure, SSLHandshakeException.class), failure::toString);
+			assertTrue(ExceptionUtils.causeChainContains(failure, CertificateException.class), failure::toString);
 		}
 	}
 

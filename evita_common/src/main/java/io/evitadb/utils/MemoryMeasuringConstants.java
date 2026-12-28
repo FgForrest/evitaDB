@@ -66,8 +66,7 @@ import java.util.Map;
 public interface MemoryMeasuringConstants {
 
 	/**
-	 * Header of a non-array object: the mark word plus the klass word. 12 bytes when class pointers are compressed
-	 * (the default), 16 otherwise.
+	 * Header of a non-array object in bytes. See {@link VMLayout#objectHeaderSize()}.
 	 */
 	int OBJECT_HEADER_SIZE = VMLayout.current().objectHeaderSize();
 	/**
@@ -76,7 +75,7 @@ public interface MemoryMeasuringConstants {
 	 */
 	int REFERENCE_SIZE = VMLayout.current().referenceSize();
 	/**
-	 * Header of an array: the object header plus the 4-byte length field, padded to the allocation granularity.
+	 * First element offset for arrays with element widths up to four bytes. See {@link VMLayout#sizeOfArray}.
 	 */
 	int ARRAY_BASE_SIZE = VMLayout.current().arrayHeaderSize();
 	int BYTE_SIZE = 1;

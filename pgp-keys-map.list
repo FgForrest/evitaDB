@@ -9,6 +9,8 @@ org.junit.*                       = 0x141F43790A926D1FCF1CACA0CD539A8AD3B33EF0, 
                                   0xAED3727A7DC070975D8C5009C7CB325467893CC4, \
                                   0xFF6E2C001948C5F2F38B0CC385911F425EC61B51
 
+com.dynatrace.hash4j              = 0x3A852BEA3E49970AE8E454D5CCBC1D4283DC2D11
+
 com.google.code.findbugs        = 0x7616EB882DAF57A11477AAF559A252FB1199D873
 
 org.mockito                     = \

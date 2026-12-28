@@ -133,7 +133,6 @@ module evita.engine {
 	requires net.bytebuddy;
 	requires proxycian.bytebuddy;
 	requires evita.roaringbitmap;
-	requires zero.allocation.hashing;
 
 	opens io.evitadb.core.metric.event to evita.common;
 	opens io.evitadb.core.metric.event.cache to jdk.jfr;

@@ -155,15 +155,17 @@ To checkout Git repository on Windows you need to have long paths enabled:
 git config --system core.longpaths true
 ```
 
-evitaDB requires and is tested on OpenJDK 21.
+The server requires OpenJDK 25 or newer. Docker runs it on Java 27. To run the same tests as CI,
+keep Maven on JDK 25 and point Surefire at a JDK 27 installation with
+`mvn -P unitAndFunctional -Djvm="$JAVA_HOME_27/bin/java" test`.
 
 The Java driver is the exception: `evita_java_driver` and `evita_java_driver_observability` are compiled
 against the JDK 17 language and API level and run on JDK 17 or newer, so a client application does not have
-to move to JDK 21 together with the server. The [shaded driver recipe](recipes/evita_java_driver_all_in_one)
+to move to JDK 25 together with the server. The [shaded driver recipe](recipes/evita_java_driver_all_in_one)
 bundles the driver and its dependencies and can be built and run on JDK 17+. The modules the
 driver is built from (`evita_common`, `evita_query`, `evita_api` and the gRPC `shared` module) therefore
 stay at that level too - see the `java.release` property in the root `pom.xml`. The build enforces the floor for
-the driver's dependencies as well, and CI runs the shaded driver on a real JDK 17 against a JDK 21 server on every
+the driver's dependencies as well, and CI runs the shaded driver on a real JDK 17 against a JDK 27 server on every
 push and pull request; the same check runs locally with `tools/verify-driver-on-jdk.sh`.
 
 Java applications support multiple platforms depending on the
@@ -185,12 +187,12 @@ mvn clean install
 
 **Maven setup**
 
-The build uses Maven toolchains to select the correct JDK version. You must have JDK 21 installed and configured
+The build uses Maven toolchains to select the correct JDK version. You must have JDK 25 installed and configured
 in your Maven toolchains. You can find more information about Maven toolchains in the
 [Maven Documentation](https://maven.apache.org/guides/mini/guide-using-toolchains.html).
 
 > [!IMPORTANT]
-> **Maven itself must run on JDK 21 - registering a 21 toolchain while leaving an older default JDK is not
+> **Maven itself must run on JDK 25 - registering a 25 toolchain while leaving an older default JDK is not
 > enough.** evitaDB is a modular (JPMS) project, and `maven-archiver` assembles modular JARs with the
 > in-process `jar` tool of the JVM that Maven is running on. A toolchain redirects *forked* processes such
 > as `javac`, but it cannot redirect that in-process call. On an older host the build therefore fails at
@@ -200,7 +202,7 @@ in your Maven toolchains. You can find more information about Maven toolchains i
 > Error assembling JAR: Could not create modular JAR file. The JDK jar tool exited with 1
 > ```
 >
-> Verify with `mvn -version` that the reported Java version is 21. Note the diagnostic trap: only `clean`
+> Verify with `mvn -version` that the reported Java version is 25. Note the diagnostic trap: only `clean`
 > builds fail - otherwise the jar step can be skipped as up-to-date and the build appears to succeed.
 
 The toolchains setup below is still required: it is what `maven-compiler-plugin`, surefire and
@@ -216,12 +218,12 @@ In short, you need `~/.m2/toolchains.xml` in your home directory next to `~/.m2/
   <toolchain>
     <type>jdk</type>
     <provides>
-      <version>21</version>
+      <version>25</version>
       <vendor>openjdk</vendor>
-      <id>jdk21</id>
+      <id>jdk25</id>
     </provides>
     <configuration>
-      <jdkHome>/path/to/your/jdk21/installation/directory</jdkHome>
+      <jdkHome>/path/to/your/jdk25/installation/directory</jdkHome>
     </configuration>
   </toolchain>
 </toolchains>

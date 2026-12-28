@@ -44,6 +44,7 @@
 			<artifactId>evita_engine</artifactId>
 		</dependency>
 
+		<!-- Keeps the deprecated CacheableElementKey signatures linkable for extensions. -->
 		<dependency>
 			<groupId>net.openhft</groupId>
 			<artifactId>zero-allocation-hashing</artifactId>

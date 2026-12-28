@@ -1,10 +1,10 @@
 # Composite action that proves the Java driver still runs on the oldest JDK it supports (17)
-# against a server running on the JDK the server itself requires (21). Used by the dev and PR
+# against a server running on the Docker runtime JDK (27). Used by the dev and PR
 # pipelines after their build job has uploaded `evita-server.jar` and the shaded all-in-one driver
 # as artifacts; the work itself is tools/verify-driver-on-jdk.sh, which also runs locally.
 
 name: 'Verify Java driver on JDK 17'
-description: 'Starts evita-server.jar on JDK 21, compiles and runs the driver smoke on JDK 17 against the shaded driver'
+description: 'Starts evita-server.jar on JDK 27, compiles and runs the driver smoke on JDK 17 against the shaded driver'
 inputs:
   server-artifact:
     description: 'Name of the uploaded artifact holding evita-server.jar'
@@ -27,13 +27,13 @@ runs:
         name: ${{ inputs.driver-artifact }}
         path: driver-smoke/driver
 
-    - name: Setup JDK 17 (client) and JDK 21 (server)   # setup-java exports JAVA_HOME_<major>_X64 per version
+    - name: Setup JDK 17 (client) and JDK 27 (server)   # setup-java exports JAVA_HOME_<major>_X64 per version
       uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
       with:
         distribution: 'temurin'
         java-version: |
           17
-          21
+          27
 
     - name: Run the driver smoke on JDK 17
       shell: bash
@@ -42,5 +42,5 @@ runs:
           --server-jar "$(ls driver-smoke/server/*.jar)" \
           --driver-jar "$(ls driver-smoke/driver/*.jar)" \
           --client-java-home "$JAVA_HOME_17_X64" \
-          --server-java-home "$JAVA_HOME_21_X64" \
+          --server-java-home "$JAVA_HOME_27_X64" \
           --expect-java 17

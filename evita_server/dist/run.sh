@@ -25,13 +25,11 @@
 set -e
 
 if [ "$1" = "" ]; then
-    # the --add-opens set matches docker/entrypoint.sh and evita_server/run-server.sh: on JDK 21 the Byte Buddy
-    # inside evita-server.jar injects classes reflectively, so without java.lang every entity proxy of a schema
-    # expression fails
+    # Proxy generation for schema expressions still needs access to java.lang.
     set -x
     exec java \
         --add-modules jdk.incubator.vector \
-        --add-opens java.base/jdk.internal.misc=ALL-UNNAMED \
+        --enable-native-access=ALL-UNNAMED \
         --add-opens java.base/java.lang=ALL-UNNAMED \
         --add-opens java.base/java.lang.invoke=ALL-UNNAMED \
         --add-opens java.base/java.math=ALL-UNNAMED \

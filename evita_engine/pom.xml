@@ -80,10 +80,6 @@
 			<artifactId>hppc</artifactId>
 		</dependency>
 		<dependency>
-			<groupId>net.openhft</groupId>
-			<artifactId>zero-allocation-hashing</artifactId>
-		</dependency>
-		<dependency>
 			<groupId>com.esotericsoftware</groupId>
 			<artifactId>kryo</artifactId>
 		</dependency>

@@ -45,7 +45,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
-import javax.net.ssl.X509TrustManager;
+import javax.net.ssl.X509ExtendedTrustManager;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -349,17 +349,39 @@ public class ClientCertificateManager {
 	 */
 	public TrustManager getTrustManagerTrustingProvidedCertificate(@Nonnull Path toTrustCertificatePath, @Nonnull String certificateAlias) {
 		try {
-			final TrustManagerFactory javaDefaultTrustManager = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-			javaDefaultTrustManager.init((KeyStore) null);
-			final TrustManagerFactory serverSelfSignedTrustManager = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-			serverSelfSignedTrustManager.init(getKeyStore(toTrustCertificatePath, certificateAlias));
+			final String algorithm = TrustManagerFactory.getDefaultAlgorithm();
+			final TrustManagerFactory defaultTrustManagerFactory = TrustManagerFactory.getInstance(algorithm);
+			defaultTrustManagerFactory.init((KeyStore) null);
+			final TrustManagerFactory customTrustManagerFactory = TrustManagerFactory.getInstance(algorithm);
+			customTrustManagerFactory.init(getKeyStore(toTrustCertificatePath, certificateAlias));
 			return new TrustManagerDelegate(
-				(X509TrustManager) serverSelfSignedTrustManager.getTrustManagers()[0],
-				(X509TrustManager) javaDefaultTrustManager.getTrustManagers()[0]
+				getExtendedTrustManager(customTrustManagerFactory),
+				getExtendedTrustManager(defaultTrustManagerFactory)
 			);
 		} catch (Exception e) {
 			throw new EvitaInvalidUsageException("Failed to initialize SSL context.", e);
 		}
+	}
+
+	/**
+	 * Selects a trust manager that can verify the peer identity with the original TLS connection context.
+	 *
+	 * @param factory initialized factory backed by the desired trust store
+	 * @return the first extended X.509 trust manager supplied by the factory
+	 * @throws NoSuchAlgorithmException if the provider cannot supply an extended X.509 trust manager
+	 */
+	@Nonnull
+	private static X509ExtendedTrustManager getExtendedTrustManager(@Nonnull TrustManagerFactory factory)
+		throws NoSuchAlgorithmException {
+		for (final TrustManager manager : factory.getTrustManagers()) {
+			if (manager instanceof final X509ExtendedTrustManager extended) {
+				return extended;
+			}
+		}
+		throw new NoSuchAlgorithmException(
+			"TLS endpoint verification requires an X509ExtendedTrustManager, but " +
+				factory.getProvider().getName() + " did not provide one."
+		);
 	}
 
 	/**

@@ -42,6 +42,7 @@ import io.evitadb.dataType.*;
 import io.evitadb.dataType.data.DataItemArray;
 import io.evitadb.dataType.data.DataItemMap;
 import io.evitadb.dataType.data.DataItemValue;
+import io.evitadb.store.kryo.VersionedKryo;
 import io.evitadb.store.shared.serializer.complexData.DataItemArraySerializer;
 import io.evitadb.store.shared.serializer.complexData.DataItemMapSerializer;
 import io.evitadb.store.shared.serializer.complexData.DataItemValueSerializer;
@@ -78,6 +79,18 @@ public class KryoFactory {
 
 	static {
 		System.setProperty("kryo.unsafe", "false");
+	}
+
+	/**
+	 * Construct both variants inside this class. Kryo caches its Unsafe choice during construction,
+	 * before the arguments of {@link #initializeKryo(Kryo)} reach that method.
+	 *
+	 * @param version storage format version
+	 * @return configured version-aware serializer
+	 */
+	@Nonnull
+	static VersionedKryo createVersionedKryo(long version) {
+		return initializeKryo(new VersionedKryo(version, new DefaultClassResolver(), null));
 	}
 
 	private KryoFactory() {

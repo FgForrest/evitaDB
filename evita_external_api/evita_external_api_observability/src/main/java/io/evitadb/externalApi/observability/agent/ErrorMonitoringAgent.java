@@ -34,10 +34,13 @@ import net.bytebuddy.dynamic.loading.ClassInjector;
 import net.bytebuddy.matcher.ElementMatcher;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.lang.instrument.Instrumentation;
-import java.util.HashMap;
+import java.nio.file.Files;
 import java.util.Map;
 
 import static net.bytebuddy.matcher.ElementMatchers.*;
@@ -49,16 +52,35 @@ import static net.bytebuddy.matcher.ElementMatchers.*;
  */
 public class ErrorMonitoringAgent {
 
-	public static void premain(String agentArgs, Instrumentation inst) {
-		ClassInjector.UsingUnsafe.Factory factory = ClassInjector.UsingUnsafe.Factory.resolve(inst);
-		AgentBuilder agentBuilder = new AgentBuilder.Default();
-		agentBuilder = agentBuilder.with(new AgentBuilder.InjectionStrategy.UsingUnsafe.OfFactory(factory));
+	/**
+	 * Install the monitor before transforming any constructor. Loading the monitor through a class literal
+	 * here could create a second copy with separate consumers in the application class loader.
+	 *
+	 * @param agentArgs unused agent arguments
+	 * @param inst JVM instrumentation supplied at startup
+	 */
+	public static void premain(@Nullable String agentArgs, @Nonnull Instrumentation inst) {
+		final File injectionFolder;
+		try {
+			injectionFolder = Files.createTempDirectory("evita-bootstrap-").toFile();
+			injectionFolder.deleteOnExit();
+		} catch (IOException e) {
+			throw new UncheckedIOException("Cannot create a directory for the bootstrap agent", e);
+		}
+		final String monitorClassName = ErrorMonitoringAgent.class.getPackageName() + ".ErrorMonitor";
+		ClassInjector.UsingInstrumentation
+			.of(injectionFolder, ClassInjector.UsingInstrumentation.Target.BOOTSTRAP, inst)
+			.injectRaw(Map.of(monitorClassName, getClassBytes(monitorClassName)));
+		final AgentBuilder agentBuilder = new AgentBuilder.Default()
+			.with(new AgentBuilder.InjectionStrategy.UsingInstrumentation(inst, injectionFolder));
 
 		agentBuilder
 			.disableClassFormatChanges()
 			.with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION)
-			.ignore(none())
+			// Resolving supertypes reads the JDK image. Matching its own bootstrap infrastructure
+			// can trigger circular class loading. The VM error classes we instrument live in java.lang.
 			.ignore(nameStartsWith("net.bytebuddy."))
+			.or(not(nameStartsWith("java.lang.")), isBootstrapClassLoader())
 			.type(javaErrorTypes())
 			.transform((builder, typeDescription, classLoader, module, protectionDomain) -> builder
 				.visit(
@@ -81,14 +103,6 @@ public class ErrorMonitoringAgent {
 						.on(isConstructor())
 				))
 			.installOn(inst);
-
-		// Inject ErrorMonitoring class into the bootstrap classloader
-		Map<TypeDescription, byte[]> types = new HashMap<>(8);
-		types.put(
-			new TypeDescription.ForLoadedType(ErrorMonitor.class),
-			getClassBytes(ErrorMonitor.class)
-		);
-		ClassInjector.UsingUnsafe.ofBootLoader().inject(types);
 	}
 
 	/**
@@ -139,26 +153,21 @@ public class ErrorMonitoringAgent {
 	}
 
 	/**
-	 * Get the bytes of a particular class from classpath.
-	 * @param clazz Class to get bytes of.
-	 * @return Byte array of the class.
+	 * Read class bytes without resolving the class in the agent's loader.
+	 *
+	 * @param className binary name of the class
+	 * @return class file bytes
 	 */
 	@Nonnull
-	public static byte[] getClassBytes(@Nonnull Class<?> clazz) {
-		try {
-			final String classAsResource = clazz.getName().replace('.', '/') + ".class";
-			try (InputStream classStream = ErrorMonitoringAgent.class.getClassLoader().getResourceAsStream(classAsResource)) {
-				if (classStream == null) {
-					System.err.println("Class `" + clazz.getName() + "` not found in classpath and is required by ErrorMonitoringAgent.");
-					System.exit(1);
-					throw new IllegalStateException("Class `" + clazz.getName() + "` not found in classpath and is required by ErrorMonitoringAgent.");
-				}
-				return classStream.readAllBytes();
+	private static byte[] getClassBytes(@Nonnull String className) {
+		final String resource = "/" + className.replace('.', '/') + ".class";
+		try (InputStream stream = ErrorMonitoringAgent.class.getResourceAsStream(resource)) {
+			if (stream == null) {
+				throw new IllegalStateException("Missing agent resource " + resource);
 			}
+			return stream.readAllBytes();
 		} catch (IOException e) {
-			System.err.println("Class `" + clazz.getName() + "` not found in classpath and is required by ErrorMonitoringAgent.");
-			System.exit(1);
-			throw new IllegalStateException("Class `" + clazz.getName() + "` not found in classpath and is required by ErrorMonitoringAgent.");
+			throw new UncheckedIOException("Cannot read agent resource " + resource, e);
 		}
 	}
 
