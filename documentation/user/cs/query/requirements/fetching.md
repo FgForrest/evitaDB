@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: 'baef173808b0434d4dcb884177e552540a3e674f'
 ---
 <LS to="e,j,c,r">
 
@@ -680,11 +680,6 @@ Dotaz vrací následující asociovaná data entity `Brand`:
 <MDInclude sourceVariable="recordPage">[Výsledek načtení entity se všemi asociovanými daty](/documentation/user/en/query/requirements/examples/fetching/associatedDataContentAll.evitaql.json.md)</MDInclude>
 
 </LS>
-<LS to="g">
-
-<MDInclude sourceVariable="data.queryBrand.recordPage">[Výsledek načtení entity se všemi asociovanými daty](/documentation/user/en/query/requirements/examples/fetching/associatedDataContentAll.graphql.json.md)</MDInclude>
-
-</LS>
 <LS to="r">
 
 <MDInclude sourceVariable="recordPage">[Výsledek načtení entity se všemi asociovanými daty](/documentation/user/en/query/requirements/examples/fetching/associatedDataContentAll.rest.json.md)</MDInclude>
@@ -692,6 +687,29 @@ Dotaz vrací následující asociovaná data entity `Brand`:
 </LS>
 
 Lokalizovaná asociovaná data ve výsledku chybějí, protože dotaz neurčuje kontext lokalizace.
+
+</Note>
+
+</LS>
+
+<LS to="g">
+
+V GraphQL uveďte v poli `associatedData`, která data chcete načíst. Tento dotaz načte dvě nelokalizovaná pole
+entity `Brand`.
+
+<SourceCodeTabs langSpecificTabOnly>
+
+[Načtení nelokalizovaných asociovaných dat](/documentation/user/en/query/requirements/examples/fetching/associatedDataContentAll.graphql)
+</SourceCodeTabs>
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Načtení nelokalizovaných asociovaných dat
+</NoteTitle>
+
+<MDInclude sourceVariable="data.queryBrand.recordPage">[Výsledek načtení entity se všemi asociovanými daty](/documentation/user/en/query/requirements/examples/fetching/associatedDataContentAll.graphql.json.md)</MDInclude>
 
 </Note>
 
@@ -822,11 +840,6 @@ Dotaz vrací následující lokalizované atributy entity `Brand`:
 <MDInclude sourceVariable="recordPage">[Výsledek načtení entity ve všech dostupných lokalizacích](/documentation/user/en/query/requirements/examples/fetching/dataInLocalesAll.evitaql.md)</MDInclude>
 
 </LS>
-<LS to="g">
-
-<MDInclude sourceVariable="data.queryBrand.recordPage">[Výsledek načtení entity ve všech dostupných lokalizacích](/documentation/user/en/query/requirements/examples/fetching/dataInLocalesAll.graphql.json.md)</MDInclude>
-
-</LS>
 <LS to="r">
 
 <MDInclude sourceVariable="recordPage">[Výsledek načtení entity ve všech dostupných lokalizacích](/documentation/user/en/query/requirements/examples/fetching/dataInLocalesAll.rest.json.md)</MDInclude>
@@ -834,6 +847,29 @@ Dotaz vrací následující lokalizované atributy entity `Brand`:
 </LS>
 
 Dotaz vrátí entitu s českou a anglickou lokalizací. Pro tyto lokalizace má entita atributy nebo asociovaná data.
+
+</Note>
+
+</LS>
+
+<LS to="g">
+
+V GraphQL můžete pomocí aliasů načíst stejný atribut v několika jazycích. Tento dotaz požaduje název značky
+v češtině, němčině a angličtině. Německý název není k dispozici, proto má pole `attributesDe` hodnotu `null`.
+
+<SourceCodeTabs langSpecificTabOnly>
+
+[Načtení názvu značky v několika jazycích](/documentation/user/en/query/requirements/examples/fetching/dataInLocalesAll.graphql)
+</SourceCodeTabs>
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Načtení názvu značky v několika jazycích
+</NoteTitle>
+
+<MDInclude sourceVariable="data.queryBrand.recordPage">[Výsledek načtení entity ve všech dostupných lokalizacích](/documentation/user/en/query/requirements/examples/fetching/dataInLocalesAll.graphql.json.md)</MDInclude>
 
 </Note>
 

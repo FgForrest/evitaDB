@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: 'baef173808b0434d4dcb884177e552540a3e674f'
 ---
 evitaDB si interně udržuje schéma každé [kolekce entit](data-model.md#kolekce) i každého [katalogu](data-model.md#katalog).
 Podporuje také [volnější režim](#evoluce), ve kterém schéma vytváří automaticky podle dat vkládaných do databáze.
@@ -180,8 +180,6 @@ Schéma entity můžete označit jako *zastaralé*. Označení se promítne do g
 ##### Seznam mutací souvisejících s typem entity
 </NoteTitle>
 
-<LS to="j,e,r,g">
-
 Mutace entity na nejvyšší úrovni:
 
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/catalog/CreateEntitySchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/CreateEntitySchemaMutation.cs</SourceClass></LS>**
@@ -193,8 +191,6 @@ V rámci `ModifyEntitySchemaMutation` můžete použít mutace:
 
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/entity/ModifyEntitySchemaDescriptionMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Entities/ModifyEntitySchemaDescriptionMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/entity/ModifyEntitySchemaDeprecationNoticeMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Entities/ModifyEntitySchemaDeprecationNoticeMutation.cs</SourceClass></LS>**
-
-</LS>
 
 <LS to="j,c">
 Schéma entity popisuje rozhraní
@@ -379,12 +375,9 @@ Atributy bez příznaků `filterable`, `sortable` a `unique` nezabírají opera�
 Pro atribut s indexem pro filtrování můžete zapnout [akcelerátor filtrování](#akcelerátory-filtrování). Zrychlí
 vyhodnocení některých omezení, ale zabere víc paměti a přidá práci při zápisu.
 
-<LS to="j,e,r,g">
-
 Příznak `localized` ve schématu říká, že se atribut vztahuje ke konkrétnímu jazykovému a regionálnímu nastavení
 <LS to="j,e,r,g">[locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html)</LS>
 <LS to="c">[locale](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.cultureinfo)</LS>.
-</LS>
 
 Schéma atributu můžete označit jako *zastaralé*. Označení se promítne do generované dokumentace webového API.
 
