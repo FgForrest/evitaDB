@@ -5,7 +5,7 @@ date: '1.3.2023'
 author: Bc. Tomáš Pozler
 proofreading: done
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '79ac57258170c4a3d736a6494e5b757720cd600b'
 ---
 <UsedTerms>
     <h4>Použité pojmy</h4>
@@ -81,21 +81,6 @@ kteří svou identitu prokážou <Term name="certificate">certifikátem</Term> v
 Certifikát vytvoříme nástrojem [OpenSSL](https://www.openssl.org/). Najdete ho předinstalovaný v mnoha
 distribucích Linuxu i v novějších verzích macOS. Ve Windows ho musíte stáhnout a nainstalovat.
 
-<LS to="jscript">
-
-<Note type="info">
-Pokud se potřebujete připojit na server, který poskytuje samopodepsaný certifikát z Node.js aplikace, je třeba nastavit
-proměnnou `NODE_TLS_REJECT_UNAUTHORIZED` na hodnotu `0`. Toto nastavení však způsobí, že Node.JS vypíše varovnou hlášku:
-
-```plain
-Setting the NODE_TLS_REJECT_UNAUTHORIZED environment variable to '0' makes TLS connections and HTTPS requests insecure
-by disabling certificate verification.
-```
-
-</Note>
-
-</LS>
-
 #### Vytvoření certifikační autority
 
 Pro vytvoření <Term name="certificate authority">certifikační autority</Term> spusťte následující příkaz:
@@ -110,6 +95,18 @@ openssl req -x509 \
 
 Příkaz vytvoří <Term name="certificate">certifikát</Term> `rootCA.crt` a <Term name="private key">soukromý klíč</Term> `rootCA.key` pro
 <Term name="certificate authority">certifikační autoritu</Term>. Po potvrzení budete muset zadat heslo.
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Jak v Node.js nastavit důvěru ve vlastní certifikační autoritu
+</NoteTitle>
+
+Aby aplikace v Node.js důvěřovala certifikátům podepsaným touto autoritou, nastavte před spuštěním aplikace
+proměnnou prostředí [`NODE_EXTRA_CA_CERTS`](https://nodejs.org/api/cli.html#node_extra_ca_certsfile)
+na absolutní cestu k souboru `rootCA.crt`. Ověřování certifikátů TLS tak zůstane zapnuté.
+</Note>
 
 <Note type="warning">
 Po spuštění příkazů v krocích 1 a 2 musíte zadat heslo. Pokud chcete uložit soukromý klíč bez šifrování,
