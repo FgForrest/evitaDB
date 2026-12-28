@@ -2,6 +2,7 @@
 title: Vydání 2026.3 snižuje spotřebu paměti a usnadňuje provoz evitaDB
 perex: |
   evitaDB 2026.3 je posledním letošním vydáním a jeho hlavním tématem je paměť. Měření celých produkčních katalogů nám ukázalo, že malá pevná režie na každý index, která je na malých datových sadách zanedbatelná, v produkci dohromady zabere o dva řády víc paměti. Největší z těchto nákladů jsme odstraňovali jeden po druhém: pole v listech B+ stromů nyní rostou s obsahem, oddíly s jediným vlastníkem ukládáme jako kompaktní řádky a paměť šetří i několik menších změn. Vydání dále zrychluje bitmapové operace pomocí instrukcí SIMD na Javě 21, přidává index pro rychlé vyhledávání podřetězců a umožňuje vrátit katalog k dřívější verzi. Zálohy a správa databázového stroje jsou nově dostupné přes REST a GraphQL a nové statistiky ukazují, kolik který index stojí a jak často ho dotazy používají.
+category: release
 date: '14.12.2026'
 author: 'Ing. Jan Novotný'
 motive: ../en/assets/images/27-memory-focused-release.png

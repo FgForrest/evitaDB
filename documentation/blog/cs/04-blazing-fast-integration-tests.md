@@ -1,11 +1,12 @@
 ---
 title: Tisíce integračních testů za méně než 30 sekund? Ano, je to možné.
 perex: Rychlý testovací balík je klíčovým aspektem, který motivuje vývojáře psát více testů a spouštět je častěji. Ideální testovací balík by měl skončit během několika sekund nebo v řádu jednotek minut.
+category: tooling
 date: '25.3.2023'
 author: Ing. Jan Novotný
 motive: ../en/assets/images/04-blazing-fast-integration-tests.png
 proofreading: needed
-commit: 80ec61cdfa78cd32beebeb38b327e3fe1374c462
+commit: 5d364c31e78116ab2c31b2767329016e6aff8045
 ---
 Tento požadavek je snadno splněn pomocí čistých jednotkových testů, které nijak neinteragují s prostředím. Když však testy zahrnují komunikaci s externím systémem, například databází, je tuto podmínku často nemožné udržet. Než budete číst dál, zeptejte se sami sebe: jak dlouho běží vaše integrační testy?
 

@@ -3,6 +3,7 @@ title: Thousands integrations tests under 30 seconds? Yes, you can.
 perex: |
     A fast test suite is a critical aspect that motivates developers to write more tests and run the suite frequently. 
     The ideal test suite should finish in a matter of seconds or low units of minutes.
+category: tooling
 date: '25.3.2023'
 author: 'Ing. Jan Novotný'
 motive: assets/images/04-blazing-fast-integration-tests.png

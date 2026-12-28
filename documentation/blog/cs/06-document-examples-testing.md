@@ -1,11 +1,12 @@
 ---
 title: Validace příkladů v dokumentaci pomocí JUnit 5 a JShell
 perex: Dokumentace na webu evitaDB neustále roste. Čím více příkladů přidáváme, tím více se obáváme, že zastarají nebo přestanou fungovat. Jak zkrotit tuto bestii stovek příkladů?
+category: tooling
 date: '21.5.2023'
 author: Jan Novotný
 motive: ../en/assets/images/06-document-examples-testing.png
 proofreading: needed
-commit: 80ec61cdfa78cd32beebeb38b327e3fe1374c462
+commit: 5d364c31e78116ab2c31b2767329016e6aff8045
 ---
 Protože evitaDB je postavena na platformě Java, má všechny výhody i nevýhody Javy. Java je staticky typovaný a kompilovaný jazyk. Než můžete spustit kus kódu, musíte jej zkompilovat a načíst do class loaderu. Naše ukázky kódu jsou roztroušeny v různých MarkDown souborech – někdy jsou vložené přímo, jindy odkazují na samostatný soubor v repozitáři. Zpočátku jsme si mysleli, že neexistuje jednoduchý způsob, jak ověřit platnost a konzistenci ukázek kódu v dokumentaci. Prvotní úvahy byly napsat vlastní Maven plugin, který by generoval testovací kód, zabalil ukázky do Java šablony, zkompiloval je pomocí Javac a poté je spustil jako součást naší testovací sady.
 

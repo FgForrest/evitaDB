@@ -3,6 +3,7 @@ title: evitaLab after 6 months
 perex: |
   evitaLab is still being actively developed alongside evitaDB and there are many new features that are worth mentioning.
   There are features for learning evitaDB as well as for debugging data.
+category: evitalab
 date: '26.1.2024'
 author: 'Lukáš Hornych'
 motive: assets/images/12-evitalab-after-6-months.png

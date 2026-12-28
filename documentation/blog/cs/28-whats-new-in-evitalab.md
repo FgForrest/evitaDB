@@ -2,6 +2,7 @@
 title: Co je nového v evitaLab
 perex: |
   Na začátku roku jsme v evitaLab představili audit log. Od té doby jsme přidali konzoli pro REST API, vizualizaci telemetrie dotazů a přehled katalogu, ze kterého můžete katalog vrátit k dřívější verzi. Symboly teď můžete vyhledávat v celé aplikaci a katalogy i schémata se automaticky aktualizují podle změn na serveru. V článku projdeme všechny novinky včetně drobností, které usnadňují každodenní práci s evitaDB.
+category: evitalab
 date: '18.12.2026'
 author: 'Lukáš Hornych'
 motive: ../en/assets/images/28-whats-new-in-evitalab.png
