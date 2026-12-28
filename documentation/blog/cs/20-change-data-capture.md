@@ -8,7 +8,7 @@ date: '1.11.2025'
 author: 'Jan Novotný, Lukáš Hornych'
 motive: ../en/assets/images/20-change-data-capture.png
 proofreading: 'done'
-commit: 5d364c31e78116ab2c31b2767329016e6aff8045
+commit: 4b918981be23eae03c383ff508613eae4df54585
 ---
 
 Change Data Capture (CDC) je v podstatě filtrovaný stream logických operací čtených z Write-Ahead Logu (WAL) databáze. Když zapíšete změny do databáze, tyto změny jsou nejprve zapsány do WAL, než jsou aplikovány na skutečný sdílený stav databáze a její datové soubory. To zajišťuje, že v případě pádu nebo selhání může databáze stále aplikovat všechny transakce, které byly potvrzeny jako trvalé.
@@ -103,7 +103,7 @@ Zpracování backpressure je implementováno pomocí mechanismů řízení toku 
 
 ### REST implementace
 
-Naše REST API je implementováno podobně jako GraphQL API. OpenAPI specifikace však přímo nespecifikuje žádný standard pro real-time update API, ani není možné jej dokumentovat v rámci základní OpenAPI specifikace. Proto jsme se rozhodli vytvořit [vlastní WebSocket specifikaci](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md) založenou na protokolu [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md). Ačkoli nám základní OpenAPI specifikace neumožňuje přímo dokumentovat vlastní protokol, prozatím jsme zahrnuli CDC typy do OpenAPI specifikace, aby existoval alespoň nějaký základ pro vývojáře klientů (např. mutační objekty, CDC objekty událostí atd.).
+Naše REST API je implementováno podobně jako GraphQL API. OpenAPI specifikace však přímo nespecifikuje žádný standard pro real-time update API, ani není možné jej dokumentovat v rámci základní OpenAPI specifikace. Proto jsme se rozhodli vytvořit [vlastní WebSocket specifikaci](/documentation/user/en/use/connectors/websocket-protocol.md) založenou na protokolu [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md). Ačkoli nám základní OpenAPI specifikace neumožňuje přímo dokumentovat vlastní protokol, prozatím jsme zahrnuli CDC typy do OpenAPI specifikace, aby existoval alespoň nějaký základ pro vývojáře klientů (např. mutační objekty, CDC objekty událostí atd.).
 
 Pod pokličkou je WebSocket stream od klienta přeložen na Java Flow API stream pro příjem událostí z enginu. Když klient otevře WebSocket stream se subscription, požaduje nový publisher s CDC streamem z evitaDB enginu, který odesílá všechny budoucí události zpět přes WebSocket stream klientovi.
 
