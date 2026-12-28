@@ -8,7 +8,7 @@ preferredLang: evitaql
 translated: 'true'
 commit: '3d21b4294f6d14152a267beab6f0488c1187e991'
 ---
-![Příklad filtrování podle faset](../../../en/query/requirements/assets/facet-filtering.png "Facet filter example")
+![Příklad filtrování podle faset](../../../en/query/requirements/assets/facet-filtering.png "Příklad filtrování podle faset")
 
 Při vyhledávání podle referencí (faset) je důležité, aby se uživatelé vyhnuli kombinacím, které nevrátí žádné výsledky. Uživatelské rozhraní může postupně omezovat možnosti, které vzhledem k dosavadnímu výběru nedávají smysl, a hned ukazovat, o kolik výsledků přibude nebo ubude po výběru další možnosti.
 
@@ -20,17 +20,17 @@ Pokud je možností hodně, hodí se vyhledávací pole nebo intervalový posuvn
 
 Jak se souhrn referencí počítá, si můžete vyzkoušet na záložce s vizualizací v [evitaLab](https://demo.evitadb.io):
 
-![Vizualizace souhrnu referencí v konzoli evitaLab](../../../en/query/requirements/assets/facet-visualization.png "Reference summary visualization in the evitaLab console")
+![Vizualizace souhrnu referencí v konzoli evitaLab](../../../en/query/requirements/assets/facet-visualization.png "Vizualizace souhrnu referencí v konzoli evitaLab")
 
 Vizualizace odráží strukturu samotného souhrnu:
 
 | Ikona                                                                                         | Význam                                                                                                                                                                                                                 |
 |-----------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | ![Reference](../../../en/query/requirements/assets/link-variant-custom.png)                                                  | Na nejvyšší úrovni vidíte reference, označené ikonou řetězu.                                                                                                                                                          |
-| ![Reference group](../../../en/query/requirements/assets/format-list-group-custom.png)                                       | Pod nimi jsou skupiny nalezené uvnitř těchto referencí, označené ikonou skupiny, a pod skupinami jsou jednotlivé referenční možnosti.                                           |
-| ![Results matching the option](../../../en/query/requirements/assets/counter-custom.png)                                     | Počet vrácených entit, které odpovídají této referenční možnosti, když uživatel nemá vybránu žádnou jinou možnost (tj. [`userFilter`](../filtering/behavioral.md#uživatelský-filtr) je prázdný). |
-| ![Current number of results / difference when selected](../../../en/query/requirements/assets/set-right-custom.png)          | Aktuální počet entit odpovídajících filtračním omezením; lomítko odděluje tento počet od rozdílu v počtu výsledků, pokud by byla tato možnost přidána do uživatelského filtru.   |
-| ![Total number of results with this option selected](../../../en/query/requirements/assets/set-all-custom.png)               | Celkový počet entit, které by výsledek obsahoval, pokud by byla tato možnost vybrána (tj. velikost datové sady, která této možnosti odpovídá).                                  |
+| ![Skupina referencí](../../../en/query/requirements/assets/format-list-group-custom.png)                                       | Pod nimi jsou skupiny nalezené uvnitř těchto referencí, označené ikonou skupiny, a pod skupinami jsou jednotlivé referenční možnosti.                                           |
+| ![Počet výsledků odpovídajících dané možnosti](../../../en/query/requirements/assets/counter-custom.png)                                     | Počet vrácených entit, které odpovídají této referenční možnosti, když uživatel nemá vybránu žádnou jinou možnost (tj. [`userFilter`](../filtering/behavioral.md#uživatelský-filtr) je prázdný). |
+| ![Aktuální počet výsledků / změna po výběru možnosti](../../../en/query/requirements/assets/set-right-custom.png)          | Aktuální počet entit odpovídajících filtračním omezením; lomítko odděluje tento počet od rozdílu v počtu výsledků, pokud by byla tato možnost přidána do uživatelského filtru.   |
+| ![Celkový počet výsledků po výběru možnosti](../../../en/query/requirements/assets/set-all-custom.png)               | Celkový počet entit, které by výsledek obsahoval, pokud by byla tato možnost vybrána (tj. velikost datové sady, která této možnosti odpovídá).                                  |
 
 ### Výchozí pravidla výpočtu referencí
 
