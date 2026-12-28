@@ -181,6 +181,7 @@ import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTa
 import static io.evitadb.api.requestResponse.schema.OrderBehaviour.NULLS_LAST;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.asciiFolding;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.lowercase;
+import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.removeCharacters;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence.Role.NEGATED;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence.Role.SEGMENT_PREDICATE;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.EXPLAINED_ENTITIES;
@@ -214,6 +215,24 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 	void createDataSet(@Nonnull Evita evita) {
 		FulltextRankingFixtures.defineRankingExplanation(evita, TEST_CATALOG);
 		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.getCatalogSchema().openForWrite()
+				.withFulltextAnalyzer("joined", a -> a.text(removeCharacters("-")).words(lowercase()))
+				.updateVia(session);
+			session.defineEntitySchema("SplitReferenceText").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("name", String.class, attr -> attr.localized())
+				.withReferenceTo("r", "Tag", Cardinality.ZERO_OR_MORE,
+					ref -> ref.indexedForFilteringInScope(LIVE, ARCHIVED)
+						.withAttribute("text", String.class, a -> a.localized().nullable()
+							.searchable().analyzer("joined"))
+						.withAttribute("alt", String.class, a -> a.localized().nullable().searchableInScope(ARCHIVED)))
+				.updateVia(session);
+			for (final int pk : new int[]{1, 2}) {
+				session.upsertEntity(session.createNewEntity("SplitReferenceText", pk)
+					.setAttribute("name", Locale.ENGLISH, "live")
+					.setReference("r", pk, row -> row.setAttribute(
+						"text", Locale.ENGLISH, pk == 1 ? "brightwinter" : "bright winter"
+					)));
+			}
 			session.defineEntitySchema("LinkedTarget").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
 				.withAttribute("name", String.class, attr -> attr.localized().searchable())
 				.updateVia(session);
@@ -2911,6 +2930,35 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 					withRankingFixtureTelemetry(pageQuery, textRanking()), EntityReference.class
 				).getRecordData());
 			}
+		}
+
+		/**
+		 * The LIVE analyzer joins the words. Including ARCHIVED changes the common split to two words,
+		 * so the two visits to LIVE must each score the owner matched by their own preparation.
+		 */
+		@Test
+		@Tag(REFERENCE)
+		@UseDataSet(DATASET)
+		@DisplayName("Scores both direct reference preparations in either branch order")
+		void shouldKeepDirectScoresWhenOwnerScopesChangeTheSplit(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final FilterConstraint target = referenceHaving("r", textMatches("bright-winter "));
+				final FilterConstraint narrow = inScope(LIVE, target);
+				for (final FilterConstraint filter : List.of(or(narrow, target), or(target, narrow))) {
+					final Query query = query(collection("SplitReferenceText"),
+						filterBy(scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), filter),
+						orderBy(relevanceText()));
+					assertReferencePages(session, query);
+					final OrderingOccurrence order = rankingPlan(evita, session, query).getOrderingOccurrences()
+						.getFirst();
+					assertEquals(1, order.accessors().length);
+					assertArrayEquals(new int[]{0, 1}, order.slotOccurrenceIds()[0]);
+					final long[] scores = order.accessors()[0].getFulltextScores(new int[]{1, 2}, order.weights())
+						.composites();
+					assertTrue(scores[0] != 0 && scores[1] != 0);
+					assertRankingDemandParity(evita, session, query);
+				}
+			});
 		}
 
 		/**

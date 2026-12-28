@@ -36,9 +36,9 @@ import java.util.Map;
 /**
  * Scores a direct reference text place with reference-attribute union impacts, masked to owners matched by
  * positive occurrences. Odd negation depth contributes no owners; double negation contributes normally.
- * Several visited partitions accumulate one mask. The shared union retains reference attribute schema defaults;
- * each scoring request supplies its ordering's overrides. This source applies no referenced-entity factor and
- * never truncates the candidate array.
+ * Partitions sharing a preparation accumulate one mask. The shared union retains reference attribute schema
+ * defaults. Each scoring request supplies its ordering's overrides. This source applies no referenced-entity
+ * factor and never truncates the candidate array.
  */
 public final class ReferenceFulltextScoreAccessor implements FulltextScoreAccessor {
 	/** Shared rank-time preparation, hidden from the formula tree. */
@@ -71,11 +71,17 @@ public final class ReferenceFulltextScoreAccessor implements FulltextScoreAccess
 	}
 
 	/**
-	 * Merges another registration of this same place and scope without amplifying its strength.
-	 * @param other another visit to rows of the same place
+	 * Accumulates row matches only when both masks are scored by the same memoized union formula.
+	 *
+	 * @param other another visit to rows of the same place and scope
+	 * @return true if the masks were merged, false if the caller must keep both preparations for scoring
 	 */
-	public void merge(@Nonnull ReferenceFulltextScoreAccessor other) {
+	public boolean tryMerge(@Nonnull ReferenceFulltextScoreAccessor other) {
+		if (this.union != other.union) {
+			return false;
+		}
 		include(other.matches);
+		return true;
 	}
 
 	@Override

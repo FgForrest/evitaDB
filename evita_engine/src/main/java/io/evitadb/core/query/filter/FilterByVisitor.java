@@ -974,7 +974,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 
 	/**
 	 * Registers already-owner-space scores of a direct reference text place, outside membership memoization.
-	 * Equal constraints share a place; repeated row visits in one scope accumulate their positive masks.
+	 * Equal constraints share a place. Only visits sharing the same union preparation can accumulate positive
+	 * masks. Distinct preparations can split the same query differently even within one scope.
 	 * @param origin direct text constraint compared by structural equality
 	 * @param scope owner scope of the union impacts and matched rows
 	 * @param accessor masked reference-attribute score source with its own search weights
@@ -991,8 +992,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		final boolean bindScorer = contributesOwners && this.textMatchesOccurrenceBinder != null;
 		for (final ReferencedFulltextScores registered : this.referencedFulltextScores) {
 			if (registered.place().equals(place) && registered.scope().contains(scope) &&
-				registered.accessor() instanceof ReferenceFulltextScoreAccessor direct) {
-				direct.merge(accessor);
+				registered.accessor() instanceof ReferenceFulltextScoreAccessor direct && direct.tryMerge(accessor)) {
 				if (bindScorer) {
 					this.textMatchesOccurrenceBinder.bindDirectScorer(registered.place(), scope, direct);
 				}
