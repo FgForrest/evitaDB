@@ -203,8 +203,9 @@ public interface ReferenceSummaryDescriptor {
 		PropertyDescriptor HAS_SENSE = PropertyDescriptor.builder()
 			.name("hasSense")
 			.description("""
-				Selection has sense - TRUE if there is at least one entity still present in the result if the query is
-				altered by adding this facet to filtering constraint.
+				False if adding the facet leaves no matches. Otherwise, true if the match count changes
+				or at least one entity matches with this facet selected alone in each of its groups,
+				keeping all other filters in place.
 				""")
 			.type(nonNull(Boolean.class))
 			.build();
@@ -213,9 +214,8 @@ public interface ReferenceSummaryDescriptor {
 		ObjectDescriptor THIS = ObjectDescriptor.builder()
 			.name("FacetRequestImpact")
 			.description("""
-				 This DTO contains information about the impact of adding respective facet into the filtering constraint. This
-				 would lead to expanding or shrinking the result response in certain way, that is described in this DTO.
-				 This implementation contains only the bare difference and the match count.
+				Predicts the match count, the change in that count and whether selecting the facet makes sense
+				with the current filters.
 				""")
 			.staticProperties(List.of(DIFFERENCE, MATCH_COUNT, HAS_SENSE))
 			.build();

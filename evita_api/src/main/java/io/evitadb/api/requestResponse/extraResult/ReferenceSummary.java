@@ -368,17 +368,13 @@ public class ReferenceSummary implements EvitaResponseExtraResult, PrettyPrintab
 	}
 
 	/**
-	 * This DTO contains information about the impact of adding respective facet into the filtering query. This
-	 * would lead to expanding or shrinking the result response in certain way, that is described in this DTO.
-	 * This implementation contains only the bare difference and the match count.
+	 * Predicts how adding a facet to the current filter affects the result.
 	 *
-	 * @param difference Projected number of entities that are added or removed from result if the query is altered by adding this
-	 *                   facet to filtering query in comparison to current result.
-	 * @param matchCount Projected number of filtered entities if the query is altered by adding this facet to filtering query.
-	 * @param hasSense   Selection has sense - TRUE if there is at least one entity still present in the result if
-	 *                   the query is altered by adding this facet to filtering query. In case of OR relation between
-	 *                   facets it's also true only if there is at least one entity present in the result when all other
-	 *                   facets in the same group are removed and only this facet is requested.
+	 * @param difference Projected match count minus the current match count.
+	 * @param matchCount Number of entities that would match after adding the facet.
+	 * @param hasSense   {@code false} if adding the facet leaves no matches. Otherwise, {@code true} if the
+	 *                   match count changes or at least one entity matches with this facet selected alone
+	 *                   in each of its groups, keeping all other filters in place.
 	 */
 	public record RequestImpact(int difference, int matchCount, boolean hasSense) implements Serializable {
 		@Serial private static final long serialVersionUID = 8332603848272953977L;
