@@ -196,8 +196,6 @@ Entity schema can be made *deprecated*, which will be propagated to generated we
 ##### List of mutations related to entity type
 </NoteTitle>
 
-<LS to="j,e,r,g">
-
 Top-level entity mutations:
 
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/catalog/CreateEntitySchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/CreateEntitySchemaMutation.cs</SourceClass></LS>**
@@ -209,8 +207,6 @@ Within `ModifyEntitySchemaMutation` you can use mutations:
 
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/entity/ModifyEntitySchemaDescriptionMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Entities/ModifyEntitySchemaDescriptionMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/entity/ModifyEntitySchemaDeprecationNoticeMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Entities/ModifyEntitySchemaDeprecationNoticeMutation.cs</SourceClass></LS>**
-
-</LS>
 
 <LS to="j,c">
 The entity schema is described by:
@@ -402,12 +398,9 @@ unique attribute. Attributes that are neither `filterable` / `sortable` / `uniqu
 
 An attribute carrying a filter index may additionally opt in to a [filter accelerator](#filter-accelerators), which buys faster answers to certain constraints for extra memory and extra write-path work.
 
-<LS to="j,e,r,g">
-
 Attribute schema can be marked as `localized`, meaning that it only makes sense in a specific
 <LS to="j,e,r,g">[locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html)</LS>
 <LS to="c">[locale](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.cultureinfo)</LS>.
-</LS>
 
 Attribute schema can be made *deprecated*, which will be propagated to generated web API documentation.
 
