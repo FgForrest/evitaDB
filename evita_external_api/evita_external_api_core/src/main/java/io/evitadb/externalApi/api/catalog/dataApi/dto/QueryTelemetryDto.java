@@ -94,7 +94,39 @@ public record QueryTelemetryDto(@Nonnull String operation,
                                 @Nullable String startedAt) {
 
 	/**
-	 * Creates a telemetry node without ranking or entity records using the original constructor signature.
+	 * Creates a telemetry node with the original public signature from before text explanations.
+	 *
+	 * @param operation query phase this node represents
+	 * @param start nanosecond offset from the start of the root node
+	 * @param steps child phases
+	 * @param arguments descriptions of the work performed
+	 * @param spentTime duration in nanoseconds, including child phases
+	 * @param formattedSpentTime human-readable duration
+	 * @param selfTime duration in nanoseconds spent outside the child phases
+	 * @param formattedSelfTime human-readable duration spent outside the child phases
+	 * @param metrics recorded measurements, or null when absent
+	 * @param plan formula plan, or null when absent
+	 * @param startedAt wall-clock start on the root node, or null on other nodes
+	 */
+	public QueryTelemetryDto(
+		@Nonnull String operation,
+		long start,
+		@Nonnull List<QueryTelemetryDto> steps,
+		@Nonnull List<String> arguments,
+		long spentTime,
+		@Nonnull String formattedSpentTime,
+		long selfTime,
+		@Nonnull String formattedSelfTime,
+		@Nullable QueryTelemetryMetricsDto metrics,
+		@Nullable FormulaPlanDto plan,
+		@Nullable String startedAt
+	) {
+		this(operation, start, steps, arguments, spentTime, formattedSpentTime, selfTime, formattedSelfTime,
+			metrics, plan, null, null, null, startedAt);
+	}
+
+	/**
+	 * Creates a telemetry node without ranking or entity records.
 	 *
 	 * @param operation query phase this node represents
 	 * @param start nanosecond offset from the start of the root node

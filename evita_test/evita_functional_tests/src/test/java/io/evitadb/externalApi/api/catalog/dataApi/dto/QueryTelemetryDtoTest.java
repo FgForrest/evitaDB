@@ -77,6 +77,24 @@ class QueryTelemetryDtoTest {
 	 */
 	private static final long BASE_NANO_TIME = 987_654_321_000L;
 
+	/** Checks the exact JVM descriptor used by clients compiled before text explanations were added. */
+	@Test
+	@Tag(FULLTEXT)
+	@DisplayName("Clients compiled against the original telemetry constructor can still create a node")
+	void shouldPreserveOriginalConstructor() throws ReflectiveOperationException {
+		final String startedAt = "2026-01-01T10:00:00Z";
+		final QueryTelemetryDto node = QueryTelemetryDto.class.getConstructor(
+			String.class, long.class, List.class, List.class, long.class, String.class, long.class, String.class,
+			QueryTelemetryMetricsDto.class, FormulaPlanDto.class, String.class
+		).newInstance("OVERALL", 0L, List.of(), List.of("query"), 42L, "42 ns", 21L, "21 ns", null, null, startedAt);
+		assertEquals(startedAt, node.startedAt());
+		assertEquals(List.of("query"), node.arguments());
+		assertEquals(21L, node.selfTime());
+		assertNull(node.textMatching());
+		assertNull(node.textRanking());
+		assertNull(node.explainedEntities());
+	}
+
 	/**
 	 * The core property, asserted at every depth of the tree at once. The fourth level is what makes it more than a
 	 * spot check: a conversion that normalized against the immediate parent instead of the root would still produce
