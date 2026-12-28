@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '0ab841a7baabfd773b73979fa8915b23035fc2bc'
+commit: '3081ea7579f746b7c43c2945d09c3e547bb3ca82'
 ---
 ## Typ ceny
 
@@ -138,7 +138,7 @@ defaultAccompanyingPriceLists(
     </dd>
 </dl>
 
-Požadavek <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/DefaultAccompanyingPriceLists.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/DefaultAccompanyingPrice.cs</SourceClass></LS>
+Požadavek <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/DefaultAccompanyingPriceLists.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/DefaultAccompanyingPriceLists.cs</SourceClass></LS>
 nastavuje v rámci dotazu prioritu ceníků pro požadavky [`accompanyingPriceContent`](fetching.md#načítání-doprovodných-cen),
 které neuvádějí vlastní pořadí ceníků. Nastavte jej na nejvyšší úrovni dotazu, abyste mohli stejné pořadí použít
 i ve vnořených požadavcích [`entityFetch`](fetching.md#entity-fetch).

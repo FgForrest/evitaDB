@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '3081ea7579f746b7c43c2945d09c3e547bb3ca82'
 ---
 **Funkce se stále vyvíjejí**
 
@@ -23,7 +23,7 @@ Výchozí konfiguraci Logbacku můžete nahradit vlastním souborem `logback.xml
 můžete například předat jako argument JVM `logback.configurationFile=/path/to/logback.xml`.
 
 Výchozí konfiguraci Logbacku najdete v repozitáři na GitHubu:
-<SourceClass>https://github.com/FgForrest/evitaDB/blob/dev/evita_server/src/main/resources/META-INF/logback.xml</SourceClass>
+<SourceClass>evita_server/src/main/resources/META-INF/logback.xml</SourceClass>
 
 ### Přístupový log
 

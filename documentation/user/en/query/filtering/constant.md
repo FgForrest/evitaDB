@@ -89,7 +89,7 @@ scope(
 </dl>
 
 The `scope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/EntityScope.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/Queries/Filtering/Scope.cs</SourceClass></LS>) filtering allows you to specify
+<LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/EntityScope.cs</SourceClass></LS>) filtering allows you to specify
 the scope in which the result is searched. Two scopes are available:
 
 - `LIVE` - the default scope, which searches the live data for the result

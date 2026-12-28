@@ -5,7 +5,7 @@ date: '20.10.2023'
 author: Jan Novotný
 motive: ../en/assets/images/08-testable-documentation.png
 proofreading: done
-commit: f640dfcd764f7ef87a771ce62b6f437743278ace
+commit: 80ec61cdfa78cd32beebeb38b327e3fe1374c462
 ---
 Technická dokumentace psaná vývojáři evitaDB vyžaduje odlišný přístup než dokumentace psaná marketingovým nebo obchodním týmem. Vývojáři jsou úzce spojeni se svým integrovaným vývojovým prostředím (IDE) a chtějí, aby dokumentace byla blízko zdrojovému kódu, na kterém pracují, a byla s ním propojena. Nechtějí žádné okázalé editory ani trávit příliš času úpravou stylu – obyčejný MarkDown je pro ně obvykle nejlepší volbou. Chtějí mít dokumentaci ve stejném repozitáři jako zdrojový kód, aby mohli snadno vytvořit pull request a nechat si dokumentaci zkontrolovat kolegy. A také chtějí, aby dokumentace byla recenzována, aby měli jistotu, že je přesná a aktuální.
 
@@ -24,7 +24,7 @@ Dokumentace obsahuje mnoho ukázek kódu, které musíme udržovat aktuální, z
 ![Výběr jazyka](../en/assets/images/08-multilanguage.png "Language selector")
 
 V současnosti je počet ukázek více než 600 a stále roste. Bylo by velmi náročné udržovat všechny varianty ručně. Ve většině případů udržujeme pouze jednu verzi ukázky (obvykle evitaQL) a ostatní jsou generovány automaticky třídou 
-<SourceClass>evita_functional_tests/src/test/java/io/evitadb/documentation/UserDocumentationTest.java</SourceClass>. Kromě převodu ukázek tato třída provádí dotaz na [demo dataset](https://demo.evitadb.io) a zapisuje výsledek do dalšího MarkDown souboru – jako tabulku výsledků nebo JSON úryvek. Vygenerované soubory jsou pak zkomitovány do repozitáře spolu se zdrojovou ukázkou, mohou být zkontrolovány dalšími vývojáři a zobrazeny portálem dokumentace, pokud je vybrán konkrétní dialekt.
+<SourceClass>evita_test/evita_documentation_tests/src/test/java/io/evitadb/documentation/UserDocumentationTest.java</SourceClass>. Kromě převodu ukázek tato třída provádí dotaz na [demo dataset](https://demo.evitadb.io) a zapisuje výsledek do dalšího MarkDown souboru – jako tabulku výsledků nebo JSON úryvek. Vygenerované soubory jsou pak zkomitovány do repozitáře spolu se zdrojovou ukázkou, mohou být zkontrolovány dalšími vývojáři a zobrazeny portálem dokumentace, pokud je vybrán konkrétní dialekt.
 
 ## Testování a ověření
 
@@ -58,7 +58,7 @@ Všechny odkazy jsou navrženy tak, aby fungovaly v GitHub repozitáři evitaDB,
 
 ### C-Sharp klient
 
-C# klient žije v samostatném [repozitáři](https://github.com/FgForrest/evitaDB-C-Sharp-client) a má svůj vlastní CI/CD pipeline. Když tento pipeline projde, klient je publikován do NuGet repozitáře a je k dispozici ke stažení. CI/CD pipeline evitaDB stáhne nejnovější verzi klienta a použije ji ke spuštění C# ukázek na platformě Linux prostřednictvím naší JUnit rozšíření <SourceClass>evita_functional_tests/src/test/java/io/evitadb/documentation/csharp/CShell.java</SourceClass>. Klient je spuštěn v samostatném procesu a využíváme multiplatformní podporu .NET a jeho schopnost běžet na Linuxu. C# spustitelný soubor provádí ukázky nad [demo datasetem](https://demo.evitadb.io) a generuje MarkDown na standardní výstup, který je zachycen JUnit rozšířením a porovnán s očekávaným obsahem.
+C# klient žije v samostatném [repozitáři](https://github.com/FgForrest/evitaDB-C-Sharp-client) a má svůj vlastní CI/CD pipeline. Když tento pipeline projde, klient je publikován do NuGet repozitáře a je k dispozici ke stažení. CI/CD pipeline evitaDB stáhne nejnovější verzi klienta a použije ji ke spuštění C# ukázek na platformě Linux prostřednictvím naší JUnit rozšíření <SourceClass>evita_test/evita_documentation_tests/src/test/java/io/evitadb/documentation/csharp/CShell.java</SourceClass>. Klient je spuštěn v samostatném procesu a využíváme multiplatformní podporu .NET a jeho schopnost běžet na Linuxu. C# spustitelný soubor provádí ukázky nad [demo datasetem](https://demo.evitadb.io) a generuje MarkDown na standardní výstup, který je zachycen JUnit rozšířením a porovnán s očekávaným obsahem.
 
 ## Komponentový & aktivity pseudo-diagram
 
