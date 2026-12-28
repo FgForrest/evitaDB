@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: needed
 preferredLang: java
 translated: 'true'
-commit: dcf0391bf9f0d015db204c75b0c3963ac4abfec0
+commit: 6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0
 ---
 <LS to="j">
 API databázového stroje je dostupné z hlavního rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass>. Většina řídicích metod má dvě varianty. Asynchronní vrací <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/progress/Progress.java</SourceClass>, synchronní blokuje volající vlákno. Asynchronní metody mají v názvu příponu `WithProgress`.
@@ -76,7 +76,7 @@ Databázový stroj podporuje tyto řídicí operace:
 
 </LS>
 <LS to="g,r">
-Databázový stroj můžete řídit přes <LS to="g">[systémové API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS><LS to="r">[systémové API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS>.
+Databázový stroj můžete řídit přes <LS to="g">[systémové API](../connectors/graphql.md#instance-graphql-api)</LS><LS to="r">[systémové API](../connectors/rest.md#instance-rest-api)</LS>.
 Stejně jako v API pro Javu máte k dispozici blokující a asynchronní variantu. Blokující varianta čeká na dokončení operace a vrátí výsledný katalog. Asynchronní odpoví, jakmile databázový stroj operaci přijme, a vrátí identifikátor `progressId`. Pomocí `progressId` se pak můžete přihlásit k odběru průběhu a výsledku operace.
 
 <LS to="g">
@@ -187,7 +187,7 @@ Pokud operace hlásí verze, zpráva přes WebSocket i odpověď na dotaz uvád�
 </LS>
 
 První zpráva uvádí stav operace při přihlášení k odběru, další zprávy pak jeho změny. Pokud klient zpracovává zprávy pomaleji, než operace postupuje, některé mezilehlé hodnoty v procentech mohou ve streamu chybět. Po úspěchu server ukončí stream zprávou, v níž má `finished` hodnotu `true`. U operací, které hlásí verze, například při oživení, přejmenování nebo nahrazení katalogu, přidá výsledné hodnoty `catalogVersion` a `catalogSchemaVersion`. Při selhání stream končí chybou s popisem příčiny. Pokud se k odběru přihlásíte až po dokončení operace, server vám výsledek pošle, dokud ho ještě uchovává. Dobu a limit uchovávání určují nastavení
-[`engineMutationProgressRetentionInSeconds` a `engineMutationProgressRetentionLimit`](/documentation/user/en/operate/configure.md#server-configuration).
+[`engineMutationProgressRetentionInSeconds` a `engineMutationProgressRetentionLimit`](../../operate/configure.md#konfigurace-serveru).
 Server uchovává výsledky pouze v paměti. Po restartu už `progressId` nezná a stream skončí chybou. V takovém případě zjistěte stav přímo z katalogu.
 
 <Note type="warning">

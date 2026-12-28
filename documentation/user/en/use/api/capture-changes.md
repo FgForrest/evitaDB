@@ -126,7 +126,7 @@ The WebSocket URLs are the same as for the query/mutation requests.
 Send GraphQL queries and mutations over HTTP. The WebSocket endpoint accepts subscriptions only.
 Include an `Origin` header matching the server's HTTP(S) origin in the WebSocket handshake.
 
-Each [API instance](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) provides specific
+Each [API instance](../connectors/graphql.md#graphql-api-instances) provides specific
 subscriptions for the API instance domain (described below); however, all API instances provide certain CDC
 subscriptions.
 

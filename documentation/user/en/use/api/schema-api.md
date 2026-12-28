@@ -202,7 +202,7 @@ the schema definition.
 </Note>
 
 You can define a new catalog schema or update an existing one using the
-[catalog schema API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)
+[catalog schema API](../connectors/graphql.md#graphql-api-instances)
 at the `https://your-server:5555/gql/evita/schema` URL:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
@@ -241,7 +241,7 @@ the schema definition.
 </Note>
 
 You can define a new catalog schema or update an existing one using the
-[catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)
+[catalog API](../connectors/rest.md#rest-api-instances)
 at the `https://your-server:5555/rest/evita/schema` URL:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>

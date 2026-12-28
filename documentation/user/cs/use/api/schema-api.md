@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0'
 ---
 <LS to="j">
 
@@ -194,7 +194,7 @@ které potřebné mutace vygenerují.
 </Note>
 
 Schéma katalogu můžete vytvořit nebo aktualizovat přes
-[API pro schéma katalogu](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)
+[API pro schéma katalogu](../connectors/graphql.md#instance-graphql-api)
 na adrese `https://your-server:5555/gql/evita/schema`:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
@@ -232,7 +232,7 @@ s buildery schémat entit, které potřebné mutace vygenerují.
 </Note>
 
 Schéma katalogu můžete vytvořit nebo aktualizovat přes
-[API katalogu](/documentation/user/en/use/connectors/rest.md#rest-api-instances)
+[API katalogu](../connectors/rest.md#instance-rest-api)
 na adrese `https://your-server:5555/rest/evita/schema`:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>

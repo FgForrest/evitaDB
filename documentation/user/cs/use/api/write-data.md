@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0'
 ---
 
 <LS to="e">
@@ -54,8 +54,8 @@ Metoda <LS to="j">`goLiveAndClose`</LS><LS to="c">`GoLiveAndClose`</LS> nastaví
 <LS to="g,r">
 
 Nový katalog začíná ve stavu `WARMUP`. Do *transakčního* režimu ho přepnete ručně přes
-<LS to="g">[system API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS>
-<LS to="r">[system API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS>
+<LS to="g">[system API](../connectors/graphql.md#instance-graphql-api)</LS>
+<LS to="r">[system API](../connectors/rest.md#instance-rest-api)</LS>
 následujícím voláním:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
@@ -125,7 +125,7 @@ Při načtení existující entity z katalogu získáte objekt typu <LS to="java
 
 <LS to="g,r">
 
-V <LS to="g">GraphQL</LS><LS to="r">REST</LS> API vyplývá neměnnost z jeho návrhu. Objekty vrácené serverem můžete v klientské aplikaci upravit, ale tyto změny se na serveru neprojeví. Doporučujeme proto používat neměnný model i v klientovi, podobně jako v Java API. Data na serveru upravíte přes <LS to="g">[catalog data API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS><LS to="r">[catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS> ručním odesláním mutací s jednotlivými změnami. Použijte <LS to="g">mutaci GraphQL `updateCollectionName`</LS><LS to="r">endpoint REST pro úpravu dat</LS> vybrané [entity kolekce](/documentation/user/en/use/data-model.md#collection).
+V <LS to="g">GraphQL</LS><LS to="r">REST</LS> API vyplývá neměnnost z jeho návrhu. Objekty vrácené serverem můžete v klientské aplikaci upravit, ale tyto změny se na serveru neprojeví. Doporučujeme proto používat neměnný model i v klientovi, podobně jako v Java API. Data na serveru upravíte přes <LS to="g">[catalog data API](../connectors/graphql.md#instance-graphql-api)</LS><LS to="r">[catalog API](../connectors/rest.md#instance-rest-api)</LS> ručním odesláním mutací s jednotlivými změnami. Použijte <LS to="g">mutaci GraphQL `updateCollectionName`</LS><LS to="r">endpoint REST pro úpravu dat</LS> vybrané [entity kolekce](../data-model.md#kolekce).
 
 </LS>
 
@@ -406,12 +406,12 @@ Víme, že práce s mutacemi vyžaduje od klienta více úsilí. Mutace ale nab�
 
 <LS to="g">
 
-Novou entitu můžete vytvořit nebo aktualizovat existující pomocí [catalog data API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) na adrese `https://your-server:5555/gql/evita`. Toto API obsahuje GraphQL mutace `upsertCollectionName` pro každou [kolekci entit](/documentation/user/en/use/data-model.md#collection), přizpůsobené jejímu schématu ([schemas](/documentation/user/en/use/schema.md#entity)). Mutaci GraphQL předáte sadu mutací evitaDB, které určují změny entity. Pokud určíte, která data má API vrátit, můžete v témže požadavku získat i upravenou entitu.
+Novou entitu můžete vytvořit nebo aktualizovat existující pomocí [catalog data API](../connectors/graphql.md#instance-graphql-api) na adrese `https://your-server:5555/gql/evita`. Toto API obsahuje GraphQL mutace `upsertCollectionName` pro každou [kolekci entit](../data-model.md#kolekce), přizpůsobené jejímu schématu ([schemas](../schema.md#entita)). Mutaci GraphQL předáte sadu mutací evitaDB, které určují změny entity. Pokud určíte, která data má API vrátit, můžete v témže požadavku získat i upravenou entitu.
 
 </LS>
 <LS to="r">
 
-Novou entitu můžete vytvořit nebo aktualizovat existující pomocí [catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances) na endpointu kolekce, například `https://your-server:5555/test/evita/product` s HTTP metodou `PUT`. Endpoint odpovídá schématu dané kolekce ([schemas](/documentation/user/en/use/schema.md#entity)). Předáte mu sadu mutací evitaDB, které určují změny entity. Pokud přidáte požadavky na vrácená data, můžete v témže volání získat i upravenou entitu.
+Novou entitu můžete vytvořit nebo aktualizovat existující pomocí [catalog API](../connectors/rest.md#instance-rest-api) na endpointu kolekce, například `https://your-server:5555/test/evita/product` s HTTP metodou `PUT`. Endpoint odpovídá schématu dané kolekce ([schemas](../schema.md#entita)). Předáte mu sadu mutací evitaDB, které určují změny entity. Pokud přidáte požadavky na vrácená data, můžete v témže volání získat i upravenou entitu.
 
 </LS>
 

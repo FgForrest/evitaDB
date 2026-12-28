@@ -672,14 +672,14 @@ In the GraphQL API, the original evitaDB query is split into two places, each wi
 - query output fields
   - by defining output fields, i.e. the data structure to be returned, GraphQL API automatically translates requested fields into evitaDB requirements, so you don't have to specify them manually
 
-Each GraphQL query use some form of the syntax mentioned above. Each [entity collection](/documentation/user/en/use/data-model.md#collection)
+Each GraphQL query use some form of the syntax mentioned above. Each [entity collection](../data-model.md#collection)
 has the following GraphQL queries available:
 
 - `getCollectionName`
 - `listCollectionName`
 - `queryCollectionName`
 
-where the `CollectionName` would be the name of a concrete [entity collection](/documentation/user/en/use/data-model.md#collection), e.g. `queryProduct` or `queryCategory`.
+where the `CollectionName` would be the name of a concrete [entity collection](../data-model.md#collection), e.g. `queryProduct` or `queryCategory`.
 
 ### `get` queries
 
@@ -782,8 +782,8 @@ endpoints have the following URL forms:
 - `/rest/catalog-name/entity-collection/list`
 - `/rest/catalog-name/entity-collection/query`
 
-where the `catalog-name` would be the name of a concrete [catalog](/documentation/user/en/use/data-model.md#catalog), and the
-`entity-collection` would be the name of a concrete [entity collection](/documentation/user/en/use/data-model.md#collection),
+where the `catalog-name` would be the name of a concrete [catalog](../data-model.md#catalog), and the
+`entity-collection` would be the name of a concrete [entity collection](../data-model.md#collection),
 for example `/rest/evita/product/get` or `/rest/evita/category/query`.
 
 ### `get` queries

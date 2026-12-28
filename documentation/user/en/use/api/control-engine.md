@@ -76,7 +76,7 @@ The following operations are supported at the engine level:
 
 </LS>
 <LS to="g,r">
-The engine is controlled through the <LS to="g">[system API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS><LS to="r">[system API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS>.
+The engine is controlled through the <LS to="g">[system API](../connectors/graphql.md#graphql-api-instances)</LS><LS to="r">[system API](../connectors/rest.md#rest-api-instances)</LS>.
 Every operation comes in two flavors, the same as in the Java API: a blocking one, which waits until the operation
 finishes and returns the resulting catalog, and an asynchronous one, which returns as soon as the engine has accepted
 the operation, with a handle carrying the `progressId` of the operation. The `progressId` is then used to subscribe to
@@ -209,7 +209,7 @@ A successful operation ends the stream with a message with `finished` set to `tr
 `catalogVersion` and `catalogSchemaVersion` for operations that report them, such as making a catalog alive, renaming
 or replacing it), a failed one with an error carrying the failure. Subscribing after the operation has finished still
 delivers its outcome, as long as the server retains it - see the
-[`engineMutationProgressRetentionInSeconds` and `engineMutationProgressRetentionLimit`](/documentation/user/en/operate/configure.md#server-configuration)
+[`engineMutationProgressRetentionInSeconds` and `engineMutationProgressRetentionLimit`](../../operate/configure.md#server-configuration)
 settings. The outcomes are kept in memory only: after a restart of the server, the `progressId` is unknown and the
 stream ends with an error - read the state of the catalog instead.
 
