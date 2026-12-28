@@ -77,11 +77,11 @@ Tests were run on elastic machine running in docker on machine with:
 - 32 GB RAM of DDR-4
 - 35 GB of 512 GB SSD with SAS interface, read speed 1700 MB/s write speed 1540 MB/s
 
-Each test is repeatable by creating indexes in class <SourceClass>docs/research/en/nosql/spike_tests/src/test/java/io/evitadb/referential/experiment/ESSpikeTest.java</SourceClass> 
-with different shards in java module <SourceClass>docs/research/en/nosql/spike_tests/</SourceClass>.
+Each test is repeatable by creating indexes in class <SourceClass>documentation/research/en/nosql/spike_tests/src/test/java/io/evitadb/referential/experiment/ESSpikeTest.java</SourceClass>
+with different shards in java module <SourceClass>[spike_tests](https://github.com/FgForrest/evitaDB/tree/dev/documentation/research/en/nosql/spike_tests)</SourceClass>.
 This test allows you to generate data and inject data into ES (including specific number of records) 
 and also you can specify number of shards either in the test itself (recreates the index) or on Document annotation(only 
-in case it doesn't already exist) of general entity: <SourceClass>docs/research/en/nosql/spike_tests/src/main/java/io/evitadb/referential/nosql/model/Entity.java</SourceClass>.
+in case it doesn't already exist) of general entity: <SourceClass>documentation/research/en/nosql/spike_tests/src/main/java/io/evitadb/referential/nosql/model/Entity.java</SourceClass>.
 See [testing section](../thesis.md#testing) in general document
 
 | # of total records in thousands | # of shard | Query time |       Query       |
