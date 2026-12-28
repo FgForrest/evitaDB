@@ -1648,9 +1648,8 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	/**
 	 * Expands each group's alternatives only in its current field generations. A shared word leaves the query only
 	 * when every group with a current field drops its original and all of its parts. Groups without current fields do
-	 * not participate. A group drops
-	 * a word its chain removed, and a folded stop word no field holds - folded stop recognition is per group and is
-	 * suppressed by any corpus collision, including postings of retired fields. A dropped unfinished final word still
+	 * not participate. A group drops a word its chain removed and a folded stop word with no exact collision in
+	 * its selected current fields. Excluded and retired fields have no vote. A dropped unfinished final word still
 	 * stays while its fragment completes to a longer dictionary term, so that a stop word on the way to a longer word
 	 * can be finished; typo neighbours alone never keep it. A kept word with no expansion remains a word that matches
 	 * nothing.
@@ -1807,7 +1806,8 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			}
 			boolean kept = false;
 			for (int g = 0; g < groups.size(); g++) {
-				if (fieldIds.get(g).length == 0) {
+				final int[] selectedIds = fieldIds.get(g);
+				if (selectedIds.length == 0) {
 					continue;
 				}
 				final AnalyzedFieldGroup group = groups.get(g);
@@ -1826,7 +1826,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 					final boolean hasFragment = expansion.expandsUnfinishedWord(fragments, lastUnfinished);
 					// Stop recognition depends on exact corpus collisions, never on a fuzzy neighbour.
 					final boolean dropped = isDropped(group.analyzer(), word.surfaceForm(), alternatives.length == 0,
-						() -> isKnownToIndex(groupIndex, new QueryToken(word.surfaceForm(), alternatives)));
+						() -> isKnownToIndex(groupIndex, selectedIds, alternatives));
 					if (outcomes != null && dropped) {
 						outcomes[part] = alternatives.length == 0 ? WordOutcome.CHAIN_EMPTY : WordOutcome.STOP_WORD;
 					}
@@ -2477,16 +2477,18 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	}
 
 	/**
-	 * Returns whether the index holds any term of the token in any of its fields, searched or not, retired or not.
+	 * Tests exact alternatives only in the current fields selected for this analyzer group.
 	 *
-	 * @param fulltextIndex the fulltext index
-	 * @param token         the query token
-	 * @return true when some field holds some term of the token
+	 * @param fulltextIndex the group's index
+	 * @param fieldIds selected field IDs validated against the current fingerprint and length pivot
+	 * @param alternatives exact query terms before expansion
+	 * @return true when a selected field contains an exact alternative
 	 */
-	private static boolean isKnownToIndex(@Nonnull FulltextIndex fulltextIndex, @Nonnull QueryToken token) {
-		final int fieldCount = fulltextIndex.getFieldCount();
-		for (int fieldId = 0; fieldId < fieldCount; fieldId++) {
-			for (final String term : token.terms()) {
+	private static boolean isKnownToIndex(
+		@Nonnull FulltextIndex fulltextIndex, @Nonnull int[] fieldIds, @Nonnull String[] alternatives
+	) {
+		for (final int fieldId : fieldIds) {
+			for (final String term : alternatives) {
 				if (lookUpTerm(fulltextIndex, fieldId, term) != null) {
 					return true;
 				}

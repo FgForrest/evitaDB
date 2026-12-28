@@ -247,10 +247,21 @@ class FulltextTypoQueryFunctionalTest implements EvitaTestSupport {
 			matches("blackberry jako ", "title", 1);
 		}
 
-		/** A stop word typed without diacritics stays out of the query when only typo neighbours reach it. */
+		/** Only exact terms in selected fields can turn a folded stop word into a required query word. */
 		@Test
-		@DisplayName("Drops an unfinished folded stop word that only typo neighbours reach")
-		void shouldDropUnfinishedFoldedStopWordReachingOnlyTypos() {
+		@DisplayName("Ignores folded stop word collisions in an excluded field")
+		void shouldIgnoreStopWordCollisionWhenFieldIsExcluded() {
+			useAccentedStops();
+			put(1, "blackberry", "unused");
+			matches("blackberry kdyz ", "title", 1);
+			put(2, "blackberry", "kdyz");
+			matches("blackberry kdyz ", "title", 1, 2);
+			put(3, "blackberry kdyz", "unused");
+			matches("blackberry kdyz ", "title", 3);
+		}
+
+		/** The title's accented stop word folds to the ordinary term kdyz. */
+		private void useAccentedStops() {
 			FulltextTypoQueryFunctionalTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
 				session.getCatalogSchema().openForWrite()
 					.withFulltextResource("accentedStops", wordList("když"))
@@ -261,6 +272,13 @@ class FulltextTypoQueryFunctionalTest implements EvitaTestSupport {
 					.withAttribute("title", String.class, a -> a.localized().searchable().analyzer("accentedStop"))
 					.updateVia(session);
 			});
+		}
+
+		/** A stop word typed without diacritics stays out of the query when only typo neighbours reach it. */
+		@Test
+		@DisplayName("Drops an unfinished folded stop word that only typo neighbours reach")
+		void shouldDropUnfinishedFoldedStopWordReachingOnlyTypos() {
+			useAccentedStops();
 			put(1, "blackberry", "unused");
 			put(2, "blackberry kdys", "unused");
 			matches("blackberry kdyz", "title", 1, 2);

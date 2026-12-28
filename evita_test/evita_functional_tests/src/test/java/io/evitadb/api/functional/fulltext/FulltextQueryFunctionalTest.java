@@ -1016,9 +1016,13 @@ public class FulltextQueryFunctionalTest {
 					// `byt` is what the stop word `být` folds into, and the real word the apartment is named by
 					assertMatchesIn(session, CZECH, new int[]{13}, textMatches("byt"));
 					assertMatchesIn(session, CZECH, new int[]{13}, textMatches("prostorny byt"));
-					// held by the index, so not dropped even where the searched field lacks it
+					// Only the name holds "byt". Restricting the search to descriptions removes that collision.
+					assertMatchesIn(session, CZECH, new int[0], textMatches("skladem byt "));
 					assertMatchesIn(
-						session, CZECH, new int[0], textMatches("volny byt", inAttribute(ATTRIBUTE_DESCRIPTION))
+						session, CZECH, new int[]{1, 2}, textMatches("skladem byt ", inAttribute(ATTRIBUTE_DESCRIPTION))
+					);
+					assertMatchesIn(
+						session, CZECH, new int[]{13}, textMatches("volny byt", inAttribute(ATTRIBUTE_DESCRIPTION))
 					);
 					return null;
 				}
