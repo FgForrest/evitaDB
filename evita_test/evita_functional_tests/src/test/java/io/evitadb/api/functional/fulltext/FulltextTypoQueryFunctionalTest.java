@@ -322,6 +322,28 @@ class FulltextTypoQueryFunctionalTest implements EvitaTestSupport {
 	@Nested
 	@DisplayName("Surface lane query integration")
 	class SurfaceLane {
+		/** A shared stem must not import a spelling from a field outside the selector. */
+		@ParameterizedTest
+		@ValueSource(strings = {"runni", "runnign "})
+		@DisplayName("Requires a selected field to supply a prefix or typo spelling")
+		void shouldIsolateSurfaceSpellings(String fragment) {
+			FulltextTypoQueryFunctionalTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.getEntitySchemaOrThrowException("product").openForWrite()
+					.withAttribute("title", String.class, a -> a.analyzer("text"))
+					.withAttribute("brand", String.class, a -> a.analyzer("text")).updateVia(session);
+			});
+			put(1, "run", "running");
+			matches(fragment, "brand", 1);
+			matches(fragment, "title");
+			put(2, "running", "other");
+			matches(fragment, "title", 1, 2);
+			FulltextTypoQueryFunctionalTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.deleteEntity("product", 2);
+			});
+			matches(fragment, "title");
+			matches(fragment, "brand", 1);
+		}
+
 		/** A stem from the Czech lane is never looked up in the independent brand group. */
 		@Test
 		@DisplayName("Keeps Czech surface stems out of an unstemmed brand field")

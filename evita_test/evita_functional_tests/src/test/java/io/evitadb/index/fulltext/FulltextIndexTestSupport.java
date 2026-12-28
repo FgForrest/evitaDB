@@ -342,7 +342,7 @@ public final class FulltextIndexTestSupport {
 		for (final FulltextIndex.SurfaceFormPage page : pages) {
 			for (final String key : page.keys()) {
 				final String[] components = key.split("\0", -1);
-				assertEquals(4, components.length, "Surface keys have four framed components.");
+				assertEquals(5, components.length, "Surface keys include their field generations.");
 				if (components[0].equals(prefix)) {
 					final String folded = decodePersistedSurfaceComponent(components[1]);
 					final String stem = components[2].isEmpty() ? folded

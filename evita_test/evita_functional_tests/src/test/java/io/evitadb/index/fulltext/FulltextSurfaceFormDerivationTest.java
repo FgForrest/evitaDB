@@ -197,16 +197,48 @@ class FulltextSurfaceFormDerivationTest {
 			final FulltextIndex index = new FulltextIndex();
 			index.addValue(attribute("name"), 1, exactAnalyzer(), 25, null, "cafe");
 			final FulltextIndex.SurfaceFormPage page = index.collectChangedSurfaceFormPages().changedPages().getFirst();
-			assertArrayEquals(new String[]{"0000\0cafe\0\0"}, page.keys());
+			assertArrayEquals(new String[]{"0000\0cafe\0\0\0" + "0"}, page.keys());
 			assertEquals(List.of("cafe/cafe"),
 				FulltextSurfaceFormIndexTest.entriesExact(index, exactAnalyzer().fingerprint().wordPhase(), "cafe"));
 		}
+
+		/** A shared spelling outlives removal in one field, but only its remaining field may still expand it. */
+		@Test
+		@DisplayName("Retains the spelling counts of each field generation across a reload")
+		void shouldRestoreSurfaceOwners() {
+			final FulltextIndex index = new FulltextIndex();
+			final CompiledFulltextAnalyzer analyzer = exactAnalyzer();
+			final FulltextFieldKey name = attribute("name");
+			final FulltextFieldKey brand = attribute("brand");
+			index.addValue(name, 1, analyzer, 25, null, "coffee");
+			index.addValue(brand, 1, analyzer, 25, null, "coffee");
+			index.addValue(name, 2, analyzer, 25, null, "coffee");
+			final FulltextIndex restored = reload(index, null);
+			final int[] names = {restored.getFieldId(name)};
+			final int[] brands = {restored.getFieldId(brand)};
+			restored.removeValue(name, 1, analyzer, 25, "coffee");
+			final long phase = analyzer.fingerprint().wordPhase();
+			final FulltextIndex.SurfaceFormCursor shared = restored.requiredSurfaceFormCursor(phase, "coffee", true);
+			assertTrue(shared.next());
+			assertTrue(shared.belongsToAny(names));
+			assertTrue(shared.belongsToAny(brands));
+			restored.removeValue(name, 2, analyzer, 25, "coffee");
+			final FulltextIndex.SurfaceFormCursor single = restored.requiredSurfaceFormCursor(phase, "coffee", true);
+			assertTrue(single.next());
+			assertFalse(single.belongsToAny(names));
+			assertTrue(single.belongsToAny(brands));
+			assertFalse(single.next());
+		}
+
 		/** Persisted identities must not repeat folded text or contain ambiguous escape sequences. */
 		@Test
 		@DisplayName("should reject malformed or noncanonical persisted components")
 		void shouldRejectMalformedKeys() {
-			for (final String key : List.of("0000\0cafe\0cafe\0", "0000\0cafe\0\0cafe",
-				"0000\0cafe\0\1\0", "0000\0cafe\0\0bad\0display", "0000\0\1\3\0\0")) {
+			final String owner = "\0" + "0";
+			final String pair = "0000\0cafe\0\0";
+			for (final String key : List.of("0000\0cafe\0cafe\0" + owner, pair + "cafe" + owner,
+				"0000\0cafe\0\1\0" + owner, pair + "bad\0display" + owner, "0000\0\1\3\0\0" + owner,
+				pair, pair + "\0" + "1", pair + owner + ":1,1:1", pair + owner + ":1,")) {
 				final FulltextIndex index = new FulltextIndex();
 				index.addValue(attribute("name"), 1, exactAnalyzer(), 25, null, "cafe");
 				assertThrows(io.evitadb.exception.GenericEvitaInternalError.class,

@@ -68,6 +68,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * The fulltext index of one partition — one (collection, locale, scope) — holding the term dictionary of every
@@ -79,8 +80,9 @@ import java.util.Map;
  *   prefix followed by the analyzed term — whose bucket is the term's **posting list**: the primary keys of the
  *   entities whose field contains the term. The keys live in the front-coded string column, which is what the
  *   bucket tree selects for `String` keys, so neighbouring terms of one field share their stored prefix.
- * - **The surface dictionary**, a second bucket tree holding `(word phase, folded surface, stem, display)` keys
- *   and a primitive reference count per pair, with no postings. Profiles share entries by their words-phase
+ * - **The surface dictionary**, a second bucket tree holding `(word phase, folded surface, stem, display, fields)` keys
+ *   and a primitive total reference count per pair. The last component records which field generations supply
+ *   that spelling, so selectors can exclude the others. Profiles share entries by their words-phase
  *   fingerprint, mapped to a short fixed-width prefix in a persisted transactional table. The folded component is
  *   the index input after embedded lookup normalization, or the final token without stemming. NUL frames
  *   the components; NUL and SOH within tokens are escaped. Empty stem and display components mean folded identity.
@@ -481,7 +483,8 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 		);
 		final Map<Long, WordPhaseId> restoredIds = restoreWordPhaseIds(wordPhaseIds);
 		for (final SurfaceFormPage page : surfacePages) {
-			for (final String key : page.keys()) {
+			for (int i = 0; i < page.keys().length; i++) {
+				final String key = page.keys()[i];
 				final int phaseId = FulltextTermKeys.fieldIdOf(key);
 				Assert.isPremiseValid(restoredIds.containsValue(new WordPhaseId(phaseId)),
 					"A surface key must name a persisted word phase!");
@@ -491,6 +494,7 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 					&& foldedEnd >= 0 && surfaceStemEnd(key, foldedEnd) >= 0,
 					"A surface key must delimit its phase, folded form and stem!");
 				validateSurfaceKey(key, foldedEnd);
+				validateSurfaceFields(key, page.referenceCounts()[i], fields, restoredIds, phaseId);
 			}
 		}
 		final Map<FulltextFieldKey, Integer> fieldIds = CollectionUtils.createHashMap(fields.size());
@@ -979,7 +983,7 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 			final int impact = entry.getValue()[0];
 			this.dictionary.addRecord(FulltextTermKeys.encode(fieldId, entry.getKey()), primaryKey, (byte) impact);
 		}
-		updateSurfaceForms(field.wordPhaseId(), analyzed.surfacePairs(), 1);
+		updateSurfaceForms(fieldId, analyzed.surfacePairs(), 1);
 		field.lengths().put(primaryKey, analyzed.length());
 	}
 
@@ -1012,7 +1016,7 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 					" is missing the posting for indexed entity " + primaryKey + ".");
 			}
 		}
-		updateSurfaceForms(fieldAt(fieldId).wordPhaseId(), analyzed.surfacePairs(), -1);
+		updateSurfaceForms(fieldId, analyzed.surfacePairs(), -1);
 		fieldAt(fieldId).lengths().remove(primaryKey);
 	}
 
@@ -1681,12 +1685,12 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 * Updates each pair once per entity field value. The first accented spelling is retained until the pair vanishes;
 	 * tracking every spelling's frequency would require another persisted dictionary just for suggestion display.
 	 *
-	 * @param fingerprint the field's word-phase identity
+	 * @param fieldId generation supplying the spelling
 	 * @param pairs distinct folded/stem pairs with candidate display spellings
 	 * @param delta one for addition, minus one for removal
 	 */
-	private void updateSurfaceForms(long fingerprint, @Nonnull Map<String, String> pairs, int delta) {
-		final WordPhaseId phaseId = this.wordPhaseIds.get(fingerprint);
+	private void updateSurfaceForms(int fieldId, @Nonnull Map<String, String> pairs, int delta) {
+		final WordPhaseId phaseId = this.wordPhaseIds.get(fieldAt(fieldId).wordPhaseId());
 		Assert.isPremiseValid(phaseId != null, "A written field must own a word-phase id!");
 		final String phasePrefix = surfacePhasePrefix(phaseId);
 		for (final Map.Entry<String, String> pair : pairs.entrySet()) {
@@ -1697,18 +1701,131 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 			final String key;
 			final long count;
 			if (present) {
-				key = cursor.value();
-				count = Math.addExact(cursor.longRecordId(), delta);
-				this.surfaceForms.removeLongRecord(key);
+				final String previous = cursor.value();
+				final long total = cursor.longRecordId();
+				count = Math.addExact(total, delta);
+				key = updateSurfaceFields(previous, total, fieldId, delta);
+				this.surfaceForms.removeLongRecord(previous);
 			} else {
 				final String folded = decodeSurfaceComponent(pair.getKey().substring(0, pair.getKey().indexOf('\0')));
-				key = prefix + (folded.equals(pair.getValue()) ? "" : encodeDistinctSurfaceComponent(pair.getValue()));
+				final String display = folded.equals(pair.getValue()) ? "" :
+					encodeDistinctSurfaceComponent(pair.getValue());
+				key = prefix + display + '\0' + fieldId;
 				count = 1;
 			}
 			if (count > 0) {
 				this.surfaceForms.addLongRecord(key, count);
 			}
 		}
+	}
+
+	/**
+	 * A spelling supplied by just one generation stores its decimal id alone. The tree payload holds the count,
+	 * so the common update reuses the whole key. Shared spellings append sorted `id:count` pairs separated by commas.
+	 * Keeping the counts on the same key makes page persistence and transactional rollback atomic with the total.
+	 *
+	 * @param key existing surface key
+	 * @param total previous total count
+	 * @param fieldId generation being written
+	 * @param delta one on insertion, minus one on removal
+	 * @return replacement key, unused when the last reference disappears
+	 */
+	@Nonnull
+	private static String updateSurfaceFields(@Nonnull String key, long total, int fieldId, int delta) {
+		final int start = key.lastIndexOf('\0') + 1;
+		if (key.indexOf(':', start) < 0 && Integer.parseInt(key, start, key.length(), 10) == fieldId) {
+			return key;
+		}
+		final Map<Integer, Long> counts = surfaceCounts(key, total);
+		final long updated = Math.addExact(counts.getOrDefault(fieldId, 0L), delta);
+		Assert.isPremiseValid(updated >= 0, "A removed surface pair must belong to the field!");
+		if (updated == 0) {
+			counts.remove(fieldId);
+		} else {
+			counts.put(fieldId, updated);
+		}
+		final StringBuilder result = new StringBuilder(key.length() + 16).append(key, 0, start);
+		if (counts.size() == 1) {
+			return result.append(counts.keySet().iterator().next()).toString();
+		}
+		for (final Map.Entry<Integer, Long> entry : counts.entrySet()) {
+			if (result.length() > start) {
+				result.append(',');
+			}
+			result.append(entry.getKey()).append(':').append(entry.getValue());
+		}
+		return result.toString();
+	}
+
+	/**
+	 * Decodes the field counts on writes and reload. Query cursors read just the ids without allocating a map.
+	 * @param key encoded surface key
+	 * @param total positive tree payload
+	 * @return counts ordered by field generation
+	 */
+	@Nonnull
+	private static Map<Integer, Long> surfaceCounts(@Nonnull String key, long total) {
+		final Map<Integer, Long> counts = new TreeMap<>();
+		int start = key.lastIndexOf('\0') + 1;
+		if (key.indexOf(':', start) < 0) {
+			counts.put(Integer.parseInt(key, start, key.length(), 10), total);
+			return counts;
+		}
+		int previous = -1;
+		long remaining = total;
+		while (start < key.length()) {
+			final int comma = key.indexOf(',', start);
+			final int end = comma < 0 ? key.length() : comma;
+			final int colon = key.indexOf(':', start);
+			Assert.isPremiseValid(colon > start && colon < end && comma != key.length() - 1,
+				"Each shared spelling must list its field ids and counts!");
+			final int id = Integer.parseInt(key, start, colon, 10);
+			final long count = Long.parseLong(key, colon + 1, end, 10);
+			Assert.isPremiseValid(id > previous && count > 0 && count <= remaining,
+				"Invalid field count for a surface pair!");
+			counts.put(id, count);
+			previous = id;
+			remaining -= count;
+			start = end + 1;
+		}
+		Assert.isPremiseValid(counts.size() > 1 && remaining == 0,
+			"The shared surface field counts must sum to the stored total!");
+		return counts;
+	}
+
+	/**
+	 * Checks references against the persisted generations, including retired ones that still own postings.
+	 * @param key encoded surface key
+	 * @param total stored reference count
+	 * @param fields field generations in id order
+	 * @param phases short prefixes of the persisted word phases
+	 * @param phaseId phase prefix of the key
+	 */
+	private static void validateSurfaceFields(
+		@Nonnull String key, long total, @Nonnull List<Field> fields,
+		@Nonnull Map<Long, WordPhaseId> phases, int phaseId
+	) {
+		final int start = key.lastIndexOf('\0') + 1;
+		final WordPhaseId phase = new WordPhaseId(phaseId);
+		try {
+			if (key.indexOf(':', start) < 0) {
+				validateSurfaceOwner(Integer.parseInt(key, start, key.length(), 10), fields, phases, phase);
+				return;
+			}
+			for (final int id : surfaceCounts(key, total).keySet()) {
+				validateSurfaceOwner(id, fields, phases, phase);
+			}
+		} catch (NumberFormatException ex) {
+			throw new GenericEvitaInternalError("Invalid field list in a persisted surface key.", ex);
+		}
+	}
+
+	/** A generation can supply a spelling only in its own word phase. */
+	private static void validateSurfaceOwner(
+		int id, @Nonnull List<Field> fields, @Nonnull Map<Long, WordPhaseId> phases, @Nonnull WordPhaseId phase
+	) {
+		Assert.isPremiseValid(id >= 0 && id < fields.size() && phase.equals(phases.get(fields.get(id).wordPhaseId())),
+			"A surface pair must belong to a field of its word phase!");
 	}
 
 	/**
@@ -1795,7 +1912,12 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 			Assert.isPremiseValid(!stem.equals(folded) && encodeDistinctSurfaceComponent(stem).equals(encodedStem),
 				"An identity stem must be omitted!");
 		}
-		final String encodedDisplay = key.substring(stemEnd + 1);
+		final int displayEnd = key.indexOf('\0', stemEnd + 1);
+		Assert.isPremiseValid(displayEnd >= 0,
+			"Missing surface field information. Rebuild fulltext indexes created by earlier development snapshots.");
+		Assert.isPremiseValid(displayEnd == key.lastIndexOf('\0'),
+			"A surface key must delimit the display spelling and its field generations!");
+		final String encodedDisplay = key.substring(stemEnd + 1, displayEnd);
 		if (!encodedDisplay.isEmpty()) {
 			final String display = decodeSurfaceComponent(encodedDisplay);
 			Assert.isPremiseValid(display.indexOf('\0') < 0 && !display.equals(folded)
@@ -1977,6 +2099,32 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 			}
 			this.pendingLowerBound = target;
 			this.positioned = false;
+		}
+
+		/**
+		 * Checks the spelling before its stem enters the expansion budget. A stem may exist in a selected field
+		 * even though only an excluded field supplied this particular spelling.
+		 * @param fieldIds current selected generations of the analyzer group
+		 * @return true if any selected generation supplies the current spelling
+		 */
+		public boolean belongsToAny(@Nonnull int[] fieldIds) {
+			final CharSequence current = currentKey();
+			int start = this.key.lastIndexOf("\0") + 1;
+			while (start < current.length()) {
+				final int colon = this.key.indexOf(":", start);
+				final int id = Integer.parseInt(current, start, colon < 0 ? current.length() : colon, 10);
+				for (final int fieldId : fieldIds) {
+					if (fieldId == id) {
+						return true;
+					}
+				}
+				final int comma = this.key.indexOf(",", start);
+				if (comma < 0) {
+					return false;
+				}
+				start = comma + 1;
+			}
+			return false;
 		}
 
 		/**

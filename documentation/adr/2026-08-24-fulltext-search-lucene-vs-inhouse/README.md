@@ -397,6 +397,16 @@ so it can be found and removed later.</td>
 fail its whole listing. Mapping them onto existing values would report false data. A separate RPC or field
 would add permanent API surface for a transitional problem.</td>
 </tr>
+<tr>
+<td>2026-12-28</td>
+<td>Keep one surface key per word phase, folded spelling and stem. Append the contributing field generation
+after the display text. A single generation uses the tree's total count. Shared spellings store sorted
+<code>id:count</code> pairs. Check ownership before admitting a spelling to any expansion lane.</td>
+<td>Checking only the stem accepts a spelling from an excluded or retired field. Separate keys per field
+would repeat the spelling during the dictionary walk. Development snapshots with the earlier surface keys
+require an index rebuild because the aggregate count cannot identify the original fields. Released catalogs
+predate the surface dictionary.</td>
+</tr>
 </tbody>
 </table>
 
