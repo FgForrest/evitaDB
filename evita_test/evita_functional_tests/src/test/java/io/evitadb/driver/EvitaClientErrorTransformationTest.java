@@ -95,6 +95,18 @@ class EvitaClientErrorTransformationTest {
 			assertEquals(SERVER_ERROR_CODE, error.getErrorCode());
 		}
 
+		/** Preserves line terminators while recovering the server's code. */
+		@Test
+		@DisplayName("Recovers a code and the entire multiline usage message")
+		void shouldRecoverCodeWhenMessageContainsLineTerminators() {
+			final String message = "First line\r\nSecond line\n";
+			final EvitaInvalidUsageException error = assertInstanceOf(
+				EvitaInvalidUsageException.class, transform(Code.INVALID_ARGUMENT, SERVER_ERROR_CODE + ": " + message)
+			);
+			assertEquals(SERVER_ERROR_CODE, error.getErrorCode());
+			assertEquals(message, error.getPublicMessage());
+		}
+
 		@Test
 		@DisplayName("should recover the server's code from a PERMISSION_DENIED status")
 		void shouldRecoverCodeFromPermissionDeniedStatus() {

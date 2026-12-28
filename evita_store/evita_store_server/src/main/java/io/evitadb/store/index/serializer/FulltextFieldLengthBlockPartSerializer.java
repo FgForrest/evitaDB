@@ -27,6 +27,7 @@ package io.evitadb.store.index.serializer;
 import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.fulltext.FieldLengthTable.LengthBlock;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AbstractLeafPagePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FulltextFieldLengthBlockPart;
@@ -122,9 +123,16 @@ public class FulltextFieldLengthBlockPartSerializer
 				}
 			}
 		} else {
-			int previous = 0;
+			long previous = 0;
 			for (int i = 0; i < count; i++) {
-				previous += input.readVarInt(true);
+				final int delta = input.readVarInt(true);
+				previous += delta;
+				if (delta < 0 || previous >= BLOCK_SIZE) {
+					throw new GenericEvitaInternalError(
+						"Fulltext length stream " + streamId + ", block " + pageSequence +
+							" has a low key outside 0..65535 at slot " + i + "."
+					);
+				}
 				lows[i] = (char) previous;
 			}
 			lengths = input.readBytes(count);

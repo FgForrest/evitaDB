@@ -23,6 +23,9 @@
 
 package io.evitadb.index;
 
+import io.evitadb.index.component.loader.AttributeIndexLoader;
+import io.evitadb.index.ReferencedTypeEntityIndex;
+import io.evitadb.index.AbstractReducedEntityIndex;
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
@@ -107,6 +110,7 @@ import java.util.HashMap;
 
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
+import io.evitadb.api.requestResponse.schema.FulltextAnalyzerSchemaContract;
 
 import java.util.Objects;
 import java.util.HashSet;
@@ -234,7 +238,9 @@ class EntityIndexRoundTripTest {
 			false, false, false,
 			type, null,
 			0, ConflictResolutionOverride.INHERITED,
-			null
+			null,
+			FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+			AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 		);
 	}
 

@@ -105,13 +105,21 @@ final class BitmapBatchIterator implements ContainerBatchIterator {
 
 	/**
 	 * Repositions onto the word holding `target` (`target >>> 6`) and masks off every bit below
-	 * `target` with `word &= -(1L << target)`, so the next emitted value is `>=` `target`.
+	 * `target` with `word &= -(1L << target)`, so the next emitted value is `>=` `target`. A target in the
+	 * current word masks what is left of it, and one in an earlier word changes nothing, so bits already
+	 * emitted never come back.
 	 */
 	@Override
 	public void advanceIfNeeded(final char target) {
-		this.wordIndex = target >>> 6;
-		this.word = Objects.requireNonNull(
-			this.bitmap, "BitmapBatchIterator: container released or never wrapped").bitmap[this.wordIndex];
+		final int targetWordIndex = target >>> 6;
+		if (targetWordIndex < this.wordIndex) {
+			return;
+		}
+		if (targetWordIndex > this.wordIndex) {
+			this.wordIndex = targetWordIndex;
+			this.word = Objects.requireNonNull(
+				this.bitmap, "BitmapBatchIterator: container released or never wrapped").bitmap[this.wordIndex];
+		}
 		this.word &= -(1L << target);
 	}
 

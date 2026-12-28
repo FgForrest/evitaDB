@@ -103,6 +103,7 @@ public class RequireConstraintSchemaBuilder extends OpenApiConstraintSchemaBuild
 		Page.class
 	);
 
+	/** Constraints excluded from REST require input. */
 	private static final Set<Class<? extends Constraint<?>>> REQUIRED_FORBIDDEN = Set.of(Require.class);
 
 	public RequireConstraintSchemaBuilder(@Nonnull OpenApiConstraintSchemaBuildingContext constraintSchemaBuildingCtx,

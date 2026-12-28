@@ -162,7 +162,8 @@ class ReflectedReferenceSourceCompoundFunctionalTest implements EvitaTestSupport
 			source.getReferenceIndexTypeInScopes(), source.getIndexedComponentsInScopes(), source.getFacetedInScopes(),
 			source.getFacetedPartiallyInScopes(), source.getAllHistogramIndexDefinitions(),
 			source.getBucketedPartiallyInScopes(), source.getAttributes(), Map.of(COMPOUND, legacy),
-			source.getConflictResolutionOverride()
+			source.getConflictResolutionOverride(),
+			null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 		));
 	}
 

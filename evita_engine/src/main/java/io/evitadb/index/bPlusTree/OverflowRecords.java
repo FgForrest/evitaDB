@@ -185,16 +185,15 @@ public final class OverflowRecords {
 	 *
 	 * @param records the bucket's current record set (an `int[]` or a {@link TransactionalBitmap})
 	 * @param pk      the record id to add
-	 * @return the record set to store back - the very same instance when nothing changed or when the bitmap arm
-	 * mutated in place, a different array otherwise
+	 * @return null if the id was already present, or the updated record set
 	 */
-	@Nonnull
-	static Object add(@Nonnull Object records, int pk) {
+	@Nullable
+	static Object addIfAbsent(@Nonnull Object records, int pk) {
 		if (records instanceof final int[] small) {
 			final int position = SortedArrayBitmap.unsignedBinarySearch(small, pk);
 			if (position >= 0) {
 				// already a member - re-adding is a no-op and allocates nothing
-				return small;
+				return null;
 			}
 			if (small.length + 1 > SMALL_BUCKET_THRESHOLD) {
 				// built from the FINAL id set rather than filled after construction: a fill would walk the ids one by
@@ -208,8 +207,7 @@ public final class OverflowRecords {
 			return ArrayUtils.insertIntIntoArrayOnIndex(pk, small, -position - 1);
 		}
 		// the bitmap arm keeps its in-place semantics: its own diff layer provides the isolation
-		asBitmap(records).add(pk);
-		return records;
+		return asBitmap(records).add(pk) ? records : null;
 	}
 
 	/**
@@ -269,6 +267,15 @@ public final class OverflowRecords {
 		// the bitmap arm keeps its in-place semantics; demotion back to an array happens at the commit merge only
 		asBitmap(records).removeAll(pks);
 		return records;
+	}
+
+	/** Tests membership in a multi-record bucket without constructing a bitmap view. */
+	static boolean contains(@Nonnull Object records, int pk) {
+		if (records instanceof int[] array) {
+			final int index = floorIndex(array, 0, array.length, pk);
+			return index >= 0 && array[index] == pk;
+		}
+		return asBitmap(records).contains(pk);
 	}
 
 	/**

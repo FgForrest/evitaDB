@@ -1,7 +1,7 @@
 ---
 title: A warm-up schema change refused by validation raises the unpublishable barrier, so the catalog deactivates and recovers by reload rather than by an undo
 date: 2026-09-08
-updated: 2026-12-10 10:28
+updated: 2026-12-17 18:42
 status: accepted
 kind: fix
 issues: [1466, 2014, 2032, 2033, 2040]
@@ -9,7 +9,15 @@ prs: [1520, 2015, 2037, 2041]
 areas: [evita_engine/src/main/java/io/evitadb/core/session, evita_engine/src/main/java/io/evitadb/core/catalog, evita_engine/src/main/java/io/evitadb/core/transaction/engine, evita_api/src/main/java/io/evitadb/api, evita_store/evita_store_server/src/main/java/io/evitadb/store/catalog]
 supersedes: []
 superseded-by: []
-relates: [2026-07-18-paged-index-corruption-and-flush-failure-boundary, 2026-08-26-warm-up-per-entity-mutation-atomicity, 2026-09-06-go-live-session-drain, 2026-10-05-schema-changes-never-refused-dormant-accelerator, 2026-11-16-warm-up-trigger-build-refusal-raises-the-barrier, 2026-12-01-compound-elements-checked-on-finished-schema]
+relates: [
+  2026-07-18-paged-index-corruption-and-flush-failure-boundary,
+  2026-08-26-warm-up-per-entity-mutation-atomicity,
+  2026-09-06-go-live-session-drain,
+  2026-10-05-schema-changes-never-refused-dormant-accelerator,
+  2026-11-16-warm-up-trigger-build-refusal-raises-the-barrier,
+  2026-12-01-compound-elements-checked-on-finished-schema,
+  2026-08-24-fulltext-search-lucene-vs-inhouse,
+]
 ---
 
 # A warm-up schema change refused by validation raises the unpublishable barrier
@@ -145,6 +153,16 @@ the catalog keeps serving until the deactivation lands, and the state it lands o
 For the option to be revisited, warm-up would have to gain an undo that spans entity collections — which is what
 `2026-08-26-warm-up-per-entity-mutation-atomicity` deliberately did not build, and whose journal explicitly
 forbids partial replay.
+
+On 2026-12-05, the same barrier was extended to catalog schema batches that fail after a collection schema was
+exchanged, a collection was created, removed, or renamed, or a collection's effective normalization changed (its own
+policy, or a catalog-owned global attribute row it adopts). Refusals before any collection changes stay
+recoverable. For normalization, the binder checks the source schema and all proposed reflection namespaces before
+installing any of them, so the barrier rises on refusal only if the batch has already changed a collection, including
+an implicit creation by the same mutation under `ADDING_ENTITY_TYPES`. A changed global row no collection adopts is
+restored with the rest of the catalog schema. Nested cascades share the barrier and preserve the original refusal.
+Publication stops at the refusal, and activation reloads the last published state, including any prefix an earlier
+validated DDL flush published. The operator corrects the schema change and replays the load from that point.
 
 ## Key technical details
 
@@ -579,8 +597,25 @@ but was: <false>`).
     pool its own operator occupies, and engine shutdown queues catalog termination on that same pool, so with one
     worker both starve.
 
+- **Which failure a refused go-live reports, and where that stops.** The barrier always keeps the validation
+  refusal as its cause. What a caller sees is decided separately: an update caller whose own updater threw receives
+  that exception, and every other caller - an updater that returned normally, a plain close, the go-live's own
+  stream handlers - receives the validation refusal, never the generic "Session is being closed by a refused
+  go-live." A close reentered from a stream handler while a refused go-live settles returns already-failed progress
+  instead of waiting on its own settlement; an *ordinary* close reentered the same way still waits on itself, as it
+  does on `dev`. Two routes still report a different failure than that rule asks for. Nothing hangs, leaks or
+  publishes in either:
+  - *A synchronous close nested in a deferred close.* When a deferred close runs a stream handler that catches the
+    refused go-live and calls `close()` on the writer, the nested close reports the updater's exception rather than
+    the refusal.
+  - *A cancelled updater.* When the updater throws `CancellationException` and the deferred close then discovers the
+    refusal, the visibility milestone is cancelled and both `updateCatalogAsync` overloads throw synchronously, with
+    an `IllegalStateException` from `exceptionNow()` as the root.
+
 ## Related work
 
+- The fulltext decision records the analyzer checks and the query-side go-live behaviour.
+  [Fulltext search in evitaDB](2026-08-24-fulltext-search-lucene-vs-inhouse/README.md)
 - `2026-07-18-paged-index-corruption-and-flush-failure-boundary` — introduced the unpublishable barrier and its
   deactivation for failed and cancelled flushes. This record adds a fourth cause to it and gives that cause its
   own operator message.
@@ -621,3 +656,10 @@ but was: <false>`).
   Go-live, a warm-up rename and a compaction's registration were then serialized with the termination as well
   (#2040), each reproduced first. A review of that change had the registration open nothing it might have to close,
   and added the shutdown and retirement paths it found to the uncovered list
+- **2026-12-17** - the fulltext branch's refused go-live close was found reporting the wrong failure, or waiting on
+  itself, in seven reentrant and racing routes: a stream handler reclosing during the refusal, an early progress
+  listener, the async update cleanup, an analyzer refusal racing a deferred close, a deferred stream close, the
+  go-live's own stream handlers, and a `Consumer` updater throwing after settlement. Each was reproduced red and
+  fixed inside the existing close ownership (`ReflectedReferenceChainRefusalFunctionalTest`,
+  `FulltextAnalyzerBehaviourSchemaTest.FieldLanguages#shouldKeepUpdaterFailureWhenAnalyzerRefusalDefersClose`).
+  The verification review's two remaining variants were recorded in the consequences rather than fixed.

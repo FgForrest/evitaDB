@@ -483,6 +483,55 @@ public interface EvitaQLVisitor<T> extends ParseTreeVisitor<T> {
 	 */
 	T visitEntityScopeConstraint(EvitaQLParser.EntityScopeConstraintContext ctx);
 	/**
+	 * Visit a parse tree produced by the {@code textMatchesConstraint}
+	 * labeled alternative in {@link EvitaQLParser#filterConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitTextMatchesConstraint(EvitaQLParser.TextMatchesConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code inAttributeConstraint}
+	 * labeled alternative in {@link EvitaQLParser#filterConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitInAttributeConstraint(EvitaQLParser.InAttributeConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code inAttributeAllConstraint}
+	 * labeled alternative in {@link EvitaQLParser#filterConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitInAttributeAllConstraint(EvitaQLParser.InAttributeAllConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code inAssociatedDataConstraint}
+	 * labeled alternative in {@link EvitaQLParser#filterConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitInAssociatedDataConstraint(EvitaQLParser.InAssociatedDataConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code inAssociatedDataAllConstraint}
+	 * labeled alternative in {@link EvitaQLParser#filterConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitInAssociatedDataAllConstraint(EvitaQLParser.InAssociatedDataAllConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code inReferenceConstraint}
+	 * labeled alternative in {@link EvitaQLParser#filterConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitInReferenceConstraint(EvitaQLParser.InReferenceConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code inEntityConstraint}
+	 * labeled alternative in {@link EvitaQLParser#filterConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitInEntityConstraint(EvitaQLParser.InEntityConstraintContext ctx);
+	/**
 	 * Visit a parse tree produced by the {@code orderByConstraint}
 	 * labeled alternative in {@link EvitaQLParser#orderConstraint}.
 	 * @param ctx the parse tree
@@ -629,6 +678,41 @@ public interface EvitaQLVisitor<T> extends ParseTreeVisitor<T> {
 	 * @return the visitor result
 	 */
 	T visitOrderInScopeConstraint(EvitaQLParser.OrderInScopeConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code relevanceTextConstraint}
+	 * labeled alternative in {@link EvitaQLParser#orderConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitRelevanceTextConstraint(EvitaQLParser.RelevanceTextConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code attributeWeightConstraint}
+	 * labeled alternative in {@link EvitaQLParser#orderConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitAttributeWeightConstraint(EvitaQLParser.AttributeWeightConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code associatedDataWeightConstraint}
+	 * labeled alternative in {@link EvitaQLParser#orderConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitAssociatedDataWeightConstraint(EvitaQLParser.AssociatedDataWeightConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code referenceWeightConstraint}
+	 * labeled alternative in {@link EvitaQLParser#orderConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitReferenceWeightConstraint(EvitaQLParser.ReferenceWeightConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code entityWeightConstraint}
+	 * labeled alternative in {@link EvitaQLParser#orderConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitEntityWeightConstraint(EvitaQLParser.EntityWeightConstraintContext ctx);
 	/**
 	 * Visit a parse tree produced by the {@code requireContainerConstraint}
 	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
@@ -1351,6 +1435,34 @@ public interface EvitaQLVisitor<T> extends ParseTreeVisitor<T> {
 	 */
 	T visitQueryTelemetryPlanConstraint(EvitaQLParser.QueryTelemetryPlanConstraintContext ctx);
 	/**
+	 * Visit a parse tree produced by the {@code queryTelemetryTextMatchingConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitQueryTelemetryTextMatchingConstraint(EvitaQLParser.QueryTelemetryTextMatchingConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code queryTelemetryExpandedTermsConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitQueryTelemetryExpandedTermsConstraint(EvitaQLParser.QueryTelemetryExpandedTermsConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code queryTelemetryTextRankingConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitQueryTelemetryTextRankingConstraint(EvitaQLParser.QueryTelemetryTextRankingConstraintContext ctx);
+	/**
+	 * Visit a parse tree produced by the {@code queryTelemetryExplainMissingPrimaryKeysConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitQueryTelemetryExplainMissingPrimaryKeysConstraint(EvitaQLParser.QueryTelemetryExplainMissingPrimaryKeysConstraintContext ctx);
+	/**
 	 * Visit a parse tree produced by the {@code requireInScopeConstraint}
 	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
 	 * @param ctx the parse tree
@@ -1537,6 +1649,12 @@ public interface EvitaQLVisitor<T> extends ParseTreeVisitor<T> {
 	 * @return the visitor result
 	 */
 	T visitFacetCalculationRulesArgs(EvitaQLParser.FacetCalculationRulesArgsContext ctx);
+	/**
+	 * Visit a parse tree produced by {@link EvitaQLParser#referenceWeightArgs}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitReferenceWeightArgs(EvitaQLParser.ReferenceWeightArgsContext ctx);
 	/**
 	 * Visit a parse tree produced by {@link EvitaQLParser#classifierWithOrderConstraintListArgs}.
 	 * @param ctx the parse tree
@@ -1951,6 +2069,18 @@ public interface EvitaQLVisitor<T> extends ParseTreeVisitor<T> {
 	 * @return the visitor result
 	 */
 	T visitInScopeFilterArgs(EvitaQLParser.InScopeFilterArgsContext ctx);
+	/**
+	 * Visit a parse tree produced by {@link EvitaQLParser#textReferenceArgs}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitTextReferenceArgs(EvitaQLParser.TextReferenceArgsContext ctx);
+	/**
+	 * Visit a parse tree produced by {@link EvitaQLParser#textMatchesArgs}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitTextMatchesArgs(EvitaQLParser.TextMatchesArgsContext ctx);
 	/**
 	 * Visit a parse tree produced by {@link EvitaQLParser#inScopeOrderArgs}.
 	 * @param ctx the parse tree

@@ -41,6 +41,7 @@ import io.evitadb.api.query.descriptor.ConstraintValueStructure;
 import io.evitadb.api.query.filter.EntityHaving;
 import io.evitadb.api.query.filter.GroupHaving;
 import io.evitadb.api.query.filter.HistogramHaving;
+import io.evitadb.api.query.order.RelevanceText;
 import io.evitadb.api.query.order.Segment;
 import io.evitadb.api.query.order.SegmentLimit;
 import io.evitadb.api.query.require.EntityFetch;
@@ -385,17 +386,37 @@ public abstract class ConstraintResolver<C extends Constraint<?>> {
 		return descriptor.constraintClass() == HistogramHaving.class || descriptor.constraintClass() == Segment.class;
 	}
 
+	/**
+	 * Resolves creator arguments, using Boolean gates for valueless constraints and classified TEXT selectors.
+	 * Existing classified non-TEXT variants retain their historical dispatch behavior.
+	 *
+	 * @param resolveContext current transport and entity context
+	 * @param parsedConstraintDescriptor registered creator and parsed classifier
+	 * @param value non-null transport value
+	 * @return creator arguments, or null when a Boolean gate omits the constraint
+	 */
 	@Nullable
 	private List<Object> resolveValueToInstantiationArgs(@Nonnull ConstraintResolveContext resolveContext,
 	                                                     @Nonnull ParsedConstraintDescriptor parsedConstraintDescriptor,
 	                                                     @Nonnull Object value) {
-		final ConstraintCreator creator = parsedConstraintDescriptor.constraintDescriptor().creator();
+		final ConstraintDescriptor descriptor = parsedConstraintDescriptor.constraintDescriptor();
+		final ConstraintCreator creator = descriptor.creator();
 		final ConstraintValueStructure valueStructure = creator.valueStructure();
 
-		if (valueStructure == ConstraintValueStructure.NONE && !creator.hasClassifierParameter()) {
-			return resolveNoneParameter(parsedConstraintDescriptor, value) ? new ArrayList<>(0) : null;
+		if (valueStructure == ConstraintValueStructure.NONE &&
+			(!creator.hasClassifierParameter() ||
+				descriptor.supportedIn().contains(ConstraintDomain.TEXT))) {
+			if (!resolveNoneParameter(parsedConstraintDescriptor, value)) {
+				return null;
+			}
+			if (!creator.hasClassifierParameter()) {
+				return new ArrayList<>(0);
+			}
 		}
-		if (Boolean.FALSE.equals(value) && ConstraintProcessingUtils.isContainerWithOptionalChildren(creator)) {
+		// With no addressable weights the schema represents relevanceText by a Boolean placeholder.
+		// Its false value must omit the ordering without advertising a Boolean alternative to a list of weights.
+		if (Boolean.FALSE.equals(value) && (descriptor.constraintClass() == RelevanceText.class ||
+			ConstraintProcessingUtils.isContainerWithOptionalChildren(creator))) {
 			// the boolean form of a container that is complete without children: `false` leaves the constraint out,
 			// exactly as it does for a constraint without parameters (`true` resolves to no children further down)
 			return null;
@@ -403,7 +424,7 @@ public abstract class ConstraintResolver<C extends Constraint<?>> {
 
 		final List<Object> instantiationArgs = new LinkedList<>();
 		final List<ParameterDescriptor> parameters = creator.parameters();
-		for (ParameterDescriptor parameter : parameters) {
+		for (final ParameterDescriptor parameter : parameters) {
 			final Object argument;
 			if (parameter instanceof ClassifierParameterDescriptor) {
 				argument = resolveClassifierParameter(parsedConstraintDescriptor);

@@ -100,9 +100,8 @@ import static io.evitadb.utils.ArrayUtils.EMPTY_INT_ARRAY;
  * allocation per binary-search hop. Raw UTF-8 byte order equals {@link String#compareTo} order **iff every operand
  * is BMP-only** (no supplementary/surrogate codepoint). For the CORPUS side, a supplementary character is, in valid
  * UTF-8, exactly a 4-byte sequence whose lead byte is {@code >= 0xF0}, so "no byte {@code >= 0xF0} anywhere in a
- * key" is a single-threshold, allocation-free predicate that {@link #encode} answers, together with the (unrelated)
- * encoded-surrogate flag, from the one whole-key byte scan {@link Wtf8#classify} already makes (see
- * {@link #bmpSafe}). {@link Wtf8} keeps that threshold exact: it encodes a well-formed
+ * key" is a single-threshold predicate. {@link Wtf8#classify} tests this together with the encoded-surrogate
+ * flag on whole keys. {@link Wtf8} keeps that threshold exact: it encodes a well-formed
  * surrogate PAIR in the same 4-byte supplementary form UTF-8 does, and an unpaired surrogate in 3 bytes below the
  * threshold — where it belongs, since a lone surrogate IS a BMP code point and byte order over the BMP agrees with
  * {@link String#compareTo}. For the PROBE side, the check instead scans the original {@link String}'s
@@ -212,7 +211,7 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 		int[] offsets2 = EMPTY_INT_ARRAY;
 		/**
 		 * {@link #copyRangeTo}'s splice-assembly output buffer: the prefix/gap/slice/suffix segments are written here
-		 * before being handed to {@link #encode(DecodeScratch, byte[], int[], int)}, which only ever reads it
+		 * before being handed to {@link #encode(DecodeScratch, byte[], int[], int, int)}, which only ever reads it
 		 * (never retains it), so reusing this buffer across calls is safe.
 		 */
 		byte[] flat3 = EMPTY_BYTES;
@@ -251,14 +250,13 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 	@Nonnull private int[] restartOffsets;
 	/**
 	 * Whether every suffix byte in {@link #data} is {@code < 0xF0} (no supplementary-plane UTF-8 lead byte), i.e. every
-	 * live key is BMP-only. Recomputed from scratch by every {@link #encode} call (self-heals across mutations — see
-	 * the class javadoc "BMP-safe byte-compare fast path" section); {@code true} for an empty column.
+	 * live key is BMP-only. An empty column is BMP-safe.
 	 */
 	private boolean bmpSafe;
 	/**
 	 * Whether {@link #data} holds at least one WTF-8 encoded surrogate, i.e. whether decoding a key needs
-	 * {@link Wtf8#decode} rather than the JDK's own UTF-8 decoder. Recomputed from scratch by every {@link #encode}
-	 * call, exactly like {@link #bmpSafe} and in the same byte scan; {@code false} for an empty column.
+	 * {@link Wtf8#decode} rather than the JDK's own UTF-8 decoder.
+	 * An empty column has no encoded surrogate.
 	 *
 	 * This exists so the DECODE side pays a single boolean test instead of a byte scan. Unpaired surrogates are
 	 * vanishingly rare, so the flag is `false` for essentially every column and every decode goes straight to
@@ -430,7 +428,11 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 		}
 		scratch.flat = flat;
 		scratch.offsets = offsets;
-		encode(scratch, flat, offsets, n + 1);
+		// Insertion retains all live keys, so only the new key can introduce either flag.
+		final int flags = (this.bmpSafe ? 0 : Wtf8.NOT_BMP_SAFE) |
+			(this.hasEncodedSurrogate ? Wtf8.HAS_ENCODED_SURROGATE : 0) |
+			Wtf8.classify(newKeyBytes, 0, newKeyBytes.length);
+		encode(scratch, flat, offsets, n + 1, flags);
 	}
 
 	@Override
@@ -468,7 +470,9 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 		for (int i = index; i < n; i++) {
 			offsets[i] = offsets[i + 1] - removeLen;
 		}
-		encode(scratch, flat, offsets, n - 1);
+		// Removal can clear either flag but cannot introduce one.
+		final int flags = this.bmpSafe && !this.hasEncodedSurrogate ? 0 : Wtf8.classify(flat, 0, offsets[n - 1]);
+		encode(scratch, flat, offsets, n - 1, flags);
 	}
 
 	@Override
@@ -545,7 +549,7 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 		outOffsets[idx] = pos;
 		scratch.flat3 = outFlat;
 		scratch.offsets3 = outOffsets;
-		target.encode(scratch, outFlat, outOffsets, newSize);
+		target.encode(scratch, outFlat, outOffsets, newSize, Wtf8.classify(outFlat, 0, pos));
 	}
 
 	/**
@@ -617,9 +621,15 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 		return new InsertionPosition(lo, false);
 	}
 
+	/**
+	 * Appends the exact key rather than a debug rendering, decoded from the front-coded bytes without materializing
+	 * a String: exact string lookups and forward bucket cursors compare these characters with their probes.
+	 */
 	@Override
 	public void appendKey(@Nonnull StringBuilder sb, int index) {
-		sb.append(decodeAt(index));
+		final DecodeScratch scratch = SCRATCH.get();
+		final int length = decodeAtBytes(scratch, index);
+		Wtf8.appendDecoded(scratch.cur, length, sb);
 	}
 
 	@Nonnull
@@ -898,7 +908,7 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 	 * {@code flat[offsets[i - 1] .. offsets[i - 1] + shared)}, the immediately preceding entry, still resident
 	 * earlier in the same buffer, and no separate rolling "current key" buffer is needed the way {@link #decodeAt}
 	 * / {@link #decodeAllBytes} need one; the shared-prefix compression itself is re-derived once, on the way back
-	 * out, by {@link #encode(DecodeScratch, byte[], int[], int)}. Entries in {@code [base, fromInclusive)} are
+	 * out, by {@link #encode(DecodeScratch, byte[], int[], int, int)}. Entries in {@code [base, fromInclusive)} are
 	 * decoded only to reconstruct that chain for a range decode ({@link #decodeAllToFlat} always starts at {@code fromInclusive ==
 	 * 0}, so it never has any). The two callers differ only in which buffer pair
 	 * ({@link DecodeScratch#flat}/{@link DecodeScratch#offsets} vs {@link DecodeScratch#flat2}/
@@ -998,7 +1008,7 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 
 	/**
 	 * Cold path only ({@link #fillEmpty} truncation — the hot slot mutators call
-	 * {@link #encode(DecodeScratch, byte[], int[], int)} directly). Flattens {@code keys} (raw WTF-8 key bytes, one
+	 * {@link #encode(DecodeScratch, byte[], int[], int, int)} directly). Flattens {@code keys} (WTF-8 bytes, one
 	 * entry per element; {@code keys.length} may exceed {@code n}, only the live prefix is encoded) into a contiguous
 	 * buffer once and delegates there, so the shared-prefix / restart-table / trim logic exists in exactly one place.
 	 *
@@ -1024,7 +1034,7 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 		}
 		offsets[n] = pos;
 		// cold path: no caller-held scratch to thread in, so this adapter is the one place that still looks it up
-		encode(SCRATCH.get(), flat, offsets, n);
+		encode(SCRATCH.get(), flat, offsets, n, Wtf8.classify(flat, 0, pos));
 	}
 
 	/**
@@ -1032,17 +1042,22 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 	 * offsets[i + 1])}, raw WTF-8 key bytes) into a fresh trimmed blob + restart index, replacing this column's
 	 * state. Called directly by every hot slot mutator ({@link #insertKeyAt} / {@link #removeKeyAt} /
 	 * {@link #copyRangeTo}) with their own flat/offsets scratch pair, and by the cold
-	 * {@link #encode(byte[][], int)} adapter after it flattens a {@code byte[][]}. The same pass also determines both
-	 * corpus-wide flags in one scan per key — whether the corpus is BMP-only ({@link #bmpSafe}) and whether it holds
-	 * any WTF-8 encoded surrogate ({@link #hasEncodedSurrogate}) — feeding both to {@link #finishEncode}.
+	 * {@link #encode(byte[][], int)} adapter after it flattens a {@code byte[][]}.
+	 *
+	 * Classify complete keys before front coding. The shared prefix of "a\uD7FF" and "a\uD800" ends at the
+	 * lead byte ED, hiding the surrogate from a suffix scan. A single scan of the live flat range is safe
+	 * because each key ends on a complete WTF-8 sequence, including a lone surrogate's three bytes.
 	 *
 	 * @param scratch the calling thread's scratch — the caller already holds it, so it is threaded in rather than
 	 *                looked up a second time (the thread-local lookup here used to duplicate the mutator's own)
 	 * @param flat    the source key bytes, concatenated (at least {@code offsets[n]} bytes)
 	 * @param offsets the entry boundary table (at least {@code n + 1} entries)
 	 * @param n       the number of entries to encode
+	 * @param flags   combined {@link Wtf8#classify} bits of all live keys
 	 */
-	private void encode(@Nonnull DecodeScratch scratch, @Nonnull byte[] flat, @Nonnull int[] offsets, int n) {
+	private void encode(
+		@Nonnull DecodeScratch scratch, @Nonnull byte[] flat, @Nonnull int[] offsets, int n, int flags
+	) {
 		if (n == 0) {
 			resetToEmpty();
 			return;
@@ -1052,24 +1067,6 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 		int len = 0;
 		int prevStart = 0;
 		int prevLen = 0;
-		// `Wtf8.classify` answers both flags below from ONE scan over each entry's WHOLE key range, not just its
-		// suffix - even though `bmpSafe` alone could be answered from the suffix, the same is not true of
-		// `hasEncodedSurrogate`, and the two flags are fused into a single call, so both take the wider range.
-		// The wider range is necessary for `hasEncodedSurrogate`: "is this an encoded surrogate" is a JOINT
-		// condition on a lead byte AND its successor, and a shared-prefix boundary can fall exactly between the two.
-		// `"a\uD7FF"` and `"a\uD800"` are adjacent sorted keys encoding to `61 ED 9F BF` and `61 ED A0 80`: they
-		// share `61 ED`, so the second key's suffix is `A0 80` with no lead byte of its own, while the first key's
-		// suffix carries a lead byte that is legitimately NOT a surrogate. Both suffix-only scans would answer "no"
-		// and the flag would close the decode gate on a blob that needs it, handing back U+FFFD - the very
-		// corruption this codec removes. Pinned by
-		// `FrontCodedStringColumnTest.UnpairedSurrogates#shouldRoundTripWhenAPrefixBoundarySplitsASurrogateSequence`.
-		// The wider range is merely HARMLESS for `bmpSafe`, not required by it: re-scanning a shared-prefix byte
-		// that was already inspected as an earlier entry's own suffix cannot change the corpus-wide answer (the
-		// per-byte test is idempotent), so scanning the whole key is a superset, not a regression - and folding both
-		// flags into one whole-key scan is still cheaper than the two independently-scanning calls it replaces
-		// (a suffix-only scan plus a separate whole-key scan).
-		boolean bmpSafe = true;
-		boolean hasEncodedSurrogate = false;
 		for (int i = 0; i < n; i++) {
 			final int start = offsets[i];
 			final int keyLen = offsets[i + 1] - start;
@@ -1085,20 +1082,11 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 			len = writeVarInt(buf, len, shared);
 			len = writeVarInt(buf, len, suffixLen);
 			System.arraycopy(flat, start + shared, buf, len, suffixLen);
-			if (bmpSafe || !hasEncodedSurrogate) {
-				final int flags = Wtf8.classify(flat, start, keyLen);
-				if ((flags & Wtf8.NOT_BMP_SAFE) != 0) {
-					bmpSafe = false;
-				}
-				if ((flags & Wtf8.HAS_ENCODED_SURROGATE) != 0) {
-					hasEncodedSurrogate = true;
-				}
-			}
 			len += suffixLen;
 			prevStart = start;
 			prevLen = keyLen;
 		}
-		finishEncode(scratch, buf, len, restarts, n, bmpSafe, hasEncodedSurrogate);
+		finishEncode(scratch, buf, len, restarts, n, flags);
 	}
 
 	/**
@@ -1151,20 +1139,14 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 	 * @param len      the live length of the encoded blob within {@code buf}
 	 * @param restarts the restart-offset index built alongside the encode
 	 * @param n        the number of entries encoded
-	 * @param bmpSafe  whether every key byte scanned during this encode was BMP-safe (see {@link #bmpSafe})
-	 * @param hasEncodedSurrogate whether any WHOLE KEY scanned during this encode held a WTF-8 encoded surrogate
-	 *                            (see {@link #hasEncodedSurrogate}). The range is the whole key and not the suffix,
-	 *                            and that is not an implementation detail free to be narrowed: a shared prefix can
-	 *                            end BETWEEN an encoded surrogate's lead byte and its successor, so a suffix-local
-	 *                            scan misses it and the decode gate closes on a blob that needs it
+	 * @param flags    combined {@link Wtf8#classify} bits of all live keys
 	 */
 	private void finishEncode(
-		@Nonnull DecodeScratch scratch, @Nonnull byte[] buf, int len, @Nonnull int[] restarts, int n, boolean bmpSafe,
-		boolean hasEncodedSurrogate
+		@Nonnull DecodeScratch scratch, @Nonnull byte[] buf, int len, @Nonnull int[] restarts, int n, int flags
 	) {
 		scratch.encodeBuf = buf;
-		this.bmpSafe = bmpSafe;
-		this.hasEncodedSurrogate = hasEncodedSurrogate;
+		this.bmpSafe = (flags & Wtf8.NOT_BMP_SAFE) == 0;
+		this.hasEncodedSurrogate = (flags & Wtf8.HAS_ENCODED_SURROGATE) != 0;
 		this.data = Arrays.copyOf(buf, len);
 		this.dataLength = len;
 		this.restartOffsets = restarts;
@@ -1188,7 +1170,7 @@ final class FrontCodedStringColumn<M extends Comparable<M>> implements ValueColu
 
 	/**
 	 * Returns the length of the common leading byte run of two ranges within the same array, used by
-	 * {@link #encode(DecodeScratch, byte[], int[], int)}.
+	 * {@link #encode(DecodeScratch, byte[], int[], int, int)}.
 	 *
 	 * @param arr    the backing array holding both ranges
 	 * @param aStart the start offset of the first (predecessor) range

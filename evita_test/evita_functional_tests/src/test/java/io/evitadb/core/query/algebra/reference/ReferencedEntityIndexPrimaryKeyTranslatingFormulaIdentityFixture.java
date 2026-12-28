@@ -89,7 +89,9 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormulaIdentityFixture
 					"managed expansion", () -> managed(index, true),
 					"unmanaged expansion", () -> new ReferencedEntityIndexPrimaryKeyTranslatingFormula(
 						ReferenceSchema._internalBuild("relatedProducts", "Product", false, Cardinality.ZERO_OR_MORE,
-							null, false, null, null), "Product", false, (type, scope) -> Optional.empty(),
+							null, false, null, null,
+							null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT),
+							"Product", false, (type, scope) -> Optional.empty(),
 						index, leaf(1), expansion)), Map.of(),
 				Map.of("equal child", new ClonePath<>(formula ->
 					formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), UNEQUAL)),
@@ -152,7 +154,9 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormulaIdentityFixture
 	) {
 		return new ReferencedEntityIndexPrimaryKeyTranslatingFormula(
 			ReferenceSchema._internalBuild("relatedProducts", "Product", true, Cardinality.ZERO_OR_MORE,
-				null, false, null, null), "Product", true, (type, scope) -> Optional.empty(), index, leaf(1),
+				null, false, null, null,
+				null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT),
+				"Product", true, (type, scope) -> Optional.empty(), index, leaf(1),
 			expansion ? UnaryOperator.identity() : null);
 	}
 
@@ -161,7 +165,9 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormulaIdentityFixture
 	static ReferencedEntityIndexPrimaryKeyTranslatingFormula unmanaged(@Nonnull ReferencedTypeEntityIndex index) {
 		return new ReferencedEntityIndexPrimaryKeyTranslatingFormula(
 			ReferenceSchema._internalBuild("relatedProducts", "Product", false, Cardinality.ZERO_OR_MORE,
-				null, false, null, null), "Product", false, (type, scope) -> Optional.empty(), index, leaf(1), null);
+				null, false, null, null,
+				null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT),
+				"Product", false, (type, scope) -> Optional.empty(), index, leaf(1), null);
 	}
 
 	/** Builds the superset from the real global indexes of both scopes. */
@@ -171,7 +177,9 @@ public class ReferencedEntityIndexPrimaryKeyTranslatingFormulaIdentityFixture
 	) {
 		return new ReferencedEntityIndexPrimaryKeyTranslatingFormula(
 			ReferenceSchema._internalBuild("relatedProducts", "Product", true, Cardinality.ZERO_OR_MORE,
-				null, false, null, null), "Product", true,
+				null, false, null, null,
+				null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT),
+				"Product", true,
 			(type, scope) -> Optional.of(scope == Scope.LIVE ? live : archived), index, leaf(1), null);
 	}
 

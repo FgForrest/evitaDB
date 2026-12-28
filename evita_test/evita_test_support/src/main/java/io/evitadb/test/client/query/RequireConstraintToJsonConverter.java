@@ -35,6 +35,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
+import static io.evitadb.utils.Functions.alwaysTrue;
+
 /**
  * Constraint to JSON converter for {@link io.evitadb.api.query.RequireConstraint}s.
  *
@@ -42,15 +44,43 @@ import java.util.function.Predicate;
  */
 public class RequireConstraintToJsonConverter extends ConstraintToJsonConverter {
 
-	public RequireConstraintToJsonConverter(@Nonnull CatalogSchemaContract catalogSchema,
-	                                        @Nonnull AtomicReference<FilterConstraintToJsonConverter> filterConstraintToJsonConverter,
-	                                        @Nonnull AtomicReference<OrderConstraintToJsonConverter> orderConstraintToJsonConverter) {
+	/**
+	 * Creates a require converter using the REST shorthand for default options.
+	 *
+	 * @param catalogSchema schema that defines the queryable data
+	 * @param filterConstraintToJsonConverter handles nested filter constraints
+	 * @param orderConstraintToJsonConverter handles nested order constraints
+	 */
+	public RequireConstraintToJsonConverter(
+		@Nonnull CatalogSchemaContract catalogSchema,
+		@Nonnull AtomicReference<FilterConstraintToJsonConverter> filterConstraintToJsonConverter,
+		@Nonnull AtomicReference<OrderConstraintToJsonConverter> orderConstraintToJsonConverter
+	) {
+		this(catalogSchema, filterConstraintToJsonConverter, orderConstraintToJsonConverter, true);
+	}
+
+	/**
+	 * Creates a require converter for a caller that chooses how to write default options.
+	 *
+	 * @param catalogSchema schema that defines the queryable data
+	 * @param filterConstraintToJsonConverter handles nested filter constraints
+	 * @param orderConstraintToJsonConverter handles nested order constraints
+	 * @param writeEmptyOptionalContainersAsBoolean whether to write Boolean true instead of an empty object
+	 */
+	public RequireConstraintToJsonConverter(
+		@Nonnull CatalogSchemaContract catalogSchema,
+		@Nonnull AtomicReference<FilterConstraintToJsonConverter> filterConstraintToJsonConverter,
+		@Nonnull AtomicReference<OrderConstraintToJsonConverter> orderConstraintToJsonConverter,
+		boolean writeEmptyOptionalContainersAsBoolean
+	) {
 		super(
 			catalogSchema,
+			alwaysTrue(),
 			Map.of(
 				ConstraintType.FILTER, filterConstraintToJsonConverter,
 				ConstraintType.ORDER, orderConstraintToJsonConverter
-			)
+			),
+			writeEmptyOptionalContainersAsBoolean
 		);
 	}
 

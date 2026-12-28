@@ -395,6 +395,135 @@ private static final long serialVersionUID = 0L;
     return plan_ == null ? io.evitadb.externalApi.grpc.generated.GrpcFormulaPlan.getDefaultInstance() : plan_;
   }
 
+  public static final int TEXTMATCHING_FIELD_NUMBER = 10;
+  private io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching_;
+  /**
+   * <pre>
+   * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+   * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+   * query asked for the record but searched no text.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+   * @return Whether the textMatching field is set.
+   */
+  @java.lang.Override
+  public boolean hasTextMatching() {
+    return ((bitField0_ & 0x00000008) != 0);
+  }
+  /**
+   * <pre>
+   * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+   * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+   * query asked for the record but searched no text.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+   * @return The textMatching.
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation getTextMatching() {
+    return textMatching_ == null ? io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.getDefaultInstance() : textMatching_;
+  }
+  /**
+   * <pre>
+   * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+   * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+   * query asked for the record but searched no text.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanationOrBuilder getTextMatchingOrBuilder() {
+    return textMatching_ == null ? io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.getDefaultInstance() : textMatching_;
+  }
+
+  public static final int RANKING_FIELD_NUMBER = 11;
+  private io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking_;
+  /**
+   * <pre>
+   * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+   * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+   * Absent from all other steps, from queries that did not request ranking and from older server responses.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+   * @return Whether the ranking field is set.
+   */
+  @java.lang.Override
+  public boolean hasRanking() {
+    return ((bitField0_ & 0x00000010) != 0);
+  }
+  /**
+   * <pre>
+   * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+   * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+   * Absent from all other steps, from queries that did not request ranking and from older server responses.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+   * @return The ranking.
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation getRanking() {
+    return ranking_ == null ? io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.getDefaultInstance() : ranking_;
+  }
+  /**
+   * <pre>
+   * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+   * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+   * Absent from all other steps, from queries that did not request ranking and from older server responses.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcRankingExplanationOrBuilder getRankingOrBuilder() {
+    return ranking_ == null ? io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.getDefaultInstance() : ranking_;
+  }
+
+  public static final int EXPLAINEDENTITIES_FIELD_NUMBER = 12;
+  private io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities_;
+  /**
+   * <pre>
+   * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+   * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+   * @return Whether the explainedEntities field is set.
+   */
+  @java.lang.Override
+  public boolean hasExplainedEntities() {
+    return ((bitField0_ & 0x00000020) != 0);
+  }
+  /**
+   * <pre>
+   * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+   * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+   * @return The explainedEntities.
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation getExplainedEntities() {
+    return explainedEntities_ == null ? io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.getDefaultInstance() : explainedEntities_;
+  }
+  /**
+   * <pre>
+   * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+   * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcEntityExplanationOrBuilder getExplainedEntitiesOrBuilder() {
+    return explainedEntities_ == null ? io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.getDefaultInstance() : explainedEntities_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -435,6 +564,15 @@ private static final long serialVersionUID = 0L;
     }
     if (((bitField0_ & 0x00000004) != 0)) {
       output.writeMessage(9, getPlan());
+    }
+    if (((bitField0_ & 0x00000008) != 0)) {
+      output.writeMessage(10, getTextMatching());
+    }
+    if (((bitField0_ & 0x00000010) != 0)) {
+      output.writeMessage(11, getRanking());
+    }
+    if (((bitField0_ & 0x00000020) != 0)) {
+      output.writeMessage(12, getExplainedEntities());
     }
     getUnknownFields().writeTo(output);
   }
@@ -485,6 +623,18 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(9, getPlan());
     }
+    if (((bitField0_ & 0x00000008) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(10, getTextMatching());
+    }
+    if (((bitField0_ & 0x00000010) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(11, getRanking());
+    }
+    if (((bitField0_ & 0x00000020) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(12, getExplainedEntities());
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -525,6 +675,21 @@ private static final long serialVersionUID = 0L;
     if (hasPlan()) {
       if (!getPlan()
           .equals(other.getPlan())) return false;
+    }
+    if (hasTextMatching() != other.hasTextMatching()) return false;
+    if (hasTextMatching()) {
+      if (!getTextMatching()
+          .equals(other.getTextMatching())) return false;
+    }
+    if (hasRanking() != other.hasRanking()) return false;
+    if (hasRanking()) {
+      if (!getRanking()
+          .equals(other.getRanking())) return false;
+    }
+    if (hasExplainedEntities() != other.hasExplainedEntities()) return false;
+    if (hasExplainedEntities()) {
+      if (!getExplainedEntities()
+          .equals(other.getExplainedEntities())) return false;
     }
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
@@ -567,6 +732,18 @@ private static final long serialVersionUID = 0L;
     if (hasPlan()) {
       hash = (37 * hash) + PLAN_FIELD_NUMBER;
       hash = (53 * hash) + getPlan().hashCode();
+    }
+    if (hasTextMatching()) {
+      hash = (37 * hash) + TEXTMATCHING_FIELD_NUMBER;
+      hash = (53 * hash) + getTextMatching().hashCode();
+    }
+    if (hasRanking()) {
+      hash = (37 * hash) + RANKING_FIELD_NUMBER;
+      hash = (53 * hash) + getRanking().hashCode();
+    }
+    if (hasExplainedEntities()) {
+      hash = (37 * hash) + EXPLAINEDENTITIES_FIELD_NUMBER;
+      hash = (53 * hash) + getExplainedEntities().hashCode();
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -706,6 +883,9 @@ private static final long serialVersionUID = 0L;
         getStartedAtFieldBuilder();
         getMetricsFieldBuilder();
         getPlanFieldBuilder();
+        getTextMatchingFieldBuilder();
+        getRankingFieldBuilder();
+        getExplainedEntitiesFieldBuilder();
       }
     }
     @java.lang.Override
@@ -739,6 +919,21 @@ private static final long serialVersionUID = 0L;
       if (planBuilder_ != null) {
         planBuilder_.dispose();
         planBuilder_ = null;
+      }
+      textMatching_ = null;
+      if (textMatchingBuilder_ != null) {
+        textMatchingBuilder_.dispose();
+        textMatchingBuilder_ = null;
+      }
+      ranking_ = null;
+      if (rankingBuilder_ != null) {
+        rankingBuilder_.dispose();
+        rankingBuilder_ = null;
+      }
+      explainedEntities_ = null;
+      if (explainedEntitiesBuilder_ != null) {
+        explainedEntitiesBuilder_.dispose();
+        explainedEntitiesBuilder_ = null;
       }
       return this;
     }
@@ -820,6 +1015,24 @@ private static final long serialVersionUID = 0L;
             ? plan_
             : planBuilder_.build();
         to_bitField0_ |= 0x00000004;
+      }
+      if (((from_bitField0_ & 0x00000200) != 0)) {
+        result.textMatching_ = textMatchingBuilder_ == null
+            ? textMatching_
+            : textMatchingBuilder_.build();
+        to_bitField0_ |= 0x00000008;
+      }
+      if (((from_bitField0_ & 0x00000400) != 0)) {
+        result.ranking_ = rankingBuilder_ == null
+            ? ranking_
+            : rankingBuilder_.build();
+        to_bitField0_ |= 0x00000010;
+      }
+      if (((from_bitField0_ & 0x00000800) != 0)) {
+        result.explainedEntities_ = explainedEntitiesBuilder_ == null
+            ? explainedEntities_
+            : explainedEntitiesBuilder_.build();
+        to_bitField0_ |= 0x00000020;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -925,6 +1138,15 @@ private static final long serialVersionUID = 0L;
       if (other.hasPlan()) {
         mergePlan(other.getPlan());
       }
+      if (other.hasTextMatching()) {
+        mergeTextMatching(other.getTextMatching());
+      }
+      if (other.hasRanking()) {
+        mergeRanking(other.getRanking());
+      }
+      if (other.hasExplainedEntities()) {
+        mergeExplainedEntities(other.getExplainedEntities());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -1011,6 +1233,27 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000100;
               break;
             } // case 74
+            case 82: {
+              input.readMessage(
+                  getTextMatchingFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x00000200;
+              break;
+            } // case 82
+            case 90: {
+              input.readMessage(
+                  getRankingFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x00000400;
+              break;
+            } // case 90
+            case 98: {
+              input.readMessage(
+                  getExplainedEntitiesFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x00000800;
+              break;
+            } // case 98
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -2236,6 +2479,522 @@ private static final long serialVersionUID = 0L;
         plan_ = null;
       }
       return planBuilder_;
+    }
+
+    private io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation, io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanationOrBuilder> textMatchingBuilder_;
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     * @return Whether the textMatching field is set.
+     */
+    public boolean hasTextMatching() {
+      return ((bitField0_ & 0x00000200) != 0);
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     * @return The textMatching.
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation getTextMatching() {
+      if (textMatchingBuilder_ == null) {
+        return textMatching_ == null ? io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.getDefaultInstance() : textMatching_;
+      } else {
+        return textMatchingBuilder_.getMessage();
+      }
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    public Builder setTextMatching(io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation value) {
+      if (textMatchingBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        textMatching_ = value;
+      } else {
+        textMatchingBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x00000200;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    public Builder setTextMatching(
+        io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.Builder builderForValue) {
+      if (textMatchingBuilder_ == null) {
+        textMatching_ = builderForValue.build();
+      } else {
+        textMatchingBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x00000200;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    public Builder mergeTextMatching(io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation value) {
+      if (textMatchingBuilder_ == null) {
+        if (((bitField0_ & 0x00000200) != 0) &&
+          textMatching_ != null &&
+          textMatching_ != io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.getDefaultInstance()) {
+          getTextMatchingBuilder().mergeFrom(value);
+        } else {
+          textMatching_ = value;
+        }
+      } else {
+        textMatchingBuilder_.mergeFrom(value);
+      }
+      if (textMatching_ != null) {
+        bitField0_ |= 0x00000200;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    public Builder clearTextMatching() {
+      bitField0_ = (bitField0_ & ~0x00000200);
+      textMatching_ = null;
+      if (textMatchingBuilder_ != null) {
+        textMatchingBuilder_.dispose();
+        textMatchingBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.Builder getTextMatchingBuilder() {
+      bitField0_ |= 0x00000200;
+      onChanged();
+      return getTextMatchingFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanationOrBuilder getTextMatchingOrBuilder() {
+      if (textMatchingBuilder_ != null) {
+        return textMatchingBuilder_.getMessageOrBuilder();
+      } else {
+        return textMatching_ == null ?
+            io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.getDefaultInstance() : textMatching_;
+      }
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation, io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanationOrBuilder> 
+        getTextMatchingFieldBuilder() {
+      if (textMatchingBuilder_ == null) {
+        textMatchingBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation, io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanationOrBuilder>(
+                getTextMatching(),
+                getParentForChildren(),
+                isClean());
+        textMatching_ = null;
+      }
+      return textMatchingBuilder_;
+    }
+
+    private io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation, io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcRankingExplanationOrBuilder> rankingBuilder_;
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     * @return Whether the ranking field is set.
+     */
+    public boolean hasRanking() {
+      return ((bitField0_ & 0x00000400) != 0);
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     * @return The ranking.
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation getRanking() {
+      if (rankingBuilder_ == null) {
+        return ranking_ == null ? io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.getDefaultInstance() : ranking_;
+      } else {
+        return rankingBuilder_.getMessage();
+      }
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    public Builder setRanking(io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation value) {
+      if (rankingBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ranking_ = value;
+      } else {
+        rankingBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x00000400;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    public Builder setRanking(
+        io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.Builder builderForValue) {
+      if (rankingBuilder_ == null) {
+        ranking_ = builderForValue.build();
+      } else {
+        rankingBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x00000400;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    public Builder mergeRanking(io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation value) {
+      if (rankingBuilder_ == null) {
+        if (((bitField0_ & 0x00000400) != 0) &&
+          ranking_ != null &&
+          ranking_ != io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.getDefaultInstance()) {
+          getRankingBuilder().mergeFrom(value);
+        } else {
+          ranking_ = value;
+        }
+      } else {
+        rankingBuilder_.mergeFrom(value);
+      }
+      if (ranking_ != null) {
+        bitField0_ |= 0x00000400;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    public Builder clearRanking() {
+      bitField0_ = (bitField0_ & ~0x00000400);
+      ranking_ = null;
+      if (rankingBuilder_ != null) {
+        rankingBuilder_.dispose();
+        rankingBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.Builder getRankingBuilder() {
+      bitField0_ |= 0x00000400;
+      onChanged();
+      return getRankingFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcRankingExplanationOrBuilder getRankingOrBuilder() {
+      if (rankingBuilder_ != null) {
+        return rankingBuilder_.getMessageOrBuilder();
+      } else {
+        return ranking_ == null ?
+            io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.getDefaultInstance() : ranking_;
+      }
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation, io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcRankingExplanationOrBuilder> 
+        getRankingFieldBuilder() {
+      if (rankingBuilder_ == null) {
+        rankingBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation, io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcRankingExplanationOrBuilder>(
+                getRanking(),
+                getParentForChildren(),
+                isClean());
+        ranking_ = null;
+      }
+      return rankingBuilder_;
+    }
+
+    private io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation, io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcEntityExplanationOrBuilder> explainedEntitiesBuilder_;
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     * @return Whether the explainedEntities field is set.
+     */
+    public boolean hasExplainedEntities() {
+      return ((bitField0_ & 0x00000800) != 0);
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     * @return The explainedEntities.
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation getExplainedEntities() {
+      if (explainedEntitiesBuilder_ == null) {
+        return explainedEntities_ == null ? io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.getDefaultInstance() : explainedEntities_;
+      } else {
+        return explainedEntitiesBuilder_.getMessage();
+      }
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    public Builder setExplainedEntities(io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation value) {
+      if (explainedEntitiesBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        explainedEntities_ = value;
+      } else {
+        explainedEntitiesBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x00000800;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    public Builder setExplainedEntities(
+        io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.Builder builderForValue) {
+      if (explainedEntitiesBuilder_ == null) {
+        explainedEntities_ = builderForValue.build();
+      } else {
+        explainedEntitiesBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x00000800;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    public Builder mergeExplainedEntities(io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation value) {
+      if (explainedEntitiesBuilder_ == null) {
+        if (((bitField0_ & 0x00000800) != 0) &&
+          explainedEntities_ != null &&
+          explainedEntities_ != io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.getDefaultInstance()) {
+          getExplainedEntitiesBuilder().mergeFrom(value);
+        } else {
+          explainedEntities_ = value;
+        }
+      } else {
+        explainedEntitiesBuilder_.mergeFrom(value);
+      }
+      if (explainedEntities_ != null) {
+        bitField0_ |= 0x00000800;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    public Builder clearExplainedEntities() {
+      bitField0_ = (bitField0_ & ~0x00000800);
+      explainedEntities_ = null;
+      if (explainedEntitiesBuilder_ != null) {
+        explainedEntitiesBuilder_.dispose();
+        explainedEntitiesBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.Builder getExplainedEntitiesBuilder() {
+      bitField0_ |= 0x00000800;
+      onChanged();
+      return getExplainedEntitiesFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcEntityExplanationOrBuilder getExplainedEntitiesOrBuilder() {
+      if (explainedEntitiesBuilder_ != null) {
+        return explainedEntitiesBuilder_.getMessageOrBuilder();
+      } else {
+        return explainedEntities_ == null ?
+            io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.getDefaultInstance() : explainedEntities_;
+      }
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation, io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcEntityExplanationOrBuilder> 
+        getExplainedEntitiesFieldBuilder() {
+      if (explainedEntitiesBuilder_ == null) {
+        explainedEntitiesBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation, io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcEntityExplanationOrBuilder>(
+                getExplainedEntities(),
+                getParentForChildren(),
+                isClean());
+        explainedEntities_ = null;
+      }
+      return explainedEntitiesBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

@@ -9,10 +9,10 @@ translated: 'true'
 commit: '044b3d295fbf419acd145e3f373e656a32e2aa16'
 ---
 <Note type="info">
-V kontextu omezení popsaných v této kapitole by vás mohly zajímat obecná pravidla pro práci s datovými typy a poli popsaná v [základech dotazovacího jazyka](../basics.md#obecná-pravidla-dotazů).
+Při práci s omezeními v této kapitole se vám mohou hodit obecná pravidla pro práci s datovými typy a poli ze [základů dotazovacího jazyka](../basics.md#obecná-pravidla-dotazů).
 </Note>
 
-## Attribut obsahuje
+## Atribut obsahuje
 
 ```evitaql-syntax
 attributeContains(
@@ -24,7 +24,7 @@ attributeContains(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        název [atributu entity](../../use/schema.md#atributy), jehož hodnota bude prohledávána na výskyt řetězce z druhého argumentu
+        název [atributu entity](../../use/schema.md#atributy), v jehož hodnotě se hledá řetězec z druhého argumentu
     </dd>
     <dt>argument:string!</dt>
     <dd>
@@ -32,8 +32,8 @@ attributeContains(
     </dd>
 </dl>
 
-`attributeContains` prohledává filtrovatelný nebo unikátní [atribut](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované) entity na výskyt zadaného řetězce. Omezení se chová přesně jako <LS to="e,j,r,g">[Java metoda `contains`](https://www.javatpoint.com/java-string-contains)</LS><LS to="c">[C# metoda `Contains`](https://learn.microsoft.com/en-us/dotnet/api/system.string.contains)</LS>.
-Rozlišuje malá a velká písmena, funguje s národními znaky (protože pracujeme s řetězci v UTF-8) a vyžaduje přesnou shodu hledaného řetězce kdekoli v hodnotě atributu.
+Omezení `attributeContains` hledá zadaný řetězec v hodnotě filtrovatelného nebo unikátního [atributu](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované) entity. Chová se stejně jako <LS to="e,j,r,g">[metoda `contains` v Javě](https://www.javatpoint.com/java-string-contains)</LS><LS to="c">[metoda `Contains` v C#](https://learn.microsoft.com/en-us/dotnet/api/system.string.contains)</LS>.
+Rozlišuje malá a velká písmena, díky UTF-8 pracuje i se znaky národních abeced a hledá přesnou shodu kdekoli v hodnotě atributu.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -41,7 +41,7 @@ Rozlišuje malá a velká písmena, funguje s národními znaky (protože pracuj
 
 </SourceCodeTabs>
 
-Vrací několik produktů obsahujících řetězec *epix* v atributu *code*.
+Dotaz vrátí několik produktů, které mají v atributu *code* řetězec *epix*.
 
 <Note type="info">
 
@@ -79,19 +79,22 @@ Vrací několik produktů obsahujících řetězec *epix* v atributu *code*.
 
 </NoteTitle>
 
-Běžný index je seřazen podle celých hodnot, což evitaDB nic neříká o tom, co se nachází *uprostřed* těchto hodnot.
-Toto omezení je tedy vyhodnocováno tak, že se projde každá unikátní hodnota atributu a každá se otestuje.
-To je dostatečně rychlé pro několik tisíc unikátních hodnot, ale jakmile jich jsou stovky tisíc, stává se to nejpomalejší částí dotazu.
+Běžný index řadí celé hodnoty. Co je *uvnitř* těchto hodnot, z něj evitaDB přímo nezjistí.
+Při vyhodnocení omezení proto musí otestovat každou z různých hodnot atributu.
+Pro několik tisíc různých hodnot je to dost rychlé. U stovek tisíc hodnot už jde o nejpomalejší část dotazu.
 
-Pokud je to váš případ, atributu lze přiřadit
-[akcelerátor filtru `SUBSTRING_SEARCH`](../../use/schema.md#vyhledávání-podřetězce) – speciální index, který najde odpovídající hodnoty přímo, místo aby je všechny testoval. Nikdy nemění, které entity dotaz vrací, pouze ovlivňuje rychlost jejich nalezení, a hledání vzorů kratších než tři znaky se vrací k běžnému chování.
+V takovém případě můžete atributu nastavit
+[akcelerátor filtrování `SUBSTRING_SEARCH`](../../use/schema.md#vyhledávání-podřetězců). Tento dodatečný index najde
+odpovídající hodnoty přímo, bez testování všech hodnot. Ovlivňuje jen rychlost dotazu. Při hledání vzoru kratšího než tři
+znaky evitaDB dál testuje jednotlivé hodnoty.
 
-Důležitá věc, kterou je třeba vědět před plánováním: akcelerátor stojí paměť a **musí být deklarován na atributu před vložením první entity** – nelze jej zapnout pro kolekci, která již obsahuje data.
-Také se nevyužívá u dotazů zapsaných v rámci read-write session, kde se vždy provádí skenování – viz [akcelerátory filtrů](../../use/schema.md#akcelerátory-filtru).
+Akcelerátor zabírá paměť a **musíte ho nastavit u atributu před vložením první entity**.
+U kolekce, která už obsahuje data, ho zapnout nelze. U dotazů spuštěných v relaci pro čtení a zápis evitaDB vždy prochází
+jednotlivé hodnoty. Podrobnosti najdete v části [Akcelerátory filtrování](../../use/schema.md#akcelerátory-filtrování).
 
 </Note>
 
-## Attribut začíná na
+## Atribut začíná řetězcem
 
 ```evitaql-syntax
 attributeStartsWith(
@@ -103,7 +106,7 @@ attributeStartsWith(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        název [atributu entity](../../use/schema.md#atributy), jehož hodnota bude testována, zda začíná na řetězec z druhého argumentu
+        název [atributu entity](../../use/schema.md#atributy), jehož hodnota má začínat řetězcem z druhého argumentu
     </dd>
     <dt>argument:string!</dt>
     <dd>
@@ -111,40 +114,40 @@ attributeStartsWith(
     </dd>
 </dl>
 
-`attributeStartsWith` prohledává filtrovatelný nebo unikátní [atribut](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované) entity a ověřuje, zda začíná na zadaný řetězec. Omezení se chová přesně jako <LS to="e,j,r,g">[Java metoda `startsWith`](https://www.javatpoint.com/java-string-startswith)</LS><LS to="c">[C# metoda `StartsWith`](https://learn.microsoft.com/en-us/dotnet/api/system.string.startswith)</LS>.
-Rozlišuje malá a velká písmena, funguje s národními znaky (protože pracujeme s řetězci v UTF-8) a vyžaduje přesnou shodu hledaného řetězce na začátku hodnoty atributu.
+Omezení `attributeStartsWith` ověřuje, zda hodnota filtrovatelného nebo unikátního [atributu](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované) entity začíná zadaným řetězcem. Chová se stejně jako <LS to="e,j,r,g">[metoda `startsWith` v Javě](https://www.javatpoint.com/java-string-startswith)</LS><LS to="c">[metoda `StartsWith` v C#](https://learn.microsoft.com/en-us/dotnet/api/system.string.startswith)</LS>.
+Rozlišuje malá a velká písmena, díky UTF-8 pracuje i se znaky národních abeced a vyžaduje přesnou shodu na začátku hodnoty atributu.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Produkty začínající řetězcem `garmin` v atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-starts-with.evitaql)
+[Produkty s řetězcem `garmin` na začátku hodnoty atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-starts-with.evitaql)
 
 </SourceCodeTabs>
 
-Vrací několik stránek produktů, které začínají řetězcem *garmin* v atributu *code*.
+Dotaz vrátí několik stránek produktů, u kterých hodnota atributu *code* začíná řetězcem *garmin*.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Produkty začínající řetězcem `garmin` v atributu `code`
+##### Produkty s řetězcem `garmin` na začátku hodnoty atributu `code`
 
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Produkty začínající řetězcem `garmin` v atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-starts-with.evitaql.md)</MDInclude>
+<MDInclude>[Produkty s řetězcem `garmin` na začátku hodnoty atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-starts-with.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Produkty začínající řetězcem `garmin` v atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-starts-with.graphql.json.md)</MDInclude>
+<MDInclude>[Produkty s řetězcem `garmin` na začátku hodnoty atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-starts-with.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Produkty začínající řetězcem `garmin` v atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-starts-with.rest.json.md)</MDInclude>
+<MDInclude>[Produkty s řetězcem `garmin` na začátku hodnoty atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-starts-with.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -152,13 +155,16 @@ Vrací několik stránek produktů, které začínají řetězcem *garmin* v atr
 
 <Note type="info">
 
-Na rozdíl od [`attributeContains`](#attribut-obsahuje) a [`attributeEndsWith`](#attribut-končí-na) je toto omezení
-už rychlé i na velkých kolekcích a nepotřebuje žádný
-[akcelerátor filtru](../../use/schema.md#akcelerátory-filtru). Hodnoty jsou udržovány v setříděném pořadí, takže všechny začínající stejným prefixem jsou vedle sebe: evitaDB skočí přímo na první takovou hodnotu a čte dál, dokud prefix odpovídá, aniž by procházela zbytek atributu. Proto akcelerátor `SUBSTRING_SEARCH` záměrně nepokrývá `attributeStartsWith` – mohl by jej pouze zpomalit.
+Na rozdíl od [`attributeContains`](#atribut-obsahuje) a [`attributeEndsWith`](#atribut-končí-řetězcem) je toto omezení
+rychlé i u velkých kolekcí a nepotřebuje
+[akcelerátor filtrování](../../use/schema.md#akcelerátory-filtrování). evitaDB udržuje hodnoty seřazené, takže hodnoty
+se stejným prefixem leží vedle sebe. Přejde rovnou na první hodnotu s hledaným prefixem a čte dál, dokud se prefix shoduje.
+Zbytek hodnot přeskočí. Akcelerátor `SUBSTRING_SEARCH` proto omezení `attributeStartsWith` záměrně nepodporuje.
+Mohl by ho jen zpomalit.
 
 </Note>
 
-## Attribut končí na
+## Atribut končí řetězcem
 
 ```evitaql-syntax
 attributeEndsWith(
@@ -170,7 +176,7 @@ attributeEndsWith(
 <dl>
     <dt>argument:string!</dt>
     <dd>
-        název [atributu entity](../../use/schema.md#atributy), jehož hodnota bude testována, zda končí na řetězec z druhého argumentu
+        název [atributu entity](../../use/schema.md#atributy), jehož hodnota má končit řetězcem z druhého argumentu
     </dd>
     <dt>argument:string!</dt>
     <dd>
@@ -178,40 +184,40 @@ attributeEndsWith(
     </dd>
 </dl>
 
-`attributeEndsWith` prohledává filtrovatelný nebo unikátní [atribut](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované) entity a ověřuje, zda končí na zadaný řetězec. Omezení se chová přesně jako
-<LS to="e,j,r,g">[Java metoda `endsWith`](https://www.javatpoint.com/java-string-endswith)</LS><LS to="c">[C# metoda `EndsWith`](https://learn.microsoft.com/en-us/dotnet/api/system.string.endswith)</LS>.
-Rozlišuje malá a velká písmena, funguje s národními znaky (protože pracujeme s řetězci v UTF-8) a vyžaduje přesnou shodu hledaného řetězce na konci hodnoty atributu.
+Omezení `attributeEndsWith` ověřuje, zda hodnota filtrovatelného nebo unikátního [atributu](../../use/data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované) entity končí zadaným řetězcem. Chová se stejně jako
+<LS to="e,j,r,g">[metoda `endsWith` v Javě](https://www.javatpoint.com/java-string-endswith)</LS><LS to="c">[metoda `EndsWith` v C#](https://learn.microsoft.com/en-us/dotnet/api/system.string.endswith)</LS>.
+Rozlišuje malá a velká písmena, díky UTF-8 pracuje i se znaky národních abeced a vyžaduje přesnou shodu na konci hodnoty atributu.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Produkty končící řetězcem `solar` v atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-ends-with.evitaql)
+[Produkty s řetězcem `solar` na konci hodnoty atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-ends-with.evitaql)
 
 </SourceCodeTabs>
 
-Vrací několik produktů, které končí řetězcem *solar* v atributu *code*.
+Dotaz vrátí několik produktů, u kterých hodnota atributu *code* končí řetězcem *solar*.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Produkty končící řetězcem `solar` v atributu `code`
+##### Produkty s řetězcem `solar` na konci hodnoty atributu `code`
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Produkty končící řetězcem `solar` v atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-ends-with.evitaql.md)</MDInclude>
+<MDInclude>[Produkty s řetězcem `solar` na konci hodnoty atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-ends-with.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Produkty končící řetězcem `solar` v atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-ends-with.graphql.json.md)</MDInclude>
+<MDInclude>[Produkty s řetězcem `solar` na konci hodnoty atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-ends-with.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Produkty končící řetězcem `solar` v atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-ends-with.rest.json.md)</MDInclude>
+<MDInclude>[Produkty s řetězcem `solar` na konci hodnoty atributu `code`](/documentation/user/en/query/filtering/examples/string/attribute-ends-with.rest.json.md)</MDInclude>
 
 </LS>
 
@@ -225,14 +231,17 @@ Vrací několik produktů, které končí řetězcem *solar* v atributu *code*.
 
 </NoteTitle>
 
-Běžný index je seřazen podle celých hodnot, což evitaDB nic neříká o tom, co se nachází *uprostřed* těchto hodnot.
-Toto omezení je tedy vyhodnocováno tak, že se projde každá unikátní hodnota atributu a každá se otestuje.
-To je dostatečně rychlé pro několik tisíc unikátních hodnot, ale jakmile jich jsou stovky tisíc, stává se to nejpomalejší částí dotazu.
+Běžný index řadí celé hodnoty. Co je *uvnitř* těchto hodnot, z něj evitaDB přímo nezjistí.
+Při vyhodnocení omezení proto musí otestovat každou z různých hodnot atributu.
+Pro několik tisíc různých hodnot je to dost rychlé. U stovek tisíc hodnot už jde o nejpomalejší část dotazu.
 
-Pokud je to váš případ, atributu lze přiřadit
-[akcelerátor filtru `SUBSTRING_SEARCH`](../../use/schema.md#vyhledávání-podřetězce) – speciální index, který najde odpovídající hodnoty přímo, místo aby je všechny testoval. Nikdy nemění, které entity dotaz vrací, pouze ovlivňuje rychlost jejich nalezení, a hledání vzorů kratších než tři znaky se vrací k běžnému chování.
+V takovém případě můžete atributu nastavit
+[akcelerátor filtrování `SUBSTRING_SEARCH`](../../use/schema.md#vyhledávání-podřetězců). Tento dodatečný index najde
+odpovídající hodnoty přímo, bez testování všech hodnot. Ovlivňuje jen rychlost dotazu. Při hledání vzoru kratšího než tři
+znaky evitaDB dál testuje jednotlivé hodnoty.
 
-Důležitá věc, kterou je třeba vědět před plánováním: akcelerátor stojí paměť a **musí být deklarován na atributu před vložením první entity** – nelze jej zapnout pro kolekci, která již obsahuje data.
-Také se nevyužívá u dotazů zapsaných v rámci read-write session, kde se vždy provádí skenování – viz [akcelerátory filtrů](../../use/schema.md#akcelerátory-filtru).
+Akcelerátor zabírá paměť a **musíte ho nastavit u atributu před vložením první entity**.
+U kolekce, která už obsahuje data, ho zapnout nelze. U dotazů spuštěných v relaci pro čtení a zápis evitaDB vždy prochází
+jednotlivé hodnoty. Podrobnosti najdete v části [Akcelerátory filtrování](../../use/schema.md#akcelerátory-filtrování).
 
 </Note>

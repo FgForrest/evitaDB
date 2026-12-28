@@ -133,4 +133,62 @@ public interface GrpcEvitaSessionResponseOrBuilder extends
    */
   com.google.protobuf.ByteString
       getCatalogIdBytes();
+
+  /**
+   * <pre>
+   * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
+   * session ends. Zero for a catalog in the warming-up state.
+   *
+   * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
+   * </pre>
+   *
+   * <code>optional int64 catalogVersion = 6;</code>
+   * @return Whether the catalogVersion field is set.
+   */
+  boolean hasCatalogVersion();
+  /**
+   * <pre>
+   * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
+   * session ends. Zero for a catalog in the warming-up state.
+   *
+   * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
+   * </pre>
+   *
+   * <code>optional int64 catalogVersion = 6;</code>
+   * @return The catalogVersion.
+   */
+  long getCatalogVersion();
+
+  /**
+   * <pre>
+   * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
+   * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
+   * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
+   * between them. A session that changes a schema itself sees its change before the commit and must not share its
+   * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
+   * changes is refused, the changes applied before the refused one stay, but the version does not move.
+   *
+   * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
+   * </pre>
+   *
+   * <code>optional int32 catalogSchemaVersion = 7;</code>
+   * @return Whether the catalogSchemaVersion field is set.
+   */
+  boolean hasCatalogSchemaVersion();
+  /**
+   * <pre>
+   * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
+   * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
+   * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
+   * between them. A session that changes a schema itself sees its change before the commit and must not share its
+   * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
+   * changes is refused, the changes applied before the refused one stay, but the version does not move.
+   *
+   * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
+   * </pre>
+   *
+   * <code>optional int32 catalogSchemaVersion = 7;</code>
+   * @return The catalogSchemaVersion.
+   */
+  int getCatalogSchemaVersion();
 }

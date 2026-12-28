@@ -79,6 +79,8 @@
   <dd>Event fired when an entity is directly fetched.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/query/FinishedEvent.java</SourceClass> Query finished</dt>
   <dd>Event that is fired when a query is finished.</dd>
+  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/query/TextMatchClassifiedEvent.java</SourceClass> Query text match classified</dt>
+  <dd>Text-match classification of a finished query.</dd>
   <dt><SourceClass>evita_store/evita_traffic_engine/src/main/java/io/evitadb/store/traffic/event/TrafficRecorderSkippedRecordsEvent.java</SourceClass> Traffic recorder skipped records</dt>
   <dd>Event that reports traffic records and sessions skipped or dropped, broken down by reason.</dd>
   <dt><SourceClass>evita_store/evita_traffic_engine/src/main/java/io/evitadb/store/traffic/event/TrafficRecorderStatisticsEvent.java</SourceClass> Traffic recorder statistics</dt>
@@ -160,7 +162,7 @@
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionAcceptedEvent.java</SourceClass> Transaction accepted</dt>
   <dd>Event fired when a transaction passes the conflict resolution phase.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionAppendedToWalEvent.java</SourceClass> Transaction appended to WAL</dt>
-  <dd>Event fired when a transaction passes the conflict resolution phase.</dd>
+  <dd>Event fired when a transaction is appended to the shared write-ahead log (WAL).</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionConflictEvent.java</SourceClass> Transaction conflict</dt>
   <dd>Event fired when a transaction is rolled back because its changes conflicted with a concurrently committed transaction under the effective conflict-resolution policy. Broken down by the coarse policy in force, the schema layer it was resolved from, and the conflict scope.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/transaction/TransactionFinishedEvent.java</SourceClass> Transaction finished</dt>

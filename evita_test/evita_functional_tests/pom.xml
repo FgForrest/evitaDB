@@ -48,7 +48,7 @@
 		<!--
 			`true` skips writing the release upgrade fixtures (the `generate-release-fixtures` execution below); the
 			profiles at the end set it for every build that runs no tests of this module. Pass it by hand to build
-			without the network before the local repository holds the two releases the fixtures are written with; the
+			without the network before the local repository holds the releases the fixtures are written with; the
 			release upgrade tests then fail, each naming the fixture it misses.
 		-->
 		<releaseFixtures.skip>false</releaseFixtures.skip>

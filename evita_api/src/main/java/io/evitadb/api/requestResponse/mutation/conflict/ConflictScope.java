@@ -49,7 +49,7 @@ public enum ConflictScope {
 	CATALOG,
 
 	/**
-	 * Whole entity-collection scope — {@link CollectionConflictKey}.
+	 * Collection scope for {@link CollectionConflictKey} and {@link CollectionNameVariantConflictKey}.
 	 */
 	COLLECTION,
 
@@ -89,7 +89,8 @@ public enum ConflictScope {
 	HIERARCHY,
 
 	/**
-	 * Single entity reference — {@link ReferenceConflictKey}.
+	 * A single link ({@link ReferenceConflictKey}) or the upper limit on the number of links
+	 * for a named reference ({@link ReferenceCardinalityConflictKey}).
 	 */
 	REFERENCE,
 

@@ -5,6 +5,6 @@ author: Ing. Jan Novotný
 translated: 'true'
 commit: '100ac8e256be7a6cc5aa876484bbfdb21c276865'
 ---
-**Práce na článku probíhají**
+**Článek připravujeme**
 
-Tento článek bude obsahovat ukázkové řešení pro integraci externího fulltextového enginu.
+V článku ukážeme, jak zapojit externí nástroj pro fulltextové vyhledávání.

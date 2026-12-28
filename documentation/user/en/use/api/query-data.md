@@ -270,7 +270,7 @@ structure details required for the schema definition:
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AttributeRef.java</SourceClass></dt>
     <dd>
-        Annotation can be placed on methods that should return entity or reference [attribute](../../use/schema.md#attribute).
+        Annotation can be placed on methods that should return entity or reference [attribute](../../use/schema.md#attributes).
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AssociatedDataRef.java</SourceClass></dt>
     <dd>
@@ -302,12 +302,12 @@ structure details required for the schema definition:
 
 <Note type="warning">
 
-Because evitaDB allows partial fetches of the entity, not all data in the contract may be available. If you access it,
-you will get a NULL value, which can represent both the fact that the data is not available and the fact that the data
-does not exist. If you need to distinguish between these two cases, your methods should use the
-<SourceClass>evita_api/src/main/java/io/evitadb/api/exception/ContextMissingException.java</SourceClass>.
-This exception is a runtime exception, so the caller is not forced to handle it, but it signals the automatic evitaDB
-implementation to throw an exception if the requested data was not fetched with the entity.
+A custom contract can read the parts of an entity fetched by the query. A getter for unfetched data returns
+`null`, an empty `Optional`, or an empty collection, according to its return type. A getter returning
+primitive `boolean` returns `false`. To distinguish unfetched data from an absent value, declare
+<SourceClass>evita_api/src/main/java/io/evitadb/api/exception/ContextMissingException.java</SourceClass>
+on the getter. This runtime exception signals that the query omitted the requested data. A collection of referenced
+entity bodies contains the bodies that were fetched.
 
 Lazy loading of data is not yet supported for custom contracts, but we plan to automatically fetch missing data if
 the method call occurs in a scope where the evita session is available.
@@ -367,9 +367,8 @@ using the `valueOf()` method.
 
 <Note type="warning">
 
-Avoid declaring methods that return a primitive data type without throwing the `ContextMissingException`. The method
-call may fail with a `NullPointerException` if the data wasn't fetched even though it was declared as mandatory
-(not nullable).
+Use boxed types or declare `ContextMissingException` on primitive getters whose values the query can omit.
+A primitive `boolean` getter can use `false` for an unavailable value.
 
 </Note>
 
@@ -669,14 +668,14 @@ In the GraphQL API, the original evitaDB query is split into two places, each wi
 
 - query field arguments
   - contains mainly filter and order parts of the original evitaDB query
-  - also, may contain requirements that change settings for the query processing and don't directly affect the query output, e.g. `facetGroupsConjuction`
+  - also, may contain requirements that change settings for the query processing and don't directly affect the query output, e.g. `facetGroupsConjunction`
 - query output fields
   - by defining output fields, i.e. the data structure to be returned, GraphQL API automatically translates requested fields into evitaDB requirements, so you don't have to specify them manually
 
 Each GraphQL query use some form of the syntax mentioned above. Each [entity collection](/documentation/user/en/use/data-model.md#collection)
 has the following GraphQL queries available:
 
-- `getCollecionName`
+- `getCollectionName`
 - `listCollectionName`
 - `queryCollectionName`
 
@@ -684,7 +683,7 @@ where the `CollectionName` would be the name of a concrete [entity collection](/
 
 ### `get` queries
 
-The `getCollecionName` queries support only a very simplified variant of the filter part of a query, but support fetching of
+The `getCollectionName` queries support only a very simplified variant of the filter part of a query, but support fetching of
 rich entity objects. As a result, you will only get a specific entity object without unnecessary data around it.
 These simplified queries are primarily intended to be used when developing or exploring the API by unique keys,
 as they provide quick access to entities.

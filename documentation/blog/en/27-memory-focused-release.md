@@ -111,13 +111,13 @@ Every index flag in a schema — `filterable`, `sortable`, `unique`, faceting of
 
 Alongside the costs, evitaDB now counts how often queries use each index and each schema capability. If no query has sorted by a sortable attribute for weeks, you can consider removing its `sortable` flag and save the memory and write work that come with it. Usage tracking is on by default and can be switched off with `usageStatisticsTracking`. When it is off, the statistics report usage as not measured, so an index does not look unused just because nothing was counted.
 
-A production catalog can have hundreds of thousands of indexes, and their statistics are hard to read from a raw API response. evitaLab therefore displays them directly.
+A production catalog can have hundreds of thousands of indexes, and their statistics are hard to read from a raw API response. evitaLab therefore displays them directly. There are many more new things in evitaLab than would fit here, so we describe them in [a separate article](https://evitadb.io/blog/28-whats-new-in-evitalab).
 
 ## Finding out what slows a query down
 
 Query telemetry used to show only how long each phase took. It is now a profile of the query. Besides the phase timings, its root step carries metrics of the whole query, such as the estimated and the actual number of matching records. On request, the profile also includes the formula plan the engine built, together with the index alternatives the planner costed and rejected. Rendering the plan computes no formula, so asking for it never runs parts of the query that the engine decided to skip. The rendering does add its own time to the profile, so a run with the plan is not directly comparable with a run without it. The parts of the profile are requested as nested constraints, for example `queryTelemetry(plan())`, so more parts can be added later without breaking existing queries. See [the telemetry chapter](https://evitadb.io/documentation/query/requirements/telemetry).
 
-evitaLab displays the profile as well, so you can look into a slow query without reading the raw telemetry output.
+evitaLab displays the profile as well, so you can look into a slow query without reading the raw telemetry output. The [article about evitaLab](https://evitadb.io/blog/28-whats-new-in-evitalab) shows what it looks like.
 
 ## Small things that come in handy
 

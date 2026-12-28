@@ -15,8 +15,8 @@ commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
 ##### Co když logická vazba není nastavena explicitně?
 </NoteTitle>
 
-Aby byl dotazovací jazyk stručnější, vynecháváme logickou vazbu v omezujících podmínkách typu kontejneru a předpokládáme
-logickou konjunkci „a zároveň“ ([`and`](#and)), pokud není explicitně nastavena jiná vazba.
+Aby byl dotazovací jazyk stručnější, můžete v kontejnerových omezeních logickou vazbu vynechat. Pokud ji nezadáte,
+platí logická konjunkce „a zároveň“ ([`and`](#and)).
 Například můžete zadat následující dotaz:
 
 <SourceCodeTabs requires="/evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
@@ -24,8 +24,8 @@ Například můžete zadat následující dotaz:
 [Příklad implicitní vazby](/documentation/user/en/query/filtering/examples/logical/implicit-binding.evitaql)
 </SourceCodeTabs>
 
-Jak můžete vidět – mezi omezeními `entityPrimaryKeyInSet` a `attributeEquals` není žádná logická vazba, a v tomto případě bude použita logická konjunkce, což povede k vrácení jediného produktu s *kódem*
-*lenovo-thinkpad-t495-2* v odpovědi.
+Mezi omezeními `entityPrimaryKeyInSet` a `attributeEquals` není výslovně uvedená logická vazba. Použije se tedy
+konjunkce a dotaz vrátí jediný produkt s *kódem* *lenovo-thinkpad-t495-2*.
 
 </Note>
 
@@ -40,12 +40,12 @@ and(
 <dl>
     <dt>filterConstraint:any+</dt>
     <dd>
-        jedna nebo více povinných omezujících podmínek, které vytvoří logickou konjunkci
+        jedno nebo více povinných filtračních omezení, která se spojí logickou konjunkcí
     </dd>
 </dl>
 
 Kontejner <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/And.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/And.cs</SourceClass></LS> představuje
-[logickou konjunkci](https://cs.wikipedia.org/wiki/Logick%C3%A1_konjunkce), což je demonstrováno na následující tabulce:
+[logickou konjunkci](https://cs.wikipedia.org/wiki/Logick%C3%A1_konjunkce). Její pravdivostní hodnoty uvádí tabulka:
 
 |   A   |   B   | A ∧ B |
 |:-----:|:-----:|:-----:|
@@ -61,14 +61,14 @@ Následující dotaz:
 [Příklad logické konjunkce](/documentation/user/en/query/filtering/examples/logical/and.evitaql)
 </SourceCodeTabs>
 
-... vrátí jediný výsledek – produkt s primárním klíčem entity *106742*, což je jediný, který mají všechny tři
-omezení `entityPrimaryKeyInSet` společné.
+... vrátí jediný produkt. Jeho primární klíč *106742* je jediný společný klíč všech tří omezení
+`entityPrimaryKeyInSet`.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam všech produktů odpovídajících filtru konjunkce
+##### Seznam všech produktů vyhovujících konjunkci
 </NoteTitle>
 
 <LS to="e,j,c">
@@ -102,12 +102,12 @@ or(
 <dl>
     <dt>filterConstraint:any+</dt>
     <dd>
-        jeden nebo více povinných filtračních omezení, která vytvoří logickou disjunkci
+        jedno nebo více povinných filtračních omezení, která se spojí logickou disjunkcí
     </dd>
 </dl>
 
 Kontejner <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/Or.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/Or.cs</SourceClass></LS> představuje
-[logickou disjunkci](https://en.wikipedia.org/wiki/Logical_disjunction), což je znázorněno v následující tabulce:
+[logickou disjunkci](https://en.wikipedia.org/wiki/Logical_disjunction). Její pravdivostní hodnoty uvádí tabulka:
 
 |   A   |   B   | A ∨ B |
 |:-----:|:-----:|:-----:|
@@ -123,13 +123,13 @@ Následující dotaz:
 [Ukázka logické disjunkce](/documentation/user/en/query/filtering/examples/logical/or.evitaql)
 </SourceCodeTabs>
 
-... vrací čtyři výsledky představující kombinaci všech primárních klíčů použitých v omezeních `entityPrimaryKeyInSet`.
+... vrátí čtyři výsledky, které dohromady pokrývají všechny primární klíče uvedené v omezeních `entityPrimaryKeyInSet`.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam všech produktů odpovídajících filtru disjunkce
+##### Seznam všech produktů vyhovujících disjunkci
 </NoteTitle>
 
 <LS to="e,j,c">
@@ -163,12 +163,12 @@ not(
 <dl>
     <dt>filterConstraint:any!</dt>
     <dd>
-        jeden nebo více povinných filtračních omezení, která budou odečtena od nadmnožiny všech entit
+        povinné filtrační omezení. Entity, které mu vyhovují, se z množiny všech entit vyřadí
     </dd>
 </dl>
 
 Kontejner <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/Not.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/Not.cs</SourceClass></LS> představuje
-[logickou negaci](https://cs.wikipedia.org/wiki/Negace), což je demonstrováno na následující tabulce:
+[logickou negaci](https://cs.wikipedia.org/wiki/Negace). Její pravdivostní hodnoty uvádí tabulka:
 
 |   A   |  ¬ A  |
 |:-----:|:-----:|
@@ -188,7 +188,7 @@ Následující dotaz:
 
 <NoteTitle toggles="true">
 
-##### Seznam všech produktů odpovídajících filtru negace
+##### Seznam všech produktů vyhovujících negaci
 </NoteTitle>
 
 <LS to="e,j,c">
@@ -211,20 +211,20 @@ Následující dotaz:
 
 </Note>
 
-Protože je tato situace obtížně představitelná, zúžíme naši nadmnožinu pouze na několik entit:
+Na několika entitách je výsledek lépe vidět, proto zúžíme výchozí množinu:
 
 <SourceCodeTabs requires="/evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Příklad logické konjunkce](/documentation/user/en/query/filtering/examples/logical/not-narrowed.evitaql)
+[Příklad logické negace na menší množině](/documentation/user/en/query/filtering/examples/logical/not-narrowed.evitaql)
 </SourceCodeTabs>
 
-... což vrátí pouze tři produkty, které nebyly vyloučeny následujícím omezením `not`.
+... takže dotaz vrátí jen tři produkty, které omezení `not` nevyřadí.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam všech produktů odpovídajících filtru negace (zúžený)
+##### Seznam všech produktů vyhovujících negaci na menší množině
 </NoteTitle>
 
 <LS to="e,j,c">

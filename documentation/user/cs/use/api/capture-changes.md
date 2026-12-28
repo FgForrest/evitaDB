@@ -6,50 +6,104 @@ author: Ing. Jan Novotný
 proofreading: needed
 preferredLang: java
 translated: 'true'
-commit: '4efe27359c0fe06993ff265eae9305969f91fe50'
+commit: '4c7c4716566189b47000b3e3cd46581b58ccbe7f'
 ---
-Databáze udržuje takzvaný [Write-Ahead Log (WAL)](https://en.wikipedia.org/wiki/Write-ahead_logging), který zaznamenává všechny změny provedené v databázi. Tento log slouží k zajištění integrity a trvanlivosti dat, ale může být také využit k implementaci funkce zachytávání změn dat (CDC). Jakmile je katalog přepnut do fáze `ACTIVE` (transakční), klienti mohou začít konzumovat informace o změnách provedených jak ve schématu, tak v datech katalogu.
+Databáze zapisuje všechny změny do logu [Write-Ahead Log (WAL)](https://en.wikipedia.org/wiki/Write-ahead_logging). Tento log zajišťuje integritu a trvanlivost dat a slouží také k zachytávání změn dat (CDC). Jakmile se katalog přepne do transakčního stavu `ACTIVE`, mohou klienti začít odebírat změny schématu i dat katalogu.
 
-K dispozici je také speciální CDC pro celý databázový engine, která umožňuje klientům sledovat operace na vyšší úrovni, jako je vytvoření katalogu, jeho smazání a další globální události (podrobnosti naleznete v [kapitole Control Engine](control-engine.md)).
+Změny můžete odebírat také na úrovni celého databázového enginu. Tento odběr sleduje operace jako vytvoření nebo smazání katalogu a další globální události (podrobnosti naleznete v [kapitole Control Engine](control-engine.md)).
 
 <Note type="warning">
 
-Zachytávání změn dat není dostupné pro katalogy ve fázi `WARMING_UP`, protože v této fázi se WAL nezaznamenává.
-Tato fáze je považována za "úvodní" a klienti by s daty v této fázi stejně neměli pracovat (dotazovat se na ně). Klienti by měli počkat, dokud katalog nedosáhne fáze `ACTIVE`, a vnímat všechna data v tomto okamžiku jako konzistentní snímek první verze katalogu.
+U katalogů ve stavu `WARMING_UP` není zachytávání změn dostupné, protože se v této fázi do WAL nezapisuje.
+Jde o úvodní fázi, ve které by klienti ještě neměli katalog dotazovat. Počkejte, až katalog přejde do stavu `ACTIVE`, a berte jeho data v tomto okamžiku jako konzistentní snapshot první verze katalogu.
 
 </Note>
 
 <Note type="info">
 
-Engine a katalogové CDC nelze kombinovat do jediného streamu, protože fungují na různých úrovních (engine vs. katalog). Katalogové CDC je vždy vázáno na konkrétní katalog (jméno). Pokud potřebujete zachytit všechny změny napříč všemi katalogy, musíte se přihlásit k odběru engine-level CDC a poté pro každý katalog zvlášť ke katalogovému CDC. Engine-level CDC informuje o událostech vytvoření/smazání katalogu, takže klienti se mohou dynamicky přihlašovat/odhlašovat k odběru katalogových CDC podle toho, jak jsou katalogy vytvářeny/smazány.
+Změny enginu a změny katalogu nelze odebírat v jediném streamu, protože každý pracuje na jiné úrovni. Odběr změn katalogu je vždy vázaný na konkrétní název katalogu. Pokud potřebujete sledovat změny ve všech katalozích, přihlaste se k odběru změn enginu a pak zvlášť k odběru změn každého katalogu. Stream změn enginu vás upozorní na vznik a smazání katalogů, takže podle těchto událostí můžete katalogové odběry zakládat a rušit.
 
 </Note>
 
 Základní princip ve všech API je stejný:
 
-1. klienti definují predikát/podmínku, která určuje, o jaké změny mají zájem,
-2. definují výchozí bod ve formě verze katalogu, od které chtějí začít přijímat změny,
+1. klienti určí podmínku, podle které se vybírají změny,
+2. zvolí verzi katalogu, od které chtějí změny dostávat,
 3. a přihlásí se k odběru streamu změn.
 
-Od tohoto okamžiku budou klienti dostávat notifikace o všech změnách, které odpovídají jejich kritériím. Změny jsou doručovány v pořadí, v jakém byly provedeny, což zajišťuje, že je klienti mohou zpracovávat sekvenčně. Druhý krok je volitelný — pokud není zadána výchozí verze, stream změn začne od následující verze katalogu.
+Od té chvíle dostávají klienti oznámení o všech změnách, které odpovídají jejich kritériím. Změny přicházejí v pořadí, v jakém proběhly, a klienti je tak mohou ve stejném pořadí zpracovat. Druhý krok je volitelný. Bez výchozí verze začne stream od příští verze katalogu.
 
 ## Životní cyklus odběru
 
-Jakmile je odběr aktivní, stream změn zůstává aktivní, dokud nenastane jedna z následujících situací:
+Stream změn po přihlášení běží, dokud nenastane jedna z následujících situací:
 
-1. klient explicitně zruší odběr
+1. klient výslovně zruší odběr
 2. klient nestíhá zpracovávat příchozí změny (backpressure)
-3. klient vyvolá výjimku během zpracování
-4. klient nereaguje v rámci časového limitu
-5. server se vypne nebo je katalog smazán
-6. server nereaguje v rámci časového limitu
+3. klient během zpracování vyvolá výjimku
+4. klient nezareaguje v časovém limitu
+5. server se vypne nebo někdo katalog smaže či nahradí
+6. server nezareaguje v časovém limitu
 7. vyprší TTL (time-to-live) odběru – viz [nastavení konfigurace](../connectors/java.md#konfigurace)
+8. katalog nemůže poskytnout změny od požadované pozice (viz [obnovení odběru změn katalogu](#obnovení-odběru-změn-katalogu))
 
-Jak vidíte, existuje mnoho důvodů, proč může odběr skončit. Klienti by proto měli být připraveni tyto situace správně ošetřit. Standardní přístup je implementovat rozhraní `AutoCloseable` ve vašem subscriberu a obnovit odběr v metodě `close()` nebo naplánovat obnovení jinou aplikační službou. Váš subscriber by si měl také pamatovat poslední úspěšně zpracovanou verzi a index, aby mohl při obnovení pokračovat od správného bodu. Kritéria pracují s verzí a indexem jako inkluzivními, takže byste měli po obnovení přeskočit první událost, pokud odpovídá poslední zpracované verzi a indexu.
+Odběr může skončit z různých důvodů a klient by s tím měl počítat. Obvykle stačí v odběrateli implementovat rozhraní `AutoCloseable` a v metodě `close()` odběr obnovit nebo jeho obnovení naplánovat v jiné službě aplikace. Odběratel by si měl ukládat pozici poslední úspěšně zpracované události, aby po obnovení mohl pokračovat od správného místa. U odběru změn katalogu tuto pozici tvoří `catalogId`, `version` a `index` záznamu. Odběr začíná zadanou verzí a indexem včetně. Pokud tedy první událost po obnovení odpovídá naposledy zpracované verzi a indexu, přeskočte ji.
+
+### Obnovení odběru změn katalogu
+
+Číslo verze má význam jen v rámci jedné instance katalogu. Když katalog nahradíte (třeba po úplné reindexaci do dočasného katalogu), obnovíte ze zálohy nebo pod jeho název dosadíte kopii, má katalog pod tímto názvem jinou identitu a vlastní řadu verzí. Přejmenování katalogu ani restart serveru jeho identitu a verze nemění. Pozici pro obnovení odběru změn katalogu proto tvoří trojice `(catalogId, version, index)`:
+
+- Každý záznam změny katalogu obsahuje `catalogId`, tedy identifikátor instance katalogu, ve které změna vznikla.
+- Uložte si ho spolu s hodnotami `version` a `index` posledního zpracovaného záznamu.
+- Při opětovném přihlášení k odběru pošlete všechny tři hodnoty v požadavku jako `catalogId`, `sinceVersion` a `sinceIndex`.
+
+Pokud katalog nemůže poskytnout změny od požadované pozice, odběr skončí výjimkou <SourceClass>evita_api/src/main/java/io/evitadb/api/exception/ChangeCaptureResumePositionInvalidException.java</SourceClass>. Výjimka uvádí důvod:
+
+<dl>
+  <dt>`DIFFERENT_INCARNATION`</dt>
+  <dd>
+    Hodnota `catalogId` v požadavku se liší od identifikátoru katalogu s daným názvem. Od uložení pozice někdo katalog nahradil, obnovil ze zálohy nebo pod jeho název dosadil kopii. Rozhoduje pouze identita katalogu. Odběr selže bez ohledu na to, jestli má nová instance verze nižší, nebo vyšší než požadovaná verze.
+  </dd>
+  <dt>`AHEAD_OF_CATALOG`</dt>
+  <dd>
+    Hodnota `sinceVersion` je vyšší než číslo příští verze katalogu. Pozice uložená v této instanci může ukazovat nejvýš na příští verzi, kterou dostane následující změna a od které začíná i odběr bez `sinceVersion`. Požadovaná pozice tedy pochází odjinud. Kontrola probíhá bez ohledu na to, zda požadavek obsahuje `catalogId`. U požadavku bez `catalogId` jde o jedinou kontrolu a ta zachytí jen zastaralou pozici, která leží příliš daleko v budoucnu. Pokud zastaralá pozice leží před aktuální verzí nové instance, odběr začne v nesouvisející řadě verzí. Proto vždy posílejte `catalogId`.
+  </dd>
+  <dt>`OUTSIDE_RETENTION`</dt>
+  <dd>
+    WAL už neobsahuje změny, na které pozice ukazuje. Pozice patří k této instanci, ale odběratel se dostal příliš daleko pozadu a zmeškané změny už nelze přehrát. Kontrola probíhá při dohánění změn z WAL, takže výjimka může ukončit i probíhající odběr.
+  </dd>
+</dl>
+
+Výjimka dědí z <SourceClass>evita_api/src/main/java/io/evitadb/api/exception/TemporalDataNotAvailableException.java</SourceClass>, takže obsluha výjimky pro už nedostupná data pokryje všechny tyto důvody. Obsahuje také `catalogId` a `currentCatalogVersion` katalogu, vůči kterému evitaDB pozici ověřila. Zděděné pole `catalogVersion` udává nejstarší dosud dostupnou verzi katalogu, pokud ji evitaDB zná.
+
+<LS to="j">
+
+Ve vestavěném databázovém enginu vyvolá `registerChangeCatalogCapture` výjimku, pokud pozice patří k jiné instanci nebo ukazuje dál než na příští verzi katalogu. Pokud požadované změny už v logu nejsou, dostane odběratel výjimku přes `onError`. Java klient kontaktuje server až při volání `subscribe()` na publisheru. V takovém případě výjimku vyvolá `subscribe()` a odběratel ji dostane také přes `onError`. Typ výjimky i její pole jsou ve všech případech stejné.
+
+</LS>
+<LS to="g,r">
+
+Odběr skončí chybou. Chybová zpráva uvádí důvod, požadovanou pozici a aktuální identifikátor a verzi katalogu.
+
+</LS>
+
+Ať už odběr skončil z kteréhokoli z těchto důvodů, odběratel nemůže pokračovat od poslední uložené pozice. Změny od té doby buď už nejsou dostupné, nebo patří k jiné sadě dat, která má shodou okolností stejný název. Neposouvejte pozici potichu zpět. Pokud si odběratel ze streamu odvozuje vlastní stav (třeba cache nebo projekci), vznikla v něm mezera a je potřeba ho sestavit znovu:
+
+1. Zahoďte odvozený stav spolu s uloženou pozicí pro obnovení odběru.
+2. Sestavte stav znovu z jediného konzistentního snapshotu katalogu. Data načtěte v jedné relaci, která po celou dobu čte tutéž verzi katalogu.
+3. Navažte hned za snapshotem. Použijte jeho `catalogId`, do `sinceVersion` zadejte číslo verze, která následuje po verzi snapshotu a `sinceIndex` na `0`.
+4. Pokud katalog odmítne i tuto pozici, sestavení trvalo déle, než WAL uchovává změny. Sestavte stav znovu.
+
+<LS to="j">
+
+V Javě získáte identifikátor a verzi snapshotu metodami `getCatalogId()` a `getCatalogVersion()` na relaci, ze které při sestavování stavu čtete data.
+
+</LS>
+
+Když po dokončení sestavení zahájíte odběr od aktuálního konce streamu (bez `sinceVersion`), přijdete o změny. Konec streamu se mezitím posunul a změny potvrzené během sestavování se do odvozeného stavu nepromítnou. Můžete také nejprve založit odběr, během sestavování ukládat příchozí záznamy do bufferu a po dokončení je použít. Tento postup funguje, pokud nevadí použít i změny, které už sestavený stav obsahuje.
 
 ## Hierarchie mutací
 
-Ne všechny mutace fungují na stejné úrovni a některé mutace mohou zahrnovat jiné. Například při upsertu entity může obsahovat více mutací uvnitř sebe (více operací s atributy, asociovanými daty, cenami atd.). Hierarchie mutací je následující:
+Mutace probíhají na různých úrovních a některé obsahují další mutace. Například operace upsert nad entitou může zahrnovat několik operací s atributy, asociovanými daty nebo cenami. Hierarchie mutací vypadá takto:
 
 - <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/mutation/EngineMutation.java</SourceClass> ([úplný výpis](control-engine.md), dostupné v [engine change capture](#zachytávání-změn-na-úrovni-engine))
     - <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/mutation/CatalogBoundMutation.java</SourceClass> ([úplný výpis](../schema.md), dostupné v [catalog schema change capture](#zachytávání-změn-katalogu))
@@ -60,43 +114,47 @@ Ne všechny mutace fungují na stejné úrovni a některé mutace mohou zahrnova
         - <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/mutation/LocalMutation.java</SourceClass>
 - <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass> (dostupné ve všech streamech zachytávání změn)
 
-Pokud nezadáte žádná filtrační kritéria, obdržíte všechny mutace v "zploštělé" podobě, tj. obdržíte všechny mutace bez ohledu na jejich hierarchii. Například upsert atributu entity bude doručen jednou jako součást mutace upsert entity a jednou jako samostatná mutace upsert atributu. V praxi klient obvykle chce buď informace na vyšší úrovni o změnách entity (tedy pouze entity mutace), nebo velmi specifické změny na nízké úrovni (např. pouze změny atributů konkrétního jména). Přístup s jednoduchým zploštělým streamem, který je filtrován jedním predikátem, pokrývá všechny tyto případy velmi dobře a je velmi snadno pochopitelný a implementovatelný.
+Bez filtračních kritérií dostanete mutace ze všech úrovní hierarchie v jediném plochém streamu. Například upsert atributu dostanete jednou jako součást upsertu entity a podruhé jako samostatnou mutaci atributu. V praxi klient většinou potřebuje buď přehled změn na úrovni entit, nebo úzce vymezené změny na nižší úrovni, třeba jen změny atributů s určitým názvem. Plochý stream filtrovaný jedinou podmínkou pokrývá obě situace a dá se snadno použít.
 
 <LS to="g">
 
 ## Nastavení GraphQL klienta
 
-Pro konzumaci streamů zachytávání změn je potřeba nastavit GraphQL klienta pro odesílání požadavků na odběr
-na server přes WebSockets pomocí protokolu
+Pokud chcete odebírat změny, nastavte klienta GraphQL tak, aby požadavky na odběr posílal
+serveru přes WebSocket pomocí protokolu
 [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md).
-WebSocket URL jsou stejná jako pro dotazy/mutace.
+WebSocket používá stejné adresy URL jako dotazy a mutace.
+Dotazy a mutace GraphQL posílejte přes HTTP. Endpoint WebSocket přijímá pouze odběry.
+Při navazování spojení WebSocket pošlete hlavičku `Origin` s původem odpovídajícím HTTP(S) adrese serveru.
 
-Každá [instance API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) poskytuje specifické
-odběry pro doménu instance API (viz níže); všechny instance API však poskytují určité CDC odběry.
+Každá [instance API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) nabízí vlastní odběry
+podle svého zaměření (viz níže). Některé odběry CDC jsou dostupné ve všech instancích.
 
-Významným aspektem naší implementace GraphQL je, že každý odběr je dostupný ve dvou verzích:
+Každý odběr v naší implementaci GraphQL má dvě verze:
 
 - typovaný
 - netypovaný
 
-To existuje proto, že specifikace GraphQL vyžaduje, aby klient specifikoval všechna požadovaná výstupní pole každého
-odběru, což může být pro CDC streamy poměrně zdlouhavé. Existují desítky implementací mutací, které může server zaslat.
-V tradičním GraphQL API by klient musel specifikovat všechna pole všech implementací mutací. To může být užitečné, pokud se filtrační strategie zaměřuje pouze na určitou sadu typů mutací; klient však může potřebovat podporovat širokou škálu mutací nebo dokonce všechny. Proto jsme implementovali výše zmíněné dvě verze každého odběru.
+Specifikace GraphQL vyžaduje, aby klient u každého odběru vyjmenoval všechna výstupní pole, která potřebuje. U CDC to může
+být pracné, protože server umí poslat desítky typů mutací a v běžném GraphQL API by klient musel vyjmenovat pole všech
+typů. Když filtrujete jen několik typů, může se to hodit. Jindy ale klient musí umět zpracovat širokou škálu mutací nebo i všechny.
+Proto nabízíme obě verze.
 
-Typovaná verze plně odpovídá specifikaci GraphQL a vyžaduje, aby klient specifikoval všechna požadovaná výstupní pole pro každý typ mutace (i když existují některé restriktivní unie).
-Netypovaná verze vystavuje `body` jako obecný `Object`.
-Tímto způsobem klient obdrží všechny typy mutací se všemi jejich daty skrze jediné výstupní pole. To má zjevné nevýhody: klient je zodpovědný za mapování JSON objektu a extrakci požadovaných dat.
+Typovaná verze odpovídá specifikaci GraphQL. U každého typu mutace vyjmenujte výstupní pole, která potřebujete, v mezích daných některými typy union.
+Netypovaná verze nabízí `body` jako obecný `Object`.
+Klient tak dostane všechny typy mutací i jejich úplná data v jediném výstupním poli. Musí si ale sám namapovat objekt JSON a vybrat z něj potřebné údaje.
 Tuto možnost používejte pouze v případě, že klient skutečně potřebuje všechna data.
 
 ---
 
 ## Nastavení REST klienta
 
-Pro konzumaci streamů zachytávání změn je potřeba nastavit WebSocket klienta pro odesílání požadavků na odběr
-na server pomocí našeho
+Pokud chcete odebírat změny, nastavte klienta WebSocket tak, aby požadavky na odběr posílal
+serveru pomocí našeho
 [vlastního WebSocket protokolu](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md) založeného na
-[GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protokolu.
-WebSocket URL jsou stejná jako pro dotazy/mutace.
+protokolu [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md).
+WebSocket používá stejné adresy URL jako dotazy a mutace.
+Při navazování spojení WebSocket pošlete hlavičku `Origin` s původem odpovídajícím HTTP(S) adrese serveru.
 
 <Note type="info">
 
@@ -106,11 +164,11 @@ WebSocket URL jsou stejná jako pro dotazy/mutace.
 
 </NoteTitle>
 
-OpenAPI specifikace nedefinuje žádný standard pro API s real-time aktualizacemi, ani není možné jej v základní specifikaci dokumentovat. Proto jsme se rozhodli vytvořit
+Specifikace OpenAPI neurčuje standard pro API s aktualizacemi v reálném čase a takové API v ní ani nelze popsat. Proto jsme vytvořili
 [vlastní WebSocket protokol](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md) založený na
-[GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protokolu.
-Ačkoli základní OpenAPI specifikace nám neumožňuje přímo dokumentovat vlastní protokol, prozatím jsme
-zahrnuli CDC typy do OpenAPI specifikace, aby alespoň existoval solidní základ pro vývojáře klientů (např. objekty mutací, objekty CDC událostí atd.).
+protokolu [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md).
+Vlastní protokol v základní specifikaci OpenAPI přímo popsat nemůžeme. Zahrnuli jsme do ní aspoň typy CDC,
+například objekty mutací a událostí, aby se o ně mohli opřít vývojáři klientů.
 
 </Note>
 
@@ -142,20 +200,20 @@ Požadavek umožňuje zadat následující parametry:
 <dl>
   <dt>long `sinceVersion` (volitelné)</dt>
   <dd>
-    Verze engine (včetně), od které chcete začít přijímat změny. Pokud není zadáno, stream změn začne od následující verze engine (tj. změny provedené v engine v budoucnu). Verze engine je monotónně rostoucí čítač svázaný s instancí evitaDB a zvyšuje se s každou mutací engine; liší se od verzí jednotlivých katalogů, které poskytuje stream zachytávání změn katalogu.
+    Verze enginu, od které chcete přijímat změny, včetně této verze. Když ji nezadáte, dostanete změny od příští verze enginu. Tuto verzi udává čítač příslušné instance evitaDB, který se s každou mutací enginu zvýší. Jednotlivé katalogy mají vlastní verze, které dostáváte v katalogovém streamu.
   </dd>
   <dt>int `sinceIndex` (volitelné)</dt>
   <dd>
-    Index mutace v rámci stejné transakce, od kterého chcete začít přijímat změny. Pokud není zadáno, stream změn začne od první mutace zadané verze. Index vám umožňuje přesně určit výchozí bod v případě, že jste již některé mutace dané verze zpracovali.
+    Index první mutace, kterou chcete v rámci transakce dostat. Pokud ho nezadáte, stream začne první mutací zadané verze. Index se hodí, pokud jste už některé mutace této verze zpracovali.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeSystemCaptureCriteria.java</SourceClass>[] `criteria` (volitelné)</dt>
   <dd>
     Pole kritérií, která určují, o které oblasti systémového streamu máte zájem. Pokud je zadáno více kritérií, stačí splnění kteréhokoli z nich (logika OR). Každé kritérium aktuálně vybírá jednu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/SystemCaptureArea.java</SourceClass>:
     <ul>
-        <li>`ENGINE` — trvalé, WAL-replikované mutace engine (obsahuje těla <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/mutation/EngineMutation.java</SourceClass>).</li>
-        <li>`HOST` — host-lokální, nereplikovatelné události hostitele o živém pohledu na katalogy na tomto hostiteli (obsahuje těla <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/HostSystemEvent.java</SourceClass>). Viz [Události systémového hostitele](#události-hostitelského-systému) níže.</li>
+        <li>`ENGINE` — trvalé, mutace enginu replikované prostřednictvím WAL (obsahuje těla <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/mutation/EngineMutation.java</SourceClass>).</li>
+        <li>`HOST` — nereplikované události o aktuálním stavu katalogů na daném hostiteli (obsahuje těla <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/HostSystemEvent.java</SourceClass>). Viz [Události systémového hostitele](#události-hostitelského-systému) níže.</li>
     </ul>
-    **Odlišnost výchozích kritérií oproti streamu katalogu.** Pokud není tato vlastnost zadána (nebo je `null`), je odběr považován pouze za `ENGINE` — události `HOST` **nikdy** nejsou doručeny bez explicitního kritéria, které je povolí. Stream katalogu ve výchozím nastavení zahrnuje všechny oblasti; systémový stream ve výchozím nastavení pouze engine, protože `HOST` nese sémantiku, do které starší klienti neoptovali (host-lokální, pouze live-tail, bez historického přehrávání).
+    **Odlišnost výchozích kritérií oproti streamu katalogu.** Pokud není tato vlastnost zadána (nebo je `null`), odběr zahrnuje jen oblast `ENGINE`. Události `HOST` dostanete **jen** tehdy, když je výslovně povolíte kritériem. Katalogový stream ve výchozím nastavení zahrnuje všechny oblasti. Systémový stream se omezuje na mutace enginu, protože starší klienti si odběr oblasti `HOST` výslovně nevyžádali. Jde o místní události hostitele, které přicházejí jen živě a nelze je zpětně přehrát.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCaptureContent.java</SourceClass> `content`</dt>
   <dd>
@@ -167,31 +225,31 @@ Požadavek umožňuje zadat následující parametry:
   </dd>
 </dl>
 
-Události zachytávání na úrovni engine jsou reprezentovány instancemi <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeSystemCapture.java</SourceClass>, které obsahují následující informace:
+Záznam změny enginu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeSystemCapture.java</SourceClass> obsahuje následující údaje:
 
 <LS to="j">
 
 <dl>
   <dt>long `version`</dt>
   <dd>
-    Verze evitaDB, ve které k mutaci dochází.
+    Verze databázového enginu, při které k mutaci došlo.
   </dd>
   <dt>int `index`</dt>
   <dd>
-    Index mutace v rámci stejné transakce. Index `0` je vždy infrastrukturní mutace typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
+    Index mutace v rámci transakce. Index `0` vždy patří infrastrukturní mutaci typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
   </dd>
   <dt>`operation`</dt>
   <dd>
-    Klasifikace mutace definovaná výčtovým typem:
+    Typ operace podle výčtu:
     <ul>
-        <li>`UPSERT` - Vytvoření nebo aktualizace. Pokud již existovala data s touto identitou, byla aktualizována. Pokud ne, byla vytvořena.</li>
-        <li>`REMOVE` - Odstranění — tzn. dříve existovala data s touto identitou a byla odstraněna.</li>
-        <li>`TRANSACTION` - Omezující operace signalizující začátek transakce.</li>
+        <li>`UPSERT` - Vytvoří data, případně aktualizuje existující data se stejnou identitou.</li>
+        <li>`REMOVE` - Odstraní existující data s danou identitou.</li>
+        <li>`TRANSACTION` - Operace označující začátek transakce.</li>
     </ul>
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/SystemCaptureBody.java</SourceClass> `body` (volitelné)</dt>
   <dd>
-    Volitelné tělo události, pokud je požadováno nastavením <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCaptureContent.java</SourceClass>. Tělo je polymorfní — pro oblast `ENGINE` obsahuje <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/mutation/EngineMutation.java</SourceClass>; pro oblast `HOST` obsahuje <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/HostSystemEvent.java</SourceClass> (viz [Události systémového hostitele](#události-hostitelského-systému) níže).
+    Volitelné tělo události, pokud je požadováno nastavením <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCaptureContent.java</SourceClass>. Tělo je polymorfní. Pro oblast `ENGINE` obsahuje <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/mutation/EngineMutation.java</SourceClass>, pro oblast `HOST` obsahuje <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/HostSystemEvent.java</SourceClass> (viz [Události systémového hostitele](#události-hostitelského-systému) níže).
   </dd>
 </dl>
 
@@ -201,24 +259,24 @@ Události zachytávání na úrovni engine jsou reprezentovány instancemi <Sour
 <dl>
   <dt>long `version`</dt>
   <dd>
-    Verze evitaDB, ve které k mutaci dochází.
+    Verze databázového enginu, při které k mutaci došlo.
   </dd>
   <dt>int `index`</dt>
   <dd>
-    Index mutace v rámci stejné transakce. Index `0` je vždy infrastrukturní mutace typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
+    Index mutace v rámci transakce. Index `0` vždy patří infrastrukturní mutaci typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
   </dd>
   <dt>`operation`</dt>
   <dd>
-    Klasifikace mutace definovaná výčtovým typem:
+    Typ operace podle výčtu:
     <ul>
-        <li>`UPSERT` - Vytvoření nebo aktualizace. Pokud již existovala data s touto identitou, byla aktualizována. Pokud ne, byla vytvořena.</li>
-        <li>`REMOVE` - Odstranění — tzn. dříve existovala data s touto identitou a byla odstraněna.</li>
-        <li>`TRANSACTION` - Omezující operace signalizující začátek transakce.</li>
+        <li>`UPSERT` - Vytvoří data, případně aktualizuje existující data se stejnou identitou.</li>
+        <li>`REMOVE` - Odstraní existující data s danou identitou.</li>
+        <li>`TRANSACTION` - Operace označující začátek transakce.</li>
     </ul>
   </dd>
   <dt>`SystemCaptureBodyUnion` `body` (volitelné)</dt>
   <dd>
-    Volitelné tělo události, pokud je požadováno nastavením <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCaptureContent.java</SourceClass>. Tělo je union — pro oblast `ENGINE` obsahuje hodnotu `EngineMutationUnion`; pro oblast `HOST` obsahuje hodnotu `HostSystemEventUnion` (viz [Události systémového hostitele](#události-hostitelského-systému) níže).
+    Volitelné tělo události, pokud je požadováno nastavením <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCaptureContent.java</SourceClass>. Tělo má typ union. Pro oblast `ENGINE` obsahuje hodnotu `EngineMutationUnion`, pro oblast `HOST` hodnotu `HostSystemEventUnion` (viz [Události systémového hostitele](#události-hostitelského-systému) níže).
   </dd>
 </dl>
 
@@ -231,8 +289,8 @@ Události zachytávání na úrovni engine jsou reprezentovány instancemi <Sour
 Nastavení je velmi jednoduché a skládá se ze tří kroků:
 
 1. vytvořte [Java Flow Publisher](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Flow.Publisher.html) pomocí <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass>
-2. definujte subscriber implementující [Java Flow Subscriber](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Flow.Subscriber.html)
-3. přihlaste subscriber k publisheru
+2. vytvořte odběratele, který implementuje [Java Flow Subscriber](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Flow.Subscriber.html)
+3. přihlaste odběratele k publisheru
 
 Příklad nastavení zachytávání změn na úrovni engine v Javě:
 
@@ -242,7 +300,7 @@ Příklad nastavení zachytávání změn na úrovni engine v Javě:
 
 </SourceCodeTabs>
 
-Subscriber začne přijímat události změn, jakmile k nim v engine dojde. Metoda `onComplete` subscriberu se nikdy nevolá, protože stream změn je nekonečný.
+Odběratel dostává události, jakmile k příslušným změnám v enginu dojde. Stream je nekonečný, takže se metoda `onComplete` odběratele nikdy nevolá.
 
 </LS>
 <LS to="r">
@@ -250,7 +308,7 @@ Subscriber začne přijímat události změn, jakmile k nim v engine dojde. Meto
 Stream zachytávání na úrovni engine je dostupný v system API prostřednictvím endpointu `/rest/system/change-captures`.
 
 Nastavení je velmi jednoduché:
-1. otevřete WebSocket spojení odesláním požadavku `GET` s požadavkem na upgrade spojení,
+1. otevřete spojení WebSocket požadavkem `GET` s přechodem na protokol WebSocket,
 2. v rámci WebSocket spojení odešlete zprávu `connection_init`
 3. v rámci WebSocket spojení odešlete zprávu `subscribe` s objektem `ChangeSystemCaptureRequest` definujícím
    strategii filtrování (dle [specifikace WebSocket](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md)).
@@ -265,7 +323,7 @@ Příklad nastavení zachytávání změn na úrovni engine v REST přes WebSock
 
 </SourceAlternativeTabs>
 
-Subscriber začne přijímat události změn, jakmile k nim v engine dojde. Metoda `Complete` subscriberu se nikdy nevolá, protože stream změn je nekonečný.
+Odběratel dostává události, jakmile k příslušným změnám v enginu dojde. Stream je nekonečný, takže se metoda `Complete` odběratele nikdy nevolá.
 
 </LS>
 </LS>
@@ -279,46 +337,46 @@ Požadavek umožňuje zadat následující parametry:
 <dl>
   <dt>long `sinceVersion` (volitelné)</dt>
   <dd>
-    Verze engine (včetně), od které chcete začít přijímat změny. Pokud není zadáno, stream změn začne od následující verze engine (tj. změny provedené v engine v budoucnu). Verze engine je monotónně rostoucí čítač svázaný s instancí evitaDB a zvyšuje se s každou mutací engine; liší se od verzí jednotlivých katalogů, které poskytuje stream zachytávání změn katalogu.
+    Verze enginu, od které chcete přijímat změny, včetně této verze. Když ji nezadáte, dostanete změny od příští verze enginu. Tuto verzi udává čítač příslušné instance evitaDB, který se s každou mutací enginu zvýší. Jednotlivé katalogy mají vlastní verze, které dostáváte v katalogovém streamu.
   </dd>
   <dt>int `sinceIndex` (volitelné)</dt>
   <dd>
-    Index mutace v rámci stejné transakce, od kterého chcete začít přijímat změny. Pokud není zadáno, stream změn začne od první mutace zadané verze. Index vám umožňuje přesně určit výchozí bod v případě, že jste již některé mutace dané verze zpracovali.
+    Index první mutace, kterou chcete v rámci transakce dostat. Pokud ho nezadáte, stream začne první mutací zadané verze. Index se hodí, pokud jste už některé mutace této verze zpracovali.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeSystemCaptureCriteria.java</SourceClass>[] `criteria` (volitelné)</dt>
   <dd>
     Pole kritérií, která určují, o které oblasti systémového streamu máte zájem. Pokud je zadáno více kritérií, stačí splnění kteréhokoli z nich (logika OR). Každé kritérium aktuálně vybírá jednu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/SystemCaptureArea.java</SourceClass>:
     <ul>
-        <li>`ENGINE` — trvalé, WAL-replikované mutace engine.</li>
-        <li>`HOST` — host-lokální, nereplikovatelné události o živém pohledu na katalogy na tomto hostiteli (viz [Události systémového hostitele](#události-hostitelského-systému) níže).</li>
+        <li>`ENGINE` — trvalé, mutace enginu replikované prostřednictvím WAL.</li>
+        <li>`HOST` — nereplikované události o aktuálním stavu katalogů na daném hostiteli (viz [Události systémového hostitele](#události-hostitelského-systému) níže).</li>
     </ul>
-    **Odlišnost výchozích kritérií oproti streamu katalogu.** Pokud není tato vlastnost zadána, je odběr považován pouze za `ENGINE` — události `HOST` **nikdy** nejsou doručeny bez explicitního kritéria, které je povolí. Stream katalogu ve výchozím nastavení zahrnuje všechny oblasti; systémový stream ve výchozím nastavení pouze engine, protože `HOST` nese sémantiku, do které starší klienti neoptovali (host-lokální, pouze live-tail, bez historického přehrávání).
+    **Odlišnost výchozích kritérií oproti streamu katalogu.** Pokud není tato vlastnost zadána, odběr zahrnuje jen oblast `ENGINE`. Události `HOST` dostanete **jen** tehdy, když je výslovně povolíte kritériem. Katalogový stream ve výchozím nastavení zahrnuje všechny oblasti. Systémový stream se omezuje na mutace enginu, protože starší klienti si odběr oblasti `HOST` výslovně nevyžádali. Jde o místní události hostitele, které přicházejí jen živě a nelze je zpětně přehrát.
   </dd>
 </dl>
 
-Události zachytávání na úrovni engine jsou reprezentovány objektem `ChangeSystemCapture` (nebo `GenericChangeSystemCapture`, dle zvoleného typu odběru), který obsahuje následující informace:
+Záznam změny enginu má podle typu odběru podobu objektu `ChangeSystemCapture` nebo `GenericChangeSystemCapture` a obsahuje následující údaje:
 
 <dl>
   <dt>long `version`</dt>
   <dd>
-    Verze evitaDB, ve které k mutaci dochází.
+    Verze databázového enginu, při které k mutaci došlo.
   </dd>
   <dt>int `index`</dt>
   <dd>
-    Index mutace v rámci stejné transakce. Index `0` je vždy infrastrukturní mutace typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
+    Index mutace v rámci transakce. Index `0` vždy patří infrastrukturní mutaci typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
   </dd>
   <dt>`operation`</dt>
   <dd>
-    Klasifikace mutace definovaná výčtovým typem:
+    Typ operace podle výčtu:
     <ul>
-        <li>`UPSERT` - Vytvoření nebo aktualizace. Pokud již existovala data s touto identitou, byla aktualizována. Pokud ne, byla vytvořena.</li>
-        <li>`REMOVE` - Odstranění — tzn. dříve existovala data s touto identitou a byla odstraněna.</li>
-        <li>`TRANSACTION` - Omezující operace signalizující začátek transakce.</li>
+        <li>`UPSERT` - Vytvoří data, případně aktualizuje existující data se stejnou identitou.</li>
+        <li>`REMOVE` - Odstraní existující data s danou identitou.</li>
+        <li>`TRANSACTION` - Operace označující začátek transakce.</li>
     </ul>
   </dd>
   <dt>`SystemCaptureBodyUnion` `body`</dt>
   <dd>
-    Tělo události. Tělo je union — pro oblast `ENGINE` obsahuje hodnotu `EngineMutationUnion`; pro oblast `HOST` obsahuje hodnotu `HostSystemEventUnion` (viz [Události systémového hostitele](#události-hostitelského-systému) níže).
+    Tělo události. Tělo má typ union. Pro oblast `ENGINE` obsahuje hodnotu `EngineMutationUnion`, pro oblast `HOST` hodnotu `HostSystemEventUnion` (viz [Události systémového hostitele](#události-hostitelského-systému) níže).
   </dd>
 </dl>
 
@@ -329,9 +387,8 @@ Stream zachytávání na úrovni engine je dostupný v system API prostřednictv
 - `onSystemChange`
 - `onSystemChangeUntyped`
 
-Nastavení je velmi jednoduché: definujte jeden odběr s požadovanými parametry a přihlaste se ke streamu
-přes WebSocket protokol. WebSocket stream pak bude klientovi zasílat události změn podle definovaného
-výstupu.
+Zadejte požadované parametry odběru a přihlaste se ke streamu přes WebSocket. Klient pak dostává události
+s výstupními poli uvedenými v odběru.
 
 <SourceCodeTabs langSpecificTabOnly ignoreTest>
 
@@ -339,41 +396,43 @@ výstupu.
 
 </SourceCodeTabs>
 
-Subscriber začne přijímat události změn, jakmile k nim v engine dojde. Metoda `Complete` subscriberu se nikdy nevolá, protože stream změn je nekonečný.
+Odběratel dostává události, jakmile k příslušným změnám v enginu dojde. Stream je nekonečný, takže se metoda `Complete` odběratele nikdy nevolá.
 
 </LS>
 
 <Note type="info">
 
-V současné době nelze více engine mutací zabalit do jedné transakce. Každá operace na engine je reprezentována samostatnou transakční mutací. Můžete tedy očekávat, že stream mutací engine bude vždy obsahovat transakční mutaci následovanou jednou top-level engine mutací.
+Do jedné transakce zatím nelze zahrnout více mutací enginu. Každá operace enginu má vlastní transakční mutaci. Ve streamu proto po transakční mutaci vždy následuje právě jedna mutace enginu nejvyšší úrovně.
 
 </Note>
 
 ### Události hostitelského systému
 
-Kromě trvalých mutací engine může systémový CDC stream doručovat také **události hostitelského systému** — lokální, nereplikovatelné notifikace o aktuálním stavu katalogů na hostiteli, který je vygeneroval. Tyto události slouží k zachycení přechodů, které samotná mutace engine nedokáže popsat, zejména okamžiku, kdy se katalog automaticky upgradovaný při startu skutečně stane na tomto hostiteli použitelným (tedy mezi trvalou mutací upgradu ve WAL a instalací reference katalogu do in-memory live view).
+Systémový stream CDC může vedle trvalých mutací enginu doručovat také **události hostitelského systému**. Jde o místní oznámení o aktuálním stavu katalogů na hostiteli, které se nereplikují. Oznamují změny stavu, které samotná mutace enginu nevystihuje. Patří sem hlavně okamžik, kdy lze na daném hostiteli skutečně používat katalog po automatickém upgradu při startu. Mezi zápisem trvalé mutace upgradu do WAL a zařazením reference na katalog do aktuálního přehledu katalogů v paměti totiž může uplynout určitá doba.
 
-Události hostitelského systému jsou reprezentovány třídou <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/HostSystemEvent.java</SourceClass> a tvoří uzavřenou rodinu se dvěma variantami:
+Události hostitelského systému typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/HostSystemEvent.java</SourceClass> mají dvě varianty:
 
 <dl>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/HostSystemEvent.java</SourceClass>`.CatalogInstalledIntoLiveView`</dt>
   <dd>
-    Vysílá se pokaždé, když je katalog (znovu)instalován do live view na hostiteli. Nese název katalogu a pozorovaný <SourceClass>evita_api/src/main/java/io/evitadb/api/CatalogState.java</SourceClass>, do kterého katalog přešel. Aktivní stavy (`ALIVE`, `WARMING_UP`) znamenají, že je katalog dotazovatelný; neaktivní ustálené stavy (`INACTIVE`, `OUT_OF_DATE`, `CORRUPTED`, `MISSING`) znamenají, že není dostupný přes externí API.
+    Hostitel ji vyšle pokaždé, když katalog přidá nebo znovu zařadí do aktuálního přehledu katalogů. Událost obsahuje název katalogu a výsledný stav <SourceClass>evita_api/src/main/java/io/evitadb/api/CatalogState.java</SourceClass>. V aktivních stavech (`ALIVE`, `WARMING_UP`) můžete katalog dotazovat. V ustálených neaktivních stavech (`INACTIVE`, `OUT_OF_DATE`, `CORRUPTED`, `MISSING`) ho externí API nezpřístupňují.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/HostSystemEvent.java</SourceClass>`.CatalogRemovedFromLiveView`</dt>
   <dd>
-    Vysílá se, když je katalog odstraněn z live view na hostiteli (mazání, označení jako chybějící apod.). Nese název katalogu. Subscriber by měl zahodit jakýkoli cacheovaný endpoint nebo schéma pro daný katalog.
+    Hostitel ji vyšle, když katalog vyřadí z aktuálního přehledu, například po smazání nebo označení za chybějící. Událost obsahuje název katalogu. Odběratel by měl pro tento katalog zahodit endpointy i schéma uložené v cache.
   </dd>
 </dl>
 
 #### Sémantika doručování
 
-Události hostitelského systému mají záměrně užší garance doručení než mutace engine:
+Pro události hostitelského systému záměrně platí slabší záruky doručení než pro mutace enginu:
 
-- **Pouze aktuální proud.** Události hostitele nejsou persistovány a **nejsou** přehrávány pro opožděné odběratele pomocí `sinceVersion`. Předplatné, které se otevře s minulou hodnotou `sinceVersion`, obdrží historické mutace engine od této verze dále, ale pouze události hostitele, které jsou vysílány od okamžiku připojení předplatného.
-- **Lokální pro hostitele a nereplikovatelné.** Každý hostitel generuje své vlastní události hostitelského systému pro svůj vlastní live view; nejsou součástí WAL a nešíří se mezi replikami.
-- **Volitelné.** Jak je popsáno výše v parametru `criteria`, události hostitelského systému jsou doručovány pouze tehdy, pokud předplatné explicitně zahrnuje oblast `HOST` ve svých kritériích. Výchozí nastavení (vynechaná kritéria) je pouze `ENGINE`.
-- **Pouze pro korelaci — ne jako kurzor verze.** Každý záznam zachycující událost hostitelského systému uvádí verzi engine pozorovanou v okamžiku vyslání pro korelaci s okolním tokem mutací engine, ale vyslání události hostitelského systému neposouvá čítač verzí engine.
+- **Pouze živé události.** Události hostitele se neukládají a při pozdějším odběru přes `sinceVersion` se **nepřehrávají**. Pokud zadáte starší `sinceVersion`, dostanete mutace enginu od této verze dál, ale události hostitele až od okamžiku připojení k odběru.
+- **Pomalí odběratelé.** Odběr přes WebSocket může v bufferu držet až 256 událostí, které čekají na odeslání. Pokud odběratel nestíhá a vyčerpá počet událostí, které si vyžádal, události hostitele vzniklé v té době zmešká. Mutace enginu si může načíst dodatečně.
+- **Pouze na daném hostiteli, bez replikace.** Každý hostitel vytváří vlastní události, které odrážejí jeho aktuální přehled katalogů. Události se nezapisují do WAL a nešíří se mezi replikami.
+- **Výslovné přihlášení.** Události hostitele dostanete jen tehdy, když v parametru `criteria` výslovně zahrnete oblast `HOST`. Bez kritérií dostanete pouze události z oblasti `ENGINE`.
+- **Verze slouží jen k přiřazení k mutacím.** Záznam události hostitele obsahuje verzi enginu platnou při vyslání. Podle ní můžete událost spojit s okolními mutacemi. Samotné vyslání události čítač verzí enginu nezvyšuje a tato verze neslouží jako pozice pro obnovení odběru.
+- **Pořadí doručení se může lišit od pořadí vzniku.** Události hostitele a mutace enginu doručují samostatné úlohy. Událost hostitele tak může dorazit až po mutacích, které proběhly později, a dvě události hostitele mohou dorazit v libovolném pořadí. Pokud chcete po hlášení o neaktivním nebo odstraněném katalogu zahodit jeho endpointy, nejdřív ověřte aktuální stav katalogu (`getCatalogState`). Pod stejným názvem už může být novější, aktivní katalog.
 
 ## Zachytávání změn katalogu
 
@@ -396,16 +455,20 @@ instance reprezentující změny provedené v katalogu.
 
 </LS>
 
-Požadavek vám umožňuje specifikovat následující parametry:
+V požadavku můžete zadat následující parametry:
 
 <dl>
+  <dt>UUID `catalogId` (volitelné)</dt>
+  <dd>
+    Identifikátor instance katalogu, ve které jste výchozí pozici zaznamenali. Použijte `catalogId` posledního zpracovaného záznamu. Pokud se liší od identifikátoru katalogu, k jehož změnám se hlásíte, evitaDB odběr odmítne. Tím zabrání tomu, aby odběr pokračoval v nesouvisející řadě verzí. Viz [obnovení odběru změn katalogu](#obnovení-odběru-změn-katalogu).
+  </dd>
   <dt>long `sinceVersion` (volitelné)</dt>
   <dd>
-    Verze katalogu (včetně), od které chcete začít přijímat změny. Pokud není specifikováno, stream změn začne od následující verze katalogu (tj. změny provedené v katalogu v budoucnu).
+    Verze katalogu, od které chcete přijímat změny, včetně této verze. Když ji nezadáte, dostanete až změny od příští verze katalogu. Nejzazší přípustná hodnota je číslo příští verze katalogu.
   </dd>
   <dt>int `sinceIndex` (volitelné)</dt>
   <dd>
-    Index mutace v rámci stejné transakce, od kterého chcete začít přijímat změny. Pokud není specifikováno, stream změn začne od první mutace zadané verze. Index vám umožňuje přesně určit výchozí bod v případě, že jste již některé mutace z dané verze zpracovali.
+    Index první mutace, kterou chcete v rámci transakce dostat. Pokud ho nezadáte, stream začne první mutací zadané verze. Index se hodí, pokud jste už některé mutace této verze zpracovali.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCatalogCaptureCriteria.java</SourceClass>[] `criteria` (volitelné)</dt>
   <dd>
@@ -425,48 +488,52 @@ Požadavek vám umožňuje specifikovat následující parametry:
   </dd>
 </dl>
 
-Události zachytávání katalogu jsou reprezentovány instancemi <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCatalogCapture.java</SourceClass>, které obsahují následující informace:
+Záznam změny katalogu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCatalogCapture.java</SourceClass> obsahuje následující údaje:
 
 <LS to="j">
 
 <dl>
+  <dt>UUID `catalogId`</dt>
+  <dd>
+    Identifikátor instance katalogu, ve které změna vznikla. Uložte ho spolu s hodnotami `version` a `index` jako pozici pro obnovení odběru. Viz [obnovení odběru změn katalogu](#obnovení-odběru-změn-katalogu).
+  </dd>
   <dt>long `version`</dt>
   <dd>
     Verze katalogu, ve které k mutaci došlo.
   </dd>
   <dt>int `index`</dt>
   <dd>
-    Index mutace v rámci stejné transakce. Index `0` je vždy infrastrukturní mutace typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
+    Index mutace v rámci transakce. Index `0` vždy patří infrastrukturní mutaci typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/CaptureArea.java</SourceClass> `area`</dt>
   <dd>
-    Oblast operace, která byla provedena:
+    Oblast, do které operace patří:
     <ul>
         <li>`SCHEMA` - jsou zachyceny změny ve schématu</li>
         <li>`DATA` - jsou zachyceny změny v datech</li>
-        <li>`INFRASTRUCTURE` - infrastrukturní mutace, které nejsou ani schéma, ani data</li>
+        <li>`INFRASTRUCTURE` - infrastrukturní mutace mimo oblast schématu a dat</li>
     </ul>
   </dd>
   <dt>String `entityType` (volitelné)</dt>
   <dd>
-    Název typu entity, která byla operací ovlivněna. Toto pole je null, pokud je operace provedena přímo nad schématem katalogu.
+    Název typu entity, kterého se operace týká. Pokud operace mění přímo schéma katalogu, má pole hodnotu null.
   </dd>
   <dt>Integer `entityPrimaryKey` (volitelné)</dt>
   <dd>
-    Primární klíč entity, která byla operací ovlivněna. Přítomno pouze u operací v oblasti dat.
+    Primární klíč entity, které se operace týká. Pole se vyplňuje jen u operací v oblasti dat.
   </dd>
   <dt>`operation`</dt>
   <dd>
-    Klasifikace mutace definovaná výčtem:
+    Typ operace podle výčtu:
     <ul>
-        <li>`UPSERT` - Vytvoření nebo aktualizace. Pokud již data s takovou identitou existovala, byla aktualizována. Pokud ne, byla vytvořena.</li>
-        <li>`REMOVE` - Odstranění - tj. data s takovou identitou existovala a byla odstraněna.</li>
-        <li>`TRANSACTION` - Omezující operace signalizující začátek transakce.</li>
+        <li>`UPSERT` - Vytvoří data, případně aktualizuje existující data se stejnou identitou.</li>
+        <li>`REMOVE` - Odstraní existující data s danou identitou.</li>
+        <li>`TRANSACTION` - Operace označující začátek transakce.</li>
     </ul>
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/mutation/CatalogBoundMutation.java</SourceClass> `body` (volitelné)</dt>
   <dd>
-    Volitelné tělo operace, pokud je požadováno požadovaným <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCaptureContent.java</SourceClass>.
+    Volitelné tělo operace, pokud si ho vyžádáte prostřednictvím <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCaptureContent.java</SourceClass>.
   </dd>
 </dl>
 
@@ -474,43 +541,47 @@ Události zachytávání katalogu jsou reprezentovány instancemi <SourceClass>e
 <LS to="r">
 
 <dl>
+  <dt>UUID `catalogId`</dt>
+  <dd>
+    Identifikátor instance katalogu, ve které změna vznikla. Uložte ho spolu s hodnotami `version` a `index` jako pozici pro obnovení odběru. Viz [obnovení odběru změn katalogu](#obnovení-odběru-změn-katalogu).
+  </dd>
   <dt>long `version`</dt>
   <dd>
     Verze katalogu, ve které k mutaci došlo.
   </dd>
   <dt>int `index`</dt>
   <dd>
-    Index mutace v rámci stejné transakce. Index `0` je vždy infrastrukturní mutace typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
+    Index mutace v rámci transakce. Index `0` vždy patří infrastrukturní mutaci typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/CaptureArea.java</SourceClass> `area`</dt>
   <dd>
-    Oblast operace, která byla provedena:
+    Oblast, do které operace patří:
     <ul>
         <li>`SCHEMA` - jsou zachyceny změny ve schématu</li>
         <li>`DATA` - jsou zachyceny změny v datech</li>
-        <li>`INFRASTRUCTURE` - infrastrukturní mutace, které nejsou ani schéma, ani data</li>
+        <li>`INFRASTRUCTURE` - infrastrukturní mutace mimo oblast schématu a dat</li>
     </ul>
   </dd>
   <dt>String `entityType` (volitelné)</dt>
   <dd>
-    Název typu entity, která byla operací ovlivněna. Toto pole je null, pokud je operace provedena přímo nad schématem katalogu.
+    Název typu entity, kterého se operace týká. Pokud operace mění přímo schéma katalogu, má pole hodnotu null.
   </dd>
   <dt>Integer `entityPrimaryKey` (volitelné)</dt>
   <dd>
-    Primární klíč entity, která byla operací ovlivněna. Přítomno pouze u operací v oblasti dat.
+    Primární klíč entity, které se operace týká. Pole se vyplňuje jen u operací v oblasti dat.
   </dd>
   <dt>`operation`</dt>
   <dd>
-    Klasifikace mutace definovaná výčtem:
+    Typ operace podle výčtu:
     <ul>
-        <li>`UPSERT` - Vytvoření nebo aktualizace. Pokud již data s takovou identitou existovala, byla aktualizována. Pokud ne, byla vytvořena.</li>
-        <li>`REMOVE` - Odstranění - tj. data s takovou identitou existovala a byla odstraněna.</li>
-        <li>`TRANSACTION` - Omezující operace signalizující začátek transakce.</li>
+        <li>`UPSERT` - Vytvoří data, případně aktualizuje existující data se stejnou identitou.</li>
+        <li>`REMOVE` - Odstraní existující data s danou identitou.</li>
+        <li>`TRANSACTION` - Operace označující začátek transakce.</li>
     </ul>
   </dd>
   <dt>`CatalogBoundMutationUnion` `body` (volitelné)</dt>
   <dd>
-    Volitelné tělo operace, pokud je požadováno požadovaným <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCaptureContent.java</SourceClass>.
+    Volitelné tělo operace, pokud si ho vyžádáte prostřednictvím <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCaptureContent.java</SourceClass>.
   </dd>
 </dl>
 
@@ -518,26 +589,26 @@ Události zachytávání katalogu jsou reprezentovány instancemi <SourceClass>e
 
 ### Záruky pořadí
 
-V celém streamu zachytávání jsou změny doručovány ve striktně monotónním pořadí verzí katalogu — nikdy nejsou doručeny ve špatném pořadí a nikdy nejsou přeskočeny, což odpovídá pořadí, ve kterém byly transakce potvrzeny.
+Stream doručuje změny podle vzestupných verzí katalogu, bez přeskakování a ve stejném pořadí, v jakém proběhly commity transakcí.
 
 V rámci jedné transakce (jedna verze katalogu):
 
-- Mutace, která ohraničuje transakci — `operation = TRANSACTION`, vždy na `index = 0` — je vždy doručena jako první.
-- `index` identifikuje jeden fyzický záznam mutace uvnitř transakce. Jedna mutace entity nebo schématu se může rozvětvit do několika událostí zachytávání — například upsert entity je zachycen jednou jako změna na úrovni entity a znovu pro každou změnu atributu, ceny nebo reference, kterou obsahuje — a všechny tyto události sdílejí stejný pár `(version, index)`. Považujte `(version, index)` za identifikátor jedné změny na úrovni entity nebo schématu spolu se vším, co z ní vychází, nikoliv za jednotlivou doručenou událost.
-- `index` je přiřazen před aplikací jakýchkoliv filtračních kritérií, takže zůstává stabilní bez ohledu na to, jak úzce filtrujete — obnovení od konkrétního `(version, index)` se chová stejně, ať vaše kritéria odpovídají všemu, nebo jen jednomu atributu.
+- Jako první dorazí mutace, která označuje začátek transakce. Má `operation = TRANSACTION` a vždy `index = 0`.
+- `index` označuje jeden fyzický záznam mutace v transakci. Z jedné mutace entity nebo schématu může vzniknout několik událostí. Například při upsertu entity dostanete událost za celou entitu a další události za jednotlivé změny atributů, cen nebo referencí. Všechny mají stejnou dvojici `(version, index)`. Dvojice `(version, index)` tedy označuje změnu na úrovni entity nebo schématu včetně všech událostí, které z ní vznikly.
+- evitaDB přiřazuje `index` ještě před filtrováním, takže ho kritéria neovlivní. Obnovení od dané dvojice `(version, index)` funguje stejně, ať odebíráte všechny změny, nebo změny jediného atributu.
 
 ### Kontrola úplnosti
 
-Protože jeden pár `(version, index)` může obsahovat několik událostí zachytávání, počítání doručených událostí vám neřekne, zda jste obdrželi vše, co transakce nebo mutace vytvořila. Místo toho to umožňují ověřit dva čítače:
+Jedné dvojici `(version, index)` může odpovídat více událostí. Ze samotného počtu doručených událostí tedy nepoznáte, jestli jste dostali všechny záznamy z transakce nebo mutace. Úplnost můžete ověřit dvěma údaji:
 
-- `TransactionMutation.mutationCount`, obsažený v těle zachycení s `operation = TRANSACTION`, je počet záznamů mutací na nejvyšší úrovni, které transakce obsahuje.
-- velikost lokálního seznamu mutací obsaženého v těle zachycení na úrovni entity vám říká, kolik událostí zachytávání sdílí `(version, index)` této entity.
+- Hodnota `TransactionMutation.mutationCount` v těle záznamu s `operation = TRANSACTION` udává počet záznamů mutací nejvyšší úrovně v transakci.
+- Počet položek v seznamu lokálních mutací v těle záznamu na úrovni entity udává, kolik událostí sdílí dvojici `(version, index)` této entity.
 
-Obojí vyžaduje `content = BODY` — v režimu `HEADER` není žádný z těchto čítačů dostupný.
+Oba údaje jsou k dispozici při nastavení `content = BODY`. Režim `HEADER` je neposkytuje.
 
-Obojí jsou také pevné vlastnosti *nefiltrované* transakce, nikoliv toho, co vaše kritéria propustí. `mutationCount` je zapsán jednou, při potvrzení transakce, předtím než se kdokoliv přihlásí — stejná hodnota je předána všem odběratelům bez ohledu na jejich kritéria, takže vždy počítá všechny záznamy mutací na nejvyšší úrovni, které transakce vytvořila, nikdy jen ty, které odpovídají vašemu filtru. Totéž platí pro lokální seznam mutací entity. To znamená, že výše uvedená kontrola je spolehlivá pouze tehdy, když vaše kritéria nic nefiltrují — žádná oblast užší než všechny tři a žádné omezení na úrovni místa, jako je `entityType`.
+Oba údaje popisují *nefiltrovanou* transakci. Hodnotu `mutationCount` evitaDB zapíše jednou při commitu transakce, ještě před přihlášením odběratelů. Každý odběratel dostane stejné číslo bez ohledu na svá kritéria, protože pokrývá všechny záznamy mutací nejvyšší úrovně v transakci. Totéž platí pro seznam lokálních mutací entity. Kontrola je proto spolehlivá jen bez filtrování. Musíte odebírat všechny tři oblasti a vynechat omezení na místě zachytávání, třeba `entityType`.
 
-Filtr pouze na oblast `SCHEMA` nebo `DATA` to ještě komplikuje: také odstraní událost hlavičky oblasti `INFRASTRUCTURE`, takže ani nemůžete přečíst `mutationCount`. Přidání explicitního kritéria `CaptureArea.INFRASTRUCTURE` (bez místa zachytávání) do vašeho seznamu kritérií způsobí, že bude hlavička opět doručena — filtrování oblasti zůstává záměrně doslovné, místo aby ji implicitně vyjímalo, takže toto je podporovaný způsob, jak ji znovu zapnout — ale tím pouze obnovíte možnost *číst* čítač. Samotný čítač však stále nebude odpovídat streamu, který jinak filtrujete (např. na jeden typ entity nebo název atributu), protože nikdy nebyl omezen na kritéria jednoho odběratele.
+Pokud odebíráte jen oblast `SCHEMA` nebo `DATA`, filtr vyřadí i hlavičku transakce z oblasti `INFRASTRUCTURE` a hodnotu `mutationCount` nezjistíte. Když do kritérií výslovně přidáte `CaptureArea.INFRASTRUCTURE` bez místa zachytávání, hlavička zase dorazí. Filtr hlavičku záměrně nevyjímá automaticky. Tímto postupem lze čítač znovu *přečíst*, jeho hodnota se ale pořád vztahuje na celou transakci. Jestli stream dále filtrujete třeba na jeden typ entity nebo název atributu, nebude odpovídat počtu záznamů ve streamu.
 
 ### Oblasti a místa zachytávání
 
@@ -548,15 +619,15 @@ Katalogové CDC rozlišuje tři různé **oblasti zachytávání**, které odpov
 Oblast zachytávání schématu sleduje změny ve schématu katalogu a schématech entit. To zahrnuje operace jako:
 
 - Vytváření, aktualizace nebo odstraňování schémat entit
-- Úpravy atributů entit, referencí a definic přidružených dat
+- Úpravy atributů entit, referencí a definic asociovaných dat
 - Změny nastavení schématu na úrovni katalogu
 
-Oblast schématu používá <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/SchemaSite.java</SourceClass> pro filtrování, což vám umožňuje specifikovat:
+Pro filtrování v oblasti schématu slouží <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/SchemaSite.java</SourceClass>. K dispozici máte následující parametry:
 
 <dl>
   <dt>String `entityType` (volitelné)</dt>
   <dd>
-    Filtrování podle konkrétního názvu typu entity. Pokud není zadáno, jsou zachyceny změny všech typů entit.
+    Zadejte název typu entity, jehož změny chcete odebírat. Bez tohoto filtru dostanete změny všech typů entit.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/Operation.java</SourceClass>[] `operation` (volitelné)</dt>
   <dd>
@@ -573,7 +644,7 @@ Oblast schématu používá <SourceClass>evita_api/src/main/java/io/evitadb/api/
       <li>`CATALOG` - Změny schématu na úrovni katalogu</li>
       <li>`ENTITY` - Změny schématu entity</li>
       <li>`ATTRIBUTE` - Změny schématu atributu</li>
-      <li>`ASSOCIATED_DATA` - Změny schématu přidružených dat</li>
+      <li>`ASSOCIATED_DATA` - Změny schématu asociovaných dat</li>
       <li>`PRICE` - Změny schématu ceny</li>
       <li>`REFERENCE` - Změny schématu reference</li>
     </ul>
@@ -585,19 +656,19 @@ Oblast schématu používá <SourceClass>evita_api/src/main/java/io/evitadb/api/
 Oblast zachytávání dat sleduje změny dat entit v rámci katalogu. To zahrnuje operace jako:
 
 - Vytváření, aktualizace nebo odstraňování entit
-- Úpravy atributů entit, referencí a hodnot přidružených dat
+- Úpravy atributů entit, referencí a hodnot asociovaných dat
 - Aktualizace cen a hierarchického zařazení
 
-Oblast dat používá <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/DataSite.java</SourceClass> pro filtrování, což vám umožňuje specifikovat:
+Pro filtrování v oblasti dat slouží <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/DataSite.java</SourceClass>. K dispozici máte následující parametry:
 
 <dl>
   <dt>String `entityType` (volitelné)</dt>
   <dd>
-    Filtrování podle konkrétního názvu typu entity. Pokud není zadáno, jsou zachyceny změny všech typů entit.
+    Zadejte název typu entity, jehož změny chcete odebírat. Bez tohoto filtru dostanete změny všech typů entit.
   </dd>
   <dt>Integer `entityPrimaryKey` (volitelné)</dt>
   <dd>
-    Filtrování podle konkrétního primárního klíče entity. Pokud není zadáno, jsou zachyceny změny všech entit.
+    Zadejte primární klíč entity, jejíž změny chcete odebírat. Bez tohoto filtru dostanete změny všech entit.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/Operation.java</SourceClass>[] `operation` (volitelné)</dt>
   <dd>
@@ -613,14 +684,14 @@ Oblast dat používá <SourceClass>evita_api/src/main/java/io/evitadb/api/reques
     <ul>
       <li>`ENTITY` - Změny na úrovni entity</li>
       <li>`ATTRIBUTE` - Změny hodnot atributů</li>
-      <li>`ASSOCIATED_DATA` - Změny hodnot přidružených dat</li>
+      <li>`ASSOCIATED_DATA` - Změny hodnot asociovaných dat</li>
       <li>`PRICE` - Změny cen</li>
       <li>`REFERENCE` - Změny referencí</li>
     </ul>
   </dd>
   <dt>String[] `containerName` (volitelné)</dt>
   <dd>
-    Filtrování podle konkrétního názvu kontejneru (např. konkrétní název atributu jako `name`, `code`). Pokud není zadáno, jsou zachyceny změny všech kontejnerů.
+    Zadejte název kontejneru, například název atributu `name` nebo `code`. Bez tohoto filtru dostanete změny všech kontejnerů.
   </dd>
 </dl>
 
@@ -640,17 +711,17 @@ Oblast infrastruktury nepoužívá žádné místo zachytávání pro filtrován
   </dd>
 </dl>
 
-Tato oblast existuje zvlášť, protože hranice transakcí a systémové operace jsou ortogonální ke změnám schématu i dat a klienti mohou potřebovat sledovat hranice transakcí nezávisle pro správné seskupování událostí a záruky konzistence.
+Hranice transakcí a systémové operace tvoří samostatnou oblast nezávislou na změnách schématu a dat. Klienti tak mohou sledovat hranice transakcí samostatně, aby správně seskupili události a zachovali konzistenci.
 
 ### Jak nastavit nové zachytávání změn katalogu
 
-Nastavení zachytávání změn katalogu se liší od zachytávání změn engine tím, že operuje na úrovni katalogu.
+Odběr změn katalogu nastavujete pro konkrétní katalog. Odběr změn enginu se nastavuje pro celou instanci.
 
 <LS to="j">
 
 Nastavení se skládá z:
 
-1. Otevřete relaci (read-only nebo read-write) ke katalogu
+1. Otevřete relaci ke katalogu pro čtení nebo pro čtení i zápis.
 2. Zavolejte `registerChangeCatalogCapture` s <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCatalogCaptureRequest.java</SourceClass>
 3. Zpracujte vrácený stream událostí <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCatalogCapture.java</SourceClass>
 
@@ -668,11 +739,11 @@ Níže najdete také další užitečné příklady:
 
 <NoteTitle toggles="true">
 
-##### Získání transakčních omezovačů a změn pro všechny entity konkrétního typu
+##### Získání transakčních oddělovačů a změn pro všechny entity konkrétního typu
 
 </NoteTitle>
 
-Tento publisher doručí všechny transakční omezovače a všechny změny provedené na entitách typu `Product` počínaje
+Tento publisher doručí všechny transakční oddělovače a všechny změny provedené na entitách typu `Product` počínaje
 následující verzí katalogu.
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java,/documentation/user/en/use/api/example/finalization-of-warmup-mode.java" langSpecificTabOnly local>
@@ -708,13 +779,15 @@ klíčem `745` počínaje následující verzí katalogu.
 Stream pro zachytávání na úrovni katalogu je dostupný v katalogovém API přes endpoint `/rest/{catalogName}/change-captures`.
 
 Nastavení je velmi jednoduché:
-1. otevřete WebSocket připojení odesláním `GET` požadavku s požadavkem na upgrade připojení
+1. otevřete spojení WebSocket požadavkem `GET` s přechodem na protokol WebSocket,
 2. odešlete zprávu `connection_init` v rámci WebSocket připojení
 3. odešlete zprávu `subscribe` v rámci WebSocket připojení s `ChangeCatalogCaptureRequest` definujícím
    strategii filtrování (jak je specifikováno ve
    [WebSocket specifikaci](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md)).
 
-CDC stream nyní bude klientovi posílat objekty `ChangeCatalogCapture` zabalené do zpráv `next`.
+Klient pak ze streamu dostává objekty `ChangeCatalogCapture` ve zprávách `next`.
+Záznam obsahuje `entityType`, pokud se operace týká dat entity nebo jejího schématu. Pokud se operace týká konkrétní entity,
+obsahuje i `entityPrimaryKey`. Transakční oddělovač neobsahuje ani jedno z těchto polí.
 
 Příklad získání historie změn katalogu v protokolu WebSocket pro REST:
 
@@ -730,11 +803,11 @@ Níže najdete také další užitečné příklady:
 
 <NoteTitle toggles="true">
 
-##### Získání transakčních omezovačů a změn pro všechny entity konkrétního typu
+##### Získání transakčních oddělovačů a změn pro všechny entity konkrétního typu
 
 </NoteTitle>
 
-Tento subscription doručí všechny transakční omezovače a všechny změny provedené na entitách typu `Product` počínaje
+Tento odběr doručí všechny transakční oddělovače a všechny změny provedené na entitách typu `Product` počínaje
 následující verzí katalogu.
 
 <SourceAlternativeTabs variants="rest">
@@ -753,7 +826,7 @@ následující verzí katalogu.
 
 </NoteTitle>
 
-Následující subscription doručí všechny změny provedené na atributu `quantityOnStock` entity typu `Product` s primárním
+Následující odběr doručí všechny změny provedené na atributu `quantityOnStock` entity typu `Product` s primárním
 klíčem `745` počínaje následující verzí katalogu.
 
 <SourceAlternativeTabs variants="rest">
@@ -770,43 +843,43 @@ klíčem `745` počínaje následující verzí katalogu.
 
 ### Získání historie mutací
 
-Kromě přihlášení k živému streamu budoucích změn může relace také požádat o omezený,
-jednorázový pohled na mutace již zaznamenané v write-ahead logu katalogu, pomocí
+Vedle živého odběru budoucích změn můžete v relaci jednorázově načíst omezený úsek historie mutací
+z WAL katalogu. Slouží k tomu metody rozhraní
 <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass>:
 
 <dl>
   <dt>`getMutationsHistoryForward`</dt>
   <dd>
-    Vrací `Stream<ChangeCatalogCapture>` v chronologickém pořadí vpřed. `sinceVersion` je
-    včetně dolní hranice; pokud není nastaveno, stream začíná u nejstarší verze známé
-    v historii mutací katalogu.
+    Vrací `Stream<ChangeCatalogCapture>` od starších mutací k novějším. Hodnota `sinceVersion` udává dolní
+    hranici včetně. Když ji nezadáte, stream začne nejstarší verzí v historii mutací katalogu.
   </dd>
   <dt>`getMutationsHistoryReversed`</dt>
   <dd>
-    Vrací stejný typ streamu v opačném chronologickém pořadí. `sinceVersion` je tentokrát
-    včetně horní hranice; pokud není nastaveno, stream začíná u nejnověji potvrzené verze.
+    Vrací stejný typ streamu v opačném chronologickém pořadí. Hodnota `sinceVersion` udává horní
+    hranici včetně. Když ji nezadáte, stream začne naposledy potvrzenou verzí.
   </dd>
 </dl>
 
 Obě metody přijímají stejný <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCatalogCaptureRequest.java</SourceClass>
-jako pro otevření živého odběru a obě vrací uzavíratelný stream — vždy jej spotřebovávejte uvnitř
-bloku try-with-resources, protože drží otevřený file handle na write-ahead log po celou dobu, kdy je otevřený.
+jako živý odběr a vracejí stream, který lze zavřít. Vždy ho zpracovávejte v bloku try-with-resources,
+protože po celou dobu, kdy je otevřený, drží otevřený soubor WAL.
 
-Tato možnost je dostupná pouze přes Java driver — neexistuje žádný ekvivalent v GraphQL ani REST.
+I při čtení historie se bere v úvahu `catalogId` z požadavku. Pokud označuje jinou instanci katalogu, než ke které je relace připojená, požadavek skončí výjimkou <SourceClass>evita_api/src/main/java/io/evitadb/api/exception/ChangeCaptureResumePositionInvalidException.java</SourceClass> s důvodem `DIFFERENT_INCARNATION`. Každý vrácený záznam obsahuje `catalogId` relace. Verze vyšší než aktuální je přípustná. Pokud při čtení vpřed nastavíte `sinceVersion` za nejnovější verzi, dostanete prázdný stream.
+
+Tato možnost je dostupná pouze přes ovladač pro Javu. GraphQL ani REST ji nenabízejí.
 
 Směr ovlivňuje víc než jen pořadí iterace:
 
-- Hlavička transakce (`operation = TRANSACTION`, `index = 0`) je doručena jako první bez ohledu na
-  směr.
-- `index` je na směru nezávislá fyzická pozice — stejný záznam mutace má stejný index
-  bez ohledu na směr čtení — ale uvnitř transakce není v opačném směru monotónní: reverzní stream
-  navštíví `index = 0`, pak `mutationCount` odpočítává dolů k `1`.
-- Pořadí vnoření mutace entity a lokálních mutací sdílejících její `(version, index)`
-  se také obrací: vpřed je nejprve doručeno zachycení na úrovni entity, pak její lokální mutace; pozpátku nejprve lokální mutace, pak zachycení na úrovni entity.
+- Hlavička transakce (`operation = TRANSACTION`, `index = 0`) dorazí jako první v obou směrech.
+- Stejný fyzický záznam mutace má stejný `index` v obou směrech čtení. Při čtení pozpátku
+  ale indexy v rámci transakce neklesají od začátku. Nejdřív dostanete `index = 0` a pak záznamy
+  sestupně od `mutationCount` do `1`.
+- Směr mění také pořadí mutace entity a jejích lokálních mutací se stejnou dvojicí `(version, index)`.
+  Při čtení vpřed dostanete nejprve záznam na úrovni entity a potom její lokální mutace. Při čtení pozpátku dorazí nejprve lokální mutace a nakonec záznam na úrovni entity.
 
 <Note type="warning">
 
-Zastavení uprostřed zpracování zachycení jedné transakce — například po dosažení pevné velikosti dávky — vás může nechat s hlavičkou bez jejího obsahu, nebo s obsahem bez toho, abyste někdy viděli hlavičku. [Kontrola úplnosti](#kontrola-úplnosti) výše vám něco řekne až poté, co skutečně uvidíte zachycení hlavičky transakce.
+Pokud čtení přerušíte uprostřed transakce, například po naplnění dávky, můžete dostat jen hlavičku bez obsahu nebo obsah bez hlavičky. [Kontrola úplnosti](#kontrola-úplnosti) výše dává výsledek až po přečtení hlavičky transakce.
 
 </Note>
 
@@ -820,9 +893,9 @@ Zastavení uprostřed zpracování zachycení jedné transakce — například p
 
 </NoteTitle>
 
-Ne — můžete ji nechat garbage collectnout. Publisher je pouze továrna pro vytváření subscriberů. Jakmile je subscriber vytvořen a přihlášen, udržuje si vlastní stav a spojení s enginem. Reference na subscriber je uchovávána v instanci evitaDB (client), což zabraňuje jeho garbage collectnutí, dokud je instance aktivní.
+Ne. Publisher slouží jen k vytváření odběratelů a garbage collector ho může uvolnit. Jakmile odběratele vytvoříte a přihlásíte, udržuje si vlastní stav a spojení s enginem. Instanci odběratele drží klient evitaDB, takže ji garbage collector neuvolní, dokud klient běží.
 
-Reference na publisher musíte uchovávat pouze v případě, že plánujete přihlásit více subscriberů.
+Referenci na publisher si ponechte, pokud k němu chcete přihlásit více odběratelů.
 
 </Note>
 
@@ -834,7 +907,7 @@ Reference na publisher musíte uchovávat pouze v případě, že plánujete př
 
 </NoteTitle>
 
-Ne, relaci potřebujete pouze pro vytvoření publisheru. Jakmile je publisher vytvořen, subscribery se k němu mohou přihlásit i bez aktivní relace. Publisher interně otevře dedikovanou relaci pro každého subscriber, pokud není subscription vytvořeno v rámci aktivní relace.
+Ne, relaci potřebujete jen k vytvoření publisheru. Odběratele k němu můžete přihlásit i bez aktivní relace. Pokud odběr nezaložíte v aktivní relaci, publisher pro odběratele otevře samostatnou relaci.
 
 </Note>
 
@@ -846,7 +919,19 @@ Ne, relaci potřebujete pouze pro vytvoření publisheru. Jakmile je publisher v
 
 </NoteTitle>
 
-Publisher zmrazí parametry CDC požadavku (včetně počáteční verze) v okamžiku svého vytvoření. Pokud požadavek obsahuje počáteční verzi katalogu, každý subscriber obdrží změny od verze uvedené v CDC požadavku použitém pro vytvoření publisheru, bez ohledu na to, kdy se subscriber přihlásí. Pokud požadavek neobsahuje počáteční verzi, každý subscriber obdrží změny od následující verze katalogu v okamžiku své subscription.
+Publisher si při vytvoření uloží parametry požadavku CDC včetně případné počáteční verze. Pokud jste ji zadali, každý odběratel dostane změny od této verze bez ohledu na to, kdy se přihlásí. Pokud jste ji vynechali, každý odběratel začne od verze následující po té, která je aktuální v okamžiku jeho přihlášení.
+
+</Note>
+
+<Note type="question">
+
+<NoteTitle toggles="true">
+
+##### Mohu začít odebírat změny od budoucí verze katalogu?
+
+</NoteTitle>
+
+Ano, můžete začít nejvýš od příští verze katalogu, kterou dostane následující změna. Pokud zadáte vyšší `sinceVersion`, evitaDB odběr odmítne s důvodem `AHEAD_OF_CATALOG`, protože takovou pozici nedokáže odlišit od pozice uložené před nahrazením katalogu. Viz [obnovení odběru změn katalogu](#obnovení-odběru-změn-katalogu).
 
 </Note>
 
@@ -858,7 +943,7 @@ Publisher zmrazí parametry CDC požadavku (včetně počáteční verze) v okam
 
 </NoteTitle>
 
-Pokud vaše třída subscriber implementuje rozhraní [AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html), můžete se spolehnout na to, že instance evitaDB (client) ji automaticky uzavře při uzavření instance klienta. Metoda close bude automaticky zavolána při zrušení subscription nebo při uzavření instance klienta.
+Pokud třída odběratele implementuje rozhraní [AutoCloseable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/AutoCloseable.html), klient evitaDB zavolá metodu close automaticky při zrušení odběru nebo při svém zavření.
 
 </Note>
 
@@ -871,46 +956,50 @@ Stream zachytávání na úrovni katalogu poskytuje přístup k
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCatalogCapture.java</SourceClass>
 instancím reprezentujícím změny provedené v katalogu.
 
-Události zachytávání katalogu jsou reprezentovány instancemi <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCatalogCapture.java</SourceClass>, které obsahují následující informace:
+Záznam změny katalogu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCatalogCapture.java</SourceClass> obsahuje následující údaje:
 
 <dl>
+  <dt>UUID `catalogId`</dt>
+  <dd>
+    Identifikátor instance katalogu, ve které změna vznikla. Uložte ho spolu s hodnotami `version` a `index` jako pozici pro obnovení odběru. Viz [obnovení odběru změn katalogu](#obnovení-odběru-změn-katalogu).
+  </dd>
   <dt>long `version`</dt>
   <dd>
     Verze katalogu, ve které k mutaci dochází.
   </dd>
   <dt>int `index`</dt>
   <dd>
-    Index mutace v rámci stejné transakce. Index `0` je vždy infrastrukturní mutace typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
+    Index mutace v rámci transakce. Index `0` vždy patří infrastrukturní mutaci typu <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/CaptureArea.java</SourceClass> `area`</dt>
   <dd>
-    Oblast operace, která byla provedena:
+    Oblast, do které operace patří:
     <ul>
         <li>`SCHEMA` - zachycují se změny ve schématu</li>
         <li>`DATA` - zachycují se změny v datech</li>
-        <li>`INFRASTRUCTURE` - infrastrukturní mutace, které nejsou ani schéma, ani data</li>
+        <li>`INFRASTRUCTURE` - infrastrukturní mutace mimo oblast schématu a dat</li>
     </ul>
   </dd>
   <dt>String `entityType` (volitelné)</dt>
   <dd>
-    Název typu entity, který byl operací ovlivněn. Toto pole je null, pokud byla operace provedena přímo na schématu katalogu.
+    Název typu entity, kterého se operace týká. Pokud operace mění přímo schéma katalogu, má pole hodnotu null.
   </dd>
   <dt>Integer `entityPrimaryKey` (volitelné)</dt>
   <dd>
-    Primární klíč entity, která byla operací ovlivněna. Přítomno pouze u operací v oblasti dat.
+    Primární klíč entity, které se operace týká. Pole se vyplňuje jen u operací v oblasti dat.
   </dd>
   <dt>`operation`</dt>
   <dd>
-    Klasifikace mutace definovaná výčtem:
+    Typ operace podle výčtu:
     <ul>
-        <li>`UPSERT` - Vytvoření nebo aktualizace. Pokud již existovala data s touto identitou, byla aktualizována. Pokud ne, byla vytvořena.</li>
-        <li>`REMOVE` - Odebrání – tj. předtím existovala data s touto identitou a byla odstraněna.</li>
-        <li>`TRANSACTION` - Omezující operace signalizující začátek transakce.</li>
+        <li>`UPSERT` - Vytvoří data, případně aktualizuje existující data se stejnou identitou.</li>
+        <li>`REMOVE` - Odstraní existující data s danou identitou.</li>
+        <li>`TRANSACTION` - Operace označující začátek transakce.</li>
     </ul>
   </dd>
   <dt>`CatalogBoundMutationUnion` `body` (volitelné)</dt>
   <dd>
-    Volitelné tělo operace, pokud je požadováno zvoleným <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCaptureContent.java</SourceClass>.
+    Volitelné tělo operace, pokud si ho vyžádáte prostřednictvím <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCaptureContent.java</SourceClass>.
   </dd>
 </dl>
 
@@ -918,10 +1007,10 @@ Existuje několik způsobů, jak přistupovat ke streamu zachytávání změn ka
 
 ### System API
 
-GraphQL system API vystavuje odběr `onCatalogChange`/`onCatalogChangeUntyped`, který umožňuje přihlásit se
-ke streamu zachytávání změn katalogu libovolného katalogu s plně vlastním nastavením filtračních kritérií.
+V GraphQL system API můžete přes odběr `onCatalogChange`/`onCatalogChangeUntyped` sledovat změny libovolného
+katalogu a nastavit si vlastní filtrační kritéria.
 
-To je užitečné, pokud potřebujete reagovat na **všechny** změny (transakční, data, schéma) v katalogu.
+Tento odběr se hodí, pokud potřebujete reagovat na **všechny** změny katalogu včetně transakčních událostí a změn dat i schématu.
 
 Odběr přijímá následující parametry:
 
@@ -930,13 +1019,17 @@ Odběr přijímá následující parametry:
   <dd>
     Název katalogu, ke kterému se chcete přihlásit.
   </dd>
+  <dt>UUID `catalogId` (volitelné)</dt>
+  <dd>
+    Identifikátor instance katalogu, ve které jste výchozí pozici zaznamenali. Použijte `catalogId` posledního zpracovaného záznamu. Pokud se liší od identifikátoru katalogu, k jehož změnám se hlásíte, evitaDB odběr odmítne. Tím zabrání tomu, aby odběr pokračoval v nesouvisející řadě verzí. Viz [obnovení odběru změn katalogu](#obnovení-odběru-změn-katalogu).
+  </dd>
   <dt>long `sinceVersion` (volitelné)</dt>
   <dd>
-    Verze katalogu (včetně), od které chcete začít přijímat změny. Pokud není zadáno, stream změn začne od další verze katalogu (tj. změny provedené v katalogu v budoucnu).
+    Verze katalogu, od které chcete přijímat změny, včetně této verze. Když ji nezadáte, dostanete až změny od příští verze katalogu. Nejzazší přípustná hodnota je číslo příští verze katalogu.
   </dd>
   <dt>int `sinceIndex` (volitelné)</dt>
   <dd>
-    Index mutace v rámci stejné transakce, od kterého chcete začít přijímat změny. Pokud není zadáno, stream změn začne od první mutace zadané verze. Index vám umožňuje přesně určit výchozí bod v případě, že jste již některé mutace dané verze zpracovali.
+    Index první mutace, kterou chcete v rámci transakce dostat. Pokud ho nezadáte, stream začne první mutací zadané verze. Index se hodí, pokud jste už některé mutace této verze zpracovali.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/ChangeCatalogCaptureCriteria.java</SourceClass>[] `criteria` (volitelné)</dt>
   <dd>
@@ -960,12 +1053,12 @@ Oblast zachytávání schématu sleduje změny ve schématu katalogu a schémate
 - Úpravy definic atributů, referencí a asociovaných dat entit
 - Změny nastavení schématu na úrovni katalogu
 
-Oblast schématu využívá <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/SchemaSite.java</SourceClass> pro filtrování, což umožňuje zadat:
+Pro filtrování v oblasti schématu slouží <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/SchemaSite.java</SourceClass>. K dispozici máte následující parametry:
 
 <dl>
   <dt>String `entityType` (volitelné)</dt>
   <dd>
-    Filtrování podle konkrétního názvu typu entity. Pokud není zadáno, zachycují se změny všech typů entit.
+    Zadejte název typu entity, jehož změny chcete odebírat. Bez tohoto filtru dostanete změny všech typů entit.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/Operation.java</SourceClass>[] `operation` (volitelné)</dt>
   <dd>
@@ -997,16 +1090,16 @@ Oblast zachytávání dat sleduje změny v datech entit v rámci katalogu. To za
 - Úpravy hodnot atributů, referencí a asociovaných dat entit
 - Aktualizace cen a hierarchického zařazení
 
-Oblast dat využívá <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/DataSite.java</SourceClass> pro filtrování, což umožňuje zadat:
+Pro filtrování v oblasti dat slouží <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/DataSite.java</SourceClass>. K dispozici máte následující parametry:
 
 <dl>
   <dt>String `entityType` (volitelné)</dt>
   <dd>
-    Filtrování podle konkrétního názvu typu entity. Pokud není zadáno, zachycují se změny všech typů entit.
+    Zadejte název typu entity, jehož změny chcete odebírat. Bez tohoto filtru dostanete změny všech typů entit.
   </dd>
   <dt>Integer `entityPrimaryKey` (volitelné)</dt>
   <dd>
-    Filtrování podle konkrétního primárního klíče entity. Pokud není zadáno, zachycují se změny všech entit.
+    Zadejte primární klíč entity, jejíž změny chcete odebírat. Bez tohoto filtru dostanete změny všech entit.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/Operation.java</SourceClass>[] `operation` (volitelné)</dt>
   <dd>
@@ -1029,7 +1122,7 @@ Oblast dat využívá <SourceClass>evita_api/src/main/java/io/evitadb/api/reques
   </dd>
   <dt>String[] `containerName` (volitelné)</dt>
   <dd>
-    Filtrování podle konkrétního názvu kontejneru (např. konkrétní název atributu jako `name`, `code`). Pokud není zadáno, zachycují se změny všech kontejnerů.
+    Zadejte název kontejneru, například název atributu `name` nebo `code`. Bez tohoto filtru dostanete změny všech kontejnerů.
   </dd>
 </dl>
 
@@ -1037,7 +1130,7 @@ Oblast dat využívá <SourceClass>evita_api/src/main/java/io/evitadb/api/reques
 
 Oblast zachytávání infrastruktury sleduje transakční a další infrastrukturní mutace, které nespadají do kategorií schéma nebo data. To zahrnuje:
 
-- Omezující operace transakcí
+- Operace ohraničující transakce
 - Systémové operace
 
 Oblast infrastruktury nepoužívá žádné místo zachytávání pro filtrování — aktuálně zachycuje všechny infrastrukturní mutace reprezentované <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/transaction/TransactionMutation.java</SourceClass>.
@@ -1045,17 +1138,16 @@ Oblast infrastruktury nepoužívá žádné místo zachytávání pro filtrován
 <dl>
   <dt>Žádné filtrační parametry</dt>
   <dd>
-    Oblast infrastruktury zachycuje všechny transakční a systémové mutace bez jakýchkoli filtračních možností. Pro zachycení infrastrukturních mutací zadejte `CaptureArea.INFRASTRUCTURE` ve svých kritériích bez capture site.
+    Oblast infrastruktury zachycuje všechny transakční a systémové mutace bez jakýchkoli filtračních možností. Pro zachycení infrastrukturních mutací zadejte `CaptureArea.INFRASTRUCTURE` ve svých kritériích bez místa zachytávání.
   </dd>
 </dl>
 
-Tato oblast existuje samostatně, protože hranice transakcí a systémové operace jsou ortogonální ke změnám schématu i dat a klienti mohou potřebovat sledovat hranice transakcí nezávisle pro správné seskupování událostí a zajištění konzistence.
+Hranice transakcí a systémové operace tvoří samostatnou oblast nezávislou na změnách schématu a dat. Klienti tak mohou sledovat hranice transakcí samostatně, aby správně seskupili události a zachovali konzistenci.
 
 #### Jak nastavit nové zachytávání změn na úrovni katalogu v system API
 
-Nastavení je velmi jednoduché: definujte jeden odběr s požadovanými parametry a přihlaste se ke streamu
-přes WebSocket protokol. WebSocket stream pak bude klientovi zasílat události změn podle definovaného
-výstupu.
+Zadejte požadované parametry odběru a přihlaste se ke streamu přes WebSocket. Klient pak dostává události
+s výstupními poli uvedenými v odběru.
 
 Příklad získání historie změn katalogu v GraphQL system API:
 
@@ -1107,24 +1199,27 @@ klíčem `745` počínaje další verzí katalogu.
 
 ### Catalogue data API
 
-Pokud nepotřebujete plně vybavené odběry CDC system API, GraphQL data API vystavuje dva zjednodušené odběry:
+Pokud nepotřebujete všechny možnosti katalogového CDC v system API, GraphQL data API nabízí dva jednodušší odběry:
 
-Prvním je odběr `onDataChange`/`onDataChangeUntyped`, který umožňuje přihlásit se ke streamu zachytávání _datových_ změn
-celého katalogu specifikovaného API (se všemi kolekcemi entit).
+Přes `onDataChange`/`onDataChangeUntyped` můžete odebírat změny _dat_ ve všech kolekcích katalogu, pro který je API nastavené.
 
-To je užitečné, pokud potřebujete reagovat pouze na datové změny a _nic víc_. Pokud ano, tento odběr poskytuje jednodušší rozhraní
-s menší sadou mutací, které je třeba řešit.
+Tento odběr se hodí, pokud vás zajímají jen datové změny. Má jednodušší rozhraní
+a nabízí méně typů mutací.
 
 Odběr přijímá následující parametry:
 
 <dl>
+  <dt>UUID `catalogId` (volitelné)</dt>
+  <dd>
+    Identifikátor instance katalogu, ve které jste výchozí pozici zaznamenali. Použijte `catalogId` posledního zpracovaného záznamu. Pokud se liší od identifikátoru katalogu, k jehož změnám se hlásíte, evitaDB odběr odmítne. Tím zabrání tomu, aby odběr pokračoval v nesouvisející řadě verzí. Viz [obnovení odběru změn katalogu](#obnovení-odběru-změn-katalogu).
+  </dd>
   <dt>long `sinceVersion` (volitelné)</dt>
   <dd>
-    Verze katalogu (včetně), od které chcete začít přijímat změny. Pokud není zadáno, stream změn začne od další verze katalogu (tj. změny provedené v katalogu v budoucnu).
+    Verze katalogu, od které chcete přijímat změny, včetně této verze. Když ji nezadáte, dostanete až změny od příští verze katalogu. Nejzazší přípustná hodnota je číslo příští verze katalogu.
   </dd>
   <dt>int `sinceIndex` (volitelné)</dt>
   <dd>
-    Index mutace v rámci stejné transakce, od kterého chcete začít přijímat změny. Pokud není zadáno, stream změn začne od první mutace zadané verze. Index vám umožňuje přesně určit výchozí bod v případě, že jste již některé mutace dané verze zpracovali.
+    Index první mutace, kterou chcete v rámci transakce dostat. Pokud ho nezadáte, stream začne první mutací zadané verze. Index se hodí, pokud jste už některé mutace této verze zpracovali.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/Operation.java</SourceClass>[] `operation` (volitelné)</dt>
   <dd>
@@ -1148,30 +1243,34 @@ Odběr přijímá následující parametry:
   </dd>
   <dt>String[] `containerName` (volitelné)</dt>
   <dd>
-    Filtrování podle konkrétního názvu kontejneru (např. konkrétní název atributu jako `name`, `code`). Pokud není zadáno, zachycují se změny všech kontejnerů.
+    Zadejte název kontejneru, například název atributu `name` nebo `code`. Bez tohoto filtru dostanete změny všech kontejnerů.
   </dd>
 </dl>
 
-Druhým je odběr `on{entityType}DataChange`/`on{entityType}DataChangeUntyped`, který umožňuje přihlásit se
-ke streamu zachytávání _datových_ změn konkrétní kolekce entit v rámci API-specifikovaného katalogu.
+Přes `on{entityType}DataChange`/`on{entityType}DataChangeUntyped` můžete v katalogu, pro který je API nastavené,
+odebírat změny _dat_ v jedné konkrétní kolekci entit.
 
-To je užitečné, pokud potřebujete reagovat pouze na datové změny _konkrétní kolekce entit_ a _nic víc_. Pokud ano,
-tento odběr poskytuje jednodušší rozhraní s menší sadou mutací, které je třeba řešit.
+Tento odběr se hodí, pokud vás zajímají jen datové změny _konkrétní kolekce entit_.
+Má jednodušší rozhraní a nabízí méně typů mutací.
 
 Odběr přijímá následující parametry:
 
 <dl>
   <dt>Integer `entityPrimaryKey` (volitelné)</dt>
   <dd>
-    Filtrování podle konkrétního primárního klíče entity. Pokud není zadáno, zachycují se změny všech entit.
+    Zadejte primární klíč entity, jejíž změny chcete odebírat. Bez tohoto filtru dostanete změny všech entit.
+  </dd>
+  <dt>UUID `catalogId` (volitelné)</dt>
+  <dd>
+    Identifikátor instance katalogu, ve které jste výchozí pozici zaznamenali. Použijte `catalogId` posledního zpracovaného záznamu. Pokud se liší od identifikátoru katalogu, k jehož změnám se hlásíte, evitaDB odběr odmítne. Tím zabrání tomu, aby odběr pokračoval v nesouvisející řadě verzí. Viz [obnovení odběru změn katalogu](#obnovení-odběru-změn-katalogu).
   </dd>
   <dt>long `sinceVersion` (volitelné)</dt>
   <dd>
-    Verze katalogu (včetně), od které chcete začít přijímat změny. Pokud není zadáno, stream změn začne od další verze katalogu (tj. změny provedené v katalogu v budoucnu).
+    Verze katalogu, od které chcete přijímat změny, včetně této verze. Když ji nezadáte, dostanete až změny od příští verze katalogu. Nejzazší přípustná hodnota je číslo příští verze katalogu.
   </dd>
   <dt>int `sinceIndex` (volitelné)</dt>
   <dd>
-    Index mutace v rámci stejné transakce, od kterého chcete začít přijímat změny. Pokud není zadáno, stream změn začne od první mutace zadané verze. Index vám umožňuje přesně určit výchozí bod v případě, že jste již některé mutace dané verze zpracovali.
+    Index první mutace, kterou chcete v rámci transakce dostat. Pokud ho nezadáte, stream začne první mutací zadané verze. Index se hodí, pokud jste už některé mutace této verze zpracovali.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/Operation.java</SourceClass>[] `operation` (volitelné)</dt>
   <dd>
@@ -1195,15 +1294,14 @@ Odběr přijímá následující parametry:
   </dd>
   <dt>String[] `containerName` (volitelné)</dt>
   <dd>
-    Filtrování podle konkrétního názvu kontejneru (např. konkrétní název atributu jako `name`, `code`). Pokud není zadáno, zachycují se změny všech kontejnerů.
+    Zadejte název kontejneru, například název atributu `name` nebo `code`. Bez tohoto filtru dostanete změny všech kontejnerů.
   </dd>
 </dl>
 
 #### Jak nastavit nové zachytávání změn na úrovni katalogu v catalogue data API
 
-Nastavení je velmi jednoduché: definujte jeden odběr s požadovanými parametry a přihlaste se ke streamu
-přes WebSocket protokol. WebSocket stream pak bude klientovi zasílat události změn podle definovaného
-výstupu.
+Zadejte požadované parametry odběru a přihlaste se ke streamu přes WebSocket. Klient pak dostává události
+s výstupními poli uvedenými v odběru.
 
 Příklad získání historie změn katalogu v GraphQL catalogue data API:
 
@@ -1236,24 +1334,27 @@ klíčem `745` počínaje další verzí katalogu.
 
 ### Catalogue schema API
 
-Pokud nepotřebujete plně vybavené odběry CDC system API, GraphQL schema API vystavuje dva zjednodušené odběry:
+Pokud nepotřebujete všechny možnosti katalogového CDC v system API, GraphQL schema API nabízí dva jednodušší odběry:
 
-Prvním je odběr `onSchemaChange`/`onSchemaChangeUntyped`, který umožňuje přihlásit se ke streamu zachytávání _schématických_ změn
-celého katalogu specifikovaného API (se všemi kolekcemi entit).
+Přes `onSchemaChange`/`onSchemaChangeUntyped` můžete odebírat změny _schématu_ ve všech kolekcích katalogu, pro který je API nastavené.
 
-To je užitečné, pokud potřebujete reagovat pouze na změny schématu a _nic víc_. Pokud ano, tento odběr poskytuje jednodušší rozhraní
-s menší sadou mutací, které je třeba řešit.
+Tento odběr se hodí, pokud vás zajímají jen změny schématu. Má jednodušší rozhraní
+a nabízí méně typů mutací.
 
 Odběr přijímá následující parametry:
 
 <dl>
+  <dt>UUID `catalogId` (volitelné)</dt>
+  <dd>
+    Identifikátor instance katalogu, ve které jste výchozí pozici zaznamenali. Použijte `catalogId` posledního zpracovaného záznamu. Pokud se liší od identifikátoru katalogu, k jehož změnám se hlásíte, evitaDB odběr odmítne. Tím zabrání tomu, aby odběr pokračoval v nesouvisející řadě verzí. Viz [obnovení odběru změn katalogu](#obnovení-odběru-změn-katalogu).
+  </dd>
   <dt>long `sinceVersion` (volitelné)</dt>
   <dd>
-    Verze katalogu (včetně), od které chcete začít přijímat změny. Pokud není zadáno, stream změn začne od další verze katalogu (tj. změny provedené v katalogu v budoucnu).
+    Verze katalogu, od které chcete přijímat změny, včetně této verze. Když ji nezadáte, dostanete až změny od příští verze katalogu. Nejzazší přípustná hodnota je číslo příští verze katalogu.
   </dd>
   <dt>int `sinceIndex` (volitelné)</dt>
   <dd>
-    Index mutace v rámci stejné transakce, od kterého chcete začít přijímat změny. Pokud není zadáno, stream změn začne od první mutace zadané verze. Index vám umožňuje přesně určit výchozí bod v případě, že jste již některé mutace dané verze zpracovali.
+    Index první mutace, kterou chcete v rámci transakce dostat. Pokud ho nezadáte, stream začne první mutací zadané verze. Index se hodí, pokud jste už některé mutace této verze zpracovali.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/Operation.java</SourceClass>[] `operation` (volitelné)</dt>
   <dd>
@@ -1277,22 +1378,27 @@ Odběr přijímá následující parametry:
   </dd>
 </dl>
 
-Druhým je odběr `on{entityType}SchemaChange`/`on{entityType}SchemaChangeUntyped`, který umožňuje přihlásit se
-ke streamu zachytávání _schématických_ změn konkrétní kolekce entit v rámci API-specifikovaného katalogu.
 
-To je užitečné, pokud potřebujete reagovat pouze na změny schématu _konkrétní kolekce entit_ a _nic víc_. Pokud ano,
-tento odběr poskytuje jednodušší rozhraní s menší sadou mutací, které je třeba řešit.
+Přes `on{entityType}SchemaChange`/`on{entityType}SchemaChangeUntyped` můžete v katalogu, pro který je API nastavené,
+odebírat změny _schématu_ v jedné konkrétní kolekci entit.
+
+Tento odběr se hodí, pokud vás zajímají jen změny schématu _konkrétní kolekce entit_.
+Má jednodušší rozhraní a nabízí méně typů mutací.
 
 Odběr přijímá následující parametry:
 
 <dl>
+  <dt>UUID `catalogId` (volitelné)</dt>
+  <dd>
+    Identifikátor instance katalogu, ve které jste výchozí pozici zaznamenali. Použijte `catalogId` posledního zpracovaného záznamu. Pokud se liší od identifikátoru katalogu, k jehož změnám se hlásíte, evitaDB odběr odmítne. Tím zabrání tomu, aby odběr pokračoval v nesouvisející řadě verzí. Viz [obnovení odběru změn katalogu](#obnovení-odběru-změn-katalogu).
+  </dd>
   <dt>long `sinceVersion` (volitelné)</dt>
   <dd>
-    Verze katalogu (včetně), od které chcete začít přijímat změny. Pokud není zadáno, stream změn začne od další verze katalogu (tj. změny provedené v katalogu v budoucnu).
+    Verze katalogu, od které chcete přijímat změny, včetně této verze. Když ji nezadáte, dostanete až změny od příští verze katalogu. Nejzazší přípustná hodnota je číslo příští verze katalogu.
   </dd>
   <dt>int `sinceIndex` (volitelné)</dt>
   <dd>
-    Index mutace v rámci stejné transakce, od kterého chcete začít přijímat změny. Pokud není zadáno, stream změn začne od první mutace zadané verze. Index vám umožňuje přesně určit výchozí bod v případě, že jste již některé mutace dané verze zpracovali.
+    Index první mutace, kterou chcete v rámci transakce dostat. Pokud ho nezadáte, stream začne první mutací zadané verze. Index se hodí, pokud jste už některé mutace této verze zpracovali.
   </dd>
   <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/cdc/Operation.java</SourceClass>[] `operation` (volitelné)</dt>
   <dd>
@@ -1318,9 +1424,8 @@ Odběr přijímá následující parametry:
 
 #### Jak nastavit nové zachytávání změn na úrovni katalogu v catalogue schema API
 
-Nastavení je velmi jednoduché: definujte jeden odběr s požadovanými parametry a přihlaste se ke streamu
-přes WebSocket protokol. WebSocket stream pak bude klientovi zasílat události změn podle definovaného
-výstupu.
+Zadejte požadované parametry odběru a přihlaste se ke streamu přes WebSocket. Klient pak dostává události
+s výstupními poli uvedenými v odběru.
 
 Příklad získání historie změn katalogu v GraphQL catalogue schema API:
 
@@ -1340,8 +1445,7 @@ Níže naleznete také další užitečné příklady:
 
 </NoteTitle>
 
-Následující odběr bude doručovat všechny změny schématu provedené na atributech entity typu `Product` počínaje
-další verzí katalogu.
+Od příští verze katalogu dostanete v tomto odběru všechny změny schématu atributů typu entity `Product`.
 
 <SourceCodeTabs langSpecificTabOnly ignoreTest>
 
@@ -1356,5 +1460,5 @@ další verzí katalogu.
 </LS>
 
 <LS to="c">
-Odběr CDC zatím není v C# klientovi podporován.
+Klient pro C# zatím odběr CDC nepodporuje.
 </LS>

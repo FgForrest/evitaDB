@@ -40,6 +40,7 @@ import io.evitadb.api.requestResponse.schema.builder.InternalEntitySchemaBuilder
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
+import io.evitadb.api.requestResponse.schema.mutation.reference.SetReferenceSchemaIndexedMutation;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.ElementKind;
 import io.evitadb.dataType.Scope;
@@ -58,7 +59,10 @@ import javax.annotation.Nonnull;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -67,6 +71,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -202,7 +207,7 @@ class SchemaCapabilityUsageRegistryTest {
 	}
 
 	/**
-	 * The schema every alignment test starts from - one element of each of the three kinds the phase covers, each
+	 * The schema every alignment test starts from - an entity attribute, a compound and reference attributes, each
 	 * declaring its capabilities in the live scope only.
 	 *
 	 * @return the full schema
@@ -736,6 +741,57 @@ class SchemaCapabilityUsageRegistryTest {
 			);
 
 			assertEquals(0, SchemaCapabilityUsageRegistryTest.this.registry.size());
+		}
+
+		/** Searchable declarations survive independently of ordinary reference indexing. */
+		@Test
+		@Tag(FULLTEXT)
+		@DisplayName("Seeds and prunes searchable fields by kind, reference and scope")
+		void shouldAlignSearchableFieldsInTheirDeclaredScopes() {
+			final SchemaCapabilityUsageRegistry theRegistry = SchemaCapabilityUsageRegistryTest.this.registry;
+			final SchemaCapabilityKey liveAttribute =
+				SchemaCapabilityKey.entityAttribute(ATTRIBUTE_CODE, Capability.SEARCHABLE, Scope.LIVE);
+			final SchemaCapabilityKey archivedAttribute =
+				SchemaCapabilityKey.entityAttribute(ATTRIBUTE_CODE, Capability.SEARCHABLE, Scope.ARCHIVED);
+			final SchemaCapabilityKey referenceAttribute =
+				SchemaCapabilityKey.referenceAttribute(
+					REFERENCE_STOCKS, ATTRIBUTE_CODE, Capability.SEARCHABLE, Scope.LIVE
+				);
+			final SchemaCapabilityKey associatedData =
+				SchemaCapabilityKey.searchableAssociatedData(ATTRIBUTE_CODE, Scope.LIVE);
+			final EntitySchemaContract indexedSchema = schemaWith(builder -> builder.withLocale(Locale.ENGLISH)
+				.withAttribute(ATTRIBUTE_CODE, String.class, attr -> attr.localized().searchableInScope(Scope.values()))
+				.withAssociatedData(ATTRIBUTE_CODE, String.class, data -> data.localized().searchable())
+				.withReferenceTo(REFERENCE_STOCKS, EXTERNAL_STOCK_TYPE, Cardinality.ZERO_OR_MORE,
+					ref -> ref.indexedForFiltering()
+						.withAttribute(ATTRIBUTE_CODE, String.class, attr -> attr.localized().searchable())
+				));
+			// A replayed mutation can expose this transitional schema before the full schema is validated.
+			final EntitySchemaContract withoutReferenceIndexes =
+				new SetReferenceSchemaIndexedMutation(REFERENCE_STOCKS, false).mutate(
+					SchemaCapabilityUsageRegistryTest.this.catalogSchema, indexedSchema
+				);
+			assertFalse(withoutReferenceIndexes.getReferenceOrThrowException(REFERENCE_STOCKS)
+				.isIndexedInScope(Scope.LIVE));
+			theRegistry.alignWith(withoutReferenceIndexes);
+			assertEquals(Set.of(liveAttribute, archivedAttribute, referenceAttribute, associatedData),
+				theRegistry.listUsages().stream().map(UsageEntry::key).collect(Collectors.toSet()));
+			final SchemaCapabilityUsage original = theRegistry.resolve(associatedData);
+			assertEquals(0, original.getRequestedCount());
+			assertEquals(0, original.getUpdatedCount());
+
+			theRegistry.alignWith(schemaWith(builder -> builder.withLocale(Locale.ENGLISH)
+				.withAttribute(ATTRIBUTE_CODE, String.class, attr -> attr.localized().searchableInScope(Scope.ARCHIVED))
+				.withAssociatedData(ATTRIBUTE_CODE, String.class, data -> data.localized().searchable())
+				.withReferenceTo(REFERENCE_STOCKS, EXTERNAL_STOCK_TYPE, Cardinality.ZERO_OR_MORE,
+					ref -> ref.withAttribute(ATTRIBUTE_CODE, String.class, AttributeSchemaEditor::localized)
+				)));
+			assertEquals(Set.of(archivedAttribute, associatedData),
+				theRegistry.listUsages().stream().map(UsageEntry::key).collect(Collectors.toSet()));
+			assertSame(original, theRegistry.resolve(associatedData));
+
+			theRegistry.alignWith(SchemaCapabilityUsageRegistryTest.this.emptySchema);
+			assertEquals(0, theRegistry.size());
 		}
 
 		/**

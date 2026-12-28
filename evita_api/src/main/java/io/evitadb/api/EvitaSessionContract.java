@@ -371,7 +371,12 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * 2. catalog is in transactional mode and no changes were made: immediately
 	 * 3. catalog is in transactional mode and changes were made: when the change processing reaches the given state
 	 *
-	 * This method is idempotent and may be called multiple times, it always returns the same future.
+	 * This method is idempotent. Repeated calls for the same commit behavior return the same future. While the
+	 * thread settling a refused go-live runs termination or notifies progress listeners, a close reentered on
+	 * that thread may return a different, already-failed future to avoid waiting on its own settlement.
+	 *
+	 * @param commitBehaviour the commit milestone to await
+	 * @return the future for the requested commit milestone
 	 */
 	@Nonnull
 	CompletionStage<CommitVersions> closeNow(@Nonnull CommitBehavior commitBehaviour);
@@ -384,7 +389,9 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * an object with futures for each significant transaction commit milestone that a client might be
 	 * interested in.
 	 *
-	 * This method is idempotent; repeated calls return the same progress object.
+	 * This method is idempotent. Repeated calls return the same progress object. While the thread settling a
+	 * refused go-live runs termination or notifies progress listeners, a close reentered on that thread may
+	 * return different, already-failed progress to avoid waiting on its own settlement.
 	 *
 	 * @return a {@link CommitProgress} for observing commit milestones
 	 */
@@ -1444,6 +1451,8 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * @param request request that specifies the criteria for the changes to be returned, multiple criteria definitions
 	 *                are combined with logical OR
 	 * @return stream of change data captures that match the specified criteria in forward chronological order
+	 * @throws InstanceTerminatedException when session has been already terminated, the stream of an embedded session
+	 *                throws it also when the session is closed while the stream is being read
 	 * @throws TemporalDataNotAvailableException when data for particular moment is not available anymore
 	 * @throws ChangeCaptureResumePositionInvalidException when the request expects another catalog incarnation
 	 */
@@ -1466,6 +1475,8 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * @param request request that specifies the criteria for the changes to be returned, multiple criteria definitions
 	 *                are combined with logical OR
 	 * @return stream of change data captures that match the specified criteria in reverse chronological order
+	 * @throws InstanceTerminatedException when session has been already terminated, the stream of an embedded session
+	 *                throws it also when the session is closed while the stream is being read
 	 * @throws TemporalDataNotAvailableException when data for particular moment is not available anymore
 	 * @throws ChangeCaptureResumePositionInvalidException when the request expects another catalog incarnation
 	 */

@@ -196,9 +196,11 @@ rebuild and the rows become transient.
 - **Storage:** singleton parts `AttributeNormalizationStoragePart` (collection) and
   `GlobalAttributeNormalizationStoragePart` (catalog), Kryo ids 645 / 646, record types 56 / 57, appended in
   `IndexStoragePartConfigurer`. They hold step descriptions, compound element identities and retained global names -
-  never functions. Absent part = empty rows = NFD only, which is what every catalog written before #545 holds; an
-  EMPTY policy removes its part, so a catalog using neither normalization nor sortable compounds stores exactly
-  what it stored before. Rows load before any value tree and before WAL replay; replay reaches the same rows because
+  never functions. An absent part means NFD only. A collection written before #545 also lacks the adopted names,
+  so the loader recovers them from its stored global declarations. This lets a populated global filter index
+  pin the catalog policy even without a global unique index. A collection retaining local NFD keys under a new
+  global declaration writes an explicit empty part to preserve that distinction on restart. Other empty policies
+  need no part. Rows load before any value tree and before WAL replay. Replay reaches the same rows because
   the decision depends only on the replayed schema mutation and the index state. Catalog load reads each
   collection's stored schema once more before the parallel index loaders (`Catalog#loadAttributeIndexSchemas`), so
   the attributes a reflected reference inherits are bound before any String tree of theirs is built - that second

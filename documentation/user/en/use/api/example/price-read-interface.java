@@ -17,17 +17,13 @@ public interface MyEntity {
 	@PriceForSaleRef
 	@Nullable PriceContract[] getAllPricesAvailableForSale() throws ContextMissingException;
 
-	// returns first price from all the prices that compete for being the selling price for particular entity
-	// that match passed price list and currency, this price may not be used as selling price, because it doesn't
-	// take into account the price list priority that was used in the query
-	// throws ContextMissingException if the price information was not fetched from the server
+	// returns the selling price calculated from fetched prices for the given list and currency
+	// throws ContextMissingException if the price list or currency was not fetched
 	@PriceForSale
 	@Nullable PriceContract getPriceAvailableForSale(@Nonnull String priceList, @Nonnull Currency currency) throws ContextMissingException;
 
-	// returns first price from all the prices that compete for being the selling price for particular entity
-	// that match passed price list and currency and validity constraints, this price may not be used as selling price,
-	// because it doesn't take into account the price list priority that was used in the query
-	// throws ContextMissingException if the price information was not fetched from the server
+	// returns the selling price calculated from fetched prices for the given list, currency and moment
+	// throws ContextMissingException if the price list or currency was not fetched
 	@PriceForSale
 	@Nullable PriceContract getPriceAvailableForSale(@Nonnull String priceList, @Nonnull Currency currency, @Nonnull OffsetDateTime validNow) throws ContextMissingException;
 

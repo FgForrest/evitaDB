@@ -55,6 +55,12 @@ abstract class RequireConverter {
 	@Nonnull protected final OrderConstraintToJsonConverter orderConstraintToJsonConverter;
 	@Nonnull protected final RequireConstraintToJsonConverter requireConstraintToJsonConverter;
 
+	/**
+	 * Creates converters for the constraints used in GraphQL field arguments.
+	 *
+	 * @param catalogSchema schema of the catalog being queried
+	 * @param query query whose requirements the converter reads
+	 */
 	public RequireConverter(@Nonnull CatalogSchemaContract catalogSchema,
 	                        @Nonnull Query query) {
 		this.catalogSchema = catalogSchema;
@@ -65,7 +71,9 @@ abstract class RequireConverter {
 		this.requireConstraintToJsonConverter = new RequireConstraintToJsonConverter(
 			catalogSchema,
 			new AtomicReference<>(this.filterConstraintToJsonConverter),
-			new AtomicReference<>(this.orderConstraintToJsonConverter)
+			new AtomicReference<>(this.orderConstraintToJsonConverter),
+			// GraphQL input objects take `{}` for default options and reject the Boolean shorthand REST accepts
+			false
 		);
 	}
 

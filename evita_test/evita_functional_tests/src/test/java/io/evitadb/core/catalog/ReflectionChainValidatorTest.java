@@ -133,7 +133,8 @@ class ReflectionChainValidatorTest implements EvitaTestSupport {
 				return Map.of(
 					"base", owner.getReferenceOrThrowException("base"),
 					"x", owner.getReferenceOrThrowException("x"),
-					"y", ReflectedReferenceSchema._internalBuild("y", "T", "mid")
+					"y", ReflectedReferenceSchema._internalBuild("y", "T", "mid",
+						null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT)
 				);
 			}
 		};
@@ -247,16 +248,19 @@ class ReflectionChainValidatorTest implements EvitaTestSupport {
 	) {
 		return schema(name, Map.of(
 			"base", ReferenceSchema._internalBuild(
-				"base", source, true, Cardinality.ZERO_OR_MORE, null, false, null, null
+				"base", source, true, Cardinality.ZERO_OR_MORE, null, false, null, null,
+				null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			),
-			outerReference, ReflectedReferenceSchema._internalBuild(outerReference, source, "mid")
+			outerReference, ReflectedReferenceSchema._internalBuild(outerReference, source, "mid",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT)
 		));
 	}
 
 	/** Declares the chain's intermediate reflection pointing back to the original reference. */
 	@Nonnull
 	private static EntitySchema chainSource(@Nonnull String name, @Nonnull String original) {
-		return schema(name, Map.of("mid", ReflectedReferenceSchema._internalBuild("mid", original, "base")));
+		return schema(name, Map.of("mid", ReflectedReferenceSchema._internalBuild("mid", original, "base",
+			null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT)));
 	}
 
 	/** Builds a real entity schema with the supplied reference declarations. */

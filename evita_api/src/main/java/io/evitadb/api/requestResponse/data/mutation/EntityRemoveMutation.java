@@ -40,6 +40,7 @@ import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceMut
 import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.mutation.MutationPredicate;
 import io.evitadb.api.requestResponse.mutation.MutationPredicateContext;
+import io.evitadb.api.requestResponse.mutation.conflict.CatalogConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
@@ -190,6 +191,8 @@ public class EntityRemoveMutation implements EntityMutation {
 				return Stream.of(new EntityConflictKey(this.entityType, this.entityPrimaryKey));
 			} else if (coarsePolicy == ConflictPolicy.COLLECTION) {
 				return Stream.of(new CollectionConflictKey(this.entityType));
+			} else if (coarsePolicy == ConflictPolicy.CATALOG) {
+				return Stream.of(new CatalogConflictKey(ctx.getCatalogName()));
 			} else {
 				return Stream.empty();
 			}

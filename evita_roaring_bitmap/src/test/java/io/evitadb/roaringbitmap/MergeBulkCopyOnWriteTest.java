@@ -129,6 +129,29 @@ public class MergeBulkCopyOnWriteTest {
 	}
 
 	/**
+	 * In-place lazy OR (keeps each overlap's own encoding, exercising the {@code MERGE_LAZY_OR_KEEP_TYPE}
+	 * branch), followed by {@code repairAfterLazy()}, with interleaved keys and a shared clone peer.
+	 */
+	@Test
+	public void lazyOrInterleavedPreservesPeerAndSource() {
+		final int[] aValues = concat(values(new int[]{10, 20}, 5), values(new int[]{10}, 40));
+		final int[] bValues = values(new int[]{5, 10, 15, 25}, 5);
+		final PersistentRoaringBitmap a = bitmapOf(aValues);
+		final PersistentRoaringBitmap b = bitmapOf(bValues);
+
+		final PersistentRoaringBitmap peer = a.clone();
+		final int[] peerBefore = peer.toArray();
+		final int[] bBefore = b.toArray();
+
+		a.lazyor(b);
+		a.repairAfterLazy();
+
+		assertArrayEquals(union(aValues, bValues), a.toArray(), "in-place lazyor wrong result");
+		assertArrayEquals(peerBefore, peer.toArray(), "clone peer corrupted by in-place lazyor");
+		assertArrayEquals(bBefore, b.toArray(), "source operand corrupted by in-place lazyor");
+	}
+
+	/**
 	 * The untouched instance {@link PersistentRoaringBitmap#lazyor} (upstream PR #840 deliberately left
 	 * it on the per-key path) must keep producing correct unions with interleaved keys and preserve a
 	 * shared clone peer.

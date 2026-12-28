@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.roaringbitmap.ValidationRangeConsumer.Value.ABSENT;
 import static io.evitadb.roaringbitmap.ValidationRangeConsumer.Value.PRESENT;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -92,50 +94,6 @@ public class TestBitmapContainer {
 					assertEquals(bc2.getCardinality(), end - start);
 					assertEquals(0, bc2.not(start, end).getCardinality());
 				}
-			}
-		}
-
-		@Test
-		@DisplayName("numberOfRunsLowerBound never exceeds the exact run count across densities")
-		public void numberOfRunsLowerBound1() {
-			System.out.println("numberOfRunsLowerBound1");
-			final Random r = new Random(12345);
-
-			for (double density = 0.001; density < 0.8; density *= 2) {
-
-				final ArrayList<Integer> values = new ArrayList<Integer>();
-				for (int i = 0; i < 65536; ++i) {
-					if (r.nextDouble() < density) {
-						values.add(i);
-					}
-				}
-				final Integer[] positions = values.toArray(new Integer[0]);
-				final BitmapContainer bc = new BitmapContainer();
-
-				for (final int position : positions) {
-					bc.add((char) position);
-				}
-
-				assertTrue(bc.numberOfRunsLowerBound(1) > 1);
-				assertTrue(bc.numberOfRunsLowerBound(100) <= bc.numberOfRuns());
-
-				// a big parameter like 100000 ensures that the full lower bound
-				// is taken
-
-				assertTrue(bc.numberOfRunsLowerBound(100000) <= bc.numberOfRuns());
-				assertEquals(
-					bc.numberOfRuns(), bc.numberOfRunsLowerBound(100000) + bc.numberOfRunsAdjustment());
-
-				/*
-				 * the unrolled guys are commented out, did not help performance and slated for removal
-				 * soon...
-				 *
-				 * assertTrue(bc.numberOfRunsLowerBoundUnrolled2(1) > 1);
-				 * assertTrue(bc.numberOfRunsLowerBoundUnrolled2(100) <= bc.numberOfRuns());
-				 *
-				 * assertEquals(bc.numberOfRunsLowerBound(100000),
-				 * bc.numberOfRunsLowerBoundUnrolled2(100000));
-				 */
 			}
 		}
 	}
@@ -1814,5 +1772,229 @@ public class TestBitmapContainer {
 	 */
 	private static int lower16Bits(final int x) {
 		return (char) x;
+	}
+
+	private static long[] randomRunsBitmap(Random r, int iter) {
+		long[] words = new long[1024];
+		int nranges = r.nextInt(200);
+		for (int k = 0; k < nranges; k++) {
+			int s = r.nextInt(65536);
+			int e = Math.min(s + 1 + r.nextInt(700), 65536);
+			Util.setBitmapRange(words, s, e);
+		}
+		if (iter % 3 == 0) {
+			for (int i = r.nextInt(1024); i < 1024; i += 1 + r.nextInt(40)) {
+				words[i] = r.nextLong();
+			}
+		}
+		if (iter % 7 == 0) {
+			words[1023] |= 1L << 63;
+		}
+		if (iter % 11 == 0) {
+			words[0] |= 1L;
+		}
+		return words;
+	}
+
+	private static int bruteForceNumberOfRuns(long[] words) {
+		int runs = 0;
+		boolean prev = false;
+		for (int i = 0; i < 65536; i++) {
+			boolean cur = (words[i >>> 6] & (1L << i)) != 0;
+			if (cur && !prev) {
+				runs++;
+			}
+			prev = cur;
+		}
+		return runs;
+	}
+
+	private static long[] spacedRunsBitmap(Random r) {
+		// runs spread evenly, around the ~2048 runs threshold
+		long[] words = new long[1024];
+		int nruns = 1 + r.nextInt(5000);
+		int step = 65536 / nruns;
+		int maxLen = 1 + r.nextInt(step);
+		for (int k = 0; k < nruns; k++) {
+			int l = Math.max(Math.min(1 + r.nextInt(maxLen), step - 1), 1);
+			int s = k * step + r.nextInt(step - l + 1);
+			Util.setBitmapRange(words, s, s + l);
+		}
+		return words;
+	}
+
+	@Test
+	@DisplayName("numberOfRuns and its limited form match a bit-by-bit count")
+	public void numberOfRunsBruteForce() {
+		Random r = new Random(2);
+		for (int iter = 0; iter < 2000; iter++) {
+			long[] words = randomRunsBitmap(r, iter);
+			int expected = bruteForceNumberOfRuns(words);
+			BitmapContainer bc =
+				new BitmapContainer(words, Util.cardinalityInBitmapRange(words, 0, 65536));
+			assertEquals(expected, bc.numberOfRuns(), "iter " + iter);
+			for (int limit : new int[] {0, 1, 100, 2047, 40000}) {
+				int got = bc.numberOfRunsUpTo(limit);
+				if (expected <= limit) {
+					assertEquals(expected, got, "iter " + iter + " limit " + limit);
+				} else {
+					assertTrue(got > limit && got <= expected, "iter " + iter + " limit " + limit);
+				}
+			}
+		}
+	}
+
+	@Test
+	@DisplayName("runOptimize picks the smaller encoding around the run-count threshold")
+	public void runOptimizeChoiceAroundThreshold() {
+		Random r = new Random(3);
+		for (int iter = 0; iter < 3000; iter++) {
+			long[] words = spacedRunsBitmap(r);
+			int card = Util.cardinalityInBitmapRange(words, 0, 65536);
+			int runs = bruteForceNumberOfRuns(words);
+			BitmapContainer bc = new BitmapContainer(words.clone(), card);
+			Container c = bc.runOptimize();
+			boolean expectRun = RunContainer.serializedSizeInBytes(runs) < bc.getArraySizeInBytes();
+			assertEquals(expectRun, c instanceof RunContainer, "iter " + iter + " runs " + runs);
+			assertEquals(card, c.getCardinality(), "iter " + iter);
+			if (expectRun) {
+				assertEquals(runs, ((RunContainer) c).numberOfRuns(), "iter " + iter);
+			} else {
+				assertTrue(c == bc, "iter " + iter);
+			}
+		}
+	}
+
+	@Test
+	@DisplayName("bitmap/bitmap union preserves the inputs across several chunks")
+	public void testPublicBitmapORSpecializationForMultipleContainers() {
+		BitmapContainer left0 = new BitmapContainer(0, 5000);
+		BitmapContainer left1 = new BitmapContainer(0, 5000);
+		BitmapContainer right0 = new BitmapContainer(6000, 7000);
+		BitmapContainer right1 = new BitmapContainer(6000, 7000);
+		long[] left0Before = left0.bitmap.clone();
+		long[] right0Before = right0.bitmap.clone();
+
+		PersistentRoaringBitmap result =
+			PersistentRoaringBitmap.or(
+				new PersistentRoaringBitmap(
+					new RoaringArray(new char[] {0, 1}, new Container[] {left0, left1}, 2)),
+				new PersistentRoaringBitmap(
+					new RoaringArray(new char[] {0, 1}, new Container[] {right0, right1}, 2)));
+
+		assertEquals(12000, result.getCardinality());
+		for (int i = 0; i < 2; ++i) {
+			Container resultContainer = result.highLowContainer.getContainerAtIndex(i);
+			assertTrue(resultContainer instanceof BitmapContainer);
+			assertEquals(6000, resultContainer.getCardinality());
+		}
+		assertArrayEquals(left0Before, left0.bitmap);
+		assertArrayEquals(right0Before, right0.bitmap);
+		assertNotSame(
+			left0.bitmap, ((BitmapContainer) result.highLowContainer.getContainerAtIndex(0)).bitmap);
+		assertNotSame(
+			right0.bitmap, ((BitmapContainer) result.highLowContainer.getContainerAtIndex(0)).bitmap);
+	}
+
+	@Test
+	@DisplayName("bitmap/bitmap union returns the full run container only when saturated")
+	public void testBitmapBitmapORReturnsFullRunContainer() {
+		BitmapContainer left = new BitmapContainer(0, 1 << 15);
+		BitmapContainer right = new BitmapContainer(1 << 15, 1 << 16);
+
+		Container result = ((Container) left).or(right);
+
+		assertTrue(result instanceof RunContainer);
+		assertEquals(1 << 16, result.getCardinality());
+		assertEquals(1 << 15, left.getCardinality());
+		assertEquals(1 << 15, right.getCardinality());
+
+		PersistentRoaringBitmap publicResult =
+			PersistentRoaringBitmap.or(
+				new PersistentRoaringBitmap(new RoaringArray(new char[] {0}, new Container[] {left}, 1)),
+				new PersistentRoaringBitmap(new RoaringArray(new char[] {0}, new Container[] {right}, 1)));
+		assertTrue(publicResult.highLowContainer.getContainerAtIndex(0) instanceof RunContainer);
+
+		BitmapContainer overlapLeft = new BitmapContainer(0, 40000);
+		BitmapContainer overlapRight = new BitmapContainer(20000, 45536);
+		Container overlapResult = ((Container) overlapLeft).or(overlapRight);
+		assertTrue(overlapResult instanceof BitmapContainer);
+		assertEquals(45536, overlapResult.getCardinality());
+	}
+
+	@Test
+	@DisplayName("forAllUntil with a negative offset stops at the end value")
+	public void forAllUntilWithNegativeOffsetStopsAtEndValue() {
+		BitmapContainer fullWord = new BitmapContainer();
+		fullWord.iadd(0, 64);
+		int[] consumed = new int[1];
+		int[] from = new int[1];
+		int[] to = new int[1];
+		fullWord.forAllUntil(
+			-32,
+			(char) 16,
+			new RelativeRangeConsumer() {
+				@Override
+				public void acceptPresent(int relativePos) {
+					consumed[0]++;
+				}
+
+				@Override
+				public void acceptAbsent(int relativePos) {
+					consumed[0]++;
+				}
+
+				@Override
+				public void acceptAllPresent(int relativeFrom, int relativeTo) {
+					consumed[0] += relativeTo - relativeFrom;
+					from[0] = relativeFrom;
+					to[0] = relativeTo;
+				}
+
+				@Override
+				public void acceptAllAbsent(int relativeFrom, int relativeTo) {
+					consumed[0] += relativeTo - relativeFrom;
+				}
+			});
+		assertEquals(16, consumed[0]);
+		assertEquals(-32, from[0]);
+		assertEquals(-16, to[0]);
+
+		BitmapContainer sparse = new BitmapContainer();
+		sparse.add((char) 0);
+		sparse.add((char) 10);
+		sparse.add((char) 20);
+		ArrayList<Integer> present = new ArrayList<>();
+		int[] total = new int[1];
+		sparse.forAllUntil(
+			-32,
+			(char) 16,
+			new RelativeRangeConsumer() {
+				@Override
+				public void acceptPresent(int relativePos) {
+					present.add(relativePos);
+					total[0]++;
+				}
+
+				@Override
+				public void acceptAbsent(int relativePos) {
+					total[0]++;
+				}
+
+				@Override
+				public void acceptAllPresent(int relativeFrom, int relativeTo) {
+					for (int i = relativeFrom; i < relativeTo; i++) {
+						present.add(i);
+					}
+					total[0] += relativeTo - relativeFrom;
+				}
+
+				@Override
+				public void acceptAllAbsent(int relativeFrom, int relativeTo) {
+					total[0] += relativeTo - relativeFrom;
+				}
+			});
+		assertEquals(Arrays.asList(-32, -22), present);
+		assertEquals(16, total[0]);
 	}
 }

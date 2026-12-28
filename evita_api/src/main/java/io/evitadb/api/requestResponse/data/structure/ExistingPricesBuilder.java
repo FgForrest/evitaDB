@@ -217,6 +217,13 @@ public class ExistingPricesBuilder implements PricesBuilder {
 			final PriceContract existingValue = this.basePrices
 				.getPriceWithoutSchemaCheck(priceKey)
 				.orElse(null);
+			if ((existingValue == null || !existingValue.exists()) &&
+				this.pricePredicate.getPriceContentMode() == PriceContentMode.ALL &&
+				this.priceMutations.get(priceKey) instanceof UpsertPriceMutation) {
+				this.priceMutations.remove(priceKey);
+				this.touchedPrices.remove(priceKey);
+				return this;
+			}
 			Assert.isTrue(
 				existingValue != null && existingValue.exists(),
 				() -> new InvalidMutationException("Price " + priceKey + " doesn't exist!")
@@ -336,7 +343,8 @@ public class ExistingPricesBuilder implements PricesBuilder {
 	}
 
 	/**
-	 * Schedules removal of a specific price identified by id + priceList + currency.
+	 * Schedules removal of a specific price identified by id + priceList + currency. Cancels a pending addition
+	 * when the complete price snapshot confirms the price was absent.
 	 *
 	 * @param priceId   technical price id
 	 * @param priceList price list identifier

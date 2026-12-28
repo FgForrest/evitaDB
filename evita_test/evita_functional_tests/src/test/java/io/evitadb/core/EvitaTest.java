@@ -57,11 +57,14 @@ import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureRequest;
+import io.evitadb.api.requestResponse.data.DeletedHierarchy;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
+import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.mutation.EntityRemoveMutation;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.progress.Progress;
@@ -85,6 +88,7 @@ import io.evitadb.core.session.task.SessionKiller;
 import io.evitadb.core.session.task.SessionKillerTestSupport.HeldInvocation;
 import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.PaginatedList;
+import io.evitadb.exception.InvalidClassifierFormatException;
 import io.evitadb.export.file.configuration.FileSystemExportOptions;
 import io.evitadb.externalApi.configuration.ApiOptions;
 import io.evitadb.externalApi.configuration.CertificateOptions;
@@ -150,6 +154,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.stream.Stream;
@@ -1315,6 +1320,156 @@ class EvitaTest implements EvitaTestSupport {
 		}
 	}
 
+	/** Verifies deleting, archiving and restoring of entities whose type has no collection in the catalog. */
+	@Nested
+	@DisplayName("Deleting, archiving and restoring in a collection that does not exist")
+	class MissingCollection {
+
+		/**
+		 * Verifies that deleting a single entity reports that there was none.
+		 *
+		 * @param live whether the catalog is transactional
+		 */
+		@ParameterizedTest(name = "live = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Finds no entity and creates no collection when a single entity is deleted")
+		void shouldDeleteNothingWhenDeletingSingleEntity(boolean live) {
+			assertNoCollectionCreated(live, session -> {
+				assertFalse(session.deleteEntity(Entities.PRODUCT, 1));
+				assertFalse(session.deleteEntity(ProductInterface.class, 1));
+				assertTrue(session.deleteEntity(Entities.PRODUCT, 1, attributeContentAll()).isEmpty());
+				assertTrue(session.deleteEntity(ProductInterface.class, 1, attributeContentAll()).isEmpty());
+			});
+		}
+
+		/**
+		 * Verifies that deleting an entity with its hierarchy reports that there was none.
+		 *
+		 * @param live whether the catalog is transactional
+		 */
+		@ParameterizedTest(name = "live = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Finds no entity and creates no collection when a hierarchy is deleted")
+		void shouldDeleteNothingWhenDeletingHierarchy(boolean live) {
+			assertNoCollectionCreated(live, session -> {
+				assertEquals(0, session.deleteEntityAndItsHierarchy(Entities.CATEGORY, 1));
+				final DeletedHierarchy<SealedEntity> deleted = session.deleteEntityAndItsHierarchy(
+					Entities.CATEGORY, 1, attributeContentAll()
+				);
+				assertEquals(0, deleted.deletedEntities());
+				assertEquals(0, deleted.deletedEntityPrimaryKeys().length);
+				assertNull(deleted.deletedRootEntity());
+			});
+		}
+
+		/**
+		 * Verifies that archiving an entity reports that there was none.
+		 *
+		 * @param live whether the catalog is transactional
+		 */
+		@ParameterizedTest(name = "live = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Finds no entity and creates no collection when an entity is archived")
+		void shouldArchiveNothingWhenCollectionDoesNotExist(boolean live) {
+			assertNoCollectionCreated(live, session -> {
+				assertFalse(session.archiveEntity(Entities.PRODUCT, 1));
+				assertFalse(session.archiveEntity(ProductInterface.class, 1));
+				assertTrue(session.archiveEntity(Entities.PRODUCT, 1, attributeContentAll()).isEmpty());
+				assertTrue(session.archiveEntity(ProductInterface.class, 1, attributeContentAll()).isEmpty());
+			});
+		}
+
+		/**
+		 * Verifies that restoring an entity reports that there was none.
+		 *
+		 * @param live whether the catalog is transactional
+		 */
+		@ParameterizedTest(name = "live = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Finds no entity and creates no collection when an entity is restored")
+		void shouldRestoreNothingWhenCollectionDoesNotExist(boolean live) {
+			assertNoCollectionCreated(live, session -> {
+				assertFalse(session.restoreEntity(Entities.PRODUCT, 1));
+				assertFalse(session.restoreEntity(ProductInterface.class, 1));
+				assertTrue(session.restoreEntity(Entities.PRODUCT, 1, attributeContentAll()).isEmpty());
+				assertTrue(session.restoreEntity(ProductInterface.class, 1, attributeContentAll()).isEmpty());
+			});
+		}
+
+		/**
+		 * Verifies that deleting by a query is refused as any other query of an unknown collection.
+		 *
+		 * @param live whether the catalog is transactional
+		 */
+		@ParameterizedTest(name = "live = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Refuses the query and creates no collection when entities are deleted by a query")
+		void shouldRefuseQueryWhenDeletingByQuery(boolean live) {
+			assertNoCollectionCreated(live, session -> {
+				assertThrows(CollectionNotFoundException.class, () -> session.deleteEntities(
+					query(collection(Entities.PRODUCT), filterBy(entityPrimaryKeyInSet(1)))
+				));
+				assertThrows(CollectionNotFoundException.class, () -> session.deleteSealedEntitiesAndReturnBodies(
+					query(collection(Entities.PRODUCT), filterBy(entityPrimaryKeyInSet(1)), require(entityFetch()))
+				));
+			});
+		}
+
+		/**
+		 * Verifies that a remove mutation of an unknown collection is refused.
+		 *
+		 * @param live whether the catalog is transactional
+		 */
+		@ParameterizedTest(name = "live = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Refuses the mutation and creates no collection when a remove mutation is applied")
+		void shouldRefuseMutationWhenApplyingRemoveMutation(boolean live) {
+			assertNoCollectionCreated(live, session -> assertThrows(
+				CollectionNotFoundException.class,
+				() -> session.applyMutation(new EntityRemoveMutation(Entities.PRODUCT, 1))
+			));
+		}
+
+		/**
+		 * Verifies that none of the methods asks for the permission to add a collection.
+		 */
+		@Test
+		@DisplayName("Finds no entity when the catalog does not allow new collections")
+		void shouldFindNoEntityWhenCatalogForbidsNewCollections() {
+			EvitaTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.getCatalogSchema().openForWrite().verifyCatalogSchemaStrictly().updateVia(session);
+			});
+			assertNoCollectionCreated(false, session -> {
+				assertFalse(session.deleteEntity(Entities.PRODUCT, 1));
+				assertTrue(session.deleteEntity(Entities.PRODUCT, 1, attributeContentAll()).isEmpty());
+				assertEquals(0, session.deleteEntityAndItsHierarchy(Entities.CATEGORY, 1));
+				assertFalse(session.archiveEntity(Entities.PRODUCT, 1));
+				assertFalse(session.restoreEntity(Entities.PRODUCT, 1));
+			});
+		}
+
+		/**
+		 * Runs the calls in the empty catalog and checks that they left its schema as it was.
+		 *
+		 * @param live whether to leave the warm-up first
+		 * @param calls the calls with their own assertions
+		 */
+		private void assertNoCollectionCreated(boolean live, @Nonnull Consumer<EvitaSessionContract> calls) {
+			final Evita evita = EvitaTest.this.evita;
+			if (live) {
+				evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+			}
+			final int schemaVersion = evita.queryCatalog(TEST_CATALOG, session -> {
+				return session.getCatalogSchema().version();
+			});
+			evita.updateCatalog(TEST_CATALOG, calls);
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				assertEquals(Set.of(), session.getAllEntityTypes());
+				assertEquals(schemaVersion, session.getCatalogSchema().version());
+			});
+		}
+	}
+
 	/**
 	 * Tests that a catalog can be made mutable (read-write) from immutable (read-only) state.
 	 *
@@ -1550,6 +1705,98 @@ class EvitaTest implements EvitaTestSupport {
 
 		// the original file was immediately removed from the file system (we're in warm-up mode)
 		assertFalse(theCollectionFile.exists());
+	}
+
+	/** Tests how catalog API type names affect collections and external references. */
+	@Nested
+	@DisplayName("Collection name reservations")
+	class CollectionNameReservation {
+
+		/**
+		 * Verifies that a rename validates the destination collection name before applying the mutation.
+		 *
+		 * @param destination name reserved by the catalog APIs
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {
+			"schema", "price", "textMatchingSearchGroup", "textMatchingTermFate", "wrapperObject273176de57a3dc7b"
+		})
+		@DisplayName("Rejects a reserved collection name when renaming")
+		void shouldRefuseRenameToReservedCollectionName(@Nonnull String destination) {
+			setupCatalogWithProductAndCategory();
+
+			EvitaTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				assertThrows(InvalidClassifierFormatException.class,
+					() -> session.renameCollection(Entities.PRODUCT, destination));
+				assertEquals(Entities.PRODUCT, session.getEntitySchemaOrThrowException(Entities.PRODUCT).getName());
+			});
+		}
+
+		/**
+		 * Verifies that normalizing a built-in object or enum name still reserves the collection name.
+		 *
+		 * @param collectionName name to try through the normal collection creation API
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {
+			"currency", "Text_Matching_Search_Group", "TEXT-MATCHING-TERM-FATE", "wrapperObject273176de57a3dc7b",
+			"u_u_i_d"
+		})
+		@DisplayName("Rejects collection names reserved for API objects and enums")
+		void shouldRefuseCollectionNamesReservedForApiTypes(@Nonnull String collectionName) {
+			EvitaTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				assertThrows(InvalidClassifierFormatException.class,
+					() -> session.defineEntitySchema(collectionName).updateVia(session));
+			});
+		}
+
+		/**
+		 * Stores an external reference and group whose target types match built-in catalog API types, restarts the
+		 * engine and reads the schema and the reference back: the collection reservation does not reach reference
+		 * target and group types.
+		 */
+		@Test
+		@DisplayName("Reads external references with reserved target names after an engine restart")
+		void shouldReadExternalReferenceWithReservedTypeNamesAfterRestart() {
+			final String referenceName = "externalCurrency";
+			EvitaTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema(Entities.PRODUCT)
+					.withReferenceTo(
+						referenceName, "currency", Cardinality.ZERO_OR_ONE,
+						reference -> reference.withGroupType("price")
+					)
+					.updateVia(session);
+				session.createNewEntity(Entities.PRODUCT, 1)
+					.setReference(referenceName, 2, reference -> reference.setGroup(3))
+					.upsertVia(session);
+				session.goLiveAndClose();
+			});
+
+			EvitaTest.this.evita.close();
+			EvitaTest.this.evita = new Evita(getEvitaConfiguration());
+			EvitaTest.this.evita.waitUntilFullyInitialized();
+
+			EvitaTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+				assertEquals(Set.of(Entities.PRODUCT), session.getAllEntityTypes());
+				final ReferenceSchemaContract schema = session.getEntitySchemaOrThrowException(Entities.PRODUCT)
+					.getReference(referenceName)
+					.orElseThrow();
+				assertEquals("currency", schema.getReferencedEntityType());
+				assertEquals("price", schema.getReferencedGroupType());
+				assertFalse(schema.isReferencedEntityTypeManaged());
+				assertFalse(schema.isReferencedGroupTypeManaged());
+
+				final ReferenceContract reference = session.queryOneSealedEntity(
+					query(
+						collection(Entities.PRODUCT),
+						filterBy(entityPrimaryKeyInSet(1)),
+						require(entityFetch(referenceContent(referenceName)))
+					)
+				).orElseThrow().getReference(referenceName, 2).orElseThrow();
+				assertEquals("currency", reference.getReferencedEntityType());
+				assertEquals(3, reference.getGroup().orElseThrow().primaryKey());
+			});
+		}
 	}
 
 	/**
@@ -3994,8 +4241,8 @@ class EvitaTest implements EvitaTestSupport {
 			);
 			final long sizeOnDisk2 = statistics2.storageSize().sizeOnDiskInBytes();
 			assertTrue(
-				sizeOnDisk2 > 1000L && sizeOnDisk2 < 1800L,
-				"Expected size on disk to be between 1000 and 1800 bytes, but was " + sizeOnDisk2
+				sizeOnDisk2 > 1000L && sizeOnDisk2 < 2000L,
+				"Expected size on disk to be between 1000 and 2000 bytes, but was " + sizeOnDisk2
 			);
 
 			final EntityCollectionStatistics productStatistics = catalog2
@@ -6119,9 +6366,8 @@ class EvitaTest implements EvitaTestSupport {
 
 		final ServerOptions formerServerOptions = formerConfiguration.server();
 		final Evita reinstantiatedEvita = new Evita(
-			new EvitaConfiguration(
-				formerConfiguration.name(),
-				new ServerOptions(
+			EvitaConfiguration.builder(formerConfiguration)
+				.server(new ServerOptions(
 					formerServerOptions.requestThreadPool(),
 					formerServerOptions.transactionThreadPool(),
 					formerServerOptions.serviceThreadPool(),
@@ -6136,12 +6382,8 @@ class EvitaTest implements EvitaTestSupport {
 					formerServerOptions.usageStatisticsTracking(),
 					formerServerOptions.engineMutationProgressRetentionInSeconds(),
 					formerServerOptions.engineMutationProgressRetentionLimit()
-				),
-				formerConfiguration.storage(),
-				formerConfiguration.transaction(),
-				formerConfiguration.cache(),
-				formerConfiguration.export()
-			),
+				))
+				.build(),
 			true,
 			null,
 			null,

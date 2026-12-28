@@ -23,6 +23,8 @@
 
 package io.evitadb.core.cache;
 
+import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
+import io.evitadb.api.requestResponse.schema.FulltextAnalyzerSchemaContract;
 import com.carrotsearch.hppc.IntObjectHashMap;
 import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.query.require.QueryPriceMode;
@@ -204,7 +206,9 @@ final class CachedResultTestSupport {
 	static AttributeHistogramProducer.AttributeHistogramRequest attributeHistogramRequest() {
 		final AttributeSchema schema = AttributeSchema._internalBuild(
 			"amount", null, null, Map.of(), Set.of(), Map.of(), null, Set.of(), false, false, false,
-			Integer.class, null, 0, ConflictResolutionOverride.INHERITED, null);
+			Integer.class, null, 0, ConflictResolutionOverride.INHERITED, null,
+			FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+			AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT);
 		final FilterIndex attributes = new OwnerFilterIndex(new AttributeIndexKey(null, "amount", null), Integer.class);
 		attributes.addRecord(10, 1000);
 		attributes.addRecord(20, 2000);

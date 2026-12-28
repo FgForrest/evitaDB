@@ -23,6 +23,7 @@
 
 package io.evitadb.index.usage;
 
+import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -36,6 +37,7 @@ import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.ElementKind;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.index.fulltext.FulltextFieldDefinition;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -138,7 +140,8 @@ public final class SchemaCapabilityUsageRegistry {
 	 * other element's vocabulary therefore leaves this loop alone, which is the point.
 	 */
 	private static final Capability[] ATTRIBUTE_CAPABILITIES = {
-		Capability.FILTERABLE, Capability.SUBSTRING_ACCELERATED, Capability.SORTABLE, Capability.UNIQUE
+		Capability.FILTERABLE, Capability.SUBSTRING_ACCELERATED, Capability.SORTABLE, Capability.UNIQUE,
+		Capability.SEARCHABLE
 	};
 
 	/**
@@ -206,19 +209,17 @@ public final class SchemaCapabilityUsageRegistry {
 	 * - the element is still declared, under the same container ({@link SchemaCapabilityKey#containerName()}) and of
 	 *   the same kind ({@link SchemaCapabilityKey#elementKind()});
 	 * - and it still declares the key's {@link SchemaCapabilityKey#capability()} in the key's
-	 *   {@link SchemaCapabilityKey#scope()}, as
-	 *   {@link io.evitadb.core.query.AttributeSchemaAccessor} understands that word.
+	 *   {@link SchemaCapabilityKey#scope()}. `SEARCHABLE` is read from `isSearchableInScope` of the attribute or the
+	 *   associated data, a reference attribute being found as
+	 *   {@link FulltextFieldDefinition#availableReferenceAttributes(ReferenceSchemaContract)} lists it; the other
+	 *   flags as {@link io.evitadb.core.query.AttributeSchemaAccessor} understands that word.
 	 *
 	 * # Which keys are minted
 	 *
-	 * The same predicate - {@link #declaresCapability} - applied to every element the schema enumerates, so that
-	 * seeding and dropping cannot disagree about what a *declared* capability is. Everything the enumeration yields is
-	 * reachable from a recording site: an entity or reference attribute's `FILTERABLE`, `SORTABLE` and `UNIQUE` are
-	 * filed by {@link io.evitadb.index.mutation.local.EntityIndexLocalMutationExecutor#reportAttributeTouched} on any
-	 * write that touches it and requested through `AttributeSchemaAccessor`, and a compound's `SORTABLE` by
-	 * `reportSortableCompoundTouched`. The one condition the enumeration adds on top of the predicate is on the
-	 * *container* rather than on the element - see {@link #maintainsElementsIn} for why a reference has to be asked
-	 * separately, and why a reflected reference that is not attached yet is skipped.
+	 * Seeding and pruning use the declarations that drive query and mutation tracking. Ordinary attribute indexes
+	 * report through `AttributeSchemaAccessor` and `reportAttributeTouched`. Fulltext reports `SEARCHABLE` on
+	 * selected and maintained attributes and associated data. A reference's ordinary indexes are gated by
+	 * {@link #maintainsElementsIn}; its searchable fields belong to the collection's fulltext index.
 	 *
 	 * A **surviving key keeps the holder it already had**, because the mint goes through
 	 * {@link #resolve(SchemaCapabilityKey)}. Replacing holders here instead would reset every counter in the collection
@@ -231,13 +232,22 @@ public final class SchemaCapabilityUsageRegistry {
 		this.usages.keySet().removeIf(key -> !isDeclaredBy(entitySchema, key));
 		final String entityType = entitySchema.getName();
 		for (final Scope scope : Scope.values()) {
-			seedAttributes(entitySchema.getAttributes().values(), null, scope);
+			seedAttributes(entitySchema.getAttributes().values(), null, scope, true);
+			for (final AssociatedDataSchemaContract associatedData : entitySchema.getAssociatedData().values()) {
+				if (associatedData.isSearchableInScope(scope)) {
+					resolve(SchemaCapabilityKey.searchableAssociatedData(associatedData.getName(), scope));
+				}
+			}
 			seedCompounds(entitySchema.getSortableAttributeCompounds().values(), null, scope);
 			seedEntityCapabilities(entitySchema, entityType, scope);
 			for (final ReferenceSchemaContract reference : entitySchema.getReferences().values()) {
-				if (maintainsElementsIn(reference, scope)) {
-					final String referenceName = reference.getName();
-					seedAttributes(reference.getAttributes().values(), referenceName, scope);
+				final String referenceName = reference.getName();
+				final boolean indexed = maintainsElementsIn(reference, scope);
+				seedAttributes(
+					FulltextFieldDefinition.availableReferenceAttributes(reference).values(),
+					referenceName, scope, indexed
+				);
+				if (indexed) {
 					seedCompounds(reference.getSortableAttributeCompounds().values(), referenceName, scope);
 					seedReferenceCapabilities(reference, referenceName, scope);
 				}
@@ -281,9 +291,15 @@ public final class SchemaCapabilityUsageRegistry {
 	 * observation window on a row an operator asked for by issuing that query. Seeding it instead would trade that
 	 * transient cost for a permanently-zero row on every catalog that never issues such a query.
 	 *
+	 * **`SEARCHABLE` and associated data are neither minted nor tolerated.** Fulltext indexes belong to entity
+	 * collections, so the `SEARCHABLE` row of a searchable global attribute is seeded in the registry of every
+	 * collection declaring it, and the catalog schema declares no associated data at all.
+	 *
 	 * @param catalogSchema the catalog schema version the catalog has just adopted, or the one it was created with
-	 * @throws GenericEvitaInternalError when the registry holds a key no catalog schema could ever back - a reference
-	 *                                   attribute or a sortable compound, neither of which the catalog declares
+	 * @throws GenericEvitaInternalError when the registry holds a key no catalog schema could ever back - any element
+	 *                                   other than an attribute the catalog declares itself (a reference attribute,
+	 *                                   a sortable compound, a reference, the entity or associated data), or a
+	 *                                   `SEARCHABLE` key
 	 */
 	public void alignWith(@Nonnull CatalogSchemaContract catalogSchema) {
 		Objects.requireNonNull(catalogSchema, "Catalog schema is mandatory.");
@@ -316,9 +332,8 @@ public final class SchemaCapabilityUsageRegistry {
 	 * reference that states its own `faceted()` answers perfectly well while detached, and skipping it wholesale
 	 * would drop a row the schema really does declare, leaving a live capability invisible.
 	 *
-	 * The seeding enumeration is deliberately blunter - see {@link #maintainsElementsIn}, which skips an unattached
-	 * reflection whole. That asymmetry is intentional and runs the safe way round: seeding too little costs a row
-	 * that appears at the next adoption, while dropping too much would lose counters that had been accumulating.
+	 * Seeding ordinary indexes skips unattached reflections through {@link #maintainsElementsIn}. Existing counters for
+	 * readable flags survive until the schema withdraws them.
 	 *
 	 * @param referenceSchema  the reference whose flag is about to be read
 	 * @param inheritanceTest  which flag's inheritance to test - a method reference such as
@@ -377,11 +392,12 @@ public final class SchemaCapabilityUsageRegistry {
 
 	/**
 	 * Decides whether a reference's own elements may be seeded in the given scope - the enumeration's counterpart of
-	 * the check {@link #declaresCapability} performs on each element.
+	 * the check {@link #declaresCapability} performs on each ordinary indexed element. Searchable attributes
+	 * are maintained in the collection fulltext index independently of the reference index.
 	 *
 	 * # Why seeding tests this and the survival rule does not
 	 *
-	 * A reference the scope does not index has no reduced index there, so nothing can ever file one of its elements:
+	 * A reference the scope does not index has no reduced index there, so its ordinary attributes cannot be filed:
 	 * a write never reaches {@link io.evitadb.index.mutation.local.AttributeIndexMutator} for an index that does not
 	 * exist, and a query is refused by `AttributeSchemaAccessor#verifyAndReturn` with a
 	 * {@link io.evitadb.core.exception.ReferenceNotIndexedException}. For an ordinary reference schema validation
@@ -391,17 +407,17 @@ public final class SchemaCapabilityUsageRegistry {
 	 * (`ReflectedReferenceSchema#shouldValidate`), and those are exactly the elements that would otherwise be seeded
 	 * as rows nothing could ever increment.
 	 *
-	 * # An unattached reflected reference is skipped whole
+	 * # Ordinary indexes of an unattached reflected reference
 	 *
-	 * A {@link ReflectedReferenceSchemaContract} is a description of a reference on *another* entity schema, and until
-	 * it has been attached to that reference it can answer nothing: `isIndexedInScope` throws outright when the
-	 * inherited flag is asked for and the mirrored reference is not there. That state is ordinary rather than
-	 * exceptional - a schema mutation may declare the reflection before the reference it mirrors exists - so the
-	 * enumeration skips such a reference instead of guessing at it.
+	 * A {@link ReflectedReferenceSchemaContract} is a description of a reference on *another* entity schema, and its
+	 * `isIndexedInScope` throws when the inherited flag is requested before attachment. A schema mutation can
+	 * declare the reflection before the reference it mirrors exists, so the
+	 * enumeration skips its ordinary indexes. Locally declared searchable attributes are available through
+	 * {@link FulltextFieldDefinition#availableReferenceAttributes}.
 	 *
 	 * Bindings installed by `EntityCollection#initSchema` on load or `Catalog#rebindReflectedReferences` during a
 	 * live change go through `EntityCollection#exchangeSchema`, which realigns this registry. A reflection whose
-	 * source never appears stays unseeded because it has no reduced index.
+	 * source never appears has no reduced index.
 	 *
 	 * @param referenceSchema the reference whose elements are candidates for seeding
 	 * @param scope           the scope being seeded
@@ -423,17 +439,20 @@ public final class SchemaCapabilityUsageRegistry {
 	 * @param attributeSchemas the attributes one container declares
 	 * @param containerName    name of the reference declaring them, or null when the entity declares them directly
 	 * @param scope            the scope whose declarations are being seeded
+	 * @param indexed          whether the container maintains ordinary attribute indexes in this scope
 	 */
 	private void seedAttributes(
 		@Nonnull Collection<? extends AttributeSchemaContract> attributeSchemas,
 		@Nullable String containerName,
-		@Nonnull Scope scope
+		@Nonnull Scope scope,
+		boolean indexed
 	) {
 		for (final AttributeSchemaContract attributeSchema : attributeSchemas) {
 			for (final Capability capability : ATTRIBUTE_CAPABILITIES) {
 				// tested before the key is built, so the enumeration allocates one key per capability the attribute
 				// really carries rather than one per capability that exists
-				if (declaresCapability(attributeSchema, capability, scope)) {
+				if ((indexed || capability == Capability.SEARCHABLE) &&
+					declaresCapability(attributeSchema, capability, scope)) {
 					resolve(
 						new SchemaCapabilityKey(
 							ElementKind.ATTRIBUTE, containerName, attributeSchema.getName(), capability, scope
@@ -539,6 +558,9 @@ public final class SchemaCapabilityUsageRegistry {
 					" - only attributes the catalog schema declares itself."
 			);
 		}
+		if (key.capability() == Capability.SEARCHABLE) {
+			throw new GenericEvitaInternalError("Fulltext indexes are maintained by entity collections.");
+		}
 		return declaresCapability(
 			catalogSchema.getAttribute(key.elementName()).orElse(null), key.capability(), key.scope()
 		);
@@ -561,6 +583,9 @@ public final class SchemaCapabilityUsageRegistry {
 				case SORTABLE_COMPOUND -> declaresCapability(
 					entitySchema.getSortableAttributeCompound(key.elementName()).orElse(null), key
 				);
+				case ASSOCIATED_DATA -> entitySchema.getAssociatedData(key.elementName())
+					.map(associatedData -> associatedData.isSearchableInScope(key.scope()))
+					.orElse(false);
 				case REFERENCE -> declaresCapability(
 					entitySchema.getReference(key.elementName()).orElse(null), key.capability(), key.scope()
 				);
@@ -577,14 +602,17 @@ public final class SchemaCapabilityUsageRegistry {
 		}
 		return switch (key.elementKind()) {
 			case ATTRIBUTE -> declaresCapability(
-				reference.getAttribute(key.elementName()).orElse(null), key.capability(), key.scope()
+				key.capability() == Capability.SEARCHABLE ?
+					FulltextFieldDefinition.availableReferenceAttributes(reference).get(key.elementName()) :
+					reference.getAttribute(key.elementName()).orElse(null),
+				key.capability(), key.scope()
 			);
 			case SORTABLE_COMPOUND -> declaresCapability(
 				reference.getSortableAttributeCompound(key.elementName()).orElse(null), key
 			);
 			// a reference declares neither references nor entities, so such a key describes an element no schema can
 			// correspond to - dropping it silently would hide whoever minted it
-			case REFERENCE, ENTITY -> throw new GenericEvitaInternalError(
+			case REFERENCE, ENTITY, ASSOCIATED_DATA -> throw new GenericEvitaInternalError(
 				"A " + key.elementKind() + " cannot be declared by reference `" + containerName + "`."
 			);
 		};
@@ -625,6 +653,7 @@ public final class SchemaCapabilityUsageRegistry {
 			case SUBSTRING_ACCELERATED -> attributeSchema.getAcceleratorsInScope(scope)
 				.contains(AttributeFilterAccelerator.SUBSTRING_SEARCH);
 			case SORTABLE -> attributeSchema.isSortableInScope(scope);
+			case SEARCHABLE -> attributeSchema.isSearchableInScope(scope);
 			// covers both uniqueness flavours - within the collection and within a locale - because both cost a
 			// uniqueness index, which is what the entry measures
 			case UNIQUE -> attributeSchema.isUniqueInScope(scope);
@@ -673,9 +702,8 @@ public final class SchemaCapabilityUsageRegistry {
 			// from the reflected reference's own definition whether the target is attached or not - but it does need
 			// more than the bare flag, which is only "a histogram is declared here". See `maintainsHistogramIn`
 			case BUCKETED -> maintainsHistogramIn(referenceSchema, scope);
-			// a reference declares none of these - the first three belong to its attributes, the last two to the
-			// entity - so such a key could never match any schema and dropping it silently would hide its author
-			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, HIERARCHICAL, PRICED ->
+			// These capabilities belong to fields or to the entity itself.
+			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, HIERARCHICAL, PRICED, SEARCHABLE ->
 				throw new GenericEvitaInternalError(
 					"Reference `" + referenceSchema.getName() + "` cannot carry capability " + capability + "."
 				);
@@ -704,7 +732,7 @@ public final class SchemaCapabilityUsageRegistry {
 			case PRICED -> entitySchema.isPriceIndexedInScope(scope);
 			// the entity declares none of these directly - they belong to its attributes, its compounds or its
 			// references - so such a key could never match any schema and dropping it silently would hide its author
-			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, FACETED, INDEXED, BUCKETED ->
+			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, FACETED, INDEXED, BUCKETED, SEARCHABLE ->
 				throw new GenericEvitaInternalError(
 					"Entity `" + entitySchema.getName() + "` cannot carry capability " + capability + " directly."
 				);

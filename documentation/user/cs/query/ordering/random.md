@@ -8,17 +8,17 @@ preferredLang: evitaql
 translated: 'true'
 commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
 ---
-## Náhodné
+## Náhodné řazení
 
 ```evitaql-syntax
 random()
 ```
 
-Tato podmínka způsobí, že pořadí entit ve výsledku bude náhodné a nepřijímá žádné argumenty.
+Toto omezení seřadí entity ve výsledku náhodně a nepřijímá žádné argumenty.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Entities sorted randomly](/documentation/user/en/query/ordering/examples/random/random.evitaql)
+[Náhodně seřazené entity](/documentation/user/en/query/ordering/examples/random/random.evitaql)
 
 </SourceCodeTabs>
 
@@ -51,7 +51,7 @@ Ukázkový dotaz vždy vrací jinou stránku produktů.
 
 </Note>
 
-## Náhodné s použitím seedu
+## Náhodné řazení se seedem
 
 ```evitaql-syntax
 randomWithSeed(
@@ -62,45 +62,47 @@ randomWithSeed(
 <dl>
     <dt>argument:long!</dt>
     <dd>
-        definuje seed pro generátor náhodných čísel, což zajišťuje, že stejný seed vždy vytvoří stejný pořádek 
-        entit ve výsledku 
+        seed pro generátor náhodných čísel. Se stejným seedem dostanete entity ve výsledku vždy ve stejném
+        pořadí.
     </dd>
 </dl>
 
-Tato podmínka způsobí, že pořadí entit ve výsledku je pseudo-náhodné na základě zadaného seedu. Seed je číslo, které určuje pořadí entit. Stejný seed vždy vytvoří stejné pořadí entit.
+Toto omezení seřadí entity ve výsledku pseudonáhodně podle zadaného seedu. Seed je číslo, které určuje pořadí entit.
+Se stejným seedem dostanete entity vždy ve stejném pořadí.
 
-Tato varianta náhodného řazení je užitečná, když potřebujete, aby byl výstup náhodný, ale vždy stejným způsobem (například pro testovací účely nebo pro konzistentní výstup pro konkrétního uživatele).
+Tato varianta se hodí, když potřebujete náhodné pořadí, které můžete zopakovat, například při testování nebo když
+chcete konkrétnímu uživateli zobrazovat výsledky ve stejném pořadí.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Entita seřazené pseudo-náhodně](/documentation/user/en/query/ordering/examples/random/pseudo-random.evitaql)
+[Pseudonáhodně seřazené entity](/documentation/user/en/query/ordering/examples/random/pseudo-random.evitaql)
 
 </SourceCodeTabs>
 
-Ukázkový dotaz vždy vrací stejnou stránku produktů, která působí náhodně, ale je vždy stejná.
+Ukázkový dotaz pokaždé vrátí stejnou stránku produktů v pořadí, které působí náhodně.
 
 <Note type="info">
 
 <NoteTitle toggles="true">
 
-##### Seznam pseudo-náhodně seřazených produktů pomocí seedu
+##### Seznam pseudonáhodně seřazených produktů podle seedu
 </NoteTitle>
 
 <LS to="e,j,c">
 
-<MDInclude>[Seznam pseudo-náhodně seřazených produktů pomocí seedu](/documentation/user/en/query/ordering/examples/random/pseudo-random.evitaql.md)</MDInclude>
+<MDInclude>[Seznam pseudonáhodně seřazených produktů podle seedu](/documentation/user/en/query/ordering/examples/random/pseudo-random.evitaql.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude>[Seznam pseudo-náhodně seřazených produktů pomocí seedu](/documentation/user/en/query/ordering/examples/random/pseudo-random.graphql.json.md)</MDInclude>
+<MDInclude>[Seznam pseudonáhodně seřazených produktů podle seedu](/documentation/user/en/query/ordering/examples/random/pseudo-random.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude>[Seznam pseudo-náhodně seřazených produktů pomocí seedu](/documentation/user/en/query/ordering/examples/random/pseudo-random.rest.json.md)</MDInclude>
+<MDInclude>[Seznam pseudonáhodně seřazených produktů podle seedu](/documentation/user/en/query/ordering/examples/random/pseudo-random.rest.json.md)</MDInclude>
 
 </LS>
 

@@ -24,12 +24,20 @@
 package io.evitadb.index.bitmap;
 
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
+import net.openhft.hashing.Access;
+import net.openhft.hashing.LongHashFunction;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import javax.annotation.Nonnull;
+import java.io.Serial;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.PrimitiveIterator.OfInt;
 import java.util.Random;
@@ -747,4 +755,310 @@ class BaseBitmapTest {
 		}
 	}
 
+	/**
+	 * Pins the memoized content hash. Two properties matter and they pull in opposite directions:
+	 *
+	 * - it must be memoized, because a `ConstantFormula` over a non-transactional bitmap keys its cache entry on
+	 * this value and index memos build one such formula per query — without the memo that is an `O(size)` walk per
+	 * call (issue #1458);
+	 * - it must never outlive the contents it describes, because the same value is the *sole* cache discriminator
+	 * for those formulas — a stale hash serves one bitmap's cached result for another's contents.
+	 *
+	 * Every mutator therefore gets its own invalidation test. The counting hash function is what distinguishes
+	 * "answered correctly" from "answered correctly *and* recomputed".
+	 */
+	@Nested
+	@DisplayName("Memoized content hash")
+	class ContentHashTest {
+
+		@Test
+		@DisplayName("should hash the contents only once across repeated calls")
+		void shouldHashContentsOnlyOnceAcrossRepeatedCalls() {
+			final BaseBitmap bitmap = new BaseBitmap(1, 2, 3, 4, 5);
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+
+			final long first = bitmap.getContentHash(hashFunction);
+			final long second = bitmap.getContentHash(hashFunction);
+			final long third = bitmap.getContentHash(hashFunction);
+
+			assertEquals(hashFunction.hashIntsUncounted(new int[]{1, 2, 3, 4, 5}), first);
+			assertEquals(first, second);
+			assertEquals(first, third);
+			assertEquals(1, hashFunction.getHashIntsCallCount(), "the contents must be walked exactly once");
+		}
+
+		@Test
+		@DisplayName("should answer correctly for a hash function it has not memoized")
+		void shouldAnswerCorrectlyForForeignHashFunction() {
+			final BaseBitmap bitmap = new BaseBitmap(7, 9, 11);
+			final CountingHashFunction functionA = new CountingHashFunction(LongHashFunction.xx3(1L));
+			final CountingHashFunction functionB = new CountingHashFunction(LongHashFunction.xx3(2L));
+
+			final long hashA = bitmap.getContentHash(functionA);
+			final long hashB = bitmap.getContentHash(functionB);
+
+			assertNotEquals(hashA, hashB, "differently seeded functions must not answer alike");
+			assertEquals(functionA.hashIntsUncounted(bitmap.getArray()), hashA);
+			assertEquals(functionB.hashIntsUncounted(bitmap.getArray()), hashB);
+			// re-asking the first function must still be correct, even though the memo now holds the second's
+			assertEquals(hashA, bitmap.getContentHash(functionA));
+		}
+
+		@Test
+		@DisplayName("should invalidate the hash when add inserts a record")
+		void shouldInvalidateHashWhenAddInsertsRecord() {
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final BaseBitmap bitmap = seedAndHash(hashFunction);
+			bitmap.add(4);
+			assertHashRecomputedAndCorrect(bitmap, hashFunction);
+		}
+
+		@Test
+		@DisplayName("should keep the memoized hash when add changes nothing")
+		void shouldKeepMemoizedHashWhenAddChangesNothing() {
+			final BaseBitmap bitmap = new BaseBitmap(1, 2, 3);
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final long before = bitmap.getContentHash(hashFunction);
+
+			assertFalse(bitmap.add(2), "the record is already present");
+
+			assertEquals(before, bitmap.getContentHash(hashFunction));
+			assertEquals(1, hashFunction.getHashIntsCallCount(), "a no-op add must not discard the memo");
+		}
+
+		@Test
+		@DisplayName("should invalidate the hash when addAll receives a bitmap")
+		void shouldInvalidateHashWhenAddAllReceivesBitmap() {
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final BaseBitmap bitmap = seedAndHash(hashFunction);
+			bitmap.addAll(new BaseBitmap(8, 9));
+			assertHashRecomputedAndCorrect(bitmap, hashFunction);
+		}
+
+		@Test
+		@DisplayName("should invalidate the hash when remove deletes a record")
+		void shouldInvalidateHashWhenRemoveDeletesRecord() {
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final BaseBitmap bitmap = seedAndHash(hashFunction);
+			bitmap.remove(2);
+			assertHashRecomputedAndCorrect(bitmap, hashFunction);
+		}
+
+		@Test
+		@DisplayName("should keep the memoized hash when remove changes nothing")
+		void shouldKeepMemoizedHashWhenRemoveChangesNothing() {
+			final BaseBitmap bitmap = new BaseBitmap(1, 2, 3);
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final long before = bitmap.getContentHash(hashFunction);
+
+			assertFalse(bitmap.remove(42), "the record was never present");
+
+			assertEquals(before, bitmap.getContentHash(hashFunction));
+			assertEquals(1, hashFunction.getHashIntsCallCount(), "a no-op remove must not discard the memo");
+		}
+
+		@Test
+		@DisplayName("should invalidate the hash when removeAll receives a bitmap")
+		void shouldInvalidateHashWhenRemoveAllReceivesBitmap() {
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final BaseBitmap bitmap = seedAndHash(hashFunction);
+			bitmap.removeAll(new BaseBitmap(1, 2));
+			assertHashRecomputedAndCorrect(bitmap, hashFunction);
+		}
+
+		/**
+		 * The read-count callback runs on the calling thread and may write to the bitmap it reports for. The memo of
+		 * the hash computed before that write must not survive it.
+		 */
+		@Test
+		@DisplayName("should refresh the hash after the read-count callback adds a record")
+		void shouldRefreshHashAfterMutationInReadCountCallback() {
+			final BaseBitmap bitmap = new BaseBitmap(1);
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final long first = bitmap.getContentHashWithReadCount(hashFunction, count -> {
+				assertEquals(1, count);
+				assertTrue(bitmap.add(2));
+			});
+
+			assertEquals(hashFunction.hashIntsUncounted(new int[]{1}), first);
+			assertHashRecomputedAndCorrect(bitmap, hashFunction);
+		}
+
+		/**
+		 * A bitmap that must change independently of a hashed one is built with the copying constructor, which gives
+		 * it a delegate of its own. Writes through the copy leave the original's contents and memo valid.
+		 */
+		@Test
+		@DisplayName("should keep the original's memo valid when a copy is mutated")
+		void shouldKeepMemoValidWhenCopyIsMutated() {
+			final BaseBitmap original = new BaseBitmap(1, 2);
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final long hash = original.getContentHash(hashFunction);
+
+			final BaseBitmap copy = new BaseBitmap((Bitmap) original);
+			assertTrue(copy.add(3));
+			assertTrue(copy.remove(1));
+
+			assertEquals(hashFunction.hashIntsUncounted(new int[]{1, 2}), hash);
+			assertEquals(hash, original.getContentHash(hashFunction));
+			assertEquals(2, original.size());
+			assertEquals(1, hashFunction.getHashIntsCallCount(), "the copy's writes must not touch the original");
+		}
+
+		/** Lifting evidence counts the owner ids a cold hash reads, so a miss reports them and warms the same memo. */
+		@Test
+		@DisplayName("should report every id read on a memo miss and share the memo with the ordinary hash")
+		void shouldReportReadOnMissAndShareMemoWithOrdinaryHash() {
+			final BaseBitmap bitmap = new BaseBitmap(1, 2, 3, 4, 5);
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final List<Integer> reads = new ArrayList<>(2);
+
+			final long reported = bitmap.getContentHashWithReadCount(hashFunction, reads::add);
+			final long ordinary = bitmap.getContentHash(hashFunction);
+
+			assertEquals(hashFunction.hashIntsUncounted(new int[]{1, 2, 3, 4, 5}), reported);
+			assertEquals(reported, ordinary);
+			assertEquals(List.of(5), reads, "a miss reads every id once");
+			assertEquals(1, hashFunction.getHashIntsCallCount(), "the ordinary hash must answer from the shared memo");
+		}
+
+		/** Whichever method computed the hash first, a later reporting call reads nothing and reports nothing. */
+		@ParameterizedTest(name = "memo warmed with read count: {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("should report no read when either hash method already memoized the function")
+		void shouldReportNoReadWhenHashIsMemoized(boolean warmedWithReadCount) {
+			final BaseBitmap bitmap = new BaseBitmap(1, 2, 3);
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final long warmed = warmedWithReadCount ?
+				bitmap.getContentHashWithReadCount(hashFunction, read -> { }) : bitmap.getContentHash(hashFunction);
+			final List<Integer> reads = new ArrayList<>(1);
+
+			final long memoized = bitmap.getContentHashWithReadCount(hashFunction, reads::add);
+
+			assertEquals(warmed, memoized);
+			assertEquals(List.of(), reads, "a memo hit reads no id");
+			assertEquals(1, hashFunction.getHashIntsCallCount());
+		}
+
+		/** The memo is keyed by function identity, so a different function pays and reports the walk again. */
+		@Test
+		@DisplayName("should report the read again for a hash function it has not memoized")
+		void shouldReportReadAgainForForeignHashFunction() {
+			final BaseBitmap bitmap = new BaseBitmap(7, 9, 11);
+			final CountingHashFunction functionA = new CountingHashFunction(LongHashFunction.xx3(1L));
+			final CountingHashFunction functionB = new CountingHashFunction(LongHashFunction.xx3(2L));
+			final List<Integer> reads = new ArrayList<>(2);
+
+			final long hashA = bitmap.getContentHashWithReadCount(functionA, reads::add);
+			final long hashB = bitmap.getContentHashWithReadCount(functionB, reads::add);
+
+			assertEquals(functionA.hashIntsUncounted(bitmap.getArray()), hashA);
+			assertEquals(functionB.hashIntsUncounted(bitmap.getArray()), hashB);
+			assertEquals(List.of(3, 3), reads, "each function walks the ids once");
+		}
+
+		/**
+		 * Builds a three-record bitmap and warms its content-hash memo **with the caller's own function**, so the
+		 * mutation the caller then performs is the only thing that can decide whether the next
+		 * {@link BaseBitmap#getContentHash} recomputes.
+		 *
+		 * Warming with any other instance would defeat the whole check: the memo is keyed by function identity, so a
+		 * later call carrying a different one misses it whether or not the mutator cleared anything, and the
+		 * assertion would hold even against a `BaseBitmap` that never invalidates.
+		 */
+		@Nonnull
+		private BaseBitmap seedAndHash(@Nonnull CountingHashFunction hashFunction) {
+			final BaseBitmap bitmap = new BaseBitmap(1, 2, 3);
+			bitmap.getContentHash(hashFunction);
+			return bitmap;
+		}
+
+		/**
+		 * Asserts a mutated bitmap answers for its **current** contents and got there by walking them again rather
+		 * than replaying the memo {@link #seedAndHash(CountingHashFunction)} warmed with this same function — one
+		 * walk for the seeding, a second forced by the mutation.
+		 */
+		private void assertHashRecomputedAndCorrect(
+			@Nonnull BaseBitmap bitmap,
+			@Nonnull CountingHashFunction hashFunction
+		) {
+			assertEquals(
+				hashFunction.hashIntsUncounted(bitmap.getArray()), bitmap.getContentHash(hashFunction),
+				"the content hash must describe the bitmap's current contents"
+			);
+			assertEquals(2, hashFunction.getHashIntsCallCount(), "the mutation must have forced a recomputation");
+		}
+	}
+
+	/**
+	 * {@link LongHashFunction} that records how many times {@link #hashInts(int[])} — the single entry point
+	 * {@link Bitmap#getContentHash(LongHashFunction)} uses — was actually invoked, so a test can tell a memo hit
+	 * from a recomputation. Everything else is plain delegation.
+	 */
+	private static final class CountingHashFunction extends LongHashFunction {
+		@Serial private static final long serialVersionUID = 6002348816451219923L;
+		private final LongHashFunction delegate;
+		private int hashIntsCallCount;
+
+		CountingHashFunction() {
+			this(LongHashFunction.xx3());
+		}
+
+		CountingHashFunction(@Nonnull LongHashFunction delegate) {
+			this.delegate = delegate;
+		}
+
+		int getHashIntsCallCount() {
+			return this.hashIntsCallCount;
+		}
+
+		/**
+		 * Computes the same value as {@link #hashInts(int[])} without disturbing the call count, so a test can
+		 * state its expectation without paying for it.
+		 */
+		long hashIntsUncounted(@Nonnull int[] input) {
+			return this.delegate.hashInts(input);
+		}
+
+		@Override
+		public long hashInts(int[] input) {
+			this.hashIntsCallCount++;
+			return this.delegate.hashInts(input);
+		}
+
+		@Override
+		public long hashLong(long input) {
+			return this.delegate.hashLong(input);
+		}
+
+		@Override
+		public long hashInt(int input) {
+			return this.delegate.hashInt(input);
+		}
+
+		@Override
+		public long hashShort(short input) {
+			return this.delegate.hashShort(input);
+		}
+
+		@Override
+		public long hashChar(char input) {
+			return this.delegate.hashChar(input);
+		}
+
+		@Override
+		public long hashByte(byte input) {
+			return this.delegate.hashByte(input);
+		}
+
+		@Override
+		public long hashVoid() {
+			return this.delegate.hashVoid();
+		}
+
+		@Override
+		public <T> long hash(T input, Access<T> access, long off, long len) {
+			return this.delegate.hash(input, access, off, len);
+		}
+	}
 }

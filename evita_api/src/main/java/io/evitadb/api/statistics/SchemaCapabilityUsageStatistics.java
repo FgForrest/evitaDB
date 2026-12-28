@@ -73,6 +73,10 @@ import java.util.Optional;
  * width is a legitimately different metric - *"physical maintenance operations"* - and it is not what this measures;
  * {@link BrowsedIndex#updateCount()} is where fan-out is visible.
  *
+ * For {@link Capability#SEARCHABLE} a mutation touches the field when it changes the value the fulltext index holds
+ * for it: it writes the first value, changes the value or removes it, or moves an entity holding a value into or out
+ * of the scope. A mutation that writes the very value the entity already holds does not count.
+ *
  * Like the per-index counters it measures work **performed**, including work a later rollback undoes, because the
  * maintenance was paid either way.
  *
@@ -131,18 +135,19 @@ import java.util.Optional;
  *                        {@link ElementKind#ATTRIBUTE} and a null {@link #containerName()}: the catalog schema declares
  *                        no references and no compounds
  * @param elementKind     what kind of schema element the row describes - the only thing telling an attribute apart from
- *                        a sortable compound carrying the same name in the same container
+ *                        a sortable compound or associated data carrying the same name in the same container
  * @param containerName   name of the reference the element is declared on, or null when the entity - or the catalog -
  *                        declares it directly. Attribute names are unique within their owner and not across owners, so
  *                        `priority` on the entity and `priority` on the `categories` reference are routinely both
  *                        present and are different elements
- * @param elementName     name of the attribute or sortable compound itself
+ * @param elementName     name of the schema element
  * @param capability      which of the element's flags this row counts
  * @param scope           the scope whose indexes maintain the capability - a flag may be declared for the live data set
  *                        and the archive independently, and so may be dropped from one and kept in the other
  * @param requestedCount  how many logical queries asked for this capability since the catalog was loaded - read the
  *                        section above before acting on it, and never present it as physical index earning
- * @param updatedCount    how many entity mutations touched the element since the catalog was loaded
+ * @param updatedCount    how many entity mutations touched the element since the catalog was loaded - for
+ *                        {@link Capability#SEARCHABLE}, how many changed its indexed value; see the section above
  * @param lastRequestedAt when the last query asking for this capability was planned, or null when none has since the
  *                        catalog was loaded; see {@link #lastRequestedAtIfKnown()}. **Accurate to the second** - the
  *                        stamp is not rewritten while the recorded instant already falls in the current second, which
@@ -243,8 +248,7 @@ public record SchemaCapabilityUsageStatistics(
 	/**
 	 * What kind of schema element a row describes. Deliberately **not** split by owner - an entity attribute and a
 	 * reference attribute are the same kind of thing declared in two places, and {@link #containerName()} already says
-	 * which place. What this separates is the two things that would otherwise be indistinguishable: an attribute and a
-	 * sortable compound may carry the same name in the same container.
+	 * which place. The kind distinguishes an attribute, a sortable compound and associated data that share a name.
 	 *
 	 * The vocabulary lives here, on the public surface that reports it, rather than beside the engine-internal counters
 	 * that feed it - one enum the engine's key, this row and the wire all speak, so no two of them can drift apart.
@@ -274,7 +278,12 @@ public record SchemaCapabilityUsageStatistics(
 		 * the price indexes. Both are declared on the entity schema rather than on anything inside it, so
 		 * {@link #containerName()} is null and {@link #elementName()} carries the entity type.
 		 */
-		ENTITY
+		ENTITY,
+
+		/**
+		 * An associated data item declared directly on the entity.
+		 */
+		ASSOCIATED_DATA
 
 	}
 
@@ -288,9 +297,9 @@ public record SchemaCapabilityUsageStatistics(
 	 * uniqueness index - while no filter index exists for it at all.
 	 *
 	 * The values span every schema flag whose maintenance a physical index pays for, and which of them a row can carry
-	 * is fixed by its {@link ElementKind}: an attribute has three, a sortable compound exactly one, a reference three
-	 * of its own, and the entity two. Nothing outside that set is reported, because a flag no index maintains costs
-	 * nothing to keep and is therefore not a thing an operator would act on.
+	 * is fixed by its {@link ElementKind}. An attribute can carry five, a sortable compound carries `SORTABLE`, and
+	 * associated data carries `SEARCHABLE`. A reference has three of its own, and the entity has two. A flag no
+	 * index maintains costs nothing to keep and is therefore not reported.
 	 */
 	public enum Capability {
 
@@ -358,7 +367,18 @@ public record SchemaCapabilityUsageStatistics(
 		 * The entity's prices are indexed - `withPrice()` in an indexed scope, and the price indexes it costs. Carried
 		 * by an {@link ElementKind#ENTITY} row.
 		 */
-		PRICED
+		PRICED,
+
+		/**
+		 * The field participates in fulltext search - `searchable()` in a scope, and the collection's fulltext index it
+		 * costs. Carried by an {@link ElementKind#ATTRIBUTE} row, of the entity or of one of its references, and by an
+		 * {@link ElementKind#ASSOCIATED_DATA} row; the catalog-owned listing never carries it, because fulltext indexes
+		 * belong to entity collections.
+		 *
+		 * Every field a query's `textMatches` selection resolves to counts as requested, including a field with no
+		 * indexed text, and a query proven to match nothing counts the same fields as one that matches.
+		 */
+		SEARCHABLE
 
 	}
 

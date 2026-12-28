@@ -42,6 +42,7 @@ import java.util.OptionalLong;
 import java.util.Random;
 
 import static io.evitadb.test.TestTags.DATA_TYPE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.TRANSACTION;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
@@ -226,6 +227,34 @@ class TransactionalBucketBPlusTreeLongPayloadTest {
 	@DisplayName("transactional")
 	class Transactional {
 
+		/** Replacing only the payload must isolate readers and preserve the original key set. */
+		@Test
+		@Tag(FULLTEXT)
+		@DisplayName("Commits a scalar replacement without changing the prior snapshot or its neighbours")
+		void shouldIsolateReplacementAcrossVersions() {
+			final TransactionalBucketBPlusTree<Integer> tree = newLongTree(3);
+			for (int key = 0; key < 16; key++) {
+				tree.addLongRecord(key, payloadFor(key));
+			}
+			assertThrows(GenericEvitaInternalError.class, () -> tree.replaceLongRecord(16, 1));
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					tested.replaceLongRecord(8, Long.MAX_VALUE);
+					assertEquals(Long.MAX_VALUE, tested.getLongRecordEqualTo(8).orElseThrow());
+					tested.replaceLongRecord(8, Long.MIN_VALUE);
+				},
+				(original, committed) -> {
+					assertEquals(16, committed.size());
+					for (int key = 0; key < 16; key++) {
+						assertEquals(payloadFor(key), original.getLongRecordEqualTo(key).orElseThrow());
+						assertEquals(key == 8 ? Long.MIN_VALUE : payloadFor(key),
+							committed.getLongRecordEqualTo(key).orElseThrow());
+					}
+				}
+			);
+		}
+
 		@Test
 		@DisplayName("removing the long record of an absent key in a transaction opens no write layer on its leaf")
 		void shouldOpenNoWriteLayerWhenRemovingAbsentLongRecord() {
@@ -409,6 +438,59 @@ class TransactionalBucketBPlusTreeLongPayloadTest {
 		}
 	}
 
+	/** The allocation-free read and the validated removal that keep scalar trees honest about their payload. */
+	@Nested
+	@Tag(FULLTEXT)
+	@DisplayName("defaulted read and validated removal")
+	class DefaultedReadAndValidatedRemoval {
+
+		@Test
+		@DisplayName("reads the stored payload or the supplied default, and only on a long-payload tree")
+		void shouldReadPayloadOrDefault() {
+			final TransactionalBucketBPlusTree<Integer> tree = newLongTree(5);
+			tree.addLongRecord(1, 111L);
+			final TransactionalBucketBPlusTree<Integer> intTree = new TransactionalBucketBPlusTree<>(
+				5, Integer.class, null
+			);
+
+			assertEquals(111L, tree.getLongRecordEqualTo(1, -1L));
+			assertEquals(-1L, tree.getLongRecordEqualTo(2, -1L));
+			assertEquals("Long-payload API is only available on a long-payload tree!",
+				assertThrows(GenericEvitaInternalError.class, () -> intTree.getLongRecordEqualTo(1, 0L)).getMessage());
+		}
+
+		@Test
+		@DisplayName("hands the removed key and payload to the validator once, and never for an absent key")
+		void shouldValidatePayloadBeforeRemoval() {
+			final TransactionalBucketBPlusTree<Integer> tree = newLongTree(5);
+			tree.addLongRecord(1, 111L);
+			tree.addLongRecord(2, 222L);
+			final List<String> validated = new ArrayList<>();
+
+			assertTrue(tree.removeLongRecord(1, (key, payload) -> validated.add(key + "=" + payload)));
+			assertFalse(tree.removeLongRecord(3, (key, payload) -> validated.add(key + "=" + payload)));
+
+			assertEquals(List.of("1=111"), validated);
+			assertEquals(1, tree.size());
+		}
+
+		@Test
+		@DisplayName("keeps the bucket when the validator refuses its payload")
+		void shouldKeepBucketWhenValidatorRefusesPayload() {
+			final TransactionalBucketBPlusTree<Integer> tree = newLongTree(5);
+			tree.addLongRecord(1, 111L);
+			final IllegalStateException refusal = new IllegalStateException("The payload is refused.");
+
+			assertSame(refusal, assertThrows(IllegalStateException.class,
+				() -> tree.removeLongRecord(1, (key, payload) -> {
+					throw refusal;
+				})));
+
+			assertEquals(111L, tree.getLongRecordEqualTo(1, 0L));
+			assertEquals(1, tree.size());
+		}
+	}
+
 	@Nested
 	@DisplayName("mode guards")
 	class ModeGuards {
@@ -432,6 +514,7 @@ class TransactionalBucketBPlusTreeLongPayloadTest {
 			);
 			tree.addRecord(1, 100);
 			assertThrows(GenericEvitaInternalError.class, () -> tree.addLongRecord(2, 222L));
+			assertThrows(GenericEvitaInternalError.class, () -> tree.replaceLongRecord(1, 222L));
 			assertThrows(GenericEvitaInternalError.class, () -> tree.removeLongRecord(1));
 			assertThrows(GenericEvitaInternalError.class, () -> tree.getLongRecordEqualTo(1));
 		}

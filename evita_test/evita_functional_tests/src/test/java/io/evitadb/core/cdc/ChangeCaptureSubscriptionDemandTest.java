@@ -23,16 +23,19 @@
 
 package io.evitadb.core.cdc;
 
+import io.evitadb.api.requestResponse.cdc.ChangeCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCapture;
 import io.evitadb.api.requestResponse.cdc.HostSystemEvent.CatalogRemovedFromLiveView;
 import io.evitadb.api.requestResponse.cdc.Operation;
+import io.evitadb.core.executor.ImmediateExecutorService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
@@ -41,12 +44,15 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Flow.Subscriber;
 import java.util.concurrent.Flow.Subscription;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -54,8 +60,11 @@ import java.util.function.IntSupplier;
 
 import static io.evitadb.test.TestTags.CDC;
 import static io.evitadb.test.TestTags.ENGINE;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -77,6 +86,337 @@ class ChangeCaptureSubscriptionDemandTest {
 	@AfterEach
 	void tearDown() {
 		this.executor.shutdownNow();
+	}
+
+	/** Checks the ordering of subscriber callbacks under inline delivery. */
+	@Nested
+	@DisplayName("Subscriber callbacks")
+	class Callbacks {
+		/**
+		 * Pauses a WAL read, signals termination, and then lets the read return a capture.
+		 *
+		 * @param complete whether to complete normally or request invalid demand to signal an error
+		 * @throws InterruptedException if the test thread is interrupted while waiting for the WAL reader
+		 */
+		@ParameterizedTest(name = "normal completion: {0}")
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Delivers no capture after the terminal callback")
+		void shouldNotDeliverAfterTerminationWhileReadingWal(boolean complete) throws InterruptedException {
+			final List<String> signals = new CopyOnWriteArrayList<>();
+			final CountDownLatch reading = new CountDownLatch(1);
+			final CountDownLatch resume = new CountDownLatch(1);
+			final AtomicBoolean resumed = new AtomicBoolean();
+			final DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription =
+				new DefaultChangeCaptureSubscription<>(
+					UUID.randomUUID(), 2, new WalPointerWithContent(1, 0, ChangeCaptureContent.HEADER),
+					new CaptureSubscriber<>() {
+						@Override
+						public void onNext(@Nonnull ChangeSystemCapture event) {
+							signals.add("onNext");
+						}
+
+						@Override
+						public void onError(@Nonnull Throwable error) {
+							signals.add("onError");
+						}
+
+						@Override
+						public void onComplete() {
+							signals.add("onComplete");
+						}
+					},
+					new ImmediateExecutorService(), (pointer, ignored, queue) -> {
+						reading.countDown();
+						try {
+							resumed.set(resume.await(30, SECONDS));
+						} catch (InterruptedException ex) {
+							Thread.currentThread().interrupt();
+							throw new AssertionError(ex);
+						}
+						queue.add(capture(0));
+					}, ignored -> { }, ignored -> { }
+				);
+			subscription.activate();
+			final Thread reader = Thread.ofVirtual().start(() -> subscription.request(1));
+			try {
+				assertTrue(reading.await(30, SECONDS), "The WAL read must start before termination");
+				if (complete) {
+					subscription.onComplete();
+				} else {
+					subscription.request(0);
+				}
+			} finally {
+				resume.countDown();
+				reader.join(30_000);
+			}
+			assertFalse(reader.isAlive(), "The WAL reader must finish");
+			assertTrue(resumed.get(), "The WAL reader must have been released by the test");
+			assertEquals(List.of(complete ? "onComplete" : "onError"), signals);
+		}
+
+		/** Requests invalid demand from within the first subscriber callback. */
+		@Test
+		@DisplayName("Reports invalid demand after onSubscribe returns")
+		void shouldReportInvalidDemandAfterSubscribeReturns() {
+			final List<String> signals = new ArrayList<>();
+			final DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription =
+				new DefaultChangeCaptureSubscription<>(
+					UUID.randomUUID(), 2, new WalPointerWithContent(1, 0, ChangeCaptureContent.HEADER),
+					new CaptureSubscriber<>() {
+						@Override
+						public void onSubscribe(@Nonnull Subscription control) {
+							control.request(0);
+							signals.add("onSubscribe returning");
+						}
+
+						@Override
+						public void onError(@Nonnull Throwable error) {
+							signals.add("onError");
+						}
+					},
+					new ImmediateExecutorService(), (pointer, ignored, queue) -> { }, ignored -> { }, ignored -> { }
+				);
+			subscription.activate();
+			assertEquals(List.of("onSubscribe returning", "onError"), signals);
+		}
+
+		/**
+		 * Triggers a second capture synchronously during the first onNext.
+		 *
+		 * @param immediate whether to publish a supplied capture immediately or notify the WAL delivery loop
+		 */
+		@ParameterizedTest(name = "immediate publication: {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Waits for the running onNext callback before delivering another capture")
+		void shouldSerializeNestedCaptureDelivery(boolean immediate) {
+			final List<String> signals = new ArrayList<>();
+			final AtomicBoolean available = new AtomicBoolean();
+			final AtomicReference<DefaultChangeCaptureSubscription<ChangeSystemCapture>> control =
+				new AtomicReference<>();
+			final DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription =
+				new DefaultChangeCaptureSubscription<>(
+					UUID.randomUUID(), 2, new WalPointerWithContent(1, 0, ChangeCaptureContent.HEADER),
+					new CaptureSubscriber<>() {
+						@Override
+						public void onNext(@Nonnull ChangeSystemCapture event) {
+							if (event.index() == 10) {
+								signals.add("first entered");
+								if (immediate) {
+									control.get().deliverImmediate(capture(0));
+								} else {
+									available.set(true);
+									control.get().notifySubscriber();
+								}
+								signals.add("first returning");
+							} else {
+								signals.add("second entered");
+							}
+						}
+					},
+					new ImmediateExecutorService(), (pointer, ignored, queue) -> {
+						if (pointer.index() == 0 && available.getAndSet(false)) {
+							queue.add(capture(0));
+						}
+					}, ignored -> { }, ignored -> { }
+				);
+			control.set(subscription);
+			subscription.activate();
+			subscription.request(2);
+			subscription.deliverImmediate(capture(10));
+			assertEquals(List.of("first entered", "first returning", "second entered"), signals);
+		}
+
+		/** Announces a capture from within a queue fill that has already found nothing. */
+		@Test
+		@DisplayName("Fills the queue again when a capture is announced during an empty fill")
+		void shouldDeliverCaptureWhenAnnouncedDuringEmptyFill() {
+			final AtomicBoolean available = new AtomicBoolean();
+			final List<Integer> deliveries = new ArrayList<>();
+			final DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription =
+				new DefaultChangeCaptureSubscription<>(
+					UUID.randomUUID(), 2, new WalPointerWithContent(1, 0, ChangeCaptureContent.HEADER),
+					new CaptureSubscriber<>() {
+						@Override
+						public void onNext(@Nonnull ChangeSystemCapture capture) {
+							deliveries.add(capture.index());
+						}
+					},
+					new ImmediateExecutorService(), (pointer, control, queue) -> {
+						if (!available.getAndSet(true)) {
+							control.notifySubscriber();
+						} else if (pointer.index() == 0) {
+							queue.add(capture(0));
+						}
+					}, ignored -> { }, ignored -> { }
+				);
+			subscription.activate();
+			subscription.request(1);
+			assertEquals(List.of(0), deliveries);
+		}
+
+		/**
+		 * Blocks delivery to check the winning end and release across callback, sweep and cancellation paths.
+		 *
+		 * @param failOnNext whether the running callback throws
+		 * @param refuseRelease whether the capture executor rejects the release
+		 * @throws Exception if a delivery thread fails or times out
+		 */
+		@ParameterizedTest(name = "onNext fails: {0}, release refused: {1}")
+		@CsvSource({"false,false", "true,false", "false,true", "true,true"})
+		@DisplayName("Releases only after the recorded completion, even when cancel and the sweep run first")
+		void shouldKeepRecordedCompletionWhenOnNextIsRunning(boolean failOnNext, boolean refuseRelease)
+			throws Exception {
+			final List<String> signals = new CopyOnWriteArrayList<>();
+			final CountDownLatch entered = new CountDownLatch(1);
+			final CountDownLatch resume = new CountDownLatch(1);
+			final CountDownLatch terminalEntered = new CountDownLatch(1);
+			final CountDownLatch terminalResume = new CountDownLatch(1);
+			final ExecutorService captureExecutor = refuseRelease ?
+				Executors.newSingleThreadExecutor() : new ImmediateExecutorService();
+			if (refuseRelease) {
+				captureExecutor.shutdown();
+			}
+			final CaptureSubscriber<ChangeSystemCapture> subscriber = new CaptureSubscriber<>() {
+				@Override
+				public void onNext(@Nonnull ChangeSystemCapture event) {
+					signals.add("next");
+					entered.countDown();
+					awaitCallback(resume);
+					signals.add("next returning");
+					if (failOnNext) {
+						throw new IllegalStateException();
+					}
+				}
+
+				@Override
+				public void onError(@Nonnull Throwable error) {
+					signals.add("error");
+				}
+
+				@Override
+				public void onComplete() {
+					signals.add("complete");
+					terminalEntered.countDown();
+					if (resume.getCount() == 0) {
+						awaitCallback(terminalResume);
+					}
+					signals.add("complete returning");
+				}
+
+				@Override
+				public void close() {
+					signals.add("close");
+				}
+			};
+			try (captureExecutor; final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
+				final DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription =
+					new DefaultChangeCaptureSubscription<>(
+						UUID.randomUUID(), 2, new WalPointerWithContent(1, 0, ChangeCaptureContent.HEADER),
+						subscriber, captureExecutor, (pointer, ignored, queue) -> queue.add(capture(0)),
+						ignored -> { }, ignored -> signals.add("unregister")
+					);
+				subscription.activate();
+				final Future<?> delivery = threads.submit(() -> subscription.request(1));
+				try {
+					assertTrue(entered.await(30, SECONDS));
+					final Future<?> end = threads.submit(subscription::onComplete);
+					// Cancellation and the sweep must return while the onNext callback is still parked.
+					final Future<List<String>> whileNext = threads.submit(() -> {
+						// A sweep is allowed as soon as the winning end has been recorded.
+						end.get(20, SECONDS);
+						subscription.cancel();
+						assertTrue(subscription.releaseIfTerminated());
+						return List.copyOf(signals);
+					});
+					assertEquals(List.of("next"), whileNext.get(25, SECONDS));
+					resume.countDown();
+					assertTrue(terminalEntered.await(30, SECONDS));
+					assertTrue(subscription.releaseIfTerminated());
+					assertEquals(List.of("next", "next returning", "complete"), signals);
+				} finally {
+					resume.countDown();
+					terminalResume.countDown();
+				}
+				delivery.get(30, SECONDS);
+				if (refuseRelease) {
+					assertEquals(List.of("next", "next returning", "complete", "complete returning"), signals);
+				}
+				assertTrue(subscription.releaseIfTerminated());
+				assertTrue(subscription.releaseIfTerminated());
+				assertEquals(
+					List.of("next", "next returning", "complete", "complete returning", "unregister", "close"),
+					signals
+				);
+			}
+		}
+
+		/** Queues live captures and raises a WAL wake-up inside a single subscriber callback. */
+		@Test
+		@DisplayName("Reserves demand for nested immediate captures in arrival order")
+		void shouldReserveImmediateDemandWhenWalWakeUpIsAlsoNested() {
+			final List<Integer> deliveries = new ArrayList<>();
+			final AtomicBoolean available = new AtomicBoolean();
+			final AtomicReference<DefaultChangeCaptureSubscription<ChangeSystemCapture>> control =
+				new AtomicReference<>();
+			final DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription =
+				new DefaultChangeCaptureSubscription<>(
+					UUID.randomUUID(), 2, new WalPointerWithContent(1, 0, ChangeCaptureContent.HEADER),
+					new CaptureSubscriber<>() {
+						@Override
+						public void onNext(@Nonnull ChangeSystemCapture capture) {
+							deliveries.add(capture.index());
+							if (capture.index() == 10) {
+								control.get().deliverImmediate(capture(11));
+								available.set(true);
+								control.get().notifySubscriber();
+								control.get().deliverImmediate(capture(12));
+								control.get().deliverImmediate(capture(13));
+								deliveries.add(-1);
+							}
+						}
+					},
+					new ImmediateExecutorService(), (pointer, ignored, queue) -> {
+						if (available.getAndSet(false)) {
+							queue.add(capture(0));
+						}
+					}, ignored -> { }, ignored -> { }
+				);
+			control.set(subscription);
+			subscription.activate();
+			subscription.request(3);
+			subscription.deliverImmediate(capture(10));
+			assertEquals(List.of(10, -1, 11, 12), deliveries);
+			subscription.request(1);
+			assertEquals(List.of(10, -1, 11, 12, 0), deliveries);
+		}
+
+		/** Requests invalid demand and throws before the subscription handshake can finish. */
+		@Test
+		@DisplayName("Suppresses the recorded terminal signal when onSubscribe throws")
+		void shouldSuppressRecordedErrorWhenSubscribeThrows() {
+			final List<String> signals = new ArrayList<>();
+			final DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription =
+				new DefaultChangeCaptureSubscription<>(
+					UUID.randomUUID(), 2, new WalPointerWithContent(1, 0, ChangeCaptureContent.HEADER),
+					new CaptureSubscriber<>() {
+						@Override
+						public void onSubscribe(@Nonnull Subscription control) {
+							control.request(0);
+							throw new IllegalStateException();
+						}
+
+						@Override
+						public void onError(@Nonnull Throwable error) {
+							signals.add("error");
+						}
+					},
+					new ImmediateExecutorService(), (pointer, ignored, queue) -> { },
+					ignored -> { }, ignored -> signals.add("unregister")
+				);
+			assertThrows(IllegalStateException.class, subscription::activate);
+			assertTrue(subscription.releaseIfTerminated());
+			assertEquals(List.of("unregister"), signals);
+		}
 	}
 
 	/**
@@ -117,7 +457,7 @@ class ChangeCaptureSubscriptionDemandTest {
 		/**
 		 * Makes two threads alternate requests as soon as the previous capture arrives, racing the delivery
 		 * thread's exit after it consumes the last outstanding demand.
-		 * To check that the race still occurs, temporarily replace the loop in `serveDemand()` with a single
+		 * To check that the race still occurs, temporarily replace the loop in `serveSignals()` with a single
 		 * `if` and rerun this test. Without the check after unlocking, delivery should stall.
 		 *
 		 * @throws InterruptedException if the test thread is interrupted while waiting for the requesters
@@ -365,4 +705,56 @@ class ChangeCaptureSubscriptionDemandTest {
 		);
 	}
 
+	/**
+	 * Waits for the test to resume a callback on a delivery thread.
+	 *
+	 * @param latch gate controlled by the test thread
+	 */
+	private static void awaitCallback(@Nonnull CountDownLatch latch) {
+		try {
+			assertTrue(latch.await(30, SECONDS));
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new AssertionError(ex);
+		}
+	}
+
+	/**
+	 * Creates a synthetic capture for the inline delivery loop.
+	 *
+	 * @param index mutation index within the version
+	 * @return capture with a header and no mutation body
+	 */
+	@Nonnull
+	private static ChangeSystemCapture capture(int index) {
+		return new ChangeSystemCapture(1L, index, OffsetDateTime.now(), Operation.UPSERT, null);
+	}
+
+	/**
+	 * Supplies default callbacks for tests that observe only part of the subscription lifecycle.
+	 *
+	 * @param <T> capture type
+	 */
+	private static class CaptureSubscriber<T extends ChangeCapture> implements Subscriber<T>, AutoCloseable {
+		@Override
+		public void onSubscribe(@Nonnull Subscription control) {
+		}
+
+		@Override
+		public void onNext(@Nonnull T event) {
+		}
+
+		@Override
+		public void onError(@Nonnull Throwable error) {
+			throw new AssertionError(error);
+		}
+
+		@Override
+		public void onComplete() {
+		}
+
+		@Override
+		public void close() {
+		}
+	}
 }

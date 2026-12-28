@@ -217,9 +217,9 @@ entityHaving(
 </dl>
 
 The `entityHaving` constraint is used to examine the attributes or other filterable properties of the referenced entity.
-It can only be used within the [`referenceHaving`](#reference-having) constraint, which defines the name of the entity
-reference that identifies the target entity to be subjected to the filtering restrictions in the `entityHaving`
-constraint. Several children are combined with logical AND. The filtering constraints for the entity can use the entire
+It is used mainly within the [`referenceHaving`](#reference-having) or [`facetHaving`](#facet-having) constraint, which
+defines the name of the entity reference that identifies the target entity to be subjected to the filtering
+restrictions in the `entityHaving` constraint. Several children are combined with logical AND. The filtering constraints for the entity can use the entire
 range of [filtering operators](../basics.md#filter-by).
 
 Let's use our previous example to query for products that relate to `brand` with particular attribute `code`:
@@ -278,9 +278,9 @@ groupHaving(
 
 The <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/GroupHaving.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/GroupHaving.cs</SourceClass></LS> constraint
 is used to examine the attributes or other filterable properties of the **group entity** associated with a reference.
-It can only be used within the [`referenceHaving`](#reference-having) constraint, which defines the name of the entity
-reference whose group entity is subjected to the filtering restrictions in the `groupHaving` constraint. The filtering
-constraints for the group entity are combined with logical AND and can use the entire range
+It is used mainly within the [`referenceHaving`](#reference-having) or [`facetHaving`](#facet-having) constraint, which
+defines the name of the entity reference whose group entity is subjected to the filtering restrictions in the
+`groupHaving` constraint. The filtering constraints for the group entity are combined with logical AND and can use the entire range
 of [filtering operators](../basics.md#filter-by).
 
 This constraint requires the reference to be configured with a group type and to have the `REFERENCED_GROUP_ENTITY`
@@ -342,9 +342,9 @@ facetHaving(
         the name of the [entity reference](../../use/schema.md#reference) that will be subject to the filtering
         constraints in the second and subsequent arguments
     </dd>
-    <dt>filterConstraint:any*</dt>
+    <dt>filterConstraint:any+</dt>
     <dd>
-        zero or more filter constraints that identify the facet (reference) that must be present on the entities in
+        one or more filter constraints that identify the facet (reference) that must be present on the entities in
         the result set
     </dd>
 </dl>

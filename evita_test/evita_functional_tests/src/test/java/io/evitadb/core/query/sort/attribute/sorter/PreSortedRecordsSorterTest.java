@@ -28,6 +28,7 @@ import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.SharedBufferPool;
 import io.evitadb.core.query.sort.NestedContextSorter;
+import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedComparableForwardSeeker;
 import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedRecordsProvider;
 import io.evitadb.core.query.sort.Sorter.SortingContext;
 import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter.MergeMode;
@@ -35,11 +36,14 @@ import io.evitadb.core.query.sort.utils.MockSortedRecordsSupplier;
 import io.evitadb.core.query.sort.utils.SortUtilsTest;
 import io.evitadb.index.attribute.SortedRecordsSupplier;
 import io.evitadb.index.bitmap.BaseBitmap;
+import io.evitadb.utils.Assert;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import javax.annotation.Nonnull;
+import java.io.Serializable;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.ArrayList;
@@ -52,6 +56,8 @@ import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -363,6 +369,192 @@ class PreSortedRecordsSorterTest {
 				createValueProvider(2, OrderDirection.ASC, 1, 5, 2, 10)
 			)
 		);
+	}
+
+	/** The first provider's key wins when multiple providers hold a record. */
+	@Test
+	@DisplayName("Reads the compared key from the first provider that held each placed record")
+	void shouldReturnValueOfFirstProviderHoldingEachKeyWhenSorterRan() {
+		final SortedRecordsProvider[] providers = {
+			createValueProvider(1, OrderDirection.ASC, 1, 30),
+			createValueProvider(2, OrderDirection.ASC, 1, 5, 2, 10)
+		};
+		final PreSortedRecordsSorter sorter = new PreSortedRecordsSorter(
+			MergeMode.APPEND_FIRST, Comparator.<Integer>naturalOrder(), OrderDirection.ASC, () -> providers
+		);
+		assertArrayEquals(new int[]{2, 1}, sortForValueLookup(sorter, 1, 2));
+		assertArrayEquals(new Serializable[]{10, 30}, sorter.findSortValues(new int[]{2, 1}));
+	}
+
+	/** Explanation may only use providers already resolved during sorting. */
+	@Test
+	@DisplayName("Leaves the provider supplier untouched when the sorter has not resolved it")
+	void shouldReturnNoValuesWhenSorterNeverResolvedItsProviders() {
+		final PreSortedRecordsSorter sorter = new PreSortedRecordsSorter(
+			MergeMode.APPEND_FIRST, Comparator.<Integer>naturalOrder(), OrderDirection.ASC,
+			() -> { throw new AssertionError("Explanation resolved a provider supplier"); }
+		);
+		assertArrayEquals(new Serializable[2], sorter.findSortValues(new int[]{1, 2}));
+	}
+
+	/** The result stays aligned even when a requested key is absent. */
+	@Test
+	@DisplayName("Returns a null entry for a key absent from all resolved providers")
+	void shouldReturnNoValueWhenNoProviderHoldsTheKey() {
+		final SortedRecordsProvider provider = createValueProvider(1, OrderDirection.ASC, 1, 10);
+		final PreSortedRecordsSorter sorter = new PreSortedRecordsSorter(
+			MergeMode.APPEND_FIRST, Comparator.<Integer>naturalOrder(), OrderDirection.ASC,
+			() -> new SortedRecordsProvider[]{provider}
+		);
+		assertArrayEquals(new int[]{1}, sortForValueLookup(sorter, 1));
+		assertArrayEquals(new Serializable[]{null, 10}, sorter.findSortValues(new int[]{2, 1}));
+		assertArrayEquals(new Serializable[0], sorter.findSortValues(new int[0]));
+	}
+
+	/** Appending chains uses positions exclusively and does not support seeking values. */
+	@Test
+	@DisplayName("Leaves a chain provider's unsupported value seeker untouched")
+	void shouldReturnNoValuesWhenProvidersAreAppendedWithoutComparator() {
+		final SortedRecordsProvider provider = new SortedRecordsSupplier(
+			1, new int[]{1}, new int[]{0}, makeBitmap(1),
+			position -> { throw new UnsupportedOperationException("Chain records have no comparable keys"); }
+		);
+		final PreSortedRecordsSorter sorter = new PreSortedRecordsSorter(
+			MergeMode.APPEND_ALL, null, OrderDirection.ASC, () -> new SortedRecordsProvider[]{provider}
+		);
+		assertArrayEquals(new int[]{1}, sortForValueLookup(sorter, 1));
+		assertArrayEquals(new Serializable[1], sorter.findSortValues(new int[]{1}));
+	}
+
+	/** Each participating seeker starts fresh, moves forward in its own order, and is reset again. */
+	@Test
+	@DisplayName("Reads out-of-order page keys by ascending provider position in both sort directions")
+	void shouldReadEachProviderInAscendingPositionsWhenKeysArriveOutOfOrder() {
+		for (final OrderDirection direction : OrderDirection.values()) {
+			final SortedRecordsProvider[] providers = {
+				createValueProvider(1, direction, 1, 10, 3, 30),
+				createValueProvider(2, direction, 2, 20, 4, 40)
+			};
+			final MonotonicValueSeeker[] seekers = new MonotonicValueSeeker[providers.length];
+			for (int i = 0; i < providers.length; i++) {
+				final SortedRecordsProvider provider = providers[i];
+				final MonotonicValueSeeker seeker =
+					new MonotonicValueSeeker(provider.getSortedComparableForwardSeeker());
+				seekers[i] = seeker;
+				providers[i] = new SortedRecordsSupplier(
+					i + 1, provider.getSortedRecordIds(), provider.getRecordPositions(),
+					provider.getAllRecords(), seeker
+				);
+			}
+			final boolean ascending = direction == OrderDirection.ASC;
+			final PreSortedRecordsSorter sorter = new PreSortedRecordsSorter(
+				MergeMode.APPEND_FIRST,
+				ascending ? Comparator.<Integer>naturalOrder() : Comparator.<Integer>reverseOrder(),
+				direction, () -> providers
+			);
+			assertArrayEquals(
+				ascending ? new int[]{1, 2, 3, 4} : new int[]{4, 3, 2, 1},
+				sortForValueLookup(sorter, 1, 2, 3, 4)
+			);
+			for (final MonotonicValueSeeker seeker : seekers) {
+				assertEquals(1, seeker.resetCount);
+				assertEquals(1, seeker.lastPosition);
+			}
+			assertArrayEquals(
+				ascending ? new Serializable[]{40, 30, 20, 10} : new Serializable[]{10, 20, 30, 40},
+				sorter.findSortValues(ascending ? new int[]{4, 3, 2, 1} : new int[]{1, 2, 3, 4})
+			);
+			for (final MonotonicValueSeeker seeker : seekers) {
+				assertEquals(3, seeker.resetCount);
+				assertEquals(-1, seeker.lastPosition);
+			}
+		}
+	}
+
+	/** A failed read must not leave the seeker it shares with sorting advanced for the next sort of the plan. */
+	@Test
+	@DisplayName("Resets the shared seeker when reading a stored key fails")
+	void shouldResetSeekerWhenReadingStoredKeyFails() {
+		final SortedRecordsProvider provider = createValueProvider(1, OrderDirection.ASC, 1, 10, 2, 20);
+		final SortedComparableForwardSeeker values = provider.getSortedComparableForwardSeeker();
+		final IllegalStateException failure = new IllegalStateException("Stored key cannot be read");
+		final MonotonicValueSeeker seeker = new MonotonicValueSeeker(position -> {
+			if (position == 1) {
+				throw failure;
+			}
+			return values.getValueToCompareOn(position);
+		});
+		final PreSortedRecordsSorter sorter = new PreSortedRecordsSorter(
+			MergeMode.APPEND_FIRST, Comparator.<Integer>naturalOrder(), OrderDirection.ASC,
+			() -> new SortedRecordsProvider[]{
+				new SortedRecordsSupplier(
+					1, provider.getSortedRecordIds(), provider.getRecordPositions(), provider.getAllRecords(), seeker
+				)
+			}
+		);
+		assertArrayEquals(new int[]{1, 2}, sortForValueLookup(sorter, 1, 2));
+		final int resetsBeforeLookup = seeker.resetCount;
+
+		assertSame(failure, assertThrows(IllegalStateException.class, () -> sorter.findSortValues(new int[]{2, 1})));
+
+		assertEquals(resetsBeforeLookup + 2, seeker.resetCount);
+		assertEquals(-1, seeker.lastPosition);
+	}
+
+	/**
+	 * Runs a sorter against all supplied record keys before inspecting its resolved providers.
+	 *
+	 * @param sorter sorter under test
+	 * @param recordIds input keys
+	 * @return the keys placed in sorter order
+	 */
+	@Nonnull
+	private int[] sortForValueLookup(@Nonnull PreSortedRecordsSorter sorter, @Nonnull int... recordIds) {
+		try (final QueryExecutionContext context = this.bitmapSorter.context().createExecutionContext()) {
+			return SortUtilsTest.asResult(
+				array -> sorter.sortAndSlice(
+					new SortingContext(context, makeBitmap(recordIds), 0, recordIds.length, 0, 0), array, null
+				)
+			);
+		}
+	}
+
+	/** Wraps a provider's seeker with the forward-only cursor discipline of the sort index. */
+	private static final class MonotonicValueSeeker implements SortedComparableForwardSeeker {
+		private final SortedComparableForwardSeeker delegate;
+		private int lastPosition = -1;
+		private int resetCount;
+
+		/**
+		 * Tracks the seeker over the provider's directional order.
+		 *
+		 * @param delegate seeker of the real provider used by the test
+		 */
+		private MonotonicValueSeeker(@Nonnull SortedComparableForwardSeeker delegate) {
+			this.delegate = delegate;
+		}
+
+		/** Resets the cursor and counts the reset so the test can verify both calls. */
+		@Override
+		public void reset() {
+			this.delegate.reset();
+			this.lastPosition = -1;
+			this.resetCount++;
+		}
+
+		/**
+		 * Reads a key after enforcing the provider's forward-only positions.
+		 *
+		 * @param position position in the provider's sort order
+		 * @return the stored key for that position
+		 */
+		@Nonnull
+		@Override
+		public Serializable getValueToCompareOn(int position) {
+			Assert.isPremiseValid(position >= this.lastPosition, "A forward seeker cannot move backwards");
+			this.lastPosition = position;
+			return this.delegate.getValueToCompareOn(position);
+		}
 	}
 
 	private record PreSortedRecordsSorterWithContext(

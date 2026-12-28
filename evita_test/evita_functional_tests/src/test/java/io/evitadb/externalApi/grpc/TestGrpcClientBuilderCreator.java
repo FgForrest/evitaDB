@@ -39,7 +39,6 @@ import io.evitadb.externalApi.http.ExternalApiServer;
 import io.evitadb.externalApi.system.SystemProvider;
 import io.evitadb.utils.Assert;
 import io.grpc.ClientInterceptor;
-import io.grpc.ManagedChannel;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
@@ -48,7 +47,8 @@ import java.nio.file.Path;
 import java.time.Duration;
 
 /**
- * Class used in tests for creating and storing instance of {@link ManagedChannel} upon which will gRPC stubs be created.
+ * Builds Armeria gRPC clients for tests against a running server's gRPC endpoint. Nothing is cached: every transport
+ * is created on request, and the `getBuilder` overloads differ in who owns it.
  *
  * @author Tomáš Pozler, 2022
  */
@@ -56,14 +56,26 @@ import java.time.Duration;
 public class TestGrpcClientBuilderCreator {
 
 	/**
-	 * Builds (first call) or gets the channel instance.
+	 * Configures a gRPC builder on a transport created for this call alone. Nothing exposes or closes that
+	 * transport; a test that must release it creates one with {@link #createClientFactory(ExternalApiServer)} and
+	 * passes it to {@link #getBuilder(ClientSessionInterceptor, ExternalApiServer, ClientFactory)}.
 	 *
 	 * @param interceptor       instance of {@link ClientInterceptor} for passing metadata containing session information
 	 * @param externalApiServer where gRPC service listens on
 	 */
+	@Nonnull
 	public static GrpcClientBuilder getBuilder(@Nonnull ClientSessionInterceptor interceptor, @Nonnull ExternalApiServer externalApiServer) {
+		return getBuilder(interceptor, externalApiServer, createClientFactory(externalApiServer));
+	}
+
+	/**
+	 * Creates a transport for the server's gRPC endpoint, using TLS unless the endpoint forces plain text. When the
+	 * server generates self-signed certificates the system endpoint must be open, because a TLS transport downloads
+	 * them from it. The caller owns the factory and must close it; builders sharing it never do.
+	 */
+	@Nonnull
+	public static ClientFactory createClientFactory(@Nonnull ExternalApiServer externalApiServer) {
 		final ApiOptions apiOptions = externalApiServer.getApiOptions();
-		final int grpcPort = apiOptions.getEndpointConfiguration(GrpcProvider.CODE).getHost()[0].port();
 		final CertificateOptions certificate = apiOptions.certificate();
 		final ClientCertificateManager.Builder builder = new ClientCertificateManager.Builder()
 			.certificateClientFolderPath(Path.of(externalApiServer.getApiOptions().certificate().folderPath()));
@@ -83,16 +95,27 @@ public class TestGrpcClientBuilderCreator {
 			.maxNumRequestsPerConnection(1000)
 			.maxNumEventLoopsPerEndpoint(10);
 
-		final String uriScheme;
 		if (grpcConfig.getTlsMode() != TlsMode.FORCE_NO_TLS) {
 			clientFactoryBuilder = builder.build().buildClientSslContext(null, clientFactoryBuilder);
-			uriScheme = "https";
-		} else {
-			uriScheme = "http";
 		}
+		return clientFactoryBuilder.build();
+	}
 
+	/**
+	 * Configures a gRPC builder on the caller's transport without taking ownership of it: the caller closes the
+	 * factory once no client built from this builder is in use any more.
+	 */
+	@Nonnull
+	public static GrpcClientBuilder getBuilder(
+		@Nonnull ClientSessionInterceptor interceptor,
+		@Nonnull ExternalApiServer externalApiServer,
+		@Nonnull ClientFactory clientFactory
+	) {
+		final GrpcOptions grpcConfig = externalApiServer.getApiOptions().getEndpointConfiguration(GrpcProvider.CODE);
+		final int grpcPort = grpcConfig.getHost()[0].port();
+		final String uriScheme = grpcConfig.getTlsMode() == TlsMode.FORCE_NO_TLS ? "http" : "https";
 		return GrpcClients.builder(uriScheme + "://" + "localhost:" + grpcPort + "/")
-			.factory(clientFactoryBuilder.build())
+			.factory(clientFactory)
 			.serializationFormat(GrpcSerializationFormats.PROTO)
 			.responseTimeoutMillis(100000)
 			.intercept(interceptor);

@@ -470,12 +470,42 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Writes only an actual policy transition; empty metadata has no singleton on disk.
+	 * Before normalization metadata existed every declared global was an adopter with NFD-only keys.
+	 * Restore ownership before index loading so these keys also pin future catalog policy changes.
 	 *
-	 * @param policy the policy just adopted; the empty policy removes the stored part instead of writing it
+	 * @param schema entity schema stored with the original keys
+	 * @return legacy policy with no additional analysis steps
+	 */
+	@Nonnull
+	private static AttributeNormalizationPolicy legacyPolicy(@Nonnull EntitySchema schema) {
+		final Set<String> globals = CollectionUtils.createHashSet(schema.getAttributes().size());
+		schema.getAttributes().forEach((name, attribute) -> {
+			if (attribute instanceof GlobalAttributeSchemaContract) {
+				globals.add(name);
+			}
+		});
+		return globals.isEmpty() ? AttributeNormalizationPolicy.EMPTY :
+			new AttributeNormalizationPolicy(Map.of(), Map.of(), globals);
+	}
+
+	/**
+	 * Checks whether an absent policy would imply global ownership on the next load.
+	 *
+	 * @param schema collection declaration to check
+	 * @return true when the schema declares any catalog attribute
+	 */
+	private static boolean declaresGlobalAttribute(@Nonnull EntitySchema schema) {
+		return schema.getAttributes().values().stream().anyMatch(GlobalAttributeSchemaContract.class::isInstance);
+	}
+
+	/**
+	 * An explicit empty policy distinguishes retained local NFD keys under a global declaration from a
+	 * legacy collection whose global ownership must be inferred on load.
+	 *
+	 * @param policy collection policy to publish with the schema
 	 */
 	private void persistNormalizationPolicy(@Nonnull AttributeNormalizationPolicy policy) {
-		if (AttributeNormalizationPolicy.EMPTY.equals(policy)) {
+		if (AttributeNormalizationPolicy.EMPTY.equals(policy) && !declaresGlobalAttribute(getInternalSchema())) {
 			this.dataStoreBuffer.removeByPrimaryKey(
 				this.catalog.getVersion(), 1, AttributeNormalizationStoragePart.class);
 		} else {
@@ -651,9 +681,6 @@ public final class EntityCollection implements
 				this::getIndexByPrimaryKeyIfExists,
 				this::getInternalSchema
 			);
-			this.normalizationPolicy = new TransactionalReference<>(ofNullable(
-				storagePartPersistenceService.getStoragePart(catalogVersion, 1, AttributeNormalizationStoragePart.class))
-				.map(AttributeNormalizationStoragePart::policy).orElse(AttributeNormalizationPolicy.EMPTY));
 			// initialize schema - still in constructor
 			this.initialSchema = ofNullable(storagePartPersistenceService.getStoragePart(catalogVersion, 1, EntitySchemaStoragePart.class))
 				.map(EntitySchemaStoragePart::entitySchema)
@@ -666,6 +693,10 @@ public final class EntityCollection implements
 						throw new SchemaNotFoundException(catalogName, entityHeader.entityType());
 					}
 				});
+			this.normalizationPolicy = new TransactionalReference<>(ofNullable(
+				storagePartPersistenceService.getStoragePart(
+					catalogVersion, 1, AttributeNormalizationStoragePart.class))
+				.map(AttributeNormalizationStoragePart::policy).orElseGet(() -> legacyPolicy(this.initialSchema)));
 			// the schema is only now known, and this is the call that opens the observation window of every capability
 			// it declares at catalog load rather than at whenever a query first happens to name one
 			this.usageRegistry.alignWith(this.initialSchema);
@@ -1385,7 +1416,6 @@ public final class EntityCollection implements
 			if (updatedSchema.version() > originalSchema.version()) {
 				exchangeSchema(originalSchema, updatedSchema, true);
 			} else {
-				this.catalog.getAnalysisStepRegistry().validateNormalizationDescriptions(updatedSchema);
 				final AttributeNormalizationPolicy originalPolicy = getNormalizationPolicy();
 				final AttributeNormalizationPolicy reconciled = reconcileNormalization(originalSchema, updatedSchema);
 				try {
@@ -1746,6 +1776,7 @@ public final class EntityCollection implements
 	 * @param updatedSchema the schema to install and store
 	 */
 	public void exchangeAndStoreSchema(@Nonnull EntitySchema originalSchema, @Nonnull EntitySchema updatedSchema) {
+		this.catalog.getAnalysisStepRegistry().validateNormalizationDescriptions(updatedSchema);
 		exchangeSchema(originalSchema, updatedSchema, true);
 		this.dataStoreBuffer.update(this.catalog.getVersion(), new EntitySchemaStoragePart(updatedSchema));
 	}
@@ -1763,6 +1794,7 @@ public final class EntityCollection implements
 			Map.of()
 		);
 		if (boundSchema != originalSchema) {
+			this.catalog.getAnalysisStepRegistry().validateNormalizationDescriptions(boundSchema);
 			exchangeSchema(originalSchema, boundSchema, false);
 		}
 	}
@@ -3597,12 +3629,15 @@ public final class EntityCollection implements
 	 *
 	 * Schema mutations reconcile the built-with normalization policy against the updated schema and adopt it once
 	 * the exchange has won; startup binding of reflected references restores declarations and keeps the current
-	 * policy. Hierarchy enablement rebuilds the global index's roots after the provider validation, policy
-	 * reconciliation and version check, and before the exchange.
+	 * policy. Hierarchy enablement rebuilds the existing global index's roots after the provider validation, the
+	 * policy reconciliation and the version check, and before the exchange.
 	 *
-	 * If installation fails, the original schema and policy are restored while the candidate is still current.
-	 * An open transaction discards the rebuilt roots on rollback. Outside a transaction this method removes the
-	 * rebuilt roots and marks the catalog unpublishable if cleanup fails.
+	 * A failure from the exchange onward puts back the original schema, and the original policy with it, only while
+	 * the candidate is still the current schema. The rebuilt roots are removed again only when no transaction is
+	 * open, because the rollback of an open transaction discards them; when the roots are removed, any failure while
+	 * cleaning up marks the catalog unpublishable. A failure of the rebuild itself is not undone here: the schema
+	 * stays unchanged, and the index may be left cleared or partly seeded until the next enablement rebuilds it from
+	 * the current keys.
 	 *
 	 * @param originalSchema     the original schema to be exchanged
 	 * @param updatedSchema      the updated schema to replace the original
@@ -3612,7 +3647,6 @@ public final class EntityCollection implements
 	private void exchangeSchema(
 		@Nonnull EntitySchema originalSchema, @Nonnull EntitySchema updatedSchema, boolean adoptNormalization
 	) {
-		this.catalog.getAnalysisStepRegistry().validateNormalizationDescriptions(updatedSchema);
 		final AttributeNormalizationPolicy originalPolicy = getNormalizationPolicy();
 		final AttributeNormalizationPolicy reconciled = adoptNormalization ?
 			reconcileNormalization(originalSchema, updatedSchema) : originalPolicy;
@@ -3624,6 +3658,8 @@ public final class EntityCollection implements
 		final EntitySchemaDecorator candidate = new EntitySchemaDecorator(
 			() -> this.catalog.getSchema(), updatedSchema
 		);
+
+		/* TOBEDONE #409 JNO - this should be diverted to separate class and handle all necessary DDL operations */
 		final GlobalEntityIndex hierarchyIndex = !originalSchema.isWithHierarchy() && updatedSchema.isWithHierarchy() ?
 			getGlobalIndexIfExists().orElse(null) : null;
 		final Bitmap rootNodes = hierarchyIndex == null ? EmptyBitmap.INSTANCE : hierarchyIndex.getAllPrimaryKeys();
@@ -3639,6 +3675,11 @@ public final class EntityCollection implements
 			);
 			// only after the exchange is known to have won the race - a losing exchange changed nothing to align against
 			adoptNormalizationPolicy(reconciled);
+			// A local NFD identity may keep its empty policy when a global declaration replaces it.
+			if (AttributeNormalizationPolicy.EMPTY.equals(originalPolicy) && originalPolicy.equals(reconciled) &&
+				declaresGlobalAttribute(updatedSchema) && !declaresGlobalAttribute(originalSchema)) {
+				persistNormalizationPolicy(reconciled);
+			}
 			this.usageRegistry.alignWith(updatedSchema);
 			discardUnmaintainedReducedIndexMemberships(updatedSchema);
 			this.catalog.entitySchemaUpdated(updatedSchema);
@@ -3647,6 +3688,7 @@ public final class EntityCollection implements
 			final boolean undoHierarchy = hierarchyIndex != null && !Transaction.isTransactionAvailable();
 			try {
 				if (undoHierarchy) {
+					// The rebuild may have cleared stale placements. The next enablement rebuilds from current keys.
 					rootNodes.forEach(hierarchyIndex::removeNode);
 				}
 				if (candidateRestored) {
@@ -4359,7 +4401,7 @@ public final class EntityCollection implements
 	 * Collects requested scopes while checking inserts to the key reserved to mean no entity.
 	 * Replay still applies inserts committed before the reserved-key check was introduced.
 	 *
-	 * @param entityMutation the upsert whose local mutations will be executed in their submitted order
+	 * @param entityMutation the upsert whose local mutations are inspected
 	 * @param validateInserts whether to enforce the reserved target key rule on this write
 	 * @return bit mask of scopes explicitly requested anywhere in the upsert
 	 * @throws InvalidMutationException when a checked insert targets the reserved primary key
@@ -4532,6 +4574,7 @@ public final class EntityCollection implements
 			// their counters belong to the catalog rather than to whichever collection happened to write one
 			this.catalog.getUsageRegistry(),
 			this.catalog.getFulltextAnalyzerRegistry(),
+			() -> this.catalog.getSchema(),
 			getAttributeNormalizationResolver(),
 			this.catalog.isUsageStatisticsTracked(),
 			localMutationExecutorCollector.getMissingHistogramValueBehavior(),

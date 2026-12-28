@@ -28,17 +28,27 @@ import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.ElementKind;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import javax.annotation.Nonnull;
+import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pins the one thing a map key has to get right: **two schema elements that are not the same element never collapse
@@ -61,6 +71,40 @@ class SchemaCapabilityKeyTest {
 	private static final String REFERENCE_NAME = "categories";
 	private static final String COMPOUND_NAME = "codeAndName";
 	private static final String ENTITY_TYPE = "Product";
+
+	/**
+	 * Supplies the searchable keys no schema can declare, each with the element name its refusal mentions.
+	 *
+	 * @return the minting call, named after the impossible combination, and the element name
+	 */
+	@Nonnull
+	static Stream<Arguments> impossibleSearchableKeys() {
+		return Stream.of(
+			Arguments.of(
+				Named.of("associated data inside a reference", (Executable) () -> new SchemaCapabilityKey(
+					ElementKind.ASSOCIATED_DATA, "tag", "description", Capability.SEARCHABLE, Scope.LIVE
+				)),
+				"description"
+			),
+			Arguments.of(
+				Named.of("associated data with a capability other than searchable", (Executable) () ->
+					new SchemaCapabilityKey(
+						ElementKind.ASSOCIATED_DATA, null, "description", Capability.FILTERABLE, Scope.LIVE
+					)),
+				"description"
+			),
+			Arguments.of(
+				Named.of("searchable reference", (Executable) () ->
+					SchemaCapabilityKey.reference("tag", Capability.SEARCHABLE, Scope.LIVE)),
+				"tag"
+			),
+			Arguments.of(
+				Named.of("searchable entity", (Executable) () ->
+					SchemaCapabilityKey.entity("item", Capability.SEARCHABLE, Scope.LIVE)),
+				"item"
+			)
+		);
+	}
 
 	@Nested
 	@DisplayName("Factories")
@@ -163,6 +207,41 @@ class SchemaCapabilityKeyTest {
 	@Nested
 	@DisplayName("Identity")
 	class IdentityTest {
+
+		/** A same-name associated data item has its own fulltext usage counter. */
+		@Test
+		@Tag(FULLTEXT)
+		@DisplayName("Separates searchable attributes and associated data sharing a name")
+		void shouldKeepSearchableAttributeAndAssociatedDataKeysApart() {
+			final SchemaCapabilityKey attribute =
+				SchemaCapabilityKey.entityAttribute("description", Capability.SEARCHABLE, Scope.LIVE);
+			final SchemaCapabilityKey associatedData =
+				SchemaCapabilityKey.searchableAssociatedData("description", Scope.LIVE);
+			assertEquals(ElementKind.ASSOCIATED_DATA, associatedData.elementKind());
+			assertEquals(Capability.SEARCHABLE, associatedData.capability());
+			assertNull(associatedData.containerName());
+			assertNotEquals(attribute, associatedData);
+			assertNotEquals(
+				associatedData, SchemaCapabilityKey.searchableAssociatedData("description", Scope.ARCHIVED)
+			);
+		}
+
+		/**
+		 * Associated data has one payable flag and is declared directly on the entity, and neither a reference nor the
+		 * entity itself is searchable. The refusal names the element, so its author can find the call site.
+		 *
+		 * @param mint call minting the impossible key
+		 * @param elementName name the refusal has to mention
+		 */
+		@ParameterizedTest(name = "{0}")
+		@MethodSource("io.evitadb.index.usage.SchemaCapabilityKeyTest#impossibleSearchableKeys")
+		@Tag(FULLTEXT)
+		@DisplayName("Rejects impossible associated data and composition capability keys")
+		void shouldRejectImpossibleSearchableKeys(@Nonnull Executable mint, @Nonnull String elementName) {
+			final GenericEvitaInternalError error = assertThrows(GenericEvitaInternalError.class, mint);
+
+			assertTrue(error.getMessage().contains("`" + elementName + "`"), error::getMessage);
+		}
 
 		@Test
 		@DisplayName("Two keys describing the same element are the same map key")

@@ -91,8 +91,7 @@ public class CreateAttributeSchemaMutationSerializer_2026_3
 			theType,
 			defaultValue,
 			indexedDecimalPlaces,
-			conflictResolutionOverride,
-			null
+			conflictResolutionOverride
 		);
 	}
 

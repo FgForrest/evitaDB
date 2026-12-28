@@ -349,6 +349,37 @@ public final class EvitaManagementServiceGrpc {
     return getListSchemaCapabilityUsageMethod;
   }
 
+  private static volatile io.grpc.MethodDescriptor<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest,
+      io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse> getTraceAnalyzerMethod;
+
+  @io.grpc.stub.annotations.RpcMethod(
+      fullMethodName = SERVICE_NAME + '/' + "TraceAnalyzer",
+      requestType = io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest.class,
+      responseType = io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse.class,
+      methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
+  public static io.grpc.MethodDescriptor<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest,
+      io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse> getTraceAnalyzerMethod() {
+    io.grpc.MethodDescriptor<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest, io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse> getTraceAnalyzerMethod;
+    if ((getTraceAnalyzerMethod = EvitaManagementServiceGrpc.getTraceAnalyzerMethod) == null) {
+      synchronized (EvitaManagementServiceGrpc.class) {
+        if ((getTraceAnalyzerMethod = EvitaManagementServiceGrpc.getTraceAnalyzerMethod) == null) {
+          EvitaManagementServiceGrpc.getTraceAnalyzerMethod = getTraceAnalyzerMethod =
+              io.grpc.MethodDescriptor.<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest, io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse>newBuilder()
+              .setType(io.grpc.MethodDescriptor.MethodType.UNARY)
+              .setFullMethodName(generateFullMethodName(SERVICE_NAME, "TraceAnalyzer"))
+              .setSampledToLocalTracing(true)
+              .setRequestMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
+                  io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest.getDefaultInstance()))
+              .setResponseMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
+                  io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse.getDefaultInstance()))
+              .setSchemaDescriptor(new EvitaManagementServiceMethodDescriptorSupplier("TraceAnalyzer"))
+              .build();
+        }
+      }
+    }
+    return getTraceAnalyzerMethod;
+  }
+
   private static volatile io.grpc.MethodDescriptor<io.evitadb.externalApi.grpc.generated.GrpcRestoreCatalogRequest,
       io.evitadb.externalApi.grpc.generated.GrpcRestoreCatalogResponse> getRestoreCatalogMethod;
 
@@ -953,6 +984,17 @@ public final class EvitaManagementServiceGrpc {
 
     /**
      * <pre>
+     * Runs index and search analysis on samples using the catalog schema without creating a session.
+     * Match outcomes compare exact analyzed terms in the samples.
+     * </pre>
+     */
+    default void traceAnalyzer(io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest request,
+        io.grpc.stub.StreamObserver<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse> responseObserver) {
+      io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getTraceAnalyzerMethod(), responseObserver);
+    }
+
+    /**
+     * <pre>
      * Procedure used to restore a catalog from a client-uploaded backup via true gRPC client
      * streaming; see `RestoreCatalogUnary` for the chunked-unary alternative.
      * </pre>
@@ -1266,6 +1308,18 @@ public final class EvitaManagementServiceGrpc {
 
     /**
      * <pre>
+     * Runs index and search analysis on samples using the catalog schema without creating a session.
+     * Match outcomes compare exact analyzed terms in the samples.
+     * </pre>
+     */
+    public void traceAnalyzer(io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest request,
+        io.grpc.stub.StreamObserver<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse> responseObserver) {
+      io.grpc.stub.ClientCalls.asyncUnaryCall(
+          getChannel().newCall(getTraceAnalyzerMethod(), getCallOptions()), request, responseObserver);
+    }
+
+    /**
+     * <pre>
      * Procedure used to restore a catalog from a client-uploaded backup via true gRPC client
      * streaming; see `RestoreCatalogUnary` for the chunked-unary alternative.
      * </pre>
@@ -1567,6 +1621,17 @@ public final class EvitaManagementServiceGrpc {
 
     /**
      * <pre>
+     * Runs index and search analysis on samples using the catalog schema without creating a session.
+     * Match outcomes compare exact analyzed terms in the samples.
+     * </pre>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse traceAnalyzer(io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest request) throws io.grpc.StatusException {
+      return io.grpc.stub.ClientCalls.blockingV2UnaryCall(
+          getChannel(), getTraceAnalyzerMethod(), getCallOptions(), request);
+    }
+
+    /**
+     * <pre>
      * Procedure used to restore a catalog from a client-uploaded backup via true gRPC client
      * streaming; see `RestoreCatalogUnary` for the chunked-unary alternative.
      * </pre>
@@ -1859,6 +1924,17 @@ public final class EvitaManagementServiceGrpc {
 
     /**
      * <pre>
+     * Runs index and search analysis on samples using the catalog schema without creating a session.
+     * Match outcomes compare exact analyzed terms in the samples.
+     * </pre>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse traceAnalyzer(io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest request) {
+      return io.grpc.stub.ClientCalls.blockingUnaryCall(
+          getChannel(), getTraceAnalyzerMethod(), getCallOptions(), request);
+    }
+
+    /**
+     * <pre>
      * Procedure used to restore a catalog from a client-uploaded backup, one chunk per call (unary
      * version for gRPC/web, where true client streaming as in `RestoreCatalog` is unavailable).
      * </pre>
@@ -2147,6 +2223,18 @@ public final class EvitaManagementServiceGrpc {
 
     /**
      * <pre>
+     * Runs index and search analysis on samples using the catalog schema without creating a session.
+     * Match outcomes compare exact analyzed terms in the samples.
+     * </pre>
+     */
+    public com.google.common.util.concurrent.ListenableFuture<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse> traceAnalyzer(
+        io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest request) {
+      return io.grpc.stub.ClientCalls.futureUnaryCall(
+          getChannel().newCall(getTraceAnalyzerMethod(), getCallOptions()), request);
+    }
+
+    /**
+     * <pre>
      * Procedure used to restore a catalog from a client-uploaded backup, one chunk per call (unary
      * version for gRPC/web, where true client streaming as in `RestoreCatalog` is unavailable).
      * </pre>
@@ -2281,19 +2369,20 @@ public final class EvitaManagementServiceGrpc {
   private static final int METHODID_BROWSE_INDEXES = 7;
   private static final int METHODID_GET_INDEX_DETAIL = 8;
   private static final int METHODID_LIST_SCHEMA_CAPABILITY_USAGE = 9;
-  private static final int METHODID_RESTORE_CATALOG_UNARY = 10;
-  private static final int METHODID_RESTORE_CATALOG_FROM_SERVER_FILE = 11;
-  private static final int METHODID_RESTORE_CATALOG_TO_VERSION = 12;
-  private static final int METHODID_LIST_TASK_STATUSES = 13;
-  private static final int METHODID_GET_TASK_STATUS = 14;
-  private static final int METHODID_GET_TASK_STATUSES = 15;
-  private static final int METHODID_CANCEL_TASK = 16;
-  private static final int METHODID_LIST_FILES_TO_FETCH = 17;
-  private static final int METHODID_GET_FILE_TO_FETCH = 18;
-  private static final int METHODID_FETCH_FILE = 19;
-  private static final int METHODID_DELETE_FILE = 20;
-  private static final int METHODID_LIST_RESERVED_KEYWORDS = 21;
-  private static final int METHODID_RESTORE_CATALOG = 22;
+  private static final int METHODID_TRACE_ANALYZER = 10;
+  private static final int METHODID_RESTORE_CATALOG_UNARY = 11;
+  private static final int METHODID_RESTORE_CATALOG_FROM_SERVER_FILE = 12;
+  private static final int METHODID_RESTORE_CATALOG_TO_VERSION = 13;
+  private static final int METHODID_LIST_TASK_STATUSES = 14;
+  private static final int METHODID_GET_TASK_STATUS = 15;
+  private static final int METHODID_GET_TASK_STATUSES = 16;
+  private static final int METHODID_CANCEL_TASK = 17;
+  private static final int METHODID_LIST_FILES_TO_FETCH = 18;
+  private static final int METHODID_GET_FILE_TO_FETCH = 19;
+  private static final int METHODID_FETCH_FILE = 20;
+  private static final int METHODID_DELETE_FILE = 21;
+  private static final int METHODID_LIST_RESERVED_KEYWORDS = 22;
+  private static final int METHODID_RESTORE_CATALOG = 23;
 
   private static final class MethodHandlers<Req, Resp> implements
       io.grpc.stub.ServerCalls.UnaryMethod<Req, Resp>,
@@ -2351,6 +2440,10 @@ public final class EvitaManagementServiceGrpc {
         case METHODID_LIST_SCHEMA_CAPABILITY_USAGE:
           serviceImpl.listSchemaCapabilityUsage((io.evitadb.externalApi.grpc.generated.GrpcSchemaCapabilityUsageRequest) request,
               (io.grpc.stub.StreamObserver<io.evitadb.externalApi.grpc.generated.GrpcSchemaCapabilityUsageResponse>) responseObserver);
+          break;
+        case METHODID_TRACE_ANALYZER:
+          serviceImpl.traceAnalyzer((io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest) request,
+              (io.grpc.stub.StreamObserver<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse>) responseObserver);
           break;
         case METHODID_RESTORE_CATALOG_UNARY:
           serviceImpl.restoreCatalogUnary((io.evitadb.externalApi.grpc.generated.GrpcRestoreCatalogUnaryRequest) request,
@@ -2491,6 +2584,13 @@ public final class EvitaManagementServiceGrpc {
               io.evitadb.externalApi.grpc.generated.GrpcSchemaCapabilityUsageRequest,
               io.evitadb.externalApi.grpc.generated.GrpcSchemaCapabilityUsageResponse>(
                 service, METHODID_LIST_SCHEMA_CAPABILITY_USAGE)))
+        .addMethod(
+          getTraceAnalyzerMethod(),
+          io.grpc.stub.ServerCalls.asyncUnaryCall(
+            new MethodHandlers<
+              io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest,
+              io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse>(
+                service, METHODID_TRACE_ANALYZER)))
         .addMethod(
           getRestoreCatalogMethod(),
           io.grpc.stub.ServerCalls.asyncClientStreamingCall(
@@ -2640,6 +2740,7 @@ public final class EvitaManagementServiceGrpc {
               .addMethod(getBrowseIndexesMethod())
               .addMethod(getGetIndexDetailMethod())
               .addMethod(getListSchemaCapabilityUsageMethod())
+              .addMethod(getTraceAnalyzerMethod())
               .addMethod(getRestoreCatalogMethod())
               .addMethod(getRestoreCatalogUnaryMethod())
               .addMethod(getRestoreCatalogFromServerFileMethod())

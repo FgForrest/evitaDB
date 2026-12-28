@@ -135,9 +135,9 @@
 		<java.driver.release>17</java.driver.release>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<slf4j.version>2.0.20</slf4j.version>
-		<logback.version>1.6.1</logback.version>
+		<logback.version>1.6.10</logback.version>
 		<kryo.version>5.7.1</kryo.version>
-		<jackson.version>2.23.0</jackson.version>
+		<jackson.version>2.23.1</jackson.version>
 		<jackson.annotations.version>2.23</jackson.annotations.version>
 		<snakeyaml.version>2.7</snakeyaml.version>
 		<roaringbitmap.version>1.6.29</roaringbitmap.version>
@@ -151,7 +151,7 @@
 			property so patch levels can never be mixed across them.
 		-->
 		<lucene.version>10.6.0</lucene.version>
-		<mockito.junit.version>5.23.0</mockito.junit.version>
+		<mockito.junit.version>5.25.0</mockito.junit.version>
 		<assertj.version>3.27.7</assertj.version>
 		<maven.compiler.version>3.16.0</maven.compiler.version>
 		<maven.toolchains.version>3.3.0</maven.toolchains.version>
@@ -822,7 +822,7 @@
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-surefire-plugin</artifactId>
-				<version>3.6.1</version>
+				<version>3.7.0</version>
 				<configuration>
 					<forkCount>1</forkCount>
 					<reuseForks>true</reuseForks>
@@ -1004,7 +1004,7 @@
 			<plugin>
 				<groupId>org.owasp</groupId>
 				<artifactId>dependency-check-maven</artifactId>
-				<version>13.0.0</version>
+				<version>13.1.0</version>
 				<configuration>
 					<format>ALL</format>
 					<failBuildOnCVSS>5</failBuildOnCVSS>
@@ -1084,7 +1084,7 @@
 			<plugin>
 				<groupId>org.owasp</groupId>
 				<artifactId>dependency-check-maven</artifactId>
-				<version>13.0.0</version>
+				<version>13.1.0</version>
 			</plugin>
 		</plugins>
 	</reporting>

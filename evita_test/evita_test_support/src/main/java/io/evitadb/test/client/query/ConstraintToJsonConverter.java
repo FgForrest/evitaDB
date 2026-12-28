@@ -40,6 +40,8 @@ import io.evitadb.api.query.descriptor.ConstraintDescriptor;
 import io.evitadb.api.query.descriptor.ConstraintDomain;
 import io.evitadb.api.query.descriptor.ConstraintType;
 import io.evitadb.api.query.descriptor.ConstraintValueStructure;
+import io.evitadb.api.query.filter.AssociatedDataIn;
+import io.evitadb.api.query.filter.AttributeIn;
 import io.evitadb.api.query.filter.Or;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.exception.GenericEvitaInternalError;
@@ -75,6 +77,9 @@ public abstract class ConstraintToJsonConverter {
 
 	@Nonnull private final Predicate<Class<? extends Constraint<?>>> constraintPredicate;
 
+	/** Whether default options may take the Boolean form accepted by REST. */
+	private final boolean writeEmptyOptionalContainersAsBoolean;
+
 	@Nonnull private final JsonNodeFactory jsonNodeFactory;
 	@Nonnull private final ObjectJsonSerializer objectJsonSerializer;
 	@Nonnull private final ConstraintKeyBuilder constraintKeyBuilder;
@@ -94,10 +99,35 @@ public abstract class ConstraintToJsonConverter {
 		this(catalogSchema, Functions.alwaysTrue(), additionalConverters);
 	}
 
+	/**
+	 * Creates a converter that writes empty containers with optional children as Boolean values.
+	 *
+	 * @param catalogSchema schema used to locate the data targeted by each constraint
+	 * @param constraintPredicate selects constraints accepted by this converter
+	 * @param additionalConverters converters for children of other constraint types
+	 */
 	protected ConstraintToJsonConverter(@Nonnull CatalogSchemaContract catalogSchema,
 	                                    @Nonnull Predicate<Class<? extends Constraint<?>>> constraintPredicate,
 	                                    @Nonnull Map<ConstraintType, AtomicReference<? extends ConstraintToJsonConverter>> additionalConverters) {
+		this(catalogSchema, constraintPredicate, additionalConverters, true);
+	}
+
+	/**
+	 * Creates a converter with the caller's preferred shape for omitted optional children.
+	 *
+	 * @param catalogSchema schema used to locate the data targeted by each constraint
+	 * @param constraintPredicate selects constraints accepted by this converter
+	 * @param additionalConverters converters for children of other constraint types
+	 * @param writeEmptyOptionalContainersAsBoolean whether to write Boolean true instead of an empty object
+	 */
+	protected ConstraintToJsonConverter(
+		@Nonnull CatalogSchemaContract catalogSchema,
+		@Nonnull Predicate<Class<? extends Constraint<?>>> constraintPredicate,
+		@Nonnull Map<ConstraintType, AtomicReference<? extends ConstraintToJsonConverter>> additionalConverters,
+		boolean writeEmptyOptionalContainersAsBoolean
+	) {
 		this.constraintPredicate = constraintPredicate;
+		this.writeEmptyOptionalContainersAsBoolean = writeEmptyOptionalContainersAsBoolean;
 
 		this.jsonNodeFactory = new JsonNodeFactory(true);
 		this.objectJsonSerializer = new ObjectJsonSerializer();
@@ -185,6 +215,7 @@ public abstract class ConstraintToJsonConverter {
 	/**
 	 * Tries to construct JSON from original constraint.
 	 *
+	 * @param convertContext data location used to resolve the constraint and its children
 	 * @param parsedConstraintDescriptor descriptor representing original constraint
 	 * @param constraint constraint to convert to JSON
 	 * @return constructed constraint
@@ -212,9 +243,10 @@ public abstract class ConstraintToJsonConverter {
 					creator.childParameters().getFirst()
 				)
 				.map(JsonConstraint::value)
-				// a container that is complete without children takes the boolean form the REST API accepts for it
-				.orElseGet(() -> ConstraintProcessingUtils.isContainerWithOptionalChildren(creator) ?
-					this.jsonNodeFactory.booleanNode(true) : this.jsonNodeFactory.objectNode());
+				.orElseGet(() -> this.writeEmptyOptionalContainersAsBoolean &&
+					ConstraintProcessingUtils.isContainerWithOptionalChildren(creator)
+					? this.jsonNodeFactory.booleanNode(true)
+					: this.jsonNodeFactory.objectNode());
 			case COMPLEX -> convertWrapperObjectStructure(
 				convertContext,
 				constraint,
@@ -255,6 +287,15 @@ public abstract class ConstraintToJsonConverter {
 			.map(this.objectJsonSerializer::serializeObject);
 	}
 
+	/**
+	 * Converts one creator child parameter, expanding multi-name fulltext selectors before resolving classifiers.
+	 *
+	 * @param convertContext current constraint's resolved data context
+	 * @param constraint source constraint whose children are read
+	 * @param parsedConstraintDescriptor descriptor defining the source constraint's parameter layout
+	 * @param parameterDescriptor child parameter and its domain, array and uniqueness rules
+	 * @return converted child container, absent when an optional child has no value
+	 */
 	@Nonnull
 	private Optional<JsonConstraint> convertChildParameter(@Nonnull ConstraintToJsonConvertContext convertContext,
 	                                                       @Nonnull Constraint<?> constraint,
@@ -312,7 +353,8 @@ public abstract class ConstraintToJsonConverter {
 			}
 
 			final Stream<? extends Constraint<?>> children = Arrays.stream((Object[]) parameterValue.get())
-				.map(it -> (Constraint<?>) it);
+				.map(it -> (Constraint<?>) it)
+				.flatMap(ConstraintToJsonConverter::splitTextSelector);
 
 			if (isChildrenUnique(parameterDescriptor)) {
 				// if unique children are needed, single wrapping container is expected from client, listing unique constraints
@@ -376,6 +418,24 @@ public abstract class ConstraintToJsonConverter {
 				.ifPresent(jsonConstraint -> wrapperContainer.putIfAbsent(jsonConstraint.key(), jsonConstraint.value()));
 			return Optional.of(new JsonConstraint(parameterDescriptor.name(), wrapperContainer));
 		}
+	}
+
+	/**
+	 * Expands multi-name Java selectors into one API key per classifier without changing the original query.
+	 * Wildcards retain their suffix creator and never call a singular classifier getter.
+	 *
+	 * @param constraint child constraint before descriptor/classifier resolution
+	 * @return the original constraint or its single-name selectors
+	 */
+	@Nonnull
+	private static Stream<? extends Constraint<?>> splitTextSelector(@Nonnull Constraint<?> constraint) {
+		if (constraint instanceof AttributeIn selector && !selector.isAllRequested()) {
+			return Arrays.stream(selector.getAttributeNames()).map(AttributeIn::new);
+		}
+		if (constraint instanceof AssociatedDataIn selector && !selector.isAllRequested()) {
+			return Arrays.stream(selector.getAssociatedDataNames()).map(AssociatedDataIn::new);
+		}
+		return Stream.of(constraint);
 	}
 
 	@Nonnull

@@ -72,7 +72,7 @@ Suppose you have catalogs `fashion` and `electronics`. evitaDB would expose the 
 with its own relevant [OpenAPI schema](https://swagger.io/specification/v3/):
 
 - `/rest/fashion` - a <Term>catalog API</Term> to query or update the actual data of the `fashion` catalog or its structure
-- `/rest/electronic` - a <Term>catalog API</Term> to query or update the actual data of the `electronic` catalog or its structure
+- `/rest/electronics` - a <Term>catalog API</Term> to query or update the actual data of the `electronics` catalog or its structure
 - `/rest/system` - the <Term>system API</Term> to manage evitaDB itself
 
 </Note>

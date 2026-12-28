@@ -302,6 +302,13 @@ final class EvitaSessionProxy implements InvocationHandler {
 		@Nonnull Method method,
 		@Nullable Object[] args
 	) {
+		if (ex.getTargetException() instanceof CompletionException closeFailure &&
+			("close".equals(method.getName()) || "closeWhen".equals(method.getName())) &&
+			this.evitaSession.isGoLiveCloseFailure(closeFailure)) {
+			// A try-with-resources close can run while the original go-live failure is unwinding.
+			// Keep the wrapper so Java can suppress the close failure without self-suppression.
+			return closeFailure;
+		}
 		final Throwable cause = unwrapException(ex);
 
 		// Dispatch based on exception type
@@ -683,8 +690,8 @@ final class EvitaSessionProxy implements InvocationHandler {
 			}
 			try {
 				final ClosingSequence closingSequence = this.closeLambda.get();
-				// if there's a closing sequence in place
-				if (closingSequence != null) {
+				// A reentrant close must see the refusal even when a drain has already deferred its own close.
+				if (closingSequence != null && !isReentrantGoLiveClose(method)) {
 					// wait for it to finish
 					if (closingSequence.awaitFinish(500, TimeUnit.MILLISECONDS)) {
 						// and then execute the call - it probably ends up with exception that session was closed
@@ -714,6 +721,17 @@ final class EvitaSessionProxy implements InvocationHandler {
 				}
 			}
 		}
+	}
+
+	/**
+	 * @param method the method invoked on the proxy
+	 * @return whether the refused go-live settlement owns this close call
+	 */
+	private boolean isReentrantGoLiveClose(@Nonnull Method method) {
+		return this.evitaSession.isGoLiveCloseOwner() && switch (method.getName()) {
+			case "close", "closeWhen", "closeNow", "closeNowWithProgress", "closeNowAfterFailure" -> true;
+			default -> false;
+		};
 	}
 
 	/**

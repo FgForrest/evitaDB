@@ -34,6 +34,7 @@ import io.evitadb.api.exception.FileForFetchNotFoundException;
 import io.evitadb.api.exception.ReadOnlyException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.observability.ReadinessState;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
 import io.evitadb.api.requestResponse.system.EngineSettings;
 import io.evitadb.api.requestResponse.system.SystemStatus;
 import io.evitadb.api.statistics.CatalogStatistics;
@@ -46,6 +47,8 @@ import io.evitadb.api.statistics.EntityCollectionStatistics;
 import io.evitadb.api.statistics.IndexBrowseCriteria;
 import io.evitadb.api.statistics.IndexBrowseResult;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics;
+import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
+import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.ElementKind;
 import io.evitadb.api.task.Task;
 import io.evitadb.api.task.TaskStatus;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
@@ -54,6 +57,7 @@ import io.evitadb.core.management.EvitaManagement;
 import io.evitadb.core.management.FileManagementService;
 import io.evitadb.dataType.ClassifierType;
 import io.evitadb.dataType.PaginatedList;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.externalApi.api.system.ProbesProvider;
 import io.evitadb.externalApi.api.system.ProbesProvider.ApiState;
@@ -69,6 +73,8 @@ import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.externalApi.grpc.generated.GrpcTaskStatusesResponse.Builder;
 import io.evitadb.externalApi.grpc.requestResponse.CatalogStatisticsConverter;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
+import io.evitadb.externalApi.grpc.requestResponse.schema.AnalyzerWalkthroughConverter;
+import io.evitadb.externalApi.grpc.services.interceptors.ServerSessionInterceptor;
 import io.evitadb.externalApi.grpc.utils.GrpcOutboundGate;
 import io.evitadb.externalApi.utils.RequestTimeoutUtil;
 import io.evitadb.externalApi.http.ExternalApiProvider;
@@ -78,6 +84,7 @@ import io.evitadb.externalApi.utils.ExternalApiTracingContext;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassifierUtils;
 import io.evitadb.utils.ClassifierUtils.Keyword;
+import io.evitadb.utils.VersionUtils.SemVer;
 import io.grpc.Metadata;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
@@ -92,6 +99,7 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
@@ -149,6 +157,23 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 	 * Returned for a catalog that could not report its collection inventory - an unusable one, in practice.
 	 */
 	private static final CollectionInfo[] EMPTY_COLLECTION_INVENTORY = new CollectionInfo[0];
+	/**
+	 * First client release that reads fulltext usage rows.
+	 */
+	private static final SemVer FULLTEXT_USAGE_CLIENT_VERSION = new SemVer(2027, 1);
+	/**
+	 * Element kinds that the Java client released in v2026.3.0 can convert.
+	 */
+	private static final Set<ElementKind> RELEASED_2026_3_ELEMENT_KINDS = EnumSet.of(
+		ElementKind.ATTRIBUTE, ElementKind.SORTABLE_COMPOUND, ElementKind.REFERENCE, ElementKind.ENTITY
+	);
+	/**
+	 * Capabilities that the Java client released in v2026.3.0 can convert.
+	 */
+	private static final Set<Capability> RELEASED_2026_3_CAPABILITIES = EnumSet.of(
+		Capability.FILTERABLE, Capability.SUBSTRING_ACCELERATED, Capability.SORTABLE, Capability.UNIQUE,
+		Capability.FACETED, Capability.INDEXED, Capability.BUCKETED, Capability.HIERARCHICAL, Capability.PRICED
+	);
 
 	/**
 	 * Size of a single chunk streamed by {@link #fetchFile(GrpcFetchFileRequest, StreamObserver)}.
@@ -202,6 +227,37 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 				log.error("Failed to delete temporary " + purpose + " file: {}", backupFilePath, e);
 			}
 		}
+	}
+
+	/**
+	 * Serves callers declaring a version older than 2027.1 only the element kinds and capabilities from v2026.3.0.
+	 * The released 2026.3 Java client throws `EvitaInvalidUsageException` while converting the entire listing
+	 * if any row contains an enum value it does not recognize.
+	 *
+	 * @param usages the complete listing from management
+	 * @param clientVersion the declared client version, or null if the caller sent no version
+	 * @return the supported rows in their original order, or the input list for 2027.1 and later or an absent version
+	 * @deprecated Remove this method, its constants and its call once no supported client is older than 2027.1.
+	 */
+	@Deprecated(since = "2027.1", forRemoval = true)
+	@Nonnull
+	static List<SchemaCapabilityUsageStatistics> filterCapabilityUsageForClient(
+		@Nonnull List<SchemaCapabilityUsageStatistics> usages,
+		@Nullable SemVer clientVersion
+	) {
+		if (clientVersion == null || clientVersion.compareTo(FULLTEXT_USAGE_CLIENT_VERSION) >= 0) {
+			return usages;
+		}
+
+		final List<SchemaCapabilityUsageStatistics> supportedUsages = new ArrayList<>(usages.size());
+		for (int i = 0; i < usages.size(); i++) {
+			final SchemaCapabilityUsageStatistics usage = usages.get(i);
+			if (RELEASED_2026_3_ELEMENT_KINDS.contains(usage.elementKind()) &&
+				RELEASED_2026_3_CAPABILITIES.contains(usage.capability())) {
+				supportedUsages.add(usage);
+			}
+		}
+		return supportedUsages;
 	}
 
 	/**
@@ -594,7 +650,8 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 
 	/**
 	 * Reports how often each schema capability of one owner was asked for by queries, against how often mutations had
-	 * to maintain it.
+	 * to maintain it. A client declaring a version older than 2027.1 does not receive the rows it cannot convert - see
+	 * {@link #filterCapabilityUsageForClient(List, SemVer)} - and a call declaring no version receives every row.
 	 *
 	 * @param request          names the catalog and the owner whose capabilities to report
 	 * @param responseObserver the observer for receiving the rows
@@ -605,12 +662,17 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 		GrpcSchemaCapabilityUsageRequest request,
 		StreamObserver<GrpcSchemaCapabilityUsageResponse> responseObserver
 	) {
+		// The request executor does not carry the interceptor's gRPC Context.
+		final SemVer clientVersion = ServerSessionInterceptor.getClientVersion().orElse(null);
 		executeWithClientContext(
 			() -> {
-				final List<SchemaCapabilityUsageStatistics> usages = this.management.listCapabilityUsage(
-					request.getCatalogName(),
-					// see `browseIndexes` above - unset selects what the catalog schema declares itself
-					request.hasEntityType() ? request.getEntityType().getValue() : null
+				final List<SchemaCapabilityUsageStatistics> usages = filterCapabilityUsageForClient(
+					this.management.listCapabilityUsage(
+						request.getCatalogName(),
+						// see `browseIndexes` above - unset selects what the catalog schema declares itself
+						request.hasEntityType() ? request.getEntityType().getValue() : null
+					),
+					clientVersion
 				);
 				final GrpcSchemaCapabilityUsageResponse.Builder builder =
 					GrpcSchemaCapabilityUsageResponse.newBuilder();
@@ -620,6 +682,40 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 					);
 				}
 				responseObserver.onNext(builder.build());
+				responseObserver.onCompleted();
+			},
+			this.evita.getRequestExecutor(),
+			responseObserver,
+			this.context
+		);
+	}
+
+	/**
+	 * Runs the session-free analyzer trace and sends the ordered result to the caller.
+	 *
+	 * @param request the catalog, analyzer, required locale and samples
+	 * @param responseObserver the observer receiving a walkthrough or a request error
+	 */
+	@Override
+	public void traceAnalyzer(
+		@Nonnull GrpcTraceAnalyzerRequest request,
+		@Nonnull StreamObserver<GrpcTraceAnalyzerResponse> responseObserver
+	) {
+		executeWithClientContext(
+			() -> {
+				if (!request.hasLocale()) {
+					throw new EvitaInvalidUsageException("Tracing an analyzer requires a locale.");
+				}
+				final AnalyzerWalkthrough walkthrough = this.management.traceAnalyzer(
+					request.getCatalogName(),
+					request.getAnalyzerName(),
+					EvitaDataTypesConverter.toLocale(request.getLocale()),
+					request.getIndexText(),
+					request.hasSearchText() ? request.getSearchText().getValue() : null
+				);
+				responseObserver.onNext(GrpcTraceAnalyzerResponse.newBuilder()
+					.setWalkthrough(AnalyzerWalkthroughConverter.toGrpcAnalyzerWalkthrough(walkthrough))
+					.build());
 				responseObserver.onCompleted();
 			},
 			this.evita.getRequestExecutor(),

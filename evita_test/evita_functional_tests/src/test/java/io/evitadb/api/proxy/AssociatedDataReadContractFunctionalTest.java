@@ -103,6 +103,8 @@ class AssociatedDataReadContractFunctionalTest {
 				.withoutGeneratedPrimaryKey()
 				.withLocale(Locale.ENGLISH, Locale.GERMAN)
 				.withAssociatedData(CAPACITY, Integer.class, AssociatedDataSchemaEditor::nullable)
+				.withAssociatedData("status", String.class, AssociatedDataSchemaEditor::nullable)
+				.withAssociatedData("fragile", Boolean.class, AssociatedDataSchemaEditor::nullable)
 				.withAssociatedData(VOLUME, Long.class, AssociatedDataSchemaEditor::nullable)
 				.withAssociatedData(NOTES, String[].class, AssociatedDataSchemaEditor::nullable)
 				.withAssociatedData(DIMENSION, Dimension.class, AssociatedDataSchemaEditor::nullable)
@@ -112,6 +114,8 @@ class AssociatedDataReadContractFunctionalTest {
 				.updateVia(session);
 			session.createNewEntity(Entities.PRODUCT, FILLED_PRODUCT)
 				.setAssociatedData(CAPACITY, 4)
+				.setAssociatedData("status", Status.AVAILABLE.name())
+				.setAssociatedData("fragile", true)
 				.setAssociatedData(VOLUME, 8L)
 				.setAssociatedData(NOTES, new String[]{"fragile", "heavy"})
 				.setAssociatedData(DIMENSION, new Dimension("width", 10))
@@ -176,6 +180,46 @@ class AssociatedDataReadContractFunctionalTest {
 			assertEquals(Optional.of(new Dimension("width", 10)), product.getDimensionIfPresent());
 		}
 
+		/**
+		 * Interface methods and records read the enum stored by name.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Reads the stored enum in plain and optional form")
+		@UseDataSet(DATA_SET)
+		void shouldReadEnumWhenAssociatedDataStoresItsName(@Nonnull EvitaSessionContract session) {
+			final AssociatedDataContract product = fetch(
+				session, AssociatedDataContract.class, FILLED_PRODUCT, associatedDataContentAll()
+			);
+			final AssociatedDataRecord record = fetch(
+				session, AssociatedDataRecord.class, FILLED_PRODUCT, associatedDataContentAll()
+			);
+			assertAll(
+				() -> assertEquals(Status.AVAILABLE, product.getStatus()),
+				() -> assertEquals(Optional.of(Status.AVAILABLE), product.getStatusIfPresent()),
+				() -> assertEquals(Status.AVAILABLE, record.status())
+			);
+		}
+
+		/**
+		 * The requested numeric type may differ from the stored type.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Converts numbers to the requested type")
+		@UseDataSet(DATA_SET)
+		void shouldConvertNumberWhenAssociatedDataHasAnotherNumericType(@Nonnull EvitaSessionContract session) {
+			final AssociatedDataContract product = fetch(
+				session, AssociatedDataContract.class, FILLED_PRODUCT, associatedDataContentAll()
+			);
+			assertAll(
+				() -> assertEquals(4L, product.getCapacityAsLong()),
+				() -> assertEquals(OptionalLong.of(4L), product.getCapacityAsOptionalLong())
+			);
+		}
+
 	}
 
 	@Nested
@@ -208,6 +252,30 @@ class AssociatedDataReadContractFunctionalTest {
 			assertEquals(List.of(), product.getManualsAsList());
 		}
 
+		/**
+		 * A primitive boolean can represent a missing value as false.
+		 *
+		 * @param session the session to read in
+		 */
+		@Test
+		@DisplayName("Returns false for a primitive boolean with no value")
+		@UseDataSet(DATA_SET)
+		void shouldReturnFalseWhenBooleanAssociatedDataIsMissing(@Nonnull EvitaSessionContract session) {
+			assertAll(
+				() -> assertFalse(fetch(session, AssociatedDataContract.class, FILLED_PRODUCT).isFragile()),
+				() -> assertFalse(
+					fetch(session, AssociatedDataContract.class, BLANK_PRODUCT, associatedDataContentAll()).isFragile()
+				),
+				() -> assertTrue(
+					fetch(session, AssociatedDataContract.class, FILLED_PRODUCT, associatedDataContentAll()).isFragile()
+				),
+				() -> assertFalse(fetch(session, FragilityRecord.class, FILLED_PRODUCT).fragile()),
+				() -> assertFalse(
+					fetch(session, FragilityRecord.class, BLANK_PRODUCT, associatedDataContentAll()).fragile()
+				)
+			);
+		}
+
 	}
 
 	@Nested
@@ -228,7 +296,12 @@ class AssociatedDataReadContractFunctionalTest {
 			final AssociatedDataContract product = fetch(session, AssociatedDataContract.class, FILLED_PRODUCT);
 
 			assertThrows(ContextMissingException.class, product::getNotesAsListOrThrow);
-			assertThrows(ContextMissingException.class, product::getNotesAsSetOrThrow);
+			assertAll(
+				() -> assertThrows(ContextMissingException.class, product::getNotesAsSetOrThrow),
+				() -> assertThrows(ContextMissingException.class, product::getCapacityIfPresentOrThrow),
+				() -> assertThrows(ContextMissingException.class, product::getNotesIfPresentOrThrow),
+				() -> assertThrows(ContextMissingException.class, product::isFragileOrThrow)
+			);
 			assertThrows(ContextMissingException.class, product::getWarrantyOrThrow);
 			assertThrows(ContextMissingException.class, () -> product.getWarrantyOrThrow(Locale.ENGLISH));
 		}
@@ -254,6 +327,11 @@ class AssociatedDataReadContractFunctionalTest {
 			assertEquals(Optional.empty(), product.getDimensionIfPresent());
 			assertNull(product.getWarranty());
 			assertEquals(Optional.empty(), product.getPackagingIfPresent());
+			assertAll(
+				() -> assertEquals(List.of(), product.getNotesAsCollection()),
+				() -> assertEquals(Set.of(), product.getNotesAsSet()),
+				() -> assertEquals(List.of(), product.getManualsAsList())
+			);
 		}
 
 	}
@@ -411,11 +489,47 @@ class AssociatedDataReadContractFunctionalTest {
 	) implements Serializable {
 	}
 
+	/** Availability stored in the associated data by name. */
+	public enum Status {
+		AVAILABLE
+	}
+
 	/**
 	 * Read contract with one method per documented return type.
 	 */
 	@EntityRef(Entities.PRODUCT)
 	public interface AssociatedDataContract extends Serializable {
+		/** @return the availability status */
+		@AssociatedDataRef("status")
+		@Nullable Status getStatus();
+
+		/** @return the availability status, if available */
+		@AssociatedDataRef("status")
+		@Nonnull Optional<Status> getStatusIfPresent();
+
+		/** @return the capacity as a long */
+		@AssociatedDataRef(CAPACITY)
+		@Nullable Long getCapacityAsLong();
+
+		/** @return the capacity as an optional long */
+		@AssociatedDataRef(CAPACITY)
+		@Nonnull OptionalLong getCapacityAsOptionalLong();
+
+		/** @return whether the product is fragile */
+		@AssociatedDataRef("fragile")
+		boolean isFragile();
+
+		/**
+		 * @return whether the product is fragile
+		 * @throws ContextMissingException when the associated data were not fetched
+		 */
+		@AssociatedDataRef("fragile")
+		boolean isFragileOrThrow() throws ContextMissingException;
+
+		/** @return the notes as a set */
+		@AssociatedDataRef(NOTES)
+		@Nonnull Set<String> getNotesAsSet();
+
 
 		/**
 		 * Reads the capacity.
@@ -668,6 +782,7 @@ class AssociatedDataReadContractFunctionalTest {
 	 * @param manualsAsList     localized array associated data as a list
 	 * @param manualsAsSet      localized array associated data as a set
 	 * @param packaging         localized complex object
+	 * @param status            availability status
 	 */
 	@EntityRef(Entities.PRODUCT)
 	public record AssociatedDataRecord(
@@ -677,8 +792,18 @@ class AssociatedDataReadContractFunctionalTest {
 		@AssociatedDataRef(MANUALS) @Nullable String[] manuals,
 		@AssociatedDataRef(MANUALS) @Nonnull List<String> manualsAsList,
 		@AssociatedDataRef(MANUALS) @Nonnull Set<String> manualsAsSet,
-		@AssociatedDataRef(PACKAGING) @Nullable Dimension packaging
+		@AssociatedDataRef(PACKAGING) @Nullable Dimension packaging,
+		@AssociatedDataRef("status") @Nullable Status status
 	) implements Serializable {
+	}
+
+	/**
+	 * Projects associated data as a primitive boolean.
+	 *
+	 * @param fragile whether the product is fragile
+	 */
+	@EntityRef(Entities.PRODUCT)
+	public record FragilityRecord(@AssociatedDataRef("fragile") boolean fragile) implements Serializable {
 	}
 
 	/**

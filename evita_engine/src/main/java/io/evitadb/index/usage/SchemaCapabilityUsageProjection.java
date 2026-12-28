@@ -65,8 +65,7 @@ public final class SchemaCapabilityUsageProjection {
 	 * other, not scattered by a hash. The element's own name therefore ranks before the capability, and the container
 	 * before both, so a reference's attributes arrive grouped under it.
 	 *
-	 * The kind participates only as a tiebreaker between an attribute and a sortable compound sharing a name, which is
-	 * the one collision the fields above cannot resolve.
+	 * The kind orders attributes, sortable compounds and associated data that share a name.
 	 *
 	 * The rows describing an element that *is* a container - a reference's own `INDEXED` and `FACETED` - are grouped
 	 * by {@link #groupingContainer} rather than by their own null container, and ranked ahead of the rows inside that
@@ -110,7 +109,7 @@ public final class SchemaCapabilityUsageProjection {
 		// no `default` branch on purpose: a future element kind must fail to compile here rather than sort arbitrarily
 		return switch (row.elementKind()) {
 			case REFERENCE, ENTITY -> 0;
-			case ATTRIBUTE, SORTABLE_COMPOUND -> 1;
+			case ATTRIBUTE, SORTABLE_COMPOUND, ASSOCIATED_DATA -> 1;
 		};
 	}
 

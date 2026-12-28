@@ -33,6 +33,7 @@ import io.evitadb.api.query.filter.FilterGroupBy;
 import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.order.OrderGroupBy;
 import io.evitadb.api.query.parser.EnumWrapper;
+import io.evitadb.api.query.parser.Value;
 import io.evitadb.api.query.parser.exception.EvitaSyntaxException;
 import io.evitadb.api.query.parser.grammar.EvitaQLParser.*;
 import io.evitadb.api.query.parser.grammar.EvitaQLVisitor;
@@ -2239,6 +2240,88 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	@Override
 	public RequireConstraint visitQueryTelemetryPlanConstraint(QueryTelemetryPlanConstraintContext ctx) {
 		return parse(ctx, QueryConstraints::plan);
+	}
+
+	/**
+	 * Parses a request for the text-matching record with optional listing requirements.
+	 *
+	 * @param ctx parsed text-matching clause
+	 * @return the text-matching telemetry part
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitQueryTelemetryTextMatchingConstraint(
+		@Nonnull QueryTelemetryTextMatchingConstraintContext ctx
+	) {
+		return parse(
+			ctx,
+			() -> ctx.args == null ?
+				QueryConstraints.textMatching() :
+				QueryConstraints.textMatching(
+					ctx.args.requirements.stream()
+						.map(c -> visitChildConstraint(c, QueryTelemetryTextMatchingRequireConstraint.class))
+						.toArray(QueryTelemetryTextMatchingRequireConstraint[]::new)
+				)
+		);
+	}
+
+	/**
+	 * Parses the listing limit from an integer value or a bound parameter.
+	 *
+	 * @param ctx parsed listing option
+	 * @return the listing option, or null when the value is null
+	 */
+	@Nullable
+	@Override
+	public RequireConstraint visitQueryTelemetryExpandedTermsConstraint(
+		@Nonnull QueryTelemetryExpandedTermsConstraintContext ctx
+	) {
+		return parse(
+			ctx,
+			() -> QueryConstraints.expandedTerms(
+				ctx.args == null ? null : ctx.args.value.accept(this.intValueTokenVisitor).asInt()
+			)
+		);
+	}
+
+	/**
+	 * Parses a request for the ranking record.
+	 *
+	 * @param ctx parsed ranking clause
+	 * @return the ranking telemetry part
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitQueryTelemetryTextRankingConstraint(
+		@Nonnull QueryTelemetryTextRankingConstraintContext ctx
+	) {
+		return parse(ctx, QueryConstraints::textRanking);
+	}
+
+	/**
+	 * Parses the signed keys named for explanation, preserving argument order and duplicates.
+	 *
+	 * @param ctx parsed explanation clause
+	 * @return the explanation telemetry part, or null for a single undefined binding
+	 */
+	@Nullable
+	@Override
+	public RequireConstraint visitQueryTelemetryExplainMissingPrimaryKeysConstraint(
+		@Nonnull QueryTelemetryExplainMissingPrimaryKeysConstraintContext ctx
+	) {
+		return parse(
+			ctx,
+			() -> {
+				if (ctx.args == null) {
+					return QueryConstraints.explainMissingPrimaryKeys();
+				}
+				final Value values = ctx.args.values.accept(this.intValueTokenVisitor);
+				final Integer[] arguments = values.asIntegerArray();
+				return values.isSingleVariadicArgument() ?
+					QueryConstraints.explainMissingPrimaryKeys(arguments[0]) :
+					QueryConstraints.explainMissingPrimaryKeys(arguments);
+			}
+		);
 	}
 
 	/**

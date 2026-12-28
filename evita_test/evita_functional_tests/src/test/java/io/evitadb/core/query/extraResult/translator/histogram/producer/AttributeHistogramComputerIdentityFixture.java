@@ -23,6 +23,8 @@
 
 package io.evitadb.core.query.extraResult.translator.histogram.producer;
 
+import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
+import io.evitadb.api.requestResponse.schema.FulltextAnalyzerSchemaContract;
 import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
@@ -110,7 +112,9 @@ public class AttributeHistogramComputerIdentityFixture implements IdentityFixtur
 	) {
 		final AttributeSchema schema = AttributeSchema._internalBuild(
 			"amount", null, null, Map.of(), Set.of(), Map.of(), null, Set.of(), false, false, false,
-			type, null, places, ConflictResolutionOverride.INHERITED, null
+			type, null, places, ConflictResolutionOverride.INHERITED, null,
+			FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+			AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 		);
 		return new AttributeHistogramComputer(name, filter, buckets, behavior,
 			new AttributeHistogramProducer.AttributeHistogramRequest(

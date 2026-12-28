@@ -640,6 +640,22 @@ public class ResponseConverter {
 		if (grpcQueryTelemetry.hasPlan()) {
 			result.recordPlan(restorePlan(grpcQueryTelemetry.getPlan()));
 		}
+		// restore the measured record so the driver sees the same text preparation as an embedded caller
+		if (grpcQueryTelemetry.hasTextMatching()) {
+			result.recordTextMatching(
+				TextMatchingExplanationConverter.toTextMatchingExplanation(grpcQueryTelemetry.getTextMatching())
+			);
+		}
+		// Restore ranking on the same step that reported the executed sort.
+		if (grpcQueryTelemetry.hasRanking()) {
+			result.recordRanking(RankingExplanationConverter.toRankingExplanation(grpcQueryTelemetry.getRanking()));
+		}
+		// present only when the query names primary keys to explain, and then only on the root step
+		if (grpcQueryTelemetry.hasExplainedEntities()) {
+			result.recordExplainedEntities(
+				EntityExplanationConverter.toEntityExplanation(grpcQueryTelemetry.getExplainedEntities())
+			);
+		}
 		return result;
 	}
 

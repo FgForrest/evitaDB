@@ -149,6 +149,7 @@ class LongRunningCatalogIndexTest implements TimeBoundedTestSupport {
 		final GlobalAttributeSchemaContract schema = mock(GlobalAttributeSchemaContract.class);
 		when(schema.getName()).thenReturn(attributeName);
 		doReturn(type).when(schema).getType();
+		doReturn(type).when(schema).getPlainType();
 		when(schema.isLocalized()).thenReturn(false);
 		when(schema.isUniqueGloballyWithinLocaleInScope(Scope.LIVE)).thenReturn(false);
 		return schema;

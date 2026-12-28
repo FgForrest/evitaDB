@@ -23,6 +23,7 @@
 
 package io.evitadb.api.requestResponse.schema.dto;
 
+import java.math.BigDecimal;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
 import io.evitadb.api.requestResponse.schema.CatalogEvolutionMode;
@@ -74,8 +75,11 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import static java.math.BigDecimal.valueOf;
+import static io.evitadb.api.requestResponse.schema.ReferenceSchemaContract.DEFAULT_SEARCHABLE_THROUGH_WEIGHT;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.REFERENCE;
 
@@ -118,7 +122,8 @@ class ReflectedReferenceSchemaTest {
 			Collections.emptyMap(),
 			Collections.emptyMap(),
 			Collections.emptyMap(),
-			ConflictResolutionOverride.INHERITED
+			ConflictResolutionOverride.INHERITED,
+			null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 		);
 	}
 
@@ -155,7 +160,8 @@ class ReflectedReferenceSchemaTest {
 			Map.of(Scope.LIVE, bucketedPartiallyExpr),
 			Collections.emptyMap(),
 			Collections.emptyMap(),
-			ConflictResolutionOverride.INHERITED
+			ConflictResolutionOverride.INHERITED,
+			null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 		);
 	}
 
@@ -190,7 +196,8 @@ class ReflectedReferenceSchemaTest {
 			Collections.emptyMap(),
 			attributes,
 			Collections.emptyMap(),
-			ConflictResolutionOverride.INHERITED
+			ConflictResolutionOverride.INHERITED,
+			null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 		);
 	}
 
@@ -267,7 +274,8 @@ class ReflectedReferenceSchemaTest {
 				"Category", Map.of(), true, group.getName(), Map.of(), true,
 				indexed, ReferenceSchema.defaultIndexedComponents(indexed), Set.of(Scope.LIVE),
 				Map.of(Scope.LIVE, sourceExpression), Map.of(), Map.of(), Map.of(), Map.of(),
-				ConflictResolutionOverride.INHERITED
+				ConflictResolutionOverride.INHERITED,
+				null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 			final ReflectedReferenceSchema inherited = createFullyInheritingReflectedReference(Map.of());
 			final Expression localExpression = ExpressionFactory.parse("$reference.referencedEntity.pk == 2");
@@ -362,7 +370,8 @@ class ReflectedReferenceSchemaTest {
 				complete ? Set.of(Scope.LIVE) : Set.of(), Map.of(), Map.of(), Map.of(),
 				Map.of("included", createAttribute("included", String.class),
 					"excluded", createAttribute("excluded", String.class)),
-				Map.of(), ConflictResolutionOverride.INHERITED
+				Map.of(), ConflictResolutionOverride.INHERITED,
+				null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 		}
 
@@ -632,7 +641,8 @@ class ReflectedReferenceSchemaTest {
 	) {
 		return ReflectedReferenceSchema._internalBuild(
 			name, null, null, sourceOwner, sourceReference, null, null, null, null, null, null, null,
-			Map.of(), Map.of(), AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT, excludedAttributes
+			Map.of(), Map.of(), AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT, excludedAttributes,
+			null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 		);
 	}
 
@@ -644,7 +654,8 @@ class ReflectedReferenceSchemaTest {
 		@DisplayName("should build minimal reflected reference schema")
 		void shouldBuildMinimalSchema() {
 			final ReflectedReferenceSchema schema = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertEquals("reflected", schema.getName());
@@ -682,7 +693,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT,
-				new String[]{"excluded"}
+				new String[]{"excluded"},
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertFalse(schema.isDescriptionInherited());
@@ -730,7 +742,8 @@ class ReflectedReferenceSchemaTest {
 				true,  // facetedInherited
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 				null,
-				null   // no reflected reference
+				null,  // no reflected reference
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertTrue(schema.isDescriptionInherited());
@@ -765,7 +778,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertTrue(schema.isDescriptionInherited());
@@ -790,7 +804,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertFalse(schema.isDescriptionInherited());
@@ -814,7 +829,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertTrue(schema.isCardinalityInherited());
@@ -836,7 +852,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertTrue(schema.isIndexedInherited());
@@ -860,7 +877,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertTrue(schema.isFacetedInherited());
@@ -883,7 +901,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertTrue(schema.isIndexedComponentsInherited());
@@ -898,7 +917,8 @@ class ReflectedReferenceSchemaTest {
 		@DisplayName("should throw when description inherited and no reflected reference")
 		void shouldThrowWhenDescriptionInheritedAndNoReflectedRef() {
 			final ReflectedReferenceSchema schema = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertTrue(schema.isDescriptionInherited());
@@ -909,7 +929,8 @@ class ReflectedReferenceSchemaTest {
 		@DisplayName("should throw when deprecation inherited and no reflected reference")
 		void shouldThrowWhenDeprecationInheritedAndNoReflectedRef() {
 			final ReflectedReferenceSchema schema = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertTrue(schema.isDeprecatedInherited());
@@ -920,7 +941,8 @@ class ReflectedReferenceSchemaTest {
 		@DisplayName("should throw when cardinality inherited and no reflected reference")
 		void shouldThrowWhenCardinalityInheritedAndNoReflectedRef() {
 			final ReflectedReferenceSchema schema = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertTrue(schema.isCardinalityInherited());
@@ -931,7 +953,8 @@ class ReflectedReferenceSchemaTest {
 		@DisplayName("should throw when group type accessed without reflected reference")
 		void shouldThrowWhenGroupTypeAccessedWithoutReflectedRef() {
 			final ReflectedReferenceSchema schema = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			// getReferencedGroupType always requires reflected reference
@@ -942,7 +965,8 @@ class ReflectedReferenceSchemaTest {
 		@DisplayName("should throw when indexed inherited and no reflected reference")
 		void shouldThrowWhenIndexedInheritedAndNoReflectedRef() {
 			final ReflectedReferenceSchema schema = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertTrue(schema.isIndexedInherited());
@@ -953,7 +977,8 @@ class ReflectedReferenceSchemaTest {
 		@DisplayName("should throw when faceted inherited and no reflected reference")
 		void shouldThrowWhenFacetedInheritedAndNoReflectedRef() {
 			final ReflectedReferenceSchema schema = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertTrue(schema.isFacetedInherited());
@@ -979,7 +1004,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT,
-				new String[]{}
+				new String[]{},
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertThrows(Exception.class, schema::getAttributes);
@@ -990,7 +1016,8 @@ class ReflectedReferenceSchemaTest {
 		void shouldNotThrowForAttributesWhenInheritOnlySpecifiedEmpty() {
 			// INHERIT_ONLY_SPECIFIED with empty filter effectively means no inheritance
 			final ReflectedReferenceSchema schema = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			// Should not throw because no attributes are actually inherited
@@ -1020,7 +1047,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReference();
@@ -1047,7 +1075,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReference();
@@ -1073,7 +1102,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReference();
@@ -1103,7 +1133,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReference();
@@ -1135,7 +1166,8 @@ class ReflectedReferenceSchemaTest {
 				Map.of("ownAttr", ownAttr),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT,
-				new String[]{}
+				new String[]{},
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReferenceWithAttributes(
@@ -1171,7 +1203,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				new String[]{"attrA"}
+				new String[]{"attrA"},
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReferenceWithAttributes(
@@ -1202,7 +1235,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT,
-				new String[]{"attrB"}
+				new String[]{"attrB"},
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReferenceWithAttributes(
@@ -1233,7 +1267,8 @@ class ReflectedReferenceSchemaTest {
 				Map.of("ownAttr", ownAttr),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT,
-				new String[]{}
+				new String[]{},
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReferenceWithAttributes(
@@ -1262,7 +1297,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReference();
@@ -1290,7 +1326,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT,
-				new String[]{}
+				new String[]{},
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReferenceWithAttributes(
@@ -1328,7 +1365,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertFalse(schema.isDescriptionInherited());
@@ -1343,7 +1381,8 @@ class ReflectedReferenceSchemaTest {
 		@DisplayName("should set description explicit when provided")
 		void shouldSetDescriptionExplicitWhenProvided() {
 			final ReflectedReferenceSchema schema = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertTrue(schema.isDescriptionInherited());
@@ -1372,7 +1411,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertFalse(schema.isCardinalityInherited());
@@ -1401,7 +1441,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertFalse(schema.isIndexedInherited());
@@ -1430,7 +1471,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertFalse(schema.isFacetedInherited());
@@ -1450,10 +1492,12 @@ class ReflectedReferenceSchemaTest {
 		@DisplayName("should be equal for same parameters")
 		void shouldBeEqualForSameParameters() {
 			final ReflectedReferenceSchema a = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 			final ReflectedReferenceSchema b = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertEquals(a, b);
@@ -1464,10 +1508,12 @@ class ReflectedReferenceSchemaTest {
 		@DisplayName("should not be equal when reflected reference name differs")
 		void shouldNotBeEqualWhenReflectedReferenceNameDiffers() {
 			final ReflectedReferenceSchema a = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 			final ReflectedReferenceSchema b = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "otherRef"
+				"reflected", "Brand", "otherRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertNotEquals(a, b);
@@ -1493,7 +1539,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			// schema with explicit description
@@ -1513,7 +1560,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertNotEquals(inherited, explicit);
@@ -1537,7 +1585,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 			final ReflectedReferenceSchema b = ReflectedReferenceSchema._internalBuild(
 				"reflected",
@@ -1554,7 +1603,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertNotEquals(a, b);
@@ -1625,7 +1675,9 @@ class ReflectedReferenceSchemaTest {
 				"deprecationNotice", "cardinalityInherited", "cardinality", "indexedInherited", "indexedInScopes",
 				"indexedComponentsInherited", "indexedComponentsInScopes", "facetedInherited", "facetedInScopes",
 				"facetedPartiallyInScopes", "bucketedInScopes", "bucketedPartiallyInScopes",
-				"attributesInheritanceBehavior", "attributeInheritanceFilter", "attributes", "sortableAttributeCompounds"
+				"attributesInheritanceBehavior", "attributeInheritanceFilter", "attributes",
+				"sortableAttributeCompounds",
+				"searchableThroughInScopes", "searchableThroughWeight"
 			);
 			final Set<String> derived = Set.of(
 				// the bound original and what is taken over from it
@@ -1654,6 +1706,29 @@ class ReflectedReferenceSchemaTest {
 		}
 	}
 
+	/** Composition belongs to the reflected reference's own definition, even before binding its original. */
+	@Test
+	@DisplayName("should compare the reflected reference's composition mode and ranking weight")
+	@Tag(FULLTEXT)
+	void shouldCompareCompositionDefinition() {
+		final ReflectedReferenceSchema baseline = ReflectedReferenceSchema._internalBuild(
+			"reflected", "Product", "productRef", null, DEFAULT_SEARCHABLE_THROUGH_WEIGHT
+		);
+		final ReflectedReferenceSchema same = ReflectedReferenceSchema._internalBuild(
+			"reflected", "Product", "productRef", null, DEFAULT_SEARCHABLE_THROUGH_WEIGHT
+		);
+		assertEquals(baseline, same);
+		assertEquals(baseline.hashCode(), same.hashCode());
+		assertNotEquals(baseline, ReflectedReferenceSchema._internalBuild(
+			"reflected", "Product", "productRef",
+			Map.of(Scope.LIVE, io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSITION),
+			DEFAULT_SEARCHABLE_THROUGH_WEIGHT
+		));
+		assertNotEquals(baseline, ReflectedReferenceSchema._internalBuild(
+			"reflected", "Product", "productRef", null, valueOf(0.75)
+		));
+	}
+
 	/**
 	 * Creates an unbound reflected reference to `Product.productRef` that inherits every property and every attribute
 	 * of the original reference and declares the given attributes itself.
@@ -1678,7 +1753,8 @@ class ReflectedReferenceSchemaTest {
 			declaredAttributes,
 			Collections.emptyMap(),
 			AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT,
-			null
+			null,
+			null, DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 		);
 	}
 
@@ -1743,7 +1819,8 @@ class ReflectedReferenceSchemaTest {
 		@DisplayName("should throw on withUpdatedReferencedGroupType")
 		void shouldThrowOnUpdatedReferencedGroupType() {
 			final ReflectedReferenceSchema schema = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			assertThrows(
@@ -1761,7 +1838,8 @@ class ReflectedReferenceSchemaTest {
 		@DisplayName("should report empty inherited attributes when no reflected reference")
 		void shouldReportEmptyInheritedAttributesWhenNoReflectedRef() {
 			final ReflectedReferenceSchema schema = ReflectedReferenceSchema._internalBuild(
-				"reflected", "Brand", "brandRef"
+				"reflected", "Brand", "brandRef",
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final Set<String> inherited = schema.getInheritedAttributes();
@@ -1785,7 +1863,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-				new String[]{"attrA"}
+				new String[]{"attrA"},
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReferenceWithAttributes(
@@ -1886,7 +1965,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				Collections.emptyMap(),
-				ConflictResolutionOverride.INHERITED
+				ConflictResolutionOverride.INHERITED,
+				null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			// Build reflected reference with facetedPartially in LIVE but NOT faceted
@@ -1915,7 +1995,8 @@ class ReflectedReferenceSchemaTest {
 				false, // facetedInherited = false
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 				null,
-				originalReference
+				originalReference,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final Object[] schemas = buildCatalogAndSchemas("Category", originalReference);
@@ -1963,7 +2044,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				Collections.emptyMap(),
-				ConflictResolutionOverride.INHERITED
+				ConflictResolutionOverride.INHERITED,
+				null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			// Build reflected reference with facetedInherited=true but different facetedPartially
@@ -1992,7 +2074,8 @@ class ReflectedReferenceSchemaTest {
 				true, // facetedInherited = true
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 				null,
-				originalReference
+				originalReference,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final Object[] schemas = buildCatalogAndSchemas("Category", originalReference);
@@ -2037,7 +2120,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				Collections.emptyMap(),
-				ConflictResolutionOverride.INHERITED
+				ConflictResolutionOverride.INHERITED,
+				null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			// Build reflected reference with facetedInherited=true but NO faceted scopes (differs from original)
@@ -2064,7 +2148,8 @@ class ReflectedReferenceSchemaTest {
 				true, // facetedInherited = true
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 				null,
-				originalReference
+				originalReference,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final Object[] schemas = buildCatalogAndSchemas("Category", originalReference);
@@ -2109,7 +2194,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				Collections.emptyMap(),
-				ConflictResolutionOverride.INHERITED
+				ConflictResolutionOverride.INHERITED,
+				null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			// Build reflected reference with indexedInherited=true but different indexed scopes
@@ -2139,7 +2225,8 @@ class ReflectedReferenceSchemaTest {
 				false,
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 				null,
-				originalReference
+				originalReference,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final Object[] schemas = buildCatalogAndSchemas("Category", originalReference);
@@ -2184,7 +2271,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				Collections.emptyMap(),
-				ConflictResolutionOverride.INHERITED
+				ConflictResolutionOverride.INHERITED,
+				null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			// Build reflected reference with indexedComponentsInherited=true but different components
@@ -2218,7 +2306,8 @@ class ReflectedReferenceSchemaTest {
 				false,
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 				null,
-				originalReference
+				originalReference,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final Object[] schemas = buildCatalogAndSchemas("Category", originalReference);
@@ -2270,7 +2359,8 @@ class ReflectedReferenceSchemaTest {
 				true,
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 				null,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReferenceWithBucketed();
@@ -2316,7 +2406,8 @@ class ReflectedReferenceSchemaTest {
 				true,
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 				null,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			final ReferenceSchema original = createOriginalReferenceWithBucketed();
@@ -2352,7 +2443,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 				null,
-				original
+				original,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			// bucketed is always explicit — null means empty, not inherited
@@ -2396,7 +2488,8 @@ class ReflectedReferenceSchemaTest {
 				Collections.emptyMap(),
 				Collections.emptyMap(),
 				Collections.emptyMap(),
-				ConflictResolutionOverride.INHERITED
+				ConflictResolutionOverride.INHERITED,
+				null, ReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			// Reflected reference: inherited indexed, explicit bucketed in LIVE
@@ -2426,7 +2519,8 @@ class ReflectedReferenceSchemaTest {
 				true,
 				AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
 				null,
-				null
+				null,
+				null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 			);
 
 			// withReferencedSchema resolves indexed from original (ARCHIVED only)
@@ -2471,7 +2565,8 @@ class ReflectedReferenceSchemaTest {
 					Collections.emptyMap(),
 					Collections.emptyMap(),
 					AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED,
-					null
+					null,
+					null, ReflectedReferenceSchema.DEFAULT_SEARCHABLE_THROUGH_WEIGHT
 				),
 				"Expected InvalidSchemaMutationException because bucketed LIVE scope has index type NONE"
 			);

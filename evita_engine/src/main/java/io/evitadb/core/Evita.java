@@ -113,6 +113,7 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.exception.ObsoleteStorageProtocolException;
 import io.evitadb.exception.StoredVersionNotSupportedException;
 import io.evitadb.function.Functions;
+import io.evitadb.index.fulltext.typo.FulltextTypoParameters;
 import io.evitadb.index.mutation.local.MissingHistogramValueBehavior;
 import io.evitadb.roaringbitmap.RoaringKernels;
 import io.evitadb.spi.store.catalog.shared.model.LogRecordReference;
@@ -226,6 +227,8 @@ public final class Evita implements EvitaContract {
 	 * Field contains the global - shared configuration for the entire Evita instance.
 	 */
 	@Getter private final EvitaConfiguration configuration;
+	/** Query-side fulltext policy mapped once from the API configuration. */
+	@Getter private final FulltextTypoParameters fulltextTypoParameters;
 	/**
 	 * What a write does when it must withdraw a reference-histogram value the index does not hold for the entity -
 	 * resolved once, when this instance starts, by {@link MissingHistogramValueBehavior#fromSystemProperty()}, and
@@ -491,6 +494,7 @@ public final class Evita implements EvitaContract {
 		}
 
 		this.configuration = configuration;
+		this.fulltextTypoParameters = new FulltextTypoParameters(configuration.fulltext());
 		this.onSessionCreationCallback = onSessionCreationCallback == null ?
 			Functions.noOpConsumer() : onSessionCreationCallback;
 		this.onSessionTerminationCallback = onSessionTerminationCallback == null ?
@@ -995,6 +999,20 @@ public final class Evita implements EvitaContract {
 		);
 	}
 
+	/**
+	 * Runs a catalog updater and reports its result after the requested close milestone.
+	 *
+	 * @param <T> the type of the updater's result
+	 * @param catalogName the catalog to update
+	 * @param updater logic to run in the update session
+	 * @param commitBehaviour the close milestone to observe
+	 * @param flags optional traits for the update session
+	 * @return a stage completing with the updater's value at the requested milestone. Outside warm-up a runtime
+	 * exception the updater throws is rethrown synchronously once the session has closed, while in warm-up the stage
+	 * fails with it after the close has flushed the updater's earlier changes. When the updater returns normally but
+	 * the close fails, for example because a go-live is refused during stream cleanup, the stage fails with that
+	 * failure.
+	 */
 	@Nonnull
 	@Override
 	public <T> CompletionStage<T> updateCatalogAsync(
@@ -1022,7 +1040,9 @@ public final class Evita implements EvitaContract {
 		// stays bound to its instance even when the updater takes the catalog live
 		final boolean warmingUp = createdSession.session().getCatalogState() == CatalogState.WARMING_UP;
 		try {
-			final T resultValue = createdSession.session().execute(updater);
+			final T resultValue = createdSession.session().execute(session -> {
+				return applyCatalogUpdater(session, updater);
+			});
 			// join the transaction future and return the result
 			return createdSession.commitProgress()
 			                     .on(commitBehaviour)
@@ -1045,10 +1065,24 @@ public final class Evita implements EvitaContract {
 				               throw new CompletionException(ex);
 			               });
 		} finally {
-			createdSession.session().closeNow(commitBehaviour);
+			createdSession.session().closeAfterUpdate(commitBehaviour);
 		}
 	}
 
+	/**
+	 * Runs a catalog updater and returns the progress of closing its session.
+	 *
+	 * Any `Throwable` the updater throws is caught rather than rethrown, and the returned progress reports it as
+	 * {@link EvitaInternalSessionContract#closeNowAfterFailure(CommitBehavior, Throwable)} describes - in warm-up only
+	 * once the close has flushed the updater's earlier changes. When the updater returns normally, a go-live refused
+	 * during the session's stream cleanup reaches the caller through that progress as well.
+	 *
+	 * @param catalogName the catalog to update
+	 * @param updater logic to run in the update session
+	 * @param commitBehaviour the milestone at which the session counts as closed
+	 * @param flags optional traits for the update session
+	 * @return progress for the update's commit milestones, which also reports a failed update
+	 */
 	@Nonnull
 	@Override
 	public CommitProgress updateCatalogAsync(
@@ -1075,13 +1109,49 @@ public final class Evita implements EvitaContract {
 		final CreatedSession createdSession = this.createSessionInternal(traits);
 		try {
 			final EvitaInternalSessionContract theSession = createdSession.session();
-			theSession.execute(updater);
+			theSession.execute(session -> {
+				applyCatalogUpdater(session, innerSession -> {
+					updater.accept(innerSession);
+					return null;
+				});
+			});
 			return createdSession.commitProgress();
 		} catch (Throwable ex) {
 			// in warm-up the returned progress fails only once the close has flushed the updater's earlier changes
 			return createdSession.session().closeNowAfterFailure(commitBehaviour, ex);
 		} finally {
-			createdSession.session().closeNow(commitBehaviour);
+			createdSession.session().closeAfterUpdate(commitBehaviour);
+		}
+	}
+
+	/**
+	 * Runs an updater before the proxy releases the active session call to a waiting registry drain. When the updater
+	 * throws, the failure is recorded on the engine session before it is rethrown, so a close the drain deferred until
+	 * this call unwinds can still report the updater's failure. The session keeps it only in warm-up - see
+	 * {@link EvitaSession#recordWarmUpUpdaterFailure(Throwable)}.
+	 *
+	 * @param <T> the type of the updater's result
+	 * @param session the underlying engine session passed to the updater
+	 * @param updater logic to run in the session
+	 * @return the updater's result
+	 * @throws GenericEvitaInternalError when the updater throws in a session that is not the engine session, with the
+	 *                                   updater's failure as its cause
+	 */
+	@Nullable
+	private static <T> T applyCatalogUpdater(
+		@Nonnull EvitaSessionContract session,
+		@Nonnull Function<EvitaSessionContract, T> updater
+	) {
+		try {
+			return updater.apply(session);
+		} catch (Throwable failure) {
+			if (!(session instanceof EvitaSession engineSession)) {
+				throw new GenericEvitaInternalError(
+					"Expected the underlying engine session for a catalog update.", failure
+				);
+			}
+			engineSession.recordWarmUpUpdaterFailure(failure);
+			throw failure;
 		}
 	}
 

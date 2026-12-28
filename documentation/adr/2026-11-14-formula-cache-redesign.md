@@ -1,7 +1,7 @@
 ---
 title: Reuse formula results by declared value identity, inject complete tuples at execution, and disable the owning cache on a verified mismatch
 date: 2026-11-14
-updated: 2026-12-15 16:24
+updated: 2026-12-17 12:10
 status: accepted
 kind: refactor
 issues: [37]
@@ -9,7 +9,22 @@ prs: [1963]
 areas: [evita_engine/src/main/java/io/evitadb/core/cache, evita_engine/src/main/java/io/evitadb/core/query, evita_engine/src/main/java/io/evitadb/index/hierarchy, evita_engine/src/main/java/io/evitadb/core/metric/event/cache, evita_api/src/main/java/io/evitadb/api/configuration, evita_external_api/evita_external_api_observability/src/main/java/io/evitadb/externalApi/observability/metric]
 supersedes: []
 superseded-by: []
-relates: [2026-08-28-index-lifetime-formula-memoization, 2026-08-04-query-telemetry-actionable-profile, 2026-08-24-price-histogram-per-accessor-granularity, 2026-09-15-non-collapsible-formula-marker, 2026-09-18-range-index-counting-kernel, 2026-10-08-scope-faithful-planning-and-facet-summary-parity, 2026-10-20-single-owner-partitions-as-registry-rows, 2026-10-20-structure-guards-yield-to-javadoc-and-runtime-failures, 2026-09-23-internal-member-annotation, 2026-05-06-reference-histogram-statistics, 2026-11-13-graphql-parsed-document-cache, 2026-12-08-price-sorting-by-admitting-filter-arm, 2026-12-14-empty-query-check-reads-no-data]
+relates: [
+  2026-08-28-index-lifetime-formula-memoization,
+  2026-08-04-query-telemetry-actionable-profile,
+  2026-08-24-price-histogram-per-accessor-granularity,
+  2026-09-15-non-collapsible-formula-marker,
+  2026-09-18-range-index-counting-kernel,
+  2026-10-08-scope-faithful-planning-and-facet-summary-parity,
+  2026-10-20-single-owner-partitions-as-registry-rows,
+  2026-10-20-structure-guards-yield-to-javadoc-and-runtime-failures,
+  2026-09-23-internal-member-annotation,
+  2026-05-06-reference-histogram-statistics,
+  2026-11-13-graphql-parsed-document-cache,
+  2026-12-08-price-sorting-by-admitting-filter-arm,
+  2026-12-14-empty-query-check-reads-no-data,
+  2026-08-24-fulltext-search-lucene-vs-inhouse,
+]
 ---
 
 # Formula results are reused by declared identity and verified at execution
@@ -404,6 +419,9 @@ range change detection and absent collection removals were reproduced and addres
 open cache findings.
 
 ## Related work
+
+- Fulltext formulas use instance-bound identities to preserve scoring inputs, with sibling cacheability
+  covered by the query-side regression. [Fulltext search in evitaDB](2026-08-24-fulltext-search-lucene-vs-inhouse/)
 
 - [Reference histogram statistics](2026-05-06-reference-histogram-statistics.md) — reference histogram accumulation
   also delegates to the cacheable attribute histogram computer; it uses the same complete identity and payload rules.

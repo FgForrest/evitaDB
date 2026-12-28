@@ -39,6 +39,7 @@ import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -79,6 +80,34 @@ class BuiltWithNormalizationOwnershipFunctionalTest implements EvitaTestSupport 
 		if (this.replayPaths != null) {
 			cleanupTestPaths(this.replayPaths);
 		}
+	}
+
+	/** A retained local NFD policy has no steps or adopted names to distinguish it from missing metadata. */
+	@Test
+	@DisplayName("Keeps local NFD keys after replacing their declaration with a global attribute and restarting")
+	void shouldKeepLocalOwnershipWhenPolicyHasNoSteps() {
+		this.paths = createTestPaths("EmptyLocalNormalization");
+		this.evita = new Evita(configuration(this.paths));
+		this.evita.defineCatalog(TEST_CATALOG).updateViaNewSession(this.evita);
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema("Owner").withoutGeneratedPrimaryKey()
+				.withAttribute("code", String.class, a -> a.filterable().nullable()).updateVia(session);
+			session.createNewEntity("Owner", 1).setAttribute("code", "ABC").upsertVia(session);
+			session.getCatalogSchema().openForWrite().withAttribute("code", String.class,
+				a -> a.filterable().nullable().normalized(lowercase())).updateVia(session);
+			session.goLiveAndClose();
+		});
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.updateEntitySchema(new ModifyEntitySchemaMutation("Owner",
+				new RemoveAttributeSchemaMutation("code"), new UseGlobalAttributeSchemaMutation("code")));
+		});
+		assertLookup("ABC", 1);
+		this.evita.close();
+		this.evita = new Evita(configuration(this.paths));
+		this.evita.waitUntilFullyInitialized();
+		assertFalse(owner().getNormalizationPolicy().globalAttributes().contains("code"));
+		assertLookup("ABC", 1);
+		assertLookup("abc");
 	}
 
 	/** Keeps the old chain for queries and old-value removals until an empty identity adopts its new owner. */

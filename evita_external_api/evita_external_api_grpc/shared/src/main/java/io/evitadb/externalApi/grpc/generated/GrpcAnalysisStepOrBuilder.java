@@ -109,4 +109,31 @@ io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue);
    */
   io.evitadb.externalApi.grpc.generated.GrpcEvitaValue getParametersOrThrow(
       java.lang.String key);
+
+  /**
+   * <pre>
+   * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+   * @return Whether the primitiveArrayParameters field is set.
+   */
+  boolean hasPrimitiveArrayParameters();
+  /**
+   * <pre>
+   * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+   * @return The primitiveArrayParameters.
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters getPrimitiveArrayParameters();
+  /**
+   * <pre>
+   * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParametersOrBuilder getPrimitiveArrayParametersOrBuilder();
 }

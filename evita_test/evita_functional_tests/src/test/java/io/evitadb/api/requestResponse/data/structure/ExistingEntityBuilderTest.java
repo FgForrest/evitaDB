@@ -553,11 +553,58 @@ class ExistingEntityBuilderTest extends AbstractBuilderTest {
 				ExistingEntityBuilderTest.this.initialEntity);
 			assertEquals(PriceInnerRecordHandling.NONE, updatedEntity.getPriceInnerRecordHandling());
 		}
+		/** Verifies removing a newly set price cancels its mutation and permits setting it again. */
+		@Test
+		@DisplayName("Can set a new price again after cancelling it")
+		void shouldSetPriceAgainWhenPendingPriceWasRemoved() {
+			final ExistingEntityBuilder builder = ExistingEntityBuilderTest.this.builder;
+			builder.setPrice(5, "vip", EUR, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true);
+			builder.removePrice(5, "vip", EUR);
+			assertTrue(builder.toMutation().isEmpty());
+			builder.setPrice(5, "vip", EUR, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true);
+			assertPrice(builder.toInstance(), 5, "vip", EUR, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true);
+		}
+
+		/** Verifies setting a stored price back to its original value cancels the removal. */
+		@Test
+		@DisplayName("Cancels a stored price removal when the same price is set again")
+		void shouldCancelRemovalWhenOriginalPriceIsSetAgain() {
+			final ExistingEntityBuilder builder = ExistingEntityBuilderTest.this.builder;
+			final PriceContract original = builder.getPrice(1, "basic", CZK).orElseThrow();
+			builder.removePrice(original.priceKey());
+			builder.setPrice(original);
+			assertTrue(builder.toMutation().isEmpty());
+			assertFalse(builder.getPrice(original.priceKey()).orElseThrow().differsFrom(original));
+		}
+
 	}
 
 	@Nested
 	@DisplayName("Reference management")
 	class ReferenceManagementTest {
+
+		/** Verifies that editing a raw entity can read representative attributes of assigned links. */
+		@Test
+		@DisplayName("Reads a changed representative attribute of an assigned link in a plain builder")
+		void shouldReadRepresentativeAttributeWhenReferenceHasAssignedKey() {
+			final EntitySchemaContract schema = new InternalEntitySchemaBuilder(CATALOG_SCHEMA, PRODUCT_SCHEMA)
+				.withReferenceToEntity(BRAND, BRAND, Cardinality.ZERO_OR_MORE_WITH_DUPLICATES,
+					ref -> ref.indexedForFilteringAndPartitioning()
+						.withAttribute(BRAND_PRIORITY, Long.class, attr -> attr.filterable().representative()))
+				.toInstance();
+			final Entity initial = (Entity) new InitialEntityBuilder(schema, 1)
+				.setOrUpdateReference(BRAND, 1, ref -> false, ref -> ref.setAttribute(BRAND_PRIORITY, 10L))
+				.toInstance();
+			final Reference stored = new Reference(1, (Reference) initial.getUnsafeReferencesArray()[0]);
+			final Entity raw = Entity._internalBuild(initial, 1, initial.version(), schema, null,
+				new References(schema, new ReferenceContract[] {stored}, Set.of(BRAND),
+					References.DEFAULT_CHUNK_TRANSFORMER),
+				null, null, null, null, initial.getScope(), false);
+			final ExistingEntityBuilder builder = new ExistingEntityBuilder(raw);
+			builder.setOrUpdateReference(BRAND, 1, ref -> true, ref -> ref.setAttribute(BRAND_PRIORITY, 11L));
+			final ReferenceContract changed = builder.getReference(stored.getReferenceKey()).orElseThrow();
+			assertEquals(11L, changed.getAttribute(BRAND_PRIORITY, Long.class));
+		}
 
 		@Test
 		@DisplayName("should define reference group")

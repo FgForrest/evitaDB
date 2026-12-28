@@ -990,4 +990,67 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
    * @return The conflictResolutionOverride.
    */
   io.evitadb.externalApi.grpc.generated.GrpcConflictResolutionOverride getConflictResolutionOverride();
+
+  /**
+   * <pre>
+   * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+   * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+   * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+   * @return Whether the searchableThroughInScopes field is set.
+   */
+  boolean hasSearchableThroughInScopes();
+  /**
+   * <pre>
+   * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+   * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+   * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+   * @return The searchableThroughInScopes.
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes getSearchableThroughInScopes();
+  /**
+   * <pre>
+   * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+   * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+   * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModesOrBuilder getSearchableThroughInScopesOrBuilder();
+
+  /**
+   * <pre>
+   * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+   * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+   * @return Whether the searchableThroughWeight field is set.
+   */
+  boolean hasSearchableThroughWeight();
+  /**
+   * <pre>
+   * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+   * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+   * @return The searchableThroughWeight.
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcBigDecimal getSearchableThroughWeight();
+  /**
+   * <pre>
+   * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+   * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcBigDecimalOrBuilder getSearchableThroughWeightOrBuilder();
 }

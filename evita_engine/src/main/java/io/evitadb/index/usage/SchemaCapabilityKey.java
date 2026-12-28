@@ -28,6 +28,7 @@ import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.ElementKind;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.index.fulltext.FulltextFieldKey;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -58,8 +59,9 @@ import java.util.Objects;
  *   means the entity itself owns the element; a reference name means that reference does. Attribute names are unique
  *   within their owner and not across owners, so `priority` on the entity and `priority` on `categories` are routinely
  *   both present.
- * - **{@link #elementKind()} distinguishes an attribute from a sortable compound of the same name.** Nothing else
- *   does - a compound has a container and a name exactly like an attribute.
+ * - **{@link #elementKind()} distinguishes an attribute, a sortable compound and associated data of the same name.**
+ *   Associated data is declared directly on the entity and pays only for its fulltext index, so the key refuses one
+ *   with a container or with a capability other than `SEARCHABLE`.
  *
  * Conflating either pair would pool a well-used capability's traffic with an unused one and produce the one failure
  * this whole surface exists to prevent: a flag reported as dead being dropped while a query still depends on it.
@@ -71,10 +73,9 @@ import java.util.Objects;
  * so no two of them can drift apart - the same reason the engine names indexes with
  * {@link io.evitadb.api.index.EntityIndexType} instead of mirroring it.
  *
- * @param elementKind   what kind of schema element this is - the only thing telling an attribute apart from a sortable
- *                      compound carrying the same name
+ * @param elementKind   what kind of schema element this is, distinguishing elements that share a name and container
  * @param containerName name of the reference the element is declared on, or null when the entity declares it directly
- * @param elementName   name of the attribute or sortable compound itself
+ * @param elementName   name of the schema element
  * @param capability    which of the element's flags this entry counts
  * @param scope         the scope whose indexes maintain the capability - `filterable()` may be declared for the live
  *                      data set and the archive independently, and so may be dropped from one and kept in the other
@@ -92,12 +93,26 @@ public record SchemaCapabilityKey(
 	/**
 	 * Rejects a half-described element at construction rather than letting it become a registry entry nobody can trace
 	 * back to a schema - only {@link #containerName()} is genuinely optional, and its absence carries meaning.
+	 *
+	 * @param elementKind kind of schema element named by the key
+	 * @param containerName name of the owning reference, or null for a directly declared element
+	 * @param elementName canonical name of the schema element
+	 * @param capability schema flag counted by this key
+	 * @param scope scope in which the flag is maintained
+	 * @throws GenericEvitaInternalError when associated data names a container or a capability other than
+	 *                                   `SEARCHABLE`
 	 */
 	public SchemaCapabilityKey {
 		Objects.requireNonNull(elementKind, "Element kind is mandatory.");
 		Objects.requireNonNull(elementName, "Element name is mandatory.");
 		Objects.requireNonNull(capability, "Capability is mandatory.");
 		Objects.requireNonNull(scope, "Scope is mandatory.");
+		if (elementKind == ElementKind.ASSOCIATED_DATA &&
+			(containerName != null || capability != Capability.SEARCHABLE)) {
+			throw new GenericEvitaInternalError(
+				"Associated data `" + elementName + "` must carry SEARCHABLE directly on the entity."
+			);
+		}
 	}
 
 	/**
@@ -135,6 +150,41 @@ public record SchemaCapabilityKey(
 	) {
 		Objects.requireNonNull(referenceName, "Reference name is mandatory for a reference attribute.");
 		return new SchemaCapabilityKey(ElementKind.ATTRIBUTE, referenceName, attributeName, capability, scope);
+	}
+
+	/**
+	 * Names the fulltext capability of an associated data item.
+	 *
+	 * @param associatedDataName name of the associated data item
+	 * @param scope scope whose fulltext index maintains it
+	 * @return the searchable associated data key
+	 */
+	@Nonnull
+	public static SchemaCapabilityKey searchableAssociatedData(
+		@Nonnull String associatedDataName,
+		@Nonnull Scope scope
+	) {
+		return new SchemaCapabilityKey(ElementKind.ASSOCIATED_DATA, null, associatedDataName, Capability.SEARCHABLE,
+			scope);
+	}
+
+	/**
+	 * Maps a fulltext field to the kind of element its `SEARCHABLE` row reports. The row does not split attributes by
+	 * owner - {@link #containerName()} says whether the entity or a reference declares one - so an entity attribute and
+	 * a reference attribute both map to {@link ElementKind#ATTRIBUTE}. The query side recording requests and the write
+	 * side reporting updates both map through here, so the two always count the same row.
+	 *
+	 * @param field fulltext field whose searchable capability is counted
+	 * @return {@link ElementKind#ATTRIBUTE} for an entity or reference attribute, {@link ElementKind#ASSOCIATED_DATA}
+	 * for associated data
+	 */
+	@Nonnull
+	public static ElementKind elementKindOf(@Nonnull FulltextFieldKey field) {
+		// no `default` branch on purpose: a new field kind becomes a compile error here and must pick its row
+		return switch (field.kind()) {
+			case ATTRIBUTE, REFERENCE_ATTRIBUTE -> ElementKind.ATTRIBUTE;
+			case ASSOCIATED_DATA -> ElementKind.ASSOCIATED_DATA;
+		};
 	}
 
 	/**
@@ -184,7 +234,7 @@ public record SchemaCapabilityKey(
 		switch (capability) {
 			case INDEXED, FACETED, BUCKETED -> {
 			}
-			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, HIERARCHICAL, PRICED ->
+			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, HIERARCHICAL, PRICED, SEARCHABLE ->
 				throw new GenericEvitaInternalError(
 					"Reference `" + referenceName + "` cannot carry capability " + capability + "."
 				);
@@ -215,7 +265,7 @@ public record SchemaCapabilityKey(
 		switch (capability) {
 			case HIERARCHICAL, PRICED -> {
 			}
-			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, INDEXED, FACETED, BUCKETED ->
+			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, INDEXED, FACETED, BUCKETED, SEARCHABLE ->
 				throw new GenericEvitaInternalError(
 					"Entity `" + entityType + "` cannot carry capability " + capability + " directly."
 				);

@@ -80,6 +80,701 @@ private static final long serialVersionUID = 0L;
             io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.class, io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.Builder.class);
   }
 
+  public interface PrimitiveArrayParametersOrBuilder extends
+      // @@protoc_insertion_point(interface_extends:io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters)
+      com.google.protobuf.MessageOrBuilder {
+
+    /**
+     * <pre>
+     * Keys in the parameters map.
+     * </pre>
+     *
+     * <code>repeated string names = 1;</code>
+     * @return A list containing the names.
+     */
+    java.util.List<java.lang.String>
+        getNamesList();
+    /**
+     * <pre>
+     * Keys in the parameters map.
+     * </pre>
+     *
+     * <code>repeated string names = 1;</code>
+     * @return The count of names.
+     */
+    int getNamesCount();
+    /**
+     * <pre>
+     * Keys in the parameters map.
+     * </pre>
+     *
+     * <code>repeated string names = 1;</code>
+     * @param index The index of the element to return.
+     * @return The names at the given index.
+     */
+    java.lang.String getNames(int index);
+    /**
+     * <pre>
+     * Keys in the parameters map.
+     * </pre>
+     *
+     * <code>repeated string names = 1;</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the names at the given index.
+     */
+    com.google.protobuf.ByteString
+        getNamesBytes(int index);
+  }
+  /**
+   * <pre>
+   * Parameter names whose Evita array value should decode to a primitive Java array.
+   * </pre>
+   *
+   * Protobuf type {@code io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters}
+   */
+  public static final class PrimitiveArrayParameters extends
+      com.google.protobuf.GeneratedMessageV3 implements
+      // @@protoc_insertion_point(message_implements:io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters)
+      PrimitiveArrayParametersOrBuilder {
+  private static final long serialVersionUID = 0L;
+    // Use PrimitiveArrayParameters.newBuilder() to construct.
+    private PrimitiveArrayParameters(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+      super(builder);
+    }
+    private PrimitiveArrayParameters() {
+      names_ =
+          com.google.protobuf.LazyStringArrayList.emptyList();
+    }
+
+    @java.lang.Override
+    @SuppressWarnings({"unused"})
+    protected java.lang.Object newInstance(
+        UnusedPrivateParameter unused) {
+      return new PrimitiveArrayParameters();
+    }
+
+    public static final com.google.protobuf.Descriptors.Descriptor
+        getDescriptor() {
+      return io.evitadb.externalApi.grpc.generated.GrpcEvitaDataTypes.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_PrimitiveArrayParameters_descriptor;
+    }
+
+    @java.lang.Override
+    protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+        internalGetFieldAccessorTable() {
+      return io.evitadb.externalApi.grpc.generated.GrpcEvitaDataTypes.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_PrimitiveArrayParameters_fieldAccessorTable
+          .ensureFieldAccessorsInitialized(
+              io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.class, io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.Builder.class);
+    }
+
+    public static final int NAMES_FIELD_NUMBER = 1;
+    @SuppressWarnings("serial")
+    private com.google.protobuf.LazyStringArrayList names_ =
+        com.google.protobuf.LazyStringArrayList.emptyList();
+    /**
+     * <pre>
+     * Keys in the parameters map.
+     * </pre>
+     *
+     * <code>repeated string names = 1;</code>
+     * @return A list containing the names.
+     */
+    public com.google.protobuf.ProtocolStringList
+        getNamesList() {
+      return names_;
+    }
+    /**
+     * <pre>
+     * Keys in the parameters map.
+     * </pre>
+     *
+     * <code>repeated string names = 1;</code>
+     * @return The count of names.
+     */
+    public int getNamesCount() {
+      return names_.size();
+    }
+    /**
+     * <pre>
+     * Keys in the parameters map.
+     * </pre>
+     *
+     * <code>repeated string names = 1;</code>
+     * @param index The index of the element to return.
+     * @return The names at the given index.
+     */
+    public java.lang.String getNames(int index) {
+      return names_.get(index);
+    }
+    /**
+     * <pre>
+     * Keys in the parameters map.
+     * </pre>
+     *
+     * <code>repeated string names = 1;</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the names at the given index.
+     */
+    public com.google.protobuf.ByteString
+        getNamesBytes(int index) {
+      return names_.getByteString(index);
+    }
+
+    private byte memoizedIsInitialized = -1;
+    @java.lang.Override
+    public final boolean isInitialized() {
+      byte isInitialized = memoizedIsInitialized;
+      if (isInitialized == 1) return true;
+      if (isInitialized == 0) return false;
+
+      memoizedIsInitialized = 1;
+      return true;
+    }
+
+    @java.lang.Override
+    public void writeTo(com.google.protobuf.CodedOutputStream output)
+                        throws java.io.IOException {
+      for (int i = 0; i < names_.size(); i++) {
+        com.google.protobuf.GeneratedMessageV3.writeString(output, 1, names_.getRaw(i));
+      }
+      getUnknownFields().writeTo(output);
+    }
+
+    @java.lang.Override
+    public int getSerializedSize() {
+      int size = memoizedSize;
+      if (size != -1) return size;
+
+      size = 0;
+      {
+        int dataSize = 0;
+        for (int i = 0; i < names_.size(); i++) {
+          dataSize += computeStringSizeNoTag(names_.getRaw(i));
+        }
+        size += dataSize;
+        size += 1 * getNamesList().size();
+      }
+      size += getUnknownFields().getSerializedSize();
+      memoizedSize = size;
+      return size;
+    }
+
+    @java.lang.Override
+    public boolean equals(final java.lang.Object obj) {
+      if (obj == this) {
+       return true;
+      }
+      if (!(obj instanceof io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters)) {
+        return super.equals(obj);
+      }
+      io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters other = (io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters) obj;
+
+      if (!getNamesList()
+          .equals(other.getNamesList())) return false;
+      if (!getUnknownFields().equals(other.getUnknownFields())) return false;
+      return true;
+    }
+
+    @java.lang.Override
+    public int hashCode() {
+      if (memoizedHashCode != 0) {
+        return memoizedHashCode;
+      }
+      int hash = 41;
+      hash = (19 * hash) + getDescriptor().hashCode();
+      if (getNamesCount() > 0) {
+        hash = (37 * hash) + NAMES_FIELD_NUMBER;
+        hash = (53 * hash) + getNamesList().hashCode();
+      }
+      hash = (29 * hash) + getUnknownFields().hashCode();
+      memoizedHashCode = hash;
+      return hash;
+    }
+
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters parseFrom(
+        java.nio.ByteBuffer data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters parseFrom(
+        java.nio.ByteBuffer data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters parseFrom(
+        com.google.protobuf.ByteString data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters parseFrom(
+        com.google.protobuf.ByteString data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters parseFrom(byte[] data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters parseFrom(
+        byte[] data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters parseFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters parseFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters parseDelimitedFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input);
+    }
+
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters parseDelimitedFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters parseFrom(
+        com.google.protobuf.CodedInputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters parseFrom(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    @java.lang.Override
+    public Builder newBuilderForType() { return newBuilder(); }
+    public static Builder newBuilder() {
+      return DEFAULT_INSTANCE.toBuilder();
+    }
+    public static Builder newBuilder(io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters prototype) {
+      return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
+    }
+    @java.lang.Override
+    public Builder toBuilder() {
+      return this == DEFAULT_INSTANCE
+          ? new Builder() : new Builder().mergeFrom(this);
+    }
+
+    @java.lang.Override
+    protected Builder newBuilderForType(
+        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+      Builder builder = new Builder(parent);
+      return builder;
+    }
+    /**
+     * <pre>
+     * Parameter names whose Evita array value should decode to a primitive Java array.
+     * </pre>
+     *
+     * Protobuf type {@code io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters}
+     */
+    public static final class Builder extends
+        com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
+        // @@protoc_insertion_point(builder_implements:io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters)
+        io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParametersOrBuilder {
+      public static final com.google.protobuf.Descriptors.Descriptor
+          getDescriptor() {
+        return io.evitadb.externalApi.grpc.generated.GrpcEvitaDataTypes.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_PrimitiveArrayParameters_descriptor;
+      }
+
+      @java.lang.Override
+      protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+          internalGetFieldAccessorTable() {
+        return io.evitadb.externalApi.grpc.generated.GrpcEvitaDataTypes.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_PrimitiveArrayParameters_fieldAccessorTable
+            .ensureFieldAccessorsInitialized(
+                io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.class, io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.Builder.class);
+      }
+
+      // Construct using io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.newBuilder()
+      private Builder() {
+
+      }
+
+      private Builder(
+          com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+        super(parent);
+
+      }
+      @java.lang.Override
+      public Builder clear() {
+        super.clear();
+        bitField0_ = 0;
+        names_ =
+            com.google.protobuf.LazyStringArrayList.emptyList();
+        return this;
+      }
+
+      @java.lang.Override
+      public com.google.protobuf.Descriptors.Descriptor
+          getDescriptorForType() {
+        return io.evitadb.externalApi.grpc.generated.GrpcEvitaDataTypes.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_PrimitiveArrayParameters_descriptor;
+      }
+
+      @java.lang.Override
+      public io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters getDefaultInstanceForType() {
+        return io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.getDefaultInstance();
+      }
+
+      @java.lang.Override
+      public io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters build() {
+        io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters result = buildPartial();
+        if (!result.isInitialized()) {
+          throw newUninitializedMessageException(result);
+        }
+        return result;
+      }
+
+      @java.lang.Override
+      public io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters buildPartial() {
+        io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters result = new io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters(this);
+        if (bitField0_ != 0) { buildPartial0(result); }
+        onBuilt();
+        return result;
+      }
+
+      private void buildPartial0(io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters result) {
+        int from_bitField0_ = bitField0_;
+        if (((from_bitField0_ & 0x00000001) != 0)) {
+          names_.makeImmutable();
+          result.names_ = names_;
+        }
+      }
+
+      @java.lang.Override
+      public Builder clone() {
+        return super.clone();
+      }
+      @java.lang.Override
+      public Builder setField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.setField(field, value);
+      }
+      @java.lang.Override
+      public Builder clearField(
+          com.google.protobuf.Descriptors.FieldDescriptor field) {
+        return super.clearField(field);
+      }
+      @java.lang.Override
+      public Builder clearOneof(
+          com.google.protobuf.Descriptors.OneofDescriptor oneof) {
+        return super.clearOneof(oneof);
+      }
+      @java.lang.Override
+      public Builder setRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          int index, java.lang.Object value) {
+        return super.setRepeatedField(field, index, value);
+      }
+      @java.lang.Override
+      public Builder addRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.addRepeatedField(field, value);
+      }
+      @java.lang.Override
+      public Builder mergeFrom(com.google.protobuf.Message other) {
+        if (other instanceof io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters) {
+          return mergeFrom((io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters)other);
+        } else {
+          super.mergeFrom(other);
+          return this;
+        }
+      }
+
+      public Builder mergeFrom(io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters other) {
+        if (other == io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.getDefaultInstance()) return this;
+        if (!other.names_.isEmpty()) {
+          if (names_.isEmpty()) {
+            names_ = other.names_;
+            bitField0_ |= 0x00000001;
+          } else {
+            ensureNamesIsMutable();
+            names_.addAll(other.names_);
+          }
+          onChanged();
+        }
+        this.mergeUnknownFields(other.getUnknownFields());
+        onChanged();
+        return this;
+      }
+
+      @java.lang.Override
+      public final boolean isInitialized() {
+        return true;
+      }
+
+      @java.lang.Override
+      public Builder mergeFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        if (extensionRegistry == null) {
+          throw new java.lang.NullPointerException();
+        }
+        try {
+          boolean done = false;
+          while (!done) {
+            int tag = input.readTag();
+            switch (tag) {
+              case 0:
+                done = true;
+                break;
+              case 10: {
+                java.lang.String s = input.readStringRequireUtf8();
+                ensureNamesIsMutable();
+                names_.add(s);
+                break;
+              } // case 10
+              default: {
+                if (!super.parseUnknownField(input, extensionRegistry, tag)) {
+                  done = true; // was an endgroup tag
+                }
+                break;
+              } // default:
+            } // switch (tag)
+          } // while (!done)
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          throw e.unwrapIOException();
+        } finally {
+          onChanged();
+        } // finally
+        return this;
+      }
+      private int bitField0_;
+
+      private com.google.protobuf.LazyStringArrayList names_ =
+          com.google.protobuf.LazyStringArrayList.emptyList();
+      private void ensureNamesIsMutable() {
+        if (!names_.isModifiable()) {
+          names_ = new com.google.protobuf.LazyStringArrayList(names_);
+        }
+        bitField0_ |= 0x00000001;
+      }
+      /**
+       * <pre>
+       * Keys in the parameters map.
+       * </pre>
+       *
+       * <code>repeated string names = 1;</code>
+       * @return A list containing the names.
+       */
+      public com.google.protobuf.ProtocolStringList
+          getNamesList() {
+        names_.makeImmutable();
+        return names_;
+      }
+      /**
+       * <pre>
+       * Keys in the parameters map.
+       * </pre>
+       *
+       * <code>repeated string names = 1;</code>
+       * @return The count of names.
+       */
+      public int getNamesCount() {
+        return names_.size();
+      }
+      /**
+       * <pre>
+       * Keys in the parameters map.
+       * </pre>
+       *
+       * <code>repeated string names = 1;</code>
+       * @param index The index of the element to return.
+       * @return The names at the given index.
+       */
+      public java.lang.String getNames(int index) {
+        return names_.get(index);
+      }
+      /**
+       * <pre>
+       * Keys in the parameters map.
+       * </pre>
+       *
+       * <code>repeated string names = 1;</code>
+       * @param index The index of the value to return.
+       * @return The bytes of the names at the given index.
+       */
+      public com.google.protobuf.ByteString
+          getNamesBytes(int index) {
+        return names_.getByteString(index);
+      }
+      /**
+       * <pre>
+       * Keys in the parameters map.
+       * </pre>
+       *
+       * <code>repeated string names = 1;</code>
+       * @param index The index to set the value at.
+       * @param value The names to set.
+       * @return This builder for chaining.
+       */
+      public Builder setNames(
+          int index, java.lang.String value) {
+        if (value == null) { throw new NullPointerException(); }
+        ensureNamesIsMutable();
+        names_.set(index, value);
+        bitField0_ |= 0x00000001;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Keys in the parameters map.
+       * </pre>
+       *
+       * <code>repeated string names = 1;</code>
+       * @param value The names to add.
+       * @return This builder for chaining.
+       */
+      public Builder addNames(
+          java.lang.String value) {
+        if (value == null) { throw new NullPointerException(); }
+        ensureNamesIsMutable();
+        names_.add(value);
+        bitField0_ |= 0x00000001;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Keys in the parameters map.
+       * </pre>
+       *
+       * <code>repeated string names = 1;</code>
+       * @param values The names to add.
+       * @return This builder for chaining.
+       */
+      public Builder addAllNames(
+          java.lang.Iterable<java.lang.String> values) {
+        ensureNamesIsMutable();
+        com.google.protobuf.AbstractMessageLite.Builder.addAll(
+            values, names_);
+        bitField0_ |= 0x00000001;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Keys in the parameters map.
+       * </pre>
+       *
+       * <code>repeated string names = 1;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearNames() {
+        names_ =
+          com.google.protobuf.LazyStringArrayList.emptyList();
+        bitField0_ = (bitField0_ & ~0x00000001);;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Keys in the parameters map.
+       * </pre>
+       *
+       * <code>repeated string names = 1;</code>
+       * @param value The bytes of the names to add.
+       * @return This builder for chaining.
+       */
+      public Builder addNamesBytes(
+          com.google.protobuf.ByteString value) {
+        if (value == null) { throw new NullPointerException(); }
+        checkByteStringIsUtf8(value);
+        ensureNamesIsMutable();
+        names_.add(value);
+        bitField0_ |= 0x00000001;
+        onChanged();
+        return this;
+      }
+      @java.lang.Override
+      public final Builder setUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.setUnknownFields(unknownFields);
+      }
+
+      @java.lang.Override
+      public final Builder mergeUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.mergeUnknownFields(unknownFields);
+      }
+
+
+      // @@protoc_insertion_point(builder_scope:io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters)
+    }
+
+    // @@protoc_insertion_point(class_scope:io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters)
+    private static final io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters DEFAULT_INSTANCE;
+    static {
+      DEFAULT_INSTANCE = new io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters();
+    }
+
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters getDefaultInstance() {
+      return DEFAULT_INSTANCE;
+    }
+
+    private static final com.google.protobuf.Parser<PrimitiveArrayParameters>
+        PARSER = new com.google.protobuf.AbstractParser<PrimitiveArrayParameters>() {
+      @java.lang.Override
+      public PrimitiveArrayParameters parsePartialFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        Builder builder = newBuilder();
+        try {
+          builder.mergeFrom(input, extensionRegistry);
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          throw e.setUnfinishedMessage(builder.buildPartial());
+        } catch (com.google.protobuf.UninitializedMessageException e) {
+          throw e.asInvalidProtocolBufferException().setUnfinishedMessage(builder.buildPartial());
+        } catch (java.io.IOException e) {
+          throw new com.google.protobuf.InvalidProtocolBufferException(e)
+              .setUnfinishedMessage(builder.buildPartial());
+        }
+        return builder.buildPartial();
+      }
+    };
+
+    public static com.google.protobuf.Parser<PrimitiveArrayParameters> parser() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public com.google.protobuf.Parser<PrimitiveArrayParameters> getParserForType() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters getDefaultInstanceForType() {
+      return DEFAULT_INSTANCE;
+    }
+
+  }
+
+  private int bitField0_;
   public static final int STEP_FIELD_NUMBER = 1;
   @SuppressWarnings("serial")
   private volatile java.lang.Object step_ = "";
@@ -226,6 +921,44 @@ io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue) {
     return map.get(key);
   }
 
+  public static final int PRIMITIVEARRAYPARAMETERS_FIELD_NUMBER = 3;
+  private io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters_;
+  /**
+   * <pre>
+   * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+   * @return Whether the primitiveArrayParameters field is set.
+   */
+  @java.lang.Override
+  public boolean hasPrimitiveArrayParameters() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+   * @return The primitiveArrayParameters.
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters getPrimitiveArrayParameters() {
+    return primitiveArrayParameters_ == null ? io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.getDefaultInstance() : primitiveArrayParameters_;
+  }
+  /**
+   * <pre>
+   * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParametersOrBuilder getPrimitiveArrayParametersOrBuilder() {
+    return primitiveArrayParameters_ == null ? io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.getDefaultInstance() : primitiveArrayParameters_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -249,6 +982,9 @@ io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue) {
         internalGetParameters(),
         ParametersDefaultEntryHolder.defaultEntry,
         2);
+    if (((bitField0_ & 0x00000001) != 0)) {
+      output.writeMessage(3, getPrimitiveArrayParameters());
+    }
     getUnknownFields().writeTo(output);
   }
 
@@ -271,6 +1007,10 @@ io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue) {
       size += com.google.protobuf.CodedOutputStream
           .computeMessageSize(2, parameters__);
     }
+    if (((bitField0_ & 0x00000001) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(3, getPrimitiveArrayParameters());
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -290,6 +1030,11 @@ io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue) {
         .equals(other.getStep())) return false;
     if (!internalGetParameters().equals(
         other.internalGetParameters())) return false;
+    if (hasPrimitiveArrayParameters() != other.hasPrimitiveArrayParameters()) return false;
+    if (hasPrimitiveArrayParameters()) {
+      if (!getPrimitiveArrayParameters()
+          .equals(other.getPrimitiveArrayParameters())) return false;
+    }
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -306,6 +1051,10 @@ io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue) {
     if (!internalGetParameters().getMap().isEmpty()) {
       hash = (37 * hash) + PARAMETERS_FIELD_NUMBER;
       hash = (53 * hash) + internalGetParameters().hashCode();
+    }
+    if (hasPrimitiveArrayParameters()) {
+      hash = (37 * hash) + PRIMITIVEARRAYPARAMETERS_FIELD_NUMBER;
+      hash = (53 * hash) + getPrimitiveArrayParameters().hashCode();
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -453,13 +1202,19 @@ io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue) {
 
     // Construct using io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.newBuilder()
     private Builder() {
-
+      maybeForceBuilderInitialization();
     }
 
     private Builder(
         com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
       super(parent);
-
+      maybeForceBuilderInitialization();
+    }
+    private void maybeForceBuilderInitialization() {
+      if (com.google.protobuf.GeneratedMessageV3
+              .alwaysUseFieldBuilders) {
+        getPrimitiveArrayParametersFieldBuilder();
+      }
     }
     @java.lang.Override
     public Builder clear() {
@@ -467,6 +1222,11 @@ io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue) {
       bitField0_ = 0;
       step_ = "";
       internalGetMutableParameters().clear();
+      primitiveArrayParameters_ = null;
+      if (primitiveArrayParametersBuilder_ != null) {
+        primitiveArrayParametersBuilder_.dispose();
+        primitiveArrayParametersBuilder_ = null;
+      }
       return this;
     }
 
@@ -506,6 +1266,14 @@ io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue) {
       if (((from_bitField0_ & 0x00000002) != 0)) {
         result.parameters_ = internalGetParameters().build(ParametersDefaultEntryHolder.defaultEntry);
       }
+      int to_bitField0_ = 0;
+      if (((from_bitField0_ & 0x00000004) != 0)) {
+        result.primitiveArrayParameters_ = primitiveArrayParametersBuilder_ == null
+            ? primitiveArrayParameters_
+            : primitiveArrayParametersBuilder_.build();
+        to_bitField0_ |= 0x00000001;
+      }
+      result.bitField0_ |= to_bitField0_;
     }
 
     @java.lang.Override
@@ -560,6 +1328,9 @@ io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue) {
       internalGetMutableParameters().mergeFrom(
           other.internalGetParameters());
       bitField0_ |= 0x00000002;
+      if (other.hasPrimitiveArrayParameters()) {
+        mergePrimitiveArrayParameters(other.getPrimitiveArrayParameters());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -600,6 +1371,13 @@ io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue) {
               bitField0_ |= 0x00000002;
               break;
             } // case 18
+            case 26: {
+              input.readMessage(
+                  getPrimitiveArrayParametersFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x00000004;
+              break;
+            } // case 26
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -902,6 +1680,163 @@ io.evitadb.externalApi.grpc.generated.GrpcEvitaValue defaultValue) {
         builderMap.put(key, entry);
       }
       return (io.evitadb.externalApi.grpc.generated.GrpcEvitaValue.Builder) entry;
+    }
+
+    private io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters, io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.Builder, io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParametersOrBuilder> primitiveArrayParametersBuilder_;
+    /**
+     * <pre>
+     * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+     * @return Whether the primitiveArrayParameters field is set.
+     */
+    public boolean hasPrimitiveArrayParameters() {
+      return ((bitField0_ & 0x00000004) != 0);
+    }
+    /**
+     * <pre>
+     * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+     * @return The primitiveArrayParameters.
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters getPrimitiveArrayParameters() {
+      if (primitiveArrayParametersBuilder_ == null) {
+        return primitiveArrayParameters_ == null ? io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.getDefaultInstance() : primitiveArrayParameters_;
+      } else {
+        return primitiveArrayParametersBuilder_.getMessage();
+      }
+    }
+    /**
+     * <pre>
+     * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+     */
+    public Builder setPrimitiveArrayParameters(io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters value) {
+      if (primitiveArrayParametersBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        primitiveArrayParameters_ = value;
+      } else {
+        primitiveArrayParametersBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x00000004;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+     */
+    public Builder setPrimitiveArrayParameters(
+        io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.Builder builderForValue) {
+      if (primitiveArrayParametersBuilder_ == null) {
+        primitiveArrayParameters_ = builderForValue.build();
+      } else {
+        primitiveArrayParametersBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x00000004;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+     */
+    public Builder mergePrimitiveArrayParameters(io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters value) {
+      if (primitiveArrayParametersBuilder_ == null) {
+        if (((bitField0_ & 0x00000004) != 0) &&
+          primitiveArrayParameters_ != null &&
+          primitiveArrayParameters_ != io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.getDefaultInstance()) {
+          getPrimitiveArrayParametersBuilder().mergeFrom(value);
+        } else {
+          primitiveArrayParameters_ = value;
+        }
+      } else {
+        primitiveArrayParametersBuilder_.mergeFrom(value);
+      }
+      if (primitiveArrayParameters_ != null) {
+        bitField0_ |= 0x00000004;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+     */
+    public Builder clearPrimitiveArrayParameters() {
+      bitField0_ = (bitField0_ & ~0x00000004);
+      primitiveArrayParameters_ = null;
+      if (primitiveArrayParametersBuilder_ != null) {
+        primitiveArrayParametersBuilder_.dispose();
+        primitiveArrayParametersBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.Builder getPrimitiveArrayParametersBuilder() {
+      bitField0_ |= 0x00000004;
+      onChanged();
+      return getPrimitiveArrayParametersFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParametersOrBuilder getPrimitiveArrayParametersOrBuilder() {
+      if (primitiveArrayParametersBuilder_ != null) {
+        return primitiveArrayParametersBuilder_.getMessageOrBuilder();
+      } else {
+        return primitiveArrayParameters_ == null ?
+            io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.getDefaultInstance() : primitiveArrayParameters_;
+      }
+    }
+    /**
+     * <pre>
+     * The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters primitiveArrayParameters = 3;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters, io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.Builder, io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParametersOrBuilder> 
+        getPrimitiveArrayParametersFieldBuilder() {
+      if (primitiveArrayParametersBuilder_ == null) {
+        primitiveArrayParametersBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters, io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParameters.Builder, io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep.PrimitiveArrayParametersOrBuilder>(
+                getPrimitiveArrayParameters(),
+                getParentForChildren(),
+                isClean());
+        primitiveArrayParameters_ = null;
+      }
+      return primitiveArrayParametersBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

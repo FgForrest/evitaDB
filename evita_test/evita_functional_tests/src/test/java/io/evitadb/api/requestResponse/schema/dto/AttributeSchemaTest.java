@@ -38,6 +38,7 @@ import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.NamingConvention;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
+import io.evitadb.api.requestResponse.schema.FulltextAnalyzerSchemaContract;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -61,9 +62,11 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
+import static java.math.BigDecimal.valueOf;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.test.TestTags.ATTRIBUTE;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -117,7 +120,9 @@ class AttributeSchemaTest {
 				Integer.class, 0,
 				0,
 				ConflictResolutionOverride.INHERITED,
-				null
+				null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 
 			assertEquals("priority", schema.getName());
@@ -156,7 +161,9 @@ class AttributeSchemaTest {
 				false, false, false,
 				String.class, null, 0,
 				ConflictResolutionOverride.INHERITED,
-				null
+				null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 
 			assertEquals(
@@ -216,7 +223,9 @@ class AttributeSchemaTest {
 				false, false, false,
 				String.class, null,
 				0, ConflictResolutionOverride.INHERITED,
-				null
+				null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 
 			assertTrue(schema.isUniqueInScope(Scope.LIVE));
@@ -239,7 +248,9 @@ class AttributeSchemaTest {
 				true, false, false,
 				String.class, null,
 				0, ConflictResolutionOverride.INHERITED,
-				null
+				null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 
 			assertTrue(schema.isUniqueInScope(Scope.LIVE));
@@ -259,7 +270,9 @@ class AttributeSchemaTest {
 				false, false, false,
 				String.class, null,
 				0, ConflictResolutionOverride.INHERITED,
-				null
+				null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 
 			assertEquals(AttributeUniquenessType.NOT_UNIQUE, schema.getUniquenessType(Scope.ARCHIVED));
@@ -284,7 +297,9 @@ class AttributeSchemaTest {
 				false, false, false,
 				String.class, null,
 				0, ConflictResolutionOverride.INHERITED,
-				null
+				null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 
 			assertTrue(schema.isFilterableInScope(Scope.LIVE));
@@ -302,7 +317,9 @@ class AttributeSchemaTest {
 				false, false, false,
 				String.class, null,
 				0, ConflictResolutionOverride.INHERITED,
-				null
+				null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 
 			assertTrue(schema.isSortableInScope(Scope.LIVE));
@@ -426,7 +443,9 @@ class AttributeSchemaTest {
 					false, false, false,
 					Integer.class, null, 0,
 					ConflictResolutionOverride.INHERITED,
-					null
+					null,
+					FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+					AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 				)
 			);
 			assertSame(InvalidSchemaMutationException.class, exception.getClass());
@@ -469,7 +488,9 @@ class AttributeSchemaTest {
 				false, false, false,
 				String.class, null, 0,
 				ConflictResolutionOverride.INHERITED,
-				null
+				null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 		}
 	}
@@ -809,6 +830,9 @@ class AttributeSchemaTest {
 				traitChange("sortability", it -> it.sortableInScopes = null),
 				traitChange("searchability", it -> it.searchableInScopes = new Scope[]{Scope.LIVE}),
 				traitChange("normalization", it -> it.normalization = List.of(lowercase())),
+				traitChange("analyzer", it -> it.analyzer = "other-analyzer"),
+				traitChange("length pivot", it -> it.lengthPivot = AttributeSchemaContract.DEFAULT_LENGTH_PIVOT + 1),
+				traitChange("search weight", it -> it.searchWeight = valueOf(2)),
 				traitChange("localized", it -> it.localized = true),
 				traitChange("nullable", it -> it.nullable = true),
 				traitChange("representative", it -> it.representative = true),
@@ -844,7 +868,8 @@ class AttributeSchemaTest {
 				false, false, false,
 				DateTimeRange.class, defaultValue, 0,
 				ConflictResolutionOverride.INHERITED,
-				null
+				null, FulltextAnalyzerSchemaContract.TEXT,
+				AttributeSchemaContract.DEFAULT_LENGTH_PIVOT, AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 		}
 
@@ -862,7 +887,8 @@ class AttributeSchemaTest {
 				false, false, false,
 				BigDecimalNumberRange.class, defaultValue, 0,
 				ConflictResolutionOverride.INHERITED,
-				null
+				null, FulltextAnalyzerSchemaContract.TEXT,
+				AttributeSchemaContract.DEFAULT_LENGTH_PIVOT, AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 		}
 
@@ -880,7 +906,8 @@ class AttributeSchemaTest {
 				false, false, false,
 				BigDecimalNumberRange.class, defaultValue, 0,
 				ConflictResolutionOverride.INHERITED,
-				null
+				null, FulltextAnalyzerSchemaContract.TEXT,
+				AttributeSchemaContract.DEFAULT_LENGTH_PIVOT, AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 		}
 
@@ -898,7 +925,8 @@ class AttributeSchemaTest {
 				false, false, false,
 				String[].class, defaultValue, 0,
 				ConflictResolutionOverride.INHERITED,
-				null
+				null, FulltextAnalyzerSchemaContract.TEXT,
+				AttributeSchemaContract.DEFAULT_LENGTH_PIVOT, AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 		}
 
@@ -919,6 +947,9 @@ class AttributeSchemaTest {
 			@Nullable Scope[] sortableInScopes = {Scope.LIVE};
 			@Nullable Scope[] searchableInScopes = null;
 			@Nullable List<AnalysisStep> normalization = null;
+			@Nonnull String analyzer = FulltextAnalyzerSchemaContract.TEXT;
+			int lengthPivot = AttributeSchemaContract.DEFAULT_LENGTH_PIVOT;
+			BigDecimal searchWeight = AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT;
 			boolean localized;
 			boolean nullable;
 			boolean representative;
@@ -940,7 +971,7 @@ class AttributeSchemaTest {
 					this.localized, this.nullable, this.representative,
 					String.class, this.defaultValue, this.indexedDecimalPlaces,
 					ConflictResolutionOverride.INHERITED,
-					this.normalization
+					this.normalization, this.analyzer, this.lengthPivot, this.searchWeight
 				);
 			}
 		}
@@ -975,7 +1006,9 @@ class AttributeSchemaTest {
 				false, false, false,
 				String.class, null,
 				0, ConflictResolutionOverride.INHERITED,
-				null
+				null,
+				FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT,
+				AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT
 			);
 
 			final String result = schema.toString();
@@ -1011,4 +1044,33 @@ class AttributeSchemaTest {
 		assertTrue(normalized.toString().contains("normalization=[lowercase]"));
 	}
 
+	/** Ranking weight participates in the value contract, with a canonical representation for zero. */
+	@Test
+	@Tag(FULLTEXT)
+	void shouldIncludeSearchWeightInValueSemantics() {
+		final AttributeSchema zero = schemaWithSearchWeight(valueOf(0));
+		final AttributeSchema weighted = schemaWithSearchWeight(valueOf(2.5));
+		assertNotEquals(zero, weighted);
+		assertNotEquals(zero.hashCode(), weighted.hashCode());
+		assertTrue(weighted.toString().contains("searchWeight=2.5"));
+		final AttributeSchema negativeZero = schemaWithSearchWeight(valueOf(0));
+		assertEquals(valueOf(0), negativeZero.getSearchWeight());
+		assertEquals(zero, negativeZero);
+		assertEquals(zero.hashCode(), negativeZero.hashCode());
+	}
+
+	/**
+	 * Builds a DTO whose only variable setting is the ranking weight.
+	 * @param weight decimal ranking contribution
+	 * @return the schema carrying the normalized weight
+	 */
+	@Nonnull
+	private static AttributeSchema schemaWithSearchWeight(@Nonnull BigDecimal weight) {
+		return AttributeSchema._internalBuild(
+			"code", null, null,
+			(ScopedAttributeUniquenessType[]) null, null, null, null, null,
+			false, false, false, String.class, null, 0, ConflictResolutionOverride.INHERITED, null,
+			FulltextAnalyzerSchemaContract.TEXT, AttributeSchemaContract.DEFAULT_LENGTH_PIVOT, weight
+		);
+	}
 }

@@ -1483,6 +1483,91 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     return result == null ? io.evitadb.externalApi.grpc.generated.GrpcConflictResolutionOverride.UNRECOGNIZED : result;
   }
 
+  public static final int SEARCHABLETHROUGHINSCOPES_FIELD_NUMBER = 35;
+  private io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes_;
+  /**
+   * <pre>
+   * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+   * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+   * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+   * @return Whether the searchableThroughInScopes field is set.
+   */
+  @java.lang.Override
+  public boolean hasSearchableThroughInScopes() {
+    return ((bitField0_ & 0x00000010) != 0);
+  }
+  /**
+   * <pre>
+   * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+   * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+   * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+   * @return The searchableThroughInScopes.
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes getSearchableThroughInScopes() {
+    return searchableThroughInScopes_ == null ? io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.getDefaultInstance() : searchableThroughInScopes_;
+  }
+  /**
+   * <pre>
+   * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+   * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+   * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModesOrBuilder getSearchableThroughInScopesOrBuilder() {
+    return searchableThroughInScopes_ == null ? io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.getDefaultInstance() : searchableThroughInScopes_;
+  }
+
+  public static final int SEARCHABLETHROUGHWEIGHT_FIELD_NUMBER = 36;
+  private io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight_;
+  /**
+   * <pre>
+   * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+   * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+   * @return Whether the searchableThroughWeight field is set.
+   */
+  @java.lang.Override
+  public boolean hasSearchableThroughWeight() {
+    return ((bitField0_ & 0x00000020) != 0);
+  }
+  /**
+   * <pre>
+   * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+   * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+   * @return The searchableThroughWeight.
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcBigDecimal getSearchableThroughWeight() {
+    return searchableThroughWeight_ == null ? io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.getDefaultInstance() : searchableThroughWeight_;
+  }
+  /**
+   * <pre>
+   * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+   * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcBigDecimalOrBuilder getSearchableThroughWeightOrBuilder() {
+    return searchableThroughWeight_ == null ? io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.getDefaultInstance() : searchableThroughWeight_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -1594,6 +1679,12 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     }
     if (conflictResolutionOverride_ != io.evitadb.externalApi.grpc.generated.GrpcConflictResolutionOverride.CONFLICT_RESOLUTION_OVERRIDE_INHERITED.getNumber()) {
       output.writeEnum(34, conflictResolutionOverride_);
+    }
+    if (((bitField0_ & 0x00000010) != 0)) {
+      output.writeMessage(35, getSearchableThroughInScopes());
+    }
+    if (((bitField0_ & 0x00000020) != 0)) {
+      output.writeMessage(36, getSearchableThroughWeight());
     }
     getUnknownFields().writeTo(output);
   }
@@ -1742,6 +1833,14 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       size += com.google.protobuf.CodedOutputStream
         .computeEnumSize(34, conflictResolutionOverride_);
     }
+    if (((bitField0_ & 0x00000010) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(35, getSearchableThroughInScopes());
+    }
+    if (((bitField0_ & 0x00000020) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(36, getSearchableThroughWeight());
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -1823,6 +1922,16 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     if (!getBucketedPartiallyList()
         .equals(other.getBucketedPartiallyList())) return false;
     if (conflictResolutionOverride_ != other.conflictResolutionOverride_) return false;
+    if (hasSearchableThroughInScopes() != other.hasSearchableThroughInScopes()) return false;
+    if (hasSearchableThroughInScopes()) {
+      if (!getSearchableThroughInScopes()
+          .equals(other.getSearchableThroughInScopes())) return false;
+    }
+    if (hasSearchableThroughWeight() != other.hasSearchableThroughWeight()) return false;
+    if (hasSearchableThroughWeight()) {
+      if (!getSearchableThroughWeight()
+          .equals(other.getSearchableThroughWeight())) return false;
+    }
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -1932,6 +2041,14 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
     }
     hash = (37 * hash) + CONFLICTRESOLUTIONOVERRIDE_FIELD_NUMBER;
     hash = (53 * hash) + conflictResolutionOverride_;
+    if (hasSearchableThroughInScopes()) {
+      hash = (37 * hash) + SEARCHABLETHROUGHINSCOPES_FIELD_NUMBER;
+      hash = (53 * hash) + getSearchableThroughInScopes().hashCode();
+    }
+    if (hasSearchableThroughWeight()) {
+      hash = (37 * hash) + SEARCHABLETHROUGHWEIGHT_FIELD_NUMBER;
+      hash = (53 * hash) + getSearchableThroughWeight().hashCode();
+    }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
     return hash;
@@ -2120,6 +2237,8 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
         getFacetedPartiallyFieldBuilder();
         getBucketedFieldBuilder();
         getBucketedPartiallyFieldBuilder();
+        getSearchableThroughInScopesFieldBuilder();
+        getSearchableThroughWeightFieldBuilder();
       }
     }
     @java.lang.Override
@@ -2221,6 +2340,16 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       }
       bitField0_ = (bitField0_ & ~0x08000000);
       conflictResolutionOverride_ = 0;
+      searchableThroughInScopes_ = null;
+      if (searchableThroughInScopesBuilder_ != null) {
+        searchableThroughInScopesBuilder_.dispose();
+        searchableThroughInScopesBuilder_ = null;
+      }
+      searchableThroughWeight_ = null;
+      if (searchableThroughWeightBuilder_ != null) {
+        searchableThroughWeightBuilder_.dispose();
+        searchableThroughWeightBuilder_ = null;
+      }
       return this;
     }
 
@@ -2408,6 +2537,18 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       }
       if (((from_bitField0_ & 0x10000000) != 0)) {
         result.conflictResolutionOverride_ = conflictResolutionOverride_;
+      }
+      if (((from_bitField0_ & 0x20000000) != 0)) {
+        result.searchableThroughInScopes_ = searchableThroughInScopesBuilder_ == null
+            ? searchableThroughInScopes_
+            : searchableThroughInScopesBuilder_.build();
+        to_bitField0_ |= 0x00000010;
+      }
+      if (((from_bitField0_ & 0x40000000) != 0)) {
+        result.searchableThroughWeight_ = searchableThroughWeightBuilder_ == null
+            ? searchableThroughWeight_
+            : searchableThroughWeightBuilder_.build();
+        to_bitField0_ |= 0x00000020;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -2745,6 +2886,12 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       if (other.conflictResolutionOverride_ != 0) {
         setConflictResolutionOverrideValue(other.getConflictResolutionOverrideValue());
       }
+      if (other.hasSearchableThroughInScopes()) {
+        mergeSearchableThroughInScopes(other.getSearchableThroughInScopes());
+      }
+      if (other.hasSearchableThroughWeight()) {
+        mergeSearchableThroughWeight(other.getSearchableThroughWeight());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -3009,6 +3156,20 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
               bitField0_ |= 0x10000000;
               break;
             } // case 272
+            case 282: {
+              input.readMessage(
+                  getSearchableThroughInScopesFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x20000000;
+              break;
+            } // case 282
+            case 290: {
+              input.readMessage(
+                  getSearchableThroughWeightFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x40000000;
+              break;
+            } // case 290
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -7906,6 +8067,347 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
       conflictResolutionOverride_ = 0;
       onChanged();
       return this;
+    }
+
+    private io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes, io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.Builder, io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModesOrBuilder> searchableThroughInScopesBuilder_;
+    /**
+     * <pre>
+     * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+     * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+     * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+     * @return Whether the searchableThroughInScopes field is set.
+     */
+    public boolean hasSearchableThroughInScopes() {
+      return ((bitField0_ & 0x20000000) != 0);
+    }
+    /**
+     * <pre>
+     * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+     * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+     * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+     * @return The searchableThroughInScopes.
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes getSearchableThroughInScopes() {
+      if (searchableThroughInScopesBuilder_ == null) {
+        return searchableThroughInScopes_ == null ? io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.getDefaultInstance() : searchableThroughInScopes_;
+      } else {
+        return searchableThroughInScopesBuilder_.getMessage();
+      }
+    }
+    /**
+     * <pre>
+     * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+     * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+     * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+     */
+    public Builder setSearchableThroughInScopes(io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes value) {
+      if (searchableThroughInScopesBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        searchableThroughInScopes_ = value;
+      } else {
+        searchableThroughInScopesBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x20000000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+     * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+     * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+     */
+    public Builder setSearchableThroughInScopes(
+        io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.Builder builderForValue) {
+      if (searchableThroughInScopesBuilder_ == null) {
+        searchableThroughInScopes_ = builderForValue.build();
+      } else {
+        searchableThroughInScopesBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x20000000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+     * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+     * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+     */
+    public Builder mergeSearchableThroughInScopes(io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes value) {
+      if (searchableThroughInScopesBuilder_ == null) {
+        if (((bitField0_ & 0x20000000) != 0) &&
+          searchableThroughInScopes_ != null &&
+          searchableThroughInScopes_ != io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.getDefaultInstance()) {
+          getSearchableThroughInScopesBuilder().mergeFrom(value);
+        } else {
+          searchableThroughInScopes_ = value;
+        }
+      } else {
+        searchableThroughInScopesBuilder_.mergeFrom(value);
+      }
+      if (searchableThroughInScopes_ != null) {
+        bitField0_ |= 0x20000000;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+     * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+     * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+     */
+    public Builder clearSearchableThroughInScopes() {
+      bitField0_ = (bitField0_ & ~0x20000000);
+      searchableThroughInScopes_ = null;
+      if (searchableThroughInScopesBuilder_ != null) {
+        searchableThroughInScopesBuilder_.dispose();
+        searchableThroughInScopesBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+     * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+     * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.Builder getSearchableThroughInScopesBuilder() {
+      bitField0_ |= 0x20000000;
+      onChanged();
+      return getSearchableThroughInScopesFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+     * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+     * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModesOrBuilder getSearchableThroughInScopesOrBuilder() {
+      if (searchableThroughInScopesBuilder_ != null) {
+        return searchableThroughInScopesBuilder_.getMessageOrBuilder();
+      } else {
+        return searchableThroughInScopes_ == null ?
+            io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.getDefaultInstance() : searchableThroughInScopes_;
+      }
+    }
+    /**
+     * <pre>
+     * How the searchable text of the referenced entities takes part in the owner's fulltext search, declared per
+     * scope. The declaration is complete: a scope missing from it is not searched through the reference, so an empty
+     * message means no scope is. Unset when the server predates fulltext, which reads the same as an empty message.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 35;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes, io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.Builder, io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModesOrBuilder> 
+        getSearchableThroughInScopesFieldBuilder() {
+      if (searchableThroughInScopesBuilder_ == null) {
+        searchableThroughInScopesBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes, io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.Builder, io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModesOrBuilder>(
+                getSearchableThroughInScopes(),
+                getParentForChildren(),
+                isClean());
+        searchableThroughInScopes_ = null;
+      }
+      return searchableThroughInScopesBuilder_;
+    }
+
+    private io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcBigDecimal, io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.Builder, io.evitadb.externalApi.grpc.generated.GrpcBigDecimalOrBuilder> searchableThroughWeightBuilder_;
+    /**
+     * <pre>
+     * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+     * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+     * @return Whether the searchableThroughWeight field is set.
+     */
+    public boolean hasSearchableThroughWeight() {
+      return ((bitField0_ & 0x40000000) != 0);
+    }
+    /**
+     * <pre>
+     * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+     * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+     * @return The searchableThroughWeight.
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcBigDecimal getSearchableThroughWeight() {
+      if (searchableThroughWeightBuilder_ == null) {
+        return searchableThroughWeight_ == null ? io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.getDefaultInstance() : searchableThroughWeight_;
+      } else {
+        return searchableThroughWeightBuilder_.getMessage();
+      }
+    }
+    /**
+     * <pre>
+     * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+     * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+     */
+    public Builder setSearchableThroughWeight(io.evitadb.externalApi.grpc.generated.GrpcBigDecimal value) {
+      if (searchableThroughWeightBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        searchableThroughWeight_ = value;
+      } else {
+        searchableThroughWeightBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x40000000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+     * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+     */
+    public Builder setSearchableThroughWeight(
+        io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.Builder builderForValue) {
+      if (searchableThroughWeightBuilder_ == null) {
+        searchableThroughWeight_ = builderForValue.build();
+      } else {
+        searchableThroughWeightBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x40000000;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+     * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+     */
+    public Builder mergeSearchableThroughWeight(io.evitadb.externalApi.grpc.generated.GrpcBigDecimal value) {
+      if (searchableThroughWeightBuilder_ == null) {
+        if (((bitField0_ & 0x40000000) != 0) &&
+          searchableThroughWeight_ != null &&
+          searchableThroughWeight_ != io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.getDefaultInstance()) {
+          getSearchableThroughWeightBuilder().mergeFrom(value);
+        } else {
+          searchableThroughWeight_ = value;
+        }
+      } else {
+        searchableThroughWeightBuilder_.mergeFrom(value);
+      }
+      if (searchableThroughWeight_ != null) {
+        bitField0_ |= 0x40000000;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+     * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+     */
+    public Builder clearSearchableThroughWeight() {
+      bitField0_ = (bitField0_ & ~0x40000000);
+      searchableThroughWeight_ = null;
+      if (searchableThroughWeightBuilder_ != null) {
+        searchableThroughWeightBuilder_.dispose();
+        searchableThroughWeightBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+     * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.Builder getSearchableThroughWeightBuilder() {
+      bitField0_ |= 0x40000000;
+      onChanged();
+      return getSearchableThroughWeightFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+     * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcBigDecimalOrBuilder getSearchableThroughWeightOrBuilder() {
+      if (searchableThroughWeightBuilder_ != null) {
+        return searchableThroughWeightBuilder_.getMessageOrBuilder();
+      } else {
+        return searchableThroughWeight_ == null ?
+            io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.getDefaultInstance() : searchableThroughWeight_;
+      }
+    }
+    /**
+     * <pre>
+     * Ranking weight of text found through the reference, shared by every scope; zero preserves matches while
+     * contributing no ranking strength. Unset when the server predates fulltext; clients then use the default 0.5.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal searchableThroughWeight = 36;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcBigDecimal, io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.Builder, io.evitadb.externalApi.grpc.generated.GrpcBigDecimalOrBuilder> 
+        getSearchableThroughWeightFieldBuilder() {
+      if (searchableThroughWeightBuilder_ == null) {
+        searchableThroughWeightBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcBigDecimal, io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.Builder, io.evitadb.externalApi.grpc.generated.GrpcBigDecimalOrBuilder>(
+                getSearchableThroughWeight(),
+                getParentForChildren(),
+                isClean());
+        searchableThroughWeight_ = null;
+      }
+      return searchableThroughWeightBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

@@ -27,6 +27,7 @@ import com.carrotsearch.hppc.IntHashSet;
 import com.carrotsearch.hppc.IntObjectHashMap;
 import io.evitadb.api.exception.ReferencePartitionReindexRequiredException;
 import io.evitadb.api.index.EntityIndexType;
+import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataKey;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
 import io.evitadb.api.requestResponse.data.Droppable;
@@ -61,6 +62,7 @@ import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
+import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
@@ -83,14 +85,13 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.function.TriConsumer;
 import io.evitadb.index.*;
 import io.evitadb.index.analysis.AttributeNormalizationResolver;
+import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
 import io.evitadb.index.mutation.ConsistencyCheckingLocalMutationExecutor;
 import io.evitadb.index.mutation.EntityIndexMutation;
 import io.evitadb.index.mutation.IndexImplicitMutations;
 import io.evitadb.index.mutation.IndexMutation;
 import io.evitadb.index.mutation.ReevaluateExpressionMutation;
-import io.evitadb.index.mutation.local.handler.LocalMutationHandler;
-import io.evitadb.index.mutation.local.handler.LocalMutationHandlerRegistry;
 import io.evitadb.index.mutation.local.dataAccess.EntityExistingDataFactory;
 import io.evitadb.index.mutation.local.dataAccess.EntityIndexedReferenceSupplier;
 import io.evitadb.index.mutation.local.dataAccess.EntityPriceSupplier;
@@ -98,14 +99,17 @@ import io.evitadb.index.mutation.local.dataAccess.EntityStoragePartExistingDataF
 import io.evitadb.index.mutation.local.dataAccess.ExistingAttributeValueSupplier;
 import io.evitadb.index.mutation.local.dataAccess.ExistingDataSupplierFactory;
 import io.evitadb.index.mutation.local.dataAccess.ReferenceSupplier;
+import io.evitadb.index.mutation.local.handler.LocalMutationHandler;
+import io.evitadb.index.mutation.local.handler.LocalMutationHandlerRegistry;
+import io.evitadb.index.mutation.storagePart.ContainerizedLocalMutationExecutor;
 import io.evitadb.index.price.PriceSuperIndex;
 import io.evitadb.index.usage.SchemaCapabilityKey;
 import io.evitadb.index.usage.SchemaCapabilityUsage;
 import io.evitadb.index.usage.SchemaCapabilityUsageRegistry;
-import io.evitadb.index.mutation.storagePart.ContainerizedLocalMutationExecutor;
 import io.evitadb.spi.store.catalog.persistence.accessor.WritableEntityStorageContainerAccessor;
 import io.evitadb.spi.store.catalog.persistence.accessor.WritableEntityStorageContainerAccessor.LocaleScope;
 import io.evitadb.spi.store.catalog.persistence.accessor.WritableEntityStorageContainerAccessor.LocaleWithScope;
+import io.evitadb.spi.store.catalog.persistence.storageParts.entity.AssociatedDataStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.EntityBodyStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.PricesStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart;
@@ -118,6 +122,7 @@ import lombok.Getter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+
 import java.io.Serializable;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
@@ -259,10 +264,12 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 */
 	@Nonnull private final SchemaCapabilityUsageRegistry catalogUsageRegistry;
 	/**
-	 * The catalog's analyzer registry, which supplies the analyzer a fulltext index of a locale is created with when a
-	 * searchable value is written into a locale that has none yet.
+	 * The catalog's analyzer registry, which supplies the compiled analysis of every fulltext field this mutation
+	 * writes - the chain its values are indexed and removed with, and the fingerprint its field is checked against.
 	 */
 	@Nonnull private final FulltextAnalyzerRegistry fulltextAnalyzerRegistry;
+	/** Supplies the current catalog schema, including changes made earlier in this session. */
+	@Nonnull private final Supplier<CatalogSchemaContract> catalogSchemaSupplier;
 	/**
 	 * Whether this mutation counts the index-maintenance effort it costs - the server-wide
 	 * `server.usageStatisticsTracking` switch, resolved once when the executor is built.
@@ -499,21 +506,24 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * Creates the index executor of one entity's local mutations, which writes the registry of single-owner
 	 * partitions.
 	 *
-	 * @param containerAccessor             access to the entity's storage parts
-	 * @param entityPrimaryKey              the primary key of the entity being mutated
-	 * @param entityIndexCreatingAccessor   access to the entity collection's indexes
-	 * @param catalogIndexCreatingAccessor  access to the catalog indexes
-	 * @param schemaAccessor                the current schema of the mutated entity type
-	 * @param priceInternalIdSupplier       source of new internal price identifiers
-	 * @param fullEntitySupplier            the entity with all its content
-	 * @param triggerRegistrySupplier       source of the catalog expression triggers, when available
-	 * @param localFacetTriggerSupplier     lookup for local facet triggers by reference and scope, when available
-	 * @param crossEntitySchemaResolver     lookup for schemas of other entity types, when available
-	 * @param entityTypeClassifierResolver  mapping between entity type names and primary keys
-	 * @param usageRegistry                 the collection's capability usage counters
-	 * @param catalogUsageRegistry          the catalog's capability usage counters
-	 * @param fulltextAnalyzerRegistry     the catalog-owned analyzer registry, which supplies the analyzer when the
-	 *                                     fulltext index of a locale is first created
+	 * @param containerAccessor            accessor of the current and previous storage containers of the entity
+	 * @param entityPrimaryKey             primary key of the mutated entity
+	 * @param entityIndexCreatingAccessor  accessor that creates or removes the entity indexes of the collection
+	 * @param catalogIndexCreatingAccessor accessor that creates or removes the catalog indexes
+	 * @param schemaAccessor               supplies the current entity schema
+	 * @param priceInternalIdSupplier      sequence assigning new price internal ids
+	 * @param fullEntitySupplier           supplies the full entity body, needed when the entity changes its scope
+	 * @param triggerRegistrySupplier      supplies the catalog registry of cross-entity expression triggers, or
+	 *                                     `null` when cross-entity triggers are not evaluated
+	 * @param localFacetTriggerSupplier    supplies the local facet expression trigger of a reference and scope, or
+	 *                                     `null` when no local expression is evaluated
+	 * @param crossEntitySchemaResolver    resolves an entity type to its schema across the catalog, or `null` to
+	 *                                     resolve only this executor's own entity schema
+	 * @param entityTypeClassifierResolver resolves an entity type name to its compact primary key and back
+	 * @param usageRegistry                the usage counters of the collection written into
+	 * @param catalogUsageRegistry         the usage counters of the catalog written into
+	 * @param fulltextAnalyzerRegistry     the catalog-owned cache supplying each field's current compiled analysis
+	 * @param catalogSchemaSupplier        supplies the current catalog schema
 	 * @param normalizationResolver        the collection's resolver for new attribute index structures
 	 * @param usageStatisticsTracking       whether to record capability usage
 	 * @param missingHistogramValueBehavior the root mutation's policy for a missing reference-histogram value
@@ -535,6 +545,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		@Nonnull SchemaCapabilityUsageRegistry usageRegistry,
 		@Nonnull SchemaCapabilityUsageRegistry catalogUsageRegistry,
 		@Nonnull FulltextAnalyzerRegistry fulltextAnalyzerRegistry,
+		@Nonnull Supplier<CatalogSchemaContract> catalogSchemaSupplier,
 		@Nonnull AttributeNormalizationResolver normalizationResolver,
 		boolean usageStatisticsTracking,
 		@Nonnull MissingHistogramValueBehavior missingHistogramValueBehavior,
@@ -544,29 +555,37 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			containerAccessor, entityPrimaryKey, entityIndexCreatingAccessor, catalogIndexCreatingAccessor,
 			schemaAccessor, priceInternalIdSupplier, fullEntitySupplier, triggerRegistrySupplier,
 			localFacetTriggerSupplier, crossEntitySchemaResolver, entityTypeClassifierResolver, usageRegistry,
-			catalogUsageRegistry, fulltextAnalyzerRegistry, normalizationResolver, usageStatisticsTracking,
-			missingHistogramValueBehavior, true, partitionReservations
+			catalogUsageRegistry, fulltextAnalyzerRegistry, catalogSchemaSupplier, normalizationResolver,
+			usageStatisticsTracking, missingHistogramValueBehavior, true,
+			partitionReservations
 		);
 	}
 
 	/**
 	 * Creates the index executor of one entity's local mutations.
 	 *
-	 * @param containerAccessor             access to the entity's storage parts
-	 * @param entityPrimaryKey              the primary key of the entity being mutated
-	 * @param entityIndexCreatingAccessor   access to the entity collection's indexes
-	 * @param catalogIndexCreatingAccessor  access to the catalog indexes
-	 * @param schemaAccessor                the current schema of the mutated entity type
-	 * @param priceInternalIdSupplier       source of new internal price identifiers
-	 * @param fullEntitySupplier            the entity with all its content
-	 * @param triggerRegistrySupplier       source of the catalog expression triggers, when available
-	 * @param localFacetTriggerSupplier     lookup for local facet triggers by reference and scope, when available
-	 * @param crossEntitySchemaResolver     lookup for schemas of other entity types, when available
-	 * @param entityTypeClassifierResolver  mapping between entity type names and primary keys
-	 * @param usageRegistry                 the collection's capability usage counters
-	 * @param catalogUsageRegistry          the catalog's capability usage counters
-	 * @param usageStatisticsTracking       whether to record capability usage
-	 * @param missingHistogramValueBehavior the root mutation's policy for a missing reference-histogram value
+	 * @param containerAccessor            accessor of the current and previous storage containers of the entity
+	 * @param entityPrimaryKey             primary key of the mutated entity
+	 * @param entityIndexCreatingAccessor  accessor that creates or removes the entity indexes of the collection
+	 * @param catalogIndexCreatingAccessor accessor that creates or removes the catalog indexes
+	 * @param schemaAccessor               supplies the current entity schema
+	 * @param priceInternalIdSupplier      sequence assigning new price internal ids
+	 * @param fullEntitySupplier           supplies the full entity body, needed when the entity changes its scope
+	 * @param triggerRegistrySupplier      supplies the catalog registry of cross-entity expression triggers, or
+	 *                                     `null` when cross-entity triggers are not evaluated
+	 * @param localFacetTriggerSupplier    supplies the local facet expression trigger of a reference and scope, or
+	 *                                     `null` when no local expression is evaluated
+	 * @param crossEntitySchemaResolver    resolves an entity type to its schema across the catalog, or `null` to
+	 *                                     resolve only this executor's own entity schema
+	 * @param entityTypeClassifierResolver resolves an entity type name to its compact primary key and back
+	 * @param usageRegistry                the usage counters of the collection written into
+	 * @param catalogUsageRegistry         the usage counters of the catalog written into
+	 * @param fulltextAnalyzerRegistry     the catalog-owned cache supplying each field's current compiled analysis
+	 * @param catalogSchemaSupplier        supplies the current catalog schema
+	 * @param normalizationResolver        the collection's resolver for new attribute index structures
+	 * @param usageStatisticsTracking      whether the mutation counts the index-maintenance effort it costs
+	 * @param missingHistogramValueBehavior what the withdrawal of a reference-histogram value the index does not hold
+	 *                                      does - see {@link #missingHistogramValueBehavior}
 	 * @param partitionRegistryWritten      TRUE when the executor writes the registry of single-owner partitions,
 	 *                                      FALSE only for an executor writing as another owner of a partition - see
 	 *                                      {@link #partitionRegistryWritten}
@@ -588,6 +607,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		@Nonnull SchemaCapabilityUsageRegistry usageRegistry,
 		@Nonnull SchemaCapabilityUsageRegistry catalogUsageRegistry,
 		@Nonnull FulltextAnalyzerRegistry fulltextAnalyzerRegistry,
+		@Nonnull Supplier<CatalogSchemaContract> catalogSchemaSupplier,
 		@Nonnull AttributeNormalizationResolver normalizationResolver,
 		boolean usageStatisticsTracking,
 		@Nonnull MissingHistogramValueBehavior missingHistogramValueBehavior,
@@ -610,6 +630,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		this.usageRegistry = usageRegistry;
 		this.catalogUsageRegistry = catalogUsageRegistry;
 		this.fulltextAnalyzerRegistry = fulltextAnalyzerRegistry;
+		this.catalogSchemaSupplier = catalogSchemaSupplier;
 		this.normalizationResolver = normalizationResolver;
 		this.usageStatisticsTracking = usageStatisticsTracking;
 		this.missingHistogramValueBehavior = missingHistogramValueBehavior;
@@ -746,6 +767,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			this.usageRegistry,
 			this.catalogUsageRegistry,
 			this.fulltextAnalyzerRegistry,
+			this.catalogSchemaSupplier,
 			this.normalizationResolver,
 			false,
 			this.missingHistogramValueBehavior,
@@ -833,13 +855,24 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Returns the catalog's analyzer registry, which supplies the analyzer of a fulltext index this mutation creates.
+	 * Returns the catalog's analyzer registry, which supplies the compiled analysis of each fulltext field this
+	 * mutation writes.
 	 *
 	 * @return the analyzer registry
 	 */
 	@Nonnull
 	public FulltextAnalyzerRegistry getFulltextAnalyzerRegistry() {
 		return this.fulltextAnalyzerRegistry;
+	}
+
+	/**
+	 * Returns the catalog schema current at this write, rather than the schema captured at executor construction.
+	 *
+	 * @return the current schema with fulltext definitions and resources
+	 */
+	@Nonnull
+	public CatalogSchemaContract getCatalogSchema() {
+		return this.catalogSchemaSupplier.get();
 	}
 
 	/**
@@ -869,6 +902,33 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		assertPartitioningFanOut(indexType);
 		ReferenceIndexMutator.forEachReferenceIndex(
 			indexType, this, consumer, referencePredicate, referencePresenceExpected, path, writeKind
+		);
+	}
+
+	/**
+	 * Fans out the write, using the selected partitions of same-target duplicate rows.
+	 *
+	 * @param indexType minimum reference-index level, which must be `FOR_FILTERING_AND_PARTITIONING`
+	 * @param consumer callback for each qualifying reference
+	 * @param referencePredicate additional filter after the schema-level check
+	 * @param referencePresenceExpected whether the reference must already exist
+	 * @param path entity, group or both iteration paths
+	 * @param writeKind whether the write can add to a partition or only remove from it
+	 * @param duplicateTarget target whose duplicate rows use their selected partition, or `null`
+	 */
+	public void fanOutPerReference(
+		@Nonnull ReferenceIndexType indexType,
+		@Nonnull ReferenceIndexConsumer consumer,
+		@Nonnull Predicate<ReferenceContract> referencePredicate,
+		boolean referencePresenceExpected,
+		@Nonnull ReferenceIndexMutator.IterationPath path,
+		@Nonnull PartitionWriteKind writeKind,
+		@Nullable ReferenceKey duplicateTarget
+	) {
+		assertPartitioningFanOut(indexType);
+		ReferenceIndexMutator.forEachReferenceIndex(
+			indexType, this, consumer, referencePredicate, referencePresenceExpected, path, writeKind,
+			duplicateTarget, null
 		);
 	}
 
@@ -1468,7 +1528,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Reports that this entity mutation maintained the indexes an attribute's capabilities cost, in the given scope.
+	 * Reports that this entity mutation maintained an attribute's ordinary indexes in the given scope.
 	 *
 	 * Callers report **every** time they touch the attribute — once per index the write fans out over — and this
 	 * method throws away all but the first, because the number being accumulated is *"entity mutations that touched
@@ -1476,10 +1536,9 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * metric and the per-index counters are where it is visible; see {@link SchemaCapabilityUsage} for why the two
 	 * must not be conflated.
 	 *
-	 * Which capabilities are counted follows the attribute's flags in **that** scope, and matches
-	 * {@link SchemaCapabilityUsageRegistry#alignWith(EntitySchemaContract)} exactly - notably `unique()` counts as
-	 * `FILTERABLE` too, because a unique attribute is filterable by that fact alone. That agreement is what makes the
-	 * registry's eager seeding honest: every row alignment mints for this collection is one this method can raise.
+	 * The attribute's flags in that scope determine the counters. A unique attribute also counts as `FILTERABLE`
+	 * because queries can filter by its uniqueness index. The fulltext mutator reports `SEARCHABLE` independently
+	 * through {@link #reportSearchableFieldTouched}.
 	 *
 	 * Nothing is incremented here: the holders are only collected, and {@link #applyChanges()} increments them once,
 	 * with the instant it stamps the touched indexes with.
@@ -1547,6 +1606,39 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			);
 			rememberCatalogCapability(
 				new SchemaCapabilityKey(ElementKind.ATTRIBUTE, null, attributeName, Capability.UNIQUE, scope)
+			);
+		}
+	}
+
+	/**
+	 * Tells whether this entity mutation collects maintenance counters - the `server.usageStatisticsTracking` switch,
+	 * fixed when the executor is built. {@link FulltextIndexMutator} asks before the value lookups and comparisons of
+	 * attributes and reference attributes that serve only the usage report.
+	 *
+	 * @return true when the mutation tracks usage statistics
+	 */
+	public boolean isUsageStatisticsTracking() {
+		return this.usageStatisticsTracking;
+	}
+
+	/**
+	 * Reports that this entity mutation changed what the collection's fulltext index holds for a searchable field - an
+	 * attribute of the entity or of a reference, or associated data. {@link FulltextIndexMutator} reports a changed
+	 * indexed value, and every value it indexes or unindexes as the entity enters or leaves a scope. The report is
+	 * deduplicated per field and scope within the entity mutation. The fulltext mutator reports independently of
+	 * ordinary attribute indexing, so a field is counted even when it has no filter or sort index.
+	 *
+	 * @param field field whose indexed value changed, with the declaring reference when applicable
+	 * @param scope scope of the fulltext index that changed
+	 */
+	public void reportSearchableFieldTouched(@Nonnull FulltextFieldKey field, @Nonnull Scope scope) {
+		if (!this.usageStatisticsTracking) {
+			return;
+		}
+		final ElementKind kind = SchemaCapabilityKey.elementKindOf(field);
+		if (markTouched(kind, field.referenceName(), field.name(), Capability.SEARCHABLE, scope)) {
+			rememberCapability(
+				new SchemaCapabilityKey(kind, field.referenceName(), field.name(), Capability.SEARCHABLE, scope)
 			);
 		}
 	}
@@ -1627,7 +1719,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * Reports that this entity mutation maintained one of the two indexes the **entity itself** declares - its
 	 * hierarchy placement or its prices.
 	 *
-	 * Unlike every other reporting method here this deduplicates **per capability**, not per element: both flags
+	 * This deduplicates **per capability** because both flags
 	 * belong to the same element - the entity - but are maintained by different mutators reacting to different
 	 * mutations, so an element-level entry would let whichever ran first swallow the other. See
 	 * {@link TouchedSchemaElement}.
@@ -1645,7 +1737,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		final boolean maintained = switch (capability) {
 			case HIERARCHICAL -> entitySchema.isHierarchyIndexedInScope(scope);
 			case PRICED -> entitySchema.isPriceIndexedInScope(scope);
-			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, FACETED, INDEXED, BUCKETED ->
+			case FILTERABLE, SUBSTRING_ACCELERATED, SORTABLE, UNIQUE, FACETED, INDEXED, BUCKETED, SEARCHABLE ->
 				throw new GenericEvitaInternalError(
 					"Entity `" + entitySchema.getName() + "` cannot carry capability " + capability + " directly."
 				);
@@ -1663,7 +1755,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * Records that the named element has been reported in this entity mutation, and says whether that was the first
 	 * time - which is the whole of the per-entity-mutation deduplication.
 	 *
-	 * @param kind          what kind of element it is - an attribute and a compound may share a name
+	 * @param kind          kind of element, distinguishing elements that share a name
 	 * @param containerName name of the declaring reference, or null when the entity declares the element
 	 * @param elementName   name of the element
 	 * @param capability    the single flag to deduplicate, or null to deduplicate the element as a whole - see
@@ -1854,6 +1946,21 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
+	 * Retrieves the storage part holding the associated data value of the passed key, as it stands before the local
+	 * mutation being applied - the index executor runs before the storage one. The part is cached by the container
+	 * accessor, so the storage executor applying the same mutation right after reuses it rather than reading it again.
+	 *
+	 * @param associatedDataKey the key of the associated data value
+	 * @return the storage part, never `null` - an empty one when the entity holds no such value
+	 */
+	@Nonnull
+	public AssociatedDataStoragePart getAssociatedDataStoragePart(@Nonnull AssociatedDataKey associatedDataKey) {
+		return this.containerAccessor.getAssociatedDataStoragePart(
+			this.entityType, getPrimaryKeyToIndex(IndexType.ENTITY_INDEX, Target.EXISTING), associatedDataKey
+		);
+	}
+
+	/**
 	 * Retrieves the ReferencesStoragePart instance associated with the entity type and primary key index.
 	 *
 	 * @return a non-null ReferencesStoragePart instance containing reference storage data
@@ -1902,16 +2009,41 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Computes the two representative keys of a reference: the stored one, which the index holds the reference under
-	 * now, and the current one, which it will hold once the local mutations of this run apply. Without duplicates both
+	 * Resolves the representative partition to visit without migrating the row.
+	 *
+	 * @param referenceKey row whose partition the fan-out will visit
+	 * @param referencePresenceExpected whether the row must exist in storage
+	 * @param duplicateTarget target whose sibling rows may have migrated ahead of storage, or `null`
+	 * @return the selected partition for a same-target sibling, or the key resolved from storage and lookahead
+	 */
+	@Nonnull
+	RepresentativeReferenceKey getFanOutRepresentativeKey(
+		@Nonnull ReferenceKey referenceKey,
+		boolean referencePresenceExpected,
+		@Nullable ReferenceKey duplicateTarget
+	) {
+		if (duplicateTarget != null && duplicateTarget.equalsInGeneral(referenceKey)) {
+			final RepresentativeReferenceKeys selected =
+				this.memoizedRepresentativeAttributes.get(new ComparableReferenceKey(referenceKey));
+			if (selected != null) {
+				return selected.current();
+			}
+		}
+		final RepresentativeReferenceKeys keys =
+			getRepresentativeReferenceKeys(referenceKey, referencePresenceExpected);
+		return referenceKey.isKnownInternalPrimaryKey() ? keys.stored() : keys.current();
+	}
+
+	/**
+	 * Computes the representative keys from the stored row and from the batch lookahead. Without duplicates both
 	 * are the plain reference key. With duplicates the stored key carries the stored row's representative attribute
 	 * values (defaults when there is no row yet) and the current key applies the run's representative attribute edits
 	 * to them; a reference the run inserts is also recorded as created.
 	 *
-	 * An existing reference the run edits and then removes keeps the stored key as its current key, so the edit and
-	 * the removal address the same partition. That does not hold when another mutation, other than a removal of
-	 * another row with the same name and target, runs between the edit and the removal, because it may read the
-	 * edited key.
+	 * An existing reference the run edits and then removes keeps the stored key as its current key so both writes
+	 * address the same partition. An intervening removal of a same-target sibling either skips this row in fan-out
+	 * or reaches it through the memoized key if the reference is faceted. Other intervening mutations may read
+	 * the edited key from storage, so the removal must use that key in those cases.
 	 *
 	 * @param referenceKey the key of the reference whose representative keys are computed
 	 * @param referencePresenceExpected whether the reference must already be present in storage; an absent reference
@@ -1978,8 +2110,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 						}
 						if (localMutation instanceof RemoveReferenceMutation &&
 							rm.getReferenceKey().equalsInGeneral(referenceKey)) {
-							// a removal of another row with this name and target never reads this row's key: it
-							// addresses its own memoized key and its fan-out skips rows to the same target
+							// Sibling removal either skips this row in fan-out or uses its memoized key.
 							continue;
 						}
 					}
@@ -3816,8 +3947,11 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param primaryKey primary key of the entity that is being removed from the indexes
 	 */
 	private void removeEntity(int primaryKey) {
-		final EntityIndex globalIndex = getOrCreateIndex(new EntityIndexKey(EntityIndexType.GLOBAL, getScope()));
+		final GlobalEntityIndex globalIndex = (GlobalEntityIndex) getOrCreateIndex(
+			new EntityIndexKey(EntityIndexType.GLOBAL, getScope()));
 		if (globalIndex.removePrimaryKey(primaryKey)) {
+			// EntityRemoveMutation emits a RemoveReferenceMutation per reference before this call.
+			FulltextIndexMutator.removeEntityEnrollment(this, globalIndex);
 			// we need to remove the entity compounds rely on non-localized attributes
 			// they will exist even if the attributes are not present (i.e. compounds contain only NULL values)
 			final EntitySchema entitySchema = getEntitySchema();
@@ -4061,11 +4195,19 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 					ReferenceIndexMutator.removeHistogramFromIndex(
 						this, referenceKey, groupId, epk, scope
 					);
-					// global: always — remove facet from global index
-					ReferenceIndexMutator.referenceRemovalGlobal(
-						epk, referenceSchema, globalIndex, referenceKey,
-						this
-					);
+					// Every row is leaving this scope, so each stored group can be removed directly.
+					if (referenceSchema.getCardinality().allowsDuplicates()) {
+						if (referenceSchema.isFacetedInScope(scope)) {
+							ReferenceIndexMutator.removeFacetInIndexInternal(
+								globalIndex, referenceSchema, epk, reference
+							);
+						}
+						reportReferenceTouched(referenceSchema, scope);
+					} else {
+						ReferenceIndexMutator.referenceRemovalGlobal(
+							epk, referenceSchema, globalIndex, referenceKey, this
+						);
+					}
 					// entity component: entity type index + entity reduced index (only when configured)
 					if (indexedForEntityComponent) {
 						final ReferencedTypeEntityIndex referenceTypeIndex =
@@ -4944,11 +5086,11 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Finds the other live rows sharing the removed row's partition in a catalog that previously accepted
-	 * forbidden duplicates. Only the matching target's contiguous run is examined.
+	 * Finds the other live rows with the same target as `key`. A reference that forbids duplicates can
+	 * still have such rows in data written by an older version.
 	 *
 	 * @param key exact key of the row being removed
-	 * @return surviving rows for this target, empty when the owner leaves the partition
+	 * @return other live rows for the same target
 	 */
 	@Nonnull
 	private List<ReferenceContract> findOtherRowsOfTarget(@Nonnull ReferenceKey key) {
@@ -5051,12 +5193,32 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
+	 * Checks for a live sibling in the deferred action after the storage write, and re-evaluates if one remains.
+	 * The caller checks that the reference has a facet trigger.
+	 *
+	 * @param entityIndex global index of the current scope
+	 * @param epk owner of the facets
+	 * @param removedRow identity of the row being withdrawn
+	 */
+	void deferFacetExpressionReEvaluation(
+		@Nonnull GlobalEntityIndex entityIndex, int epk, @Nonnull ReferenceKey removedRow
+	) {
+		deferExpressionReEvaluation(() -> {
+			if (!findOtherRowsOfTarget(removedRow).isEmpty()) {
+				ReferenceIndexMutator.reEvaluateFacetExpressionsInAllIndexes(
+					entityIndex, this, epk,
+					trigger -> removedRow.referenceName().equals(trigger.getReferenceName()), true
+				);
+			}
+		});
+	}
+
+	/**
 	 * Defers re-evaluation of facet expression triggers for the given reference name.
 	 * The deferred action runs after storage write so expressions can read updated data.
 	 *
 	 * This is used by mutations that modify reference data without removing the facet
-	 * index entry (SetGroup, RemoveGroup, Insert). {@link RemoveReferenceMutation} does
-	 * not need this because it removes the facet entry synchronously.
+	 * index entry (SetGroup, RemoveGroup, Insert).
 	 *
 	 * @param entityIndex   the global entity index
 	 * @param epk           entity primary key
@@ -5446,16 +5608,11 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * One schema element this entity mutation has already reported as touched, in one scope - the deduplication key
 	 * of {@link #markTouched}.
 	 *
-	 * It is not a {@link SchemaCapabilityKey}: an element is reported once and yields up to three capabilities, so
-	 * deduplicating at the element level performs one scan where a capability-level one would perform three.
+	 * Ordinary attribute, compound and reference indexing report their flags together, so these sites deduplicate
+	 * at element level with a null capability. Fulltext reports its field maintenance separately and deduplicates
+	 * by `SEARCHABLE`. The entity's hierarchy and price flags likewise have independent reporting sites.
 	 *
-	 * `capability` is the exception that keeps that true. An attribute, a compound and a reference each have **one**
-	 * reporting site that files all of their capabilities together, so they deduplicate at the element level and leave
-	 * it null. The entity does not: its `withHierarchy()` and `withPrice()` flags are maintained by different mutators
-	 * reacting to different mutations, so a shared element-level entry would let whichever ran first swallow the
-	 * other. Those rows therefore carry the capability and deduplicate per flag.
-	 *
-	 * @param kind          what kind of element it is - an attribute and a sortable compound may carry the same name
+	 * @param kind          kind of element, distinguishing elements that share a name
 	 * @param containerName name of the reference declaring the element, or null when the entity declares it
 	 * @param elementName   name of the element
 	 * @param capability    the single flag being deduplicated, or null to deduplicate the element as a whole

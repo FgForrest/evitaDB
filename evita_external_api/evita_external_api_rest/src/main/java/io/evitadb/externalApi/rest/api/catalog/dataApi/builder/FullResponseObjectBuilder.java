@@ -35,6 +35,8 @@ import io.evitadb.externalApi.api.catalog.dataApi.model.RecordPageDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.RecordStripDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.ResponseDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.AttributeHistogramDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.EntityExplanationDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.EntityExplanationDescriptor.*;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ExtraResultsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FacetSummaryDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FacetSummaryDescriptor.FacetGroupStatisticsDescriptor;
@@ -45,12 +47,17 @@ import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemet
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FormulaPlanDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryMetricsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.FacetStatisticsDescriptor;
+import io.evitadb.externalApi.api.model.ObjectDescriptor;
 import io.evitadb.externalApi.rest.api.catalog.dataApi.builder.extraResult.ReferenceHistogramObjectBuilder;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.EntityFacetStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.FacetRequestImpactDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.HistogramStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.ReferenceGroupStatisticsDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.RankingExplanationDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.RankingExplanationDescriptor.*;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.TextMatchingExplanationDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.TextMatchingExplanationDescriptor.*;
 import io.evitadb.externalApi.rest.api.catalog.builder.CatalogRestBuildingContext;
 import io.evitadb.externalApi.rest.api.catalog.dataApi.dto.DataChunkType;
 import io.evitadb.externalApi.rest.api.catalog.dataApi.model.DataChunkUnionDescriptor;
@@ -133,6 +140,64 @@ public class FullResponseObjectBuilder {
 		);
 		// the plan is self-referencing through its `children`, exactly as the telemetry step is through `steps`
 		this.buildingContext.registerType(FormulaPlanDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		// the text-matching record and every object nested in it are reached only through `$ref`, and a reference
+		// to a schema that is not registered fails the document build
+		this.buildingContext.registerType(SearchGroupDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(SearchPlaceDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(WordPartDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(WordVariantDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(TermLiftDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(TermExpansionDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(OmittedTermsDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(CapOutcomeDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(FirstCutDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(LiftingWorkDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(BudgetPassDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(WordInGroupDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(QueryWordDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(SearchPreparationDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(TextSearchDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(
+			TextMatchingExplanationDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+		// Register ranking evidence before the objects that reference it.
+		for (final ObjectDescriptor descriptor : List.of(
+			RankingSegmentDescriptor.THIS,
+			PolicyPlaceDescriptor.THIS,
+			TextPolicyDescriptor.THIS,
+			RankingStepDescriptor.THIS,
+			RankingOrderingDescriptor.THIS,
+			AttributePositionDescriptor.THIS,
+			WordMatchDescriptor.THIS,
+			TextQualityDescriptor.THIS,
+			PlaceTermDescriptor.THIS,
+			PlaceStrengthDescriptor.THIS,
+			SourceStrengthDescriptor.THIS,
+			TextStrengthDescriptor.THIS,
+			TextRankDescriptor.THIS,
+			RankingEntityDescriptor.THIS,
+			RankingExplanationDescriptor.THIS
+		)) {
+			this.buildingContext.registerType(descriptor.to(this.objectBuilderTransformer).build());
+		}
+		// Register entity evidence before the objects that reference it.
+		for (final ObjectDescriptor descriptor : List.of(
+			TextPlaceDescriptor.THIS,
+			PlaceTextDescriptor.THIS,
+			OmittedTargetsDescriptor.THIS,
+			CutTermDescriptor.THIS,
+			SourceWordDescriptor.THIS,
+			TextSourceDescriptor.THIS,
+			NotTakenByDescriptor.THIS,
+			TextScoreDescriptor.THIS,
+			LastOnPageDescriptor.THIS,
+			OrderingRankDescriptor.THIS,
+			ExcludingConstraintDescriptor.THIS,
+			ExplainedEntityDescriptor.THIS,
+			EntityExplanationDescriptor.THIS
+		)) {
+			this.buildingContext.registerType(descriptor.to(this.objectBuilderTransformer).build());
+		}
 		this.buildingContext.registerType(QueryTelemetryDescriptor.THIS.to(this.objectBuilderTransformer).build());
 		this.buildingContext.registerType(FacetRequestImpactDescriptor.THIS.to(this.objectBuilderTransformer).build());
 	}

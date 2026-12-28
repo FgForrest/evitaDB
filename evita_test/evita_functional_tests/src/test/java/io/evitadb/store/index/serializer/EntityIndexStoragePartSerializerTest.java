@@ -72,8 +72,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @Tag(STORAGE)
 @Tag(SERIALIZATION)
-@Tag(FULLTEXT)
 @DisplayName("Entity index manifest - fulltext section")
+@Tag(FULLTEXT)
 class EntityIndexStoragePartSerializerTest {
 
 	/**
