@@ -59,7 +59,7 @@ import java.io.Serializable;
  * ## Expression language
  *
  * The expression has access to only a single variable, `$pageNumber`. The full expression grammar is documented at
- * [the separate page](https://evitadb.io/documentation/user/en/query/expression-language.md).
+ * <a href="https://evitadb.io/documentation/use/expression-language">the EvitaEL reference</a>.
  *
  * ## Usage example
  *

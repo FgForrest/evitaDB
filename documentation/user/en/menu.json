@@ -32,6 +32,10 @@
 		"path" : "/use/data-types.md"
 	  },
 	  {
+		"title": "Expression language (EvitaEL)",
+		"path" : "/use/expression-language.md"
+	  },
+	  {
 		"title": "Schema",
 		"path" : "/use/schema.md"
 	  },

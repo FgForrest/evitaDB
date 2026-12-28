@@ -485,7 +485,7 @@ gap(
     </dd>
     <dt>argument:expression</dt>
     <dd>
-        a mandatory [expression](../expression-language.md) that must be evaluated to a boolean value, indicating 
+        a mandatory [expression](../../use/expression-language.md) that must be evaluated to a boolean value, indicating
         whether the gap should be applied to the given page or not.
     </dd>
 </dl>

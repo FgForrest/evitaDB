@@ -127,7 +127,7 @@ The model is expected to be annotated with following annotations:
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Expression.java</SourceClass></dt>
     <dd>
-        <p>Annotation representing an [EvitaEL expression](../../query/expression-language.md) value. Used within
+        <p>Annotation representing an [EvitaEL expression](../expression-language.md) value. Used within
         other annotations — `@Reference` / `@ScopeReferenceSettings` — to define computed values or boolean conditions.</p>
         <p>For example, `@Expression("$reference.referencedEntity.attributes['status'] == 'ACTIVE'")` defines a condition
         for [conditional facet indexing](../../use/schema.md#conditional-indexing-with-expressions), and
