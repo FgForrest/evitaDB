@@ -25,6 +25,7 @@ package io.evitadb.externalApi.grpc.services;
 
 import com.google.protobuf.Empty;
 import com.google.protobuf.GeneratedMessageV3;
+import com.linecorp.armeria.common.ContextAwareEventLoop;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.CommitProgress;
@@ -54,7 +55,6 @@ import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.data.structure.EntityReferenceWithAssignedPrimaryKeys;
 import io.evitadb.api.requestResponse.mutation.StreamDirection;
-import io.evitadb.api.requestResponse.progress.Progress;
 import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
@@ -128,6 +128,7 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -588,6 +589,36 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	}
 
 	/**
+	 * Sends the outcome of a commit phase to the client after the message of the previous phase. The phases complete on
+	 * different threads, so a later one can be known first, and the message of the last one ends the stream.
+	 *
+	 * All messages go through the event loop of the call. A message sent directly could overtake one that is already
+	 * queued for the client.
+	 *
+	 * @param previousMessage  completed once the message of the previous phase has been sent or has failed
+	 * @param phaseResult      the outcome of the phase to report
+	 * @param phase            the phase to report
+	 * @param responseObserver the response observer through which the update is sent to the client
+	 * @param eventLoop        the event loop of the call
+	 * @return stage completed once the message of this phase has been sent or has failed
+	 */
+	@Nonnull
+	private static CompletionStage<CommitVersions> sendTransactionUpdateAfter(
+		@Nonnull CompletionStage<CommitVersions> previousMessage,
+		@Nonnull CompletionStage<CommitVersions> phaseResult,
+		@Nonnull CommitBehavior phase,
+		@Nonnull StreamObserver<GrpcCloseWithProgressResponse> responseObserver,
+		@Nonnull ContextAwareEventLoop eventLoop
+	) {
+		return previousMessage
+			.handle((result, throwable) -> null)
+			.thenCombine(phaseResult, (ignored, result) -> result)
+			.whenCompleteAsync(
+				(result, throwable) -> sendTransactionUpdate(responseObserver, result, throwable, phase), eventLoop
+			);
+	}
+
+	/**
 	 * Sends a transaction update to the client by responding to the provided {@link StreamObserver}.
 	 * If a {@link Throwable} is provided, it sends the corresponding error to the client.
 	 * Otherwise, it sends a response containing commit version details and phase status.
@@ -732,6 +763,42 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	}
 
 	/**
+	 * Starts go-live and closes the session even when the operation is refused before it can close itself.
+	 *
+	 * @param session the session asking to take its catalog live
+	 * @param progressObserver optional observer for go-live progress
+	 * @return the result of go-live, or the refusal after the session closes
+	 */
+	@Nonnull
+	private static CompletionStage<CommitVersions> goLiveAndCloseSession(
+		@Nonnull EvitaInternalSessionContract session, @Nullable IntConsumer progressObserver
+	) {
+		try {
+			return session.goLiveAndCloseWithProgress(progressObserver).onCompletion();
+		} catch (RuntimeException refusal) {
+			if (!session.isActive()) {
+				throw refusal;
+			}
+			try {
+				if (session.isTransactionOpen()) {
+					session.setRollbackOnly();
+				}
+				return session.closeNow(session.getCommitBehavior()).handle((versions, closeFailure) -> {
+					if (closeFailure != null && closeFailure != refusal) {
+						refusal.addSuppressed(closeFailure);
+					}
+					throw refusal;
+				});
+			} catch (Throwable cleanupFailure) {
+				if (cleanupFailure != refusal) {
+					refusal.addSuppressed(cleanupFailure);
+				}
+				throw refusal;
+			}
+		}
+	}
+
+	/**
 	 * Method used to switch catalog state to {@link CatalogState#ALIVE} and close currently used session by calling
 	 * {@link EvitaSessionContract#goLiveAndCloseWithProgress(IntConsumer)}.
 	 *
@@ -745,8 +812,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 				if (session == null) {
 					responseObserver.onError(missingSessionError());
 				} else {
-					session.goLiveAndCloseWithProgress()
-						.onCompletion()
+					goLiveAndCloseSession(session, null)
 						.whenComplete(
 							(commitVersions, throwable) -> {
 								if (throwable == null) {
@@ -803,8 +869,8 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 				if (session == null) {
 					responseObserver.onError(missingSessionError());
 				} else {
-					final Progress<CommitVersions> goLiveProgress = session.goLiveAndCloseWithProgress(
-						new IntConsumer() {
+					final CompletionStage<CommitVersions> goLiveResult = goLiveAndCloseSession(
+						session, new IntConsumer() {
 							private int percentDone;
 							private long lastUpdate = System.currentTimeMillis();
 
@@ -825,7 +891,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						}
 					);
 
-					goLiveProgress.onCompletion().whenComplete(
+					goLiveResult.whenComplete(
 						(commitVersions, throwable) -> {
 							if (throwable == null) {
 								final GrpcGoLiveAndCloseWithProgressResponse response = GrpcGoLiveAndCloseWithProgressResponse.newBuilder()
@@ -1127,6 +1193,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 		GrpcCloseWithProgressRequest request,
 		StreamObserver<GrpcCloseWithProgressResponse> responseObserver
 	) {
+		final ContextAwareEventLoop eventLoop = ServiceRequestContext.current().eventLoop();
 		executeWithClientContext(
 			session -> {
 				if (session != null) {
@@ -1137,31 +1204,23 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						session.setRollbackOnly();
 					}
 					final CommitProgress commitProgress = session.closeNowWithProgress();
-					commitProgress.onConflictResolved()
-						.whenComplete(
-							(result, throwable) -> sendTransactionUpdate(
-								responseObserver, result, throwable,
-								CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION
-							)
-						);
-					commitProgress.onWalAppended()
-						.whenComplete(
-							(result, throwable) -> sendTransactionUpdate(
-								responseObserver, result, throwable,
-								CommitBehavior.WAIT_FOR_WAL_PERSISTENCE
-							)
-						);
-					commitProgress.onChangesVisible()
-						.whenComplete(
-							(result, throwable) -> {
-								sendTransactionUpdate(
-									responseObserver, result, throwable,
-									CommitBehavior.WAIT_FOR_CHANGES_VISIBLE
-								);
-								// transaction reached the final phase, we can close the stream
-								responseObserver.onCompleted();
-							}
-						);
+					// the first message waits only for its own phase
+					final CompletionStage<CommitVersions> conflictResolved = commitProgress.onConflictResolved();
+					final CompletionStage<CommitVersions> conflictResolutionSent = sendTransactionUpdateAfter(
+						conflictResolved, conflictResolved,
+						CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, responseObserver, eventLoop
+					);
+					final CompletionStage<CommitVersions> walPersistenceSent = sendTransactionUpdateAfter(
+						conflictResolutionSent, commitProgress.onWalAppended(),
+						CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, responseObserver, eventLoop
+					);
+					sendTransactionUpdateAfter(
+						walPersistenceSent, commitProgress.onChangesVisible(),
+						CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, responseObserver, eventLoop
+					).whenCompleteAsync(
+						// transaction reached the final phase, we can close the stream
+						(result, throwable) -> responseObserver.onCompleted(), eventLoop
+					);
 				} else {
 					final Metadata metadata = METADATA.get();
 					final String sessionId = metadata
@@ -1764,6 +1823,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						responseObserver
 					);
 
+				final int schemaVersion = session.getCatalogSchema().version();
 				if (ArrayUtils.isEmpty(entityContentRequires)) {
 					final EntityReferenceContract entityReference = session.upsertEntity(entityMutation);
 					if (entityReference instanceof EntityReferenceWithAssignedPrimaryKeys erwapk) {
@@ -1802,6 +1862,10 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 					final SealedEntity updatedEntity = session.upsertAndFetchEntity(
 						entityMutation, entityContentRequires);
 					builder.setEntity(EntityConverter.toGrpcSealedEntity(updatedEntity));
+				}
+				final int updatedSchemaVersion = session.getCatalogSchema().version();
+				if (updatedSchemaVersion != schemaVersion) {
+					builder.setCatalogSchemaVersion(updatedSchemaVersion);
 				}
 				responseObserver.onNext(builder.build());
 				responseObserver.onCompleted();

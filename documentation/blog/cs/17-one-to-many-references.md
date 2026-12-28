@@ -68,13 +68,13 @@ ORDER BY
 
 Kromě vlastní komplexity dotazu je už na první pohled jasné, jaké problémy bude muset vývojář aplikace řešit. Dotaz řeší pouze správné seřazení a neumožňuje získat další vlastnosti produktu. To by vyžadovalo dodatečný dotaz do databáze nebo obalení do vnějšího dotazu, který by načtení umožnil. Pro získání detailů skupin, jež je produkt součástí by bylo potřeba další SQL dotaz a následně vše v aplikační logice spojit dohromady.
 
-V řadě NoSQL databází je tento problém ještě složitější. Některé neumožňují jednoduše provazovat data mezi různými kolekcemi (Elasticsearch například) a spoléhají na denormalizaci, která přináší svou samostatnou sadu problémů, v jiných je modelování takového problému možné, ale opět velmi komplikované. Takto by se k němu dalo [přistoupit například v MongoDB](examples/17-one-to-many/mongodb-one-to-many.md).
+V řadě NoSQL databází je tento problém ještě složitější. Některé neumožňují jednoduše provazovat data mezi různými kolekcemi (Elasticsearch například) a spoléhají na denormalizaci, která přináší svou samostatnou sadu problémů, v jiných je modelování takového problému možné, ale opět velmi komplikované. Takto by se k němu dalo [přistoupit například v MongoDB](https://github.com/FgForrest/evitaDB/blob/2b97c42d72b44294e112fab3ce931848eede108c/documentation/blog/en/examples/17-one-to-many/mongodb-one-to-many.md).
 
 Ve webovém prostředí je podobný problém velmi častý, a proto se snažíme vyjít vývojářům vstříc. V evitaDB by takový dotaz vypadal jednoduše takto:
 
 <SourceCodeTabs>
 
-[Výpis produktů podle pořadí ve skupinách](examples/17-one-to-many/product-groups.evitaql)
+[Výpis produktů podle pořadí ve skupinách](/documentation/blog/en/examples/17-one-to-many/product-groups.evitaql)
 
 </SourceCodeTabs>
 
@@ -158,7 +158,7 @@ Přístup evitaDB se drží deklarativního principu - vývojář pouze specifik
 
 <SourceCodeTabs>
 
-[Výpis produktů podle pořadí v kategoriích](examples/17-one-to-many/product-categories.evitaql)
+[Výpis produktů podle pořadí v kategoriích](/documentation/blog/en/examples/17-one-to-many/product-categories.evitaql)
 
 </SourceCodeTabs>
 
@@ -178,13 +178,13 @@ Abychom nezůstali pouze u planého teoretizování, pojďme si náš příklad 
 
 <SourceCodeTabs>
 
-[Výpis produktů podle pořadí v kategoriích seřazených dle nejprioritnějšího štítku](examples/17-one-to-many/product-categories-tags.evitaql)
+[Výpis produktů podle pořadí v kategoriích seřazených dle nejprioritnějšího štítku](/documentation/blog/en/examples/17-one-to-many/product-categories-tags.evitaql)
 
 </SourceCodeTabs>
 
 <Note type="info">
 
-Pro zajímavost - odpovídající SQL dotaz pro stejnou situaci by [mohl vypadat takto](./examples/17-one-to-many/postgresql-product-categories-tags.md).
+Pro zajímavost - odpovídající SQL dotaz pro stejnou situaci by [mohl vypadat takto](https://github.com/FgForrest/evitaDB/blob/5d13e61df6368fefd37ddcd7f8fae20a9d498e2a/documentation/blog/en/examples/17-one-to-many/postgresql-product-categories-tags.md).
 
 </Note>
 
@@ -253,7 +253,7 @@ Dotazy v evitaDB tímto problémem netrpí, protože umí vracet entity načten�
 
 <SourceCodeTabs>
 
-[Výpis parametrů produktu s omezením na prvních 10 nejdůležitějších](examples/17-one-to-many/product-parameters-top10.evitaql)
+[Výpis parametrů produktu s omezením na prvních 10 nejdůležitějších](/documentation/blog/en/examples/17-one-to-many/product-parameters-top10.evitaql)
 
 </SourceCodeTabs>
 
@@ -263,7 +263,7 @@ V řadě situací ani nepotřebujeme vlastní reference načítat - stačí nám
 
 <SourceCodeTabs>
 
-[Výpis informace o existenci priortního skladu u produktu](examples/17-one-to-many/product-stock-existence.evitaql)
+[Výpis informace o existenci priortního skladu u produktu](/documentation/blog/en/examples/17-one-to-many/product-stock-existence.evitaql)
 
 </SourceCodeTabs>
 
@@ -275,7 +275,7 @@ Pro tyto účely slouží segmentace, kterou je možné použít i při výpisu 
 
 <SourceCodeTabs>
 
-[Výpis podobných článků s proložením reklamami](examples/17-one-to-many/article-segmentation.evitaql)
+[Výpis podobných článků s proložením reklamami](/documentation/blog/en/examples/17-one-to-many/article-spacing.evitaql)
 
 </SourceCodeTabs>
 

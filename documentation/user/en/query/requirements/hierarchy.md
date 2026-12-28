@@ -547,7 +547,7 @@ the calculated number remains consistent for the end user.
 <LS to="e,j,c,r">
 
 ```evitaql-syntax
-children
+children(
     argument:string!,
     requireConstraint:(entityFetch|stopAt|statistics)*
 )
@@ -642,7 +642,7 @@ so that the calculated number remains consistent for the end user.
 <LS to="e,j,c,r">
 
 ```evitaql-syntax
-parents
+parents(
     argument:string!,
     requireConstraint:(siblings|entityFetch|stopAt|statistics)*
 )
@@ -695,7 +695,7 @@ would fall into the given category.
 
 <SourceCodeTabs  requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Example of using `children` requirement](/documentation/user/en/query/requirements/examples/hierarchy/hierarchy-parents.java)
+[Example of using `parents` requirement](/documentation/user/en/query/requirements/examples/hierarchy/hierarchy-parents.java)
 </SourceCodeTabs>
 
 The computed result *parentAxis* looks like this:
@@ -726,7 +726,7 @@ You can also list all siblings of the parent node as you move up the tree:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Example of using `children` requirement](/documentation/user/en/query/requirements/examples/hierarchy/hierarchy-parents-siblings.java)
+[Example of using `parents` requirement](/documentation/user/en/query/requirements/examples/hierarchy/hierarchy-parents-siblings.java)
 </SourceCodeTabs>
 
 The computed result *parentAxis* with siblings now looks like this:
@@ -1234,8 +1234,8 @@ The computed result *subMenu* looks like this (visualized in JSON format):
 
 ```evitaql-syntax
 statistics(
-    argument:enum(COMPLETE_FILTER|WITHOUT_USER_FILTER|COMPLETE_FILTER_EXCLUDING_SELF_IN_USER_FILTER)),
-    argument:enum(CHILDREN_COUNT|QUERIED_ENTITY_COUNT)+,
+    argument:enum(COMPLETE_FILTER|WITHOUT_USER_FILTER|COMPLETE_FILTER_EXCLUDING_SELF_IN_USER_FILTER),
+    argument:enum(CHILDREN_COUNT|QUERIED_ENTITY_COUNT)+
 )
 ```
 

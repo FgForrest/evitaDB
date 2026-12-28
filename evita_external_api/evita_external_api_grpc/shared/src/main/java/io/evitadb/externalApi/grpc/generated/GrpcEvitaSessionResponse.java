@@ -71,6 +71,7 @@ private static final long serialVersionUID = 0L;
             io.evitadb.externalApi.grpc.generated.GrpcEvitaSessionResponse.class, io.evitadb.externalApi.grpc.generated.GrpcEvitaSessionResponse.Builder.class);
   }
 
+  private int bitField0_;
   public static final int SESSIONID_FIELD_NUMBER = 1;
   @SuppressWarnings("serial")
   private volatile java.lang.Object sessionId_ = "";
@@ -249,6 +250,80 @@ private static final long serialVersionUID = 0L;
     }
   }
 
+  public static final int CATALOGVERSION_FIELD_NUMBER = 6;
+  private long catalogVersion_ = 0L;
+  /**
+   * <pre>
+   * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
+   * session ends. Zero for a catalog in the warming-up state.
+   *
+   * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
+   * </pre>
+   *
+   * <code>optional int64 catalogVersion = 6;</code>
+   * @return Whether the catalogVersion field is set.
+   */
+  @java.lang.Override
+  public boolean hasCatalogVersion() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
+   * session ends. Zero for a catalog in the warming-up state.
+   *
+   * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
+   * </pre>
+   *
+   * <code>optional int64 catalogVersion = 6;</code>
+   * @return The catalogVersion.
+   */
+  @java.lang.Override
+  public long getCatalogVersion() {
+    return catalogVersion_;
+  }
+
+  public static final int CATALOGSCHEMAVERSION_FIELD_NUMBER = 7;
+  private int catalogSchemaVersion_ = 0;
+  /**
+   * <pre>
+   * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
+   * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
+   * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
+   * between them. A session that changes a schema itself sees its change before the commit and must not share its
+   * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
+   * changes is refused, the changes applied before the refused one stay, but the version does not move.
+   *
+   * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
+   * </pre>
+   *
+   * <code>optional int32 catalogSchemaVersion = 7;</code>
+   * @return Whether the catalogSchemaVersion field is set.
+   */
+  @java.lang.Override
+  public boolean hasCatalogSchemaVersion() {
+    return ((bitField0_ & 0x00000002) != 0);
+  }
+  /**
+   * <pre>
+   * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
+   * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
+   * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
+   * between them. A session that changes a schema itself sees its change before the commit and must not share its
+   * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
+   * changes is refused, the changes applied before the refused one stay, but the version does not move.
+   *
+   * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
+   * </pre>
+   *
+   * <code>optional int32 catalogSchemaVersion = 7;</code>
+   * @return The catalogSchemaVersion.
+   */
+  @java.lang.Override
+  public int getCatalogSchemaVersion() {
+    return catalogSchemaVersion_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -278,6 +353,12 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(catalogId_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 5, catalogId_);
     }
+    if (((bitField0_ & 0x00000001) != 0)) {
+      output.writeInt64(6, catalogVersion_);
+    }
+    if (((bitField0_ & 0x00000002) != 0)) {
+      output.writeInt32(7, catalogSchemaVersion_);
+    }
     getUnknownFields().writeTo(output);
   }
 
@@ -305,6 +386,14 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(catalogId_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(5, catalogId_);
     }
+    if (((bitField0_ & 0x00000001) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeInt64Size(6, catalogVersion_);
+    }
+    if (((bitField0_ & 0x00000002) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeInt32Size(7, catalogSchemaVersion_);
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -327,6 +416,16 @@ private static final long serialVersionUID = 0L;
     if (catalogState_ != other.catalogState_) return false;
     if (!getCatalogId()
         .equals(other.getCatalogId())) return false;
+    if (hasCatalogVersion() != other.hasCatalogVersion()) return false;
+    if (hasCatalogVersion()) {
+      if (getCatalogVersion()
+          != other.getCatalogVersion()) return false;
+    }
+    if (hasCatalogSchemaVersion() != other.hasCatalogSchemaVersion()) return false;
+    if (hasCatalogSchemaVersion()) {
+      if (getCatalogSchemaVersion()
+          != other.getCatalogSchemaVersion()) return false;
+    }
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -348,6 +447,15 @@ private static final long serialVersionUID = 0L;
     hash = (53 * hash) + catalogState_;
     hash = (37 * hash) + CATALOGID_FIELD_NUMBER;
     hash = (53 * hash) + getCatalogId().hashCode();
+    if (hasCatalogVersion()) {
+      hash = (37 * hash) + CATALOGVERSION_FIELD_NUMBER;
+      hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
+          getCatalogVersion());
+    }
+    if (hasCatalogSchemaVersion()) {
+      hash = (37 * hash) + CATALOGSCHEMAVERSION_FIELD_NUMBER;
+      hash = (53 * hash) + getCatalogSchemaVersion();
+    }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
     return hash;
@@ -488,6 +596,8 @@ private static final long serialVersionUID = 0L;
       commitBehaviour_ = 0;
       catalogState_ = 0;
       catalogId_ = "";
+      catalogVersion_ = 0L;
+      catalogSchemaVersion_ = 0;
       return this;
     }
 
@@ -536,6 +646,16 @@ private static final long serialVersionUID = 0L;
       if (((from_bitField0_ & 0x00000010) != 0)) {
         result.catalogId_ = catalogId_;
       }
+      int to_bitField0_ = 0;
+      if (((from_bitField0_ & 0x00000020) != 0)) {
+        result.catalogVersion_ = catalogVersion_;
+        to_bitField0_ |= 0x00000001;
+      }
+      if (((from_bitField0_ & 0x00000040) != 0)) {
+        result.catalogSchemaVersion_ = catalogSchemaVersion_;
+        to_bitField0_ |= 0x00000002;
+      }
+      result.bitField0_ |= to_bitField0_;
     }
 
     @java.lang.Override
@@ -601,6 +721,12 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x00000010;
         onChanged();
       }
+      if (other.hasCatalogVersion()) {
+        setCatalogVersion(other.getCatalogVersion());
+      }
+      if (other.hasCatalogSchemaVersion()) {
+        setCatalogSchemaVersion(other.getCatalogSchemaVersion());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -652,6 +778,16 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000010;
               break;
             } // case 42
+            case 48: {
+              catalogVersion_ = input.readInt64();
+              bitField0_ |= 0x00000020;
+              break;
+            } // case 48
+            case 56: {
+              catalogSchemaVersion_ = input.readInt32();
+              bitField0_ |= 0x00000040;
+              break;
+            } // case 56
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -1083,6 +1219,158 @@ private static final long serialVersionUID = 0L;
       checkByteStringIsUtf8(value);
       catalogId_ = value;
       bitField0_ |= 0x00000010;
+      onChanged();
+      return this;
+    }
+
+    private long catalogVersion_ ;
+    /**
+     * <pre>
+     * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
+     * session ends. Zero for a catalog in the warming-up state.
+     *
+     * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
+     * </pre>
+     *
+     * <code>optional int64 catalogVersion = 6;</code>
+     * @return Whether the catalogVersion field is set.
+     */
+    @java.lang.Override
+    public boolean hasCatalogVersion() {
+      return ((bitField0_ & 0x00000020) != 0);
+    }
+    /**
+     * <pre>
+     * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
+     * session ends. Zero for a catalog in the warming-up state.
+     *
+     * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
+     * </pre>
+     *
+     * <code>optional int64 catalogVersion = 6;</code>
+     * @return The catalogVersion.
+     */
+    @java.lang.Override
+    public long getCatalogVersion() {
+      return catalogVersion_;
+    }
+    /**
+     * <pre>
+     * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
+     * session ends. Zero for a catalog in the warming-up state.
+     *
+     * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
+     * </pre>
+     *
+     * <code>optional int64 catalogVersion = 6;</code>
+     * @param value The catalogVersion to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCatalogVersion(long value) {
+
+      catalogVersion_ = value;
+      bitField0_ |= 0x00000020;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Version of the catalog the session sees, incremented with each transaction commit. It stays the same until the
+     * session ends. Zero for a catalog in the warming-up state.
+     *
+     * If absent, the server predates this field. The version is available in `GrpcCatalogSchemaResponse`.
+     * </pre>
+     *
+     * <code>optional int64 catalogVersion = 6;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCatalogVersion() {
+      bitField0_ = (bitField0_ & ~0x00000020);
+      catalogVersion_ = 0L;
+      onChanged();
+      return this;
+    }
+
+    private int catalogSchemaVersion_ ;
+    /**
+     * <pre>
+     * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
+     * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
+     * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
+     * between them. A session that changes a schema itself sees its change before the commit and must not share its
+     * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
+     * changes is refused, the changes applied before the refused one stay, but the version does not move.
+     *
+     * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
+     * </pre>
+     *
+     * <code>optional int32 catalogSchemaVersion = 7;</code>
+     * @return Whether the catalogSchemaVersion field is set.
+     */
+    @java.lang.Override
+    public boolean hasCatalogSchemaVersion() {
+      return ((bitField0_ & 0x00000040) != 0);
+    }
+    /**
+     * <pre>
+     * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
+     * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
+     * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
+     * between them. A session that changes a schema itself sees its change before the commit and must not share its
+     * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
+     * changes is refused, the changes applied before the refused one stay, but the version does not move.
+     *
+     * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
+     * </pre>
+     *
+     * <code>optional int32 catalogSchemaVersion = 7;</code>
+     * @return The catalogSchemaVersion.
+     */
+    @java.lang.Override
+    public int getCatalogSchemaVersion() {
+      return catalogSchemaVersion_;
+    }
+    /**
+     * <pre>
+     * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
+     * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
+     * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
+     * between them. A session that changes a schema itself sees its change before the commit and must not share its
+     * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
+     * changes is refused, the changes applied before the refused one stay, but the version does not move.
+     *
+     * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
+     * </pre>
+     *
+     * <code>optional int32 catalogSchemaVersion = 7;</code>
+     * @param value The catalogSchemaVersion to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCatalogSchemaVersion(int value) {
+
+      catalogSchemaVersion_ = value;
+      bitField0_ |= 0x00000040;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Version of the catalog schema the session sees when it is created. It is incremented with each change of the
+     * catalog schema or of the schema of any collection, but not with changes of data. Two sessions with the same
+     * `catalogId` and the same version therefore see the same schemas, and a client can share the schemas it has fetched
+     * between them. A session that changes a schema itself sees its change before the commit and must not share its
+     * schemas from then on. A catalog in the warming-up state has one exception: when a request with several schema
+     * changes is refused, the changes applied before the refused one stay, but the version does not move.
+     *
+     * If absent, the server predates this field and the client cannot tell which sessions see the same schemas.
+     * </pre>
+     *
+     * <code>optional int32 catalogSchemaVersion = 7;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCatalogSchemaVersion() {
+      bitField0_ = (bitField0_ & ~0x00000040);
+      catalogSchemaVersion_ = 0;
       onChanged();
       return this;
     }

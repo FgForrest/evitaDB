@@ -68,7 +68,9 @@ import java.util.function.LongSupplier;
  *    that the pipeline will never touch again.
  *
  * Every registered record auto-deregisters through its own `onChangesVisible().whenComplete(...)`
- * callback, so the registry never grows unbounded in the happy path.
+ * callback, so the registry never grows unbounded in the happy path. A client can complete that stage
+ * itself, for example when it stops waiting. Its record stays registered until the pipeline ends its
+ * work on it, because the session of that client has not been terminated yet.
  *
  * **Visibility claim**
  *
@@ -138,7 +140,7 @@ public final class PendingCommitProgressRegistry {
 	 * [#completeChangesVisibleInRange] can invoke the termination callback with the correct
 	 * per-record versions.
 	 *
-	 * The registration is removed when visibility settles. After
+	 * The registration is removed when visibility settles, see [#removeIfSettled]. After
 	 * [#failAllPendingAndLaterRegistrations], new registrations fail immediately.
 	 *
 	 * @param catalogVersion the catalog version assigned by conflict resolution
@@ -158,7 +160,7 @@ public final class PendingCommitProgressRegistry {
 		);
 		this.pending.put(catalogVersion, entry);
 		record.onChangesVisible().whenComplete(
-			(result, throwable) -> this.pending.remove(catalogVersion, entry)
+			(result, throwable) -> removeIfSettled(catalogVersion, entry)
 		);
 		final String reason = this.terminalReason;
 		if (reason != null) {
@@ -201,8 +203,11 @@ public final class PendingCommitProgressRegistry {
 		long catalogVersion, @Nonnull CommitProgressRecord record, @Nonnull Throwable failure
 	) {
 		final PendingEntry entry = this.pending.get(catalogVersion);
-		if (entry == null || entry.record() != record || entry.claim().compareAndSet(null, Completion.FAILURE)) {
+		if (entry == null || entry.record() != record) {
 			record.completeExceptionally(failure);
+		} else if (entry.claim().compareAndSet(null, Completion.FAILURE)) {
+			record.completeExceptionally(failure);
+			removeIfSettled(catalogVersion, entry);
 		}
 	}
 
@@ -257,6 +262,7 @@ public final class PendingCommitProgressRegistry {
 			entry.record().complete(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, entry.commitVersions(), executor);
 			entry.successQueuedAtNanos().set(this.nanoClock.getAsLong());
 			entry.claim().set(Completion.SUCCESS_QUEUED);
+			removeIfSettled(entry.commitVersions().catalogVersion(), entry);
 			final String reason = this.terminalReason;
 			if (reason != null) {
 				failTerminatedEntry(entry.commitVersions().catalogVersion(), entry, reason);
@@ -320,8 +326,7 @@ public final class PendingCommitProgressRegistry {
 		int failed = 0;
 		for (final Map.Entry<Long, PendingEntry> entry : this.pending.entrySet()) {
 			final PendingEntry pendingEntry = entry.getValue();
-			final CommitProgressRecord record = pendingEntry.record();
-			if (!record.isDone()) {
+			if (!isSettled(pendingEntry.record())) {
 				// every age is a difference of two clock readings, as the System#nanoTime contract requires
 				final long sinceRegistrationNanos = now - pendingEntry.registeredAtNanos();
 				if (sinceRegistrationNanos < maxStallNanos) {
@@ -364,9 +369,7 @@ public final class PendingCommitProgressRegistry {
 			}
 			// failing the record has already deregistered it through its completion callback - this removes a
 			// record that completed but whose callback has not run yet
-			if (record.isDone()) {
-				this.pending.remove(entry.getKey(), pendingEntry);
-			}
+			removeIfSettled(entry.getKey(), pendingEntry);
 		}
 		return failed;
 	}
@@ -414,7 +417,7 @@ public final class PendingCommitProgressRegistry {
 	 * @param reason why the pipeline stopped
 	 */
 	private void failTerminatedEntry(long version, @Nonnull PendingEntry entry, @Nonnull String reason) {
-		if (!entry.record().isDone()) {
+		if (!isSettled(entry.record())) {
 			log.warn("Failing dangling CommitProgressRecord for catalog version {} because {}.", version, reason);
 			failStalledEntry(
 				entry,
@@ -424,14 +427,36 @@ public final class PendingCommitProgressRegistry {
 				)
 			);
 		}
-		if (entry.record().isDone()) {
+		removeIfSettled(version, entry);
+	}
+
+	/**
+	 * Removes a record the pipeline has nothing left to do for. Called when the visibility completes and again after
+	 * the pipeline has reported the outcome, because either of them can come first.
+	 *
+	 * @param version version assigned to the record
+	 * @param entry   pending record at that version
+	 */
+	private void removeIfSettled(long version, @Nonnull PendingEntry entry) {
+		if (isSettled(entry.record())) {
 			this.pending.remove(version, entry);
 		}
 	}
 
 	/**
-	 * Fails a stalled record. If success already claimed termination, fail any stranded futures directly so
-	 * the watchdog or shutdown can still unblock clients without invoking termination a second time.
+	 * Tells whether the visibility of the commit is complete and the session has been terminated. The completed stage
+	 * alone is not enough, the client may have completed it itself.
+	 *
+	 * @param record the record to check
+	 * @return true if the pipeline has nothing left to do for the record
+	 */
+	private static boolean isSettled(@Nonnull CommitProgressRecord record) {
+		return record.isTerminationStarted() && record.onChangesVisible().toCompletableFuture().isDone();
+	}
+
+	/**
+	 * Fails a stalled record. Publication establishes durability even when an earlier milestone notification
+	 * is missing, so the session can terminate successfully while stranded futures report failure.
 	 *
 	 * @param entry stalled record and its claim
 	 * @param failure cause to report
@@ -446,6 +471,9 @@ public final class PendingCommitProgressRegistry {
 		} else if (claimed == Completion.SUCCESS_QUEUED) {
 			record.onConflictResolved().toCompletableFuture().completeExceptionally(failure);
 			record.onWalAppended().toCompletableFuture().completeExceptionally(failure);
+			if (!record.isTerminationStarted()) {
+				record.complete(record.getTerminationStage(), entry.commitVersions());
+			}
 			return record.onChangesVisible().toCompletableFuture().completeExceptionally(failure);
 		}
 		return false;

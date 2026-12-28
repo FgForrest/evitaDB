@@ -1380,7 +1380,7 @@ equivalent to using the [`priceContentRespectingFilter`](#price-content-respecti
 ### Price content respecting filter
 
 ```evitaql-syntax
-priceContent(
+priceContentRespectingFilter(
     argument:string*
 )
 ```
@@ -1552,7 +1552,7 @@ of the entity grouped by the `innerRecordId`. This usually only makes sense for 
 (i.e. `LOWEST_PRICE` inner record handling) where the master product has prices for all of its variants, where you may 
 want to know (and display) prices for sale for each variant (or some kind of range). For the `NONE` inner record handling,
 this will always return at most the actual single price for sale. For the `SUM` inner record handling, this will return prices for sale
-for each `innerRecordId` in the same way as for the `FIRST_OCCURNCE`, but the use cases are limited.
+for each `innerRecordId` in the same way as for the `FIRST_OCCURRENCE`, but the use cases are limited.
 
 The returned list of prices is sorted by the price value from the lowest to the highest depending on the [`priceType`](../requirements/price.md#price-type)
 constraint used.
@@ -1866,7 +1866,7 @@ referenceContent(
     <dd>
         optional ordering constraint that allows you to sort the fetched references; the ordering constraint is targeted
         at the reference attributes, so if you want to order by properties of the referenced entity, you must use the
-        [`entityProperty`](../ordering/references.md#entity-property) constraint
+        [`entityProperty`](../ordering/reference.md#entity-property) constraint
     </dd>
     <dt>requireConstraint:entityFetch?</dt>
     <dd>
@@ -2391,7 +2391,7 @@ The returned `Product` entity will contain a maximum of 3 parameters and provide
 ```evitaql-syntax
 referenceContentAll(
     filterConstraint:filterBy?,
-    orderConstraint:filterBy?,
+    orderConstraint:orderBy?,
     requireConstraint:entityFetch?,
     requireConstraint:entityGroupFetch?,
     requireConstraint:(page|strip)?
@@ -2409,7 +2409,7 @@ referenceContentAll(
     <dd>
         optional ordering constraint that allows you to sort the fetched references; the ordering constraint is targeted
         at the reference attributes, so if you want to order by properties of the referenced entity, you must use the
-        [`entityProperty`](../ordering/references.md#entity-property) constraint
+        [`entityProperty`](../ordering/reference.md#entity-property) constraint
     </dd>
     <dt>requireConstraint:entityFetch?</dt>
     <dd>
@@ -2496,11 +2496,11 @@ referenceContentWithAttributes(
         the filter constraint is targeted at the reference attributes, so if you want to filter by properties of the referenced
         entity, you must use the [`entityHaving`](../filtering/references.md#entity-having) constraint
     </dd>
-    <dt>orderConstraint:filterBy?</dt>
+    <dt>orderConstraint:orderBy?</dt>
     <dd>
         optional ordering constraint that allows you to sort the fetched references; the ordering constraint is targeted
         at the reference attributes, so if you want to order by properties of the referenced entity, you must use the
-        [`entityProperty`](../ordering/references.md#entity-property) constraint
+        [`entityProperty`](../ordering/reference.md#entity-property) constraint
     </dd>
     <dt>requireConstraint:attributeContent?</dt>
     <dd>
@@ -2597,7 +2597,7 @@ referenceContentAllWithAttributes(
     <dd>
         optional ordering constraint that allows you to sort the fetched references; the ordering constraint is targeted
         at the reference attributes, so if you want to order by properties of the referenced entity, you must use the
-        [`entityProperty`](../ordering/references.md#entity-property) constraint
+        [`entityProperty`](../ordering/reference.md#entity-property) constraint
     </dd>
     <dt>requireConstraint:attributeContent?</dt>
     <dd>

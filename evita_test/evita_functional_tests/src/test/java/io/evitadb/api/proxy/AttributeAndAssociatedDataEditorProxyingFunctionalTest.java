@@ -25,10 +25,13 @@ package io.evitadb.api.proxy;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
+import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.InstanceEditor;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.SealedInstance;
+import io.evitadb.api.requestResponse.data.annotation.AssociatedData;
 import io.evitadb.api.requestResponse.data.annotation.AssociatedDataRef;
+import io.evitadb.api.requestResponse.data.annotation.Attribute;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.ReferenceRef;
@@ -40,12 +43,16 @@ import io.evitadb.core.Evita;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
+import lombok.AccessLevel;
 import lombok.Data;
+import lombok.Setter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+
+
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -58,6 +65,9 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
 
+import static io.evitadb.api.query.QueryConstraints.associatedDataContent;
+import static io.evitadb.api.query.QueryConstraints.attributeContent;
+import static io.evitadb.api.query.QueryConstraints.dataInLocales;
 import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.ATTRIBUTE;
@@ -66,6 +76,7 @@ import static io.evitadb.test.TestTags.PROXY;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -123,6 +134,47 @@ class AttributeAndAssociatedDataEditorProxyingFunctionalTest {
 	@Nested
 	@DisplayName("Attributes")
 	class AttributesTest {
+
+		/**
+		 * Verifies that changing a fetched attribute keeps the editor's original data and locale coverage.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@UseDataSet(ATTRIBUTE_EDITOR_DATA_SET)
+		@DisplayName("Retains attribute, associated data, locale and reference availability after upsert")
+		void shouldKeepDataAndLocaleCoverageWhenUpserting(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(PRODUCT, 403)
+					.setAttribute(CODE, "before")
+					.setAttribute(MARKETS, new String[]{"de"})
+					.setAttribute(NAME, Locale.ENGLISH, "Name")
+					.setAttribute(NAME, Locale.GERMAN, "Titel")
+					.setAssociatedData(NOTE, "note")
+					.setAssociatedData(WARRANTY, Locale.ENGLISH, "warranty")
+					.setReference(BRAND, 1)
+					.upsertVia(session);
+				final ProductEditor editor = session.getEntity(
+					SealedProduct.class, 403, attributeContent(CODE, NAME),
+					associatedDataContent(NOTE), dataInLocales(Locale.ENGLISH)
+				).orElseThrow().openForWrite();
+
+				editor.setCode("after");
+				editor.upsertVia(session);
+
+				final EntityContract view = ((SealedEntityProxy) editor).entity();
+				assertEquals("after", view.getAttribute(CODE));
+				assertEquals("note", view.getAssociatedData(NOTE));
+				assertEquals(Set.of(Locale.ENGLISH), view.getLocales());
+				assertFalse(view.attributeAvailable(MARKETS));
+				assertFalse(view.attributeAvailable(NAME, Locale.GERMAN));
+				assertFalse(view.associatedDataAvailable(WARRANTY, Locale.ENGLISH));
+				assertFalse(view.referencesAvailable(BRAND));
+				final SealedEntity stored = session.getEntity(PRODUCT, 403, entityFetchAllContent()).orElseThrow();
+				assertEquals("Titel", stored.getAttribute(NAME, Locale.GERMAN));
+				assertEquals("warranty", stored.getAssociatedData(WARRANTY, Locale.ENGLISH));
+			});
+		}
 
 		@Test
 		@UseDataSet(ATTRIBUTE_EDITOR_DATA_SET)
@@ -234,6 +286,23 @@ class AttributeAndAssociatedDataEditorProxyingFunctionalTest {
 			assertNull(product.getAttributeArray(LOCALIZED_MARKETS, Locale.ENGLISH));
 			assertArrayEquals(new String[]{"de"}, product.getAttributeArray(LOCALIZED_MARKETS, Locale.GERMAN));
 		}
+		/** Verifies removal of array attributes can return a set. */
+		@Test
+		@UseDataSet(ATTRIBUTE_EDITOR_DATA_SET)
+		@DisplayName("Returns removed localized and nonlocalized attribute values as sets")
+		void shouldReturnSetsWhenRemovingArrayAttributes(Evita evita) {
+			final SealedEntity stored = editProduct(
+				evita, 401, editor -> {
+					assertAll(
+						() -> assertEquals(Set.of("original"), editor.removeMarketsAsSet()),
+						() -> assertEquals(Set.of("uk"), editor.removeLocalizedMarketsAsSet(Locale.ENGLISH))
+					);
+				}
+			);
+			assertNull(stored.getAttributeArray(MARKETS));
+			assertNull(stored.getAttributeArray(LOCALIZED_MARKETS, Locale.ENGLISH));
+		}
+
 	}
 
 	@Nested
@@ -323,6 +392,24 @@ class AttributeAndAssociatedDataEditorProxyingFunctionalTest {
 				}
 			);
 		}
+		/** Verifies explicit class setters accept the locale for localized values. */
+		@Test
+		@UseDataSet(ATTRIBUTE_EDITOR_DATA_SET)
+		@DisplayName("Stores localized class fields through setters that take a locale")
+		void shouldStoreLocalizedFieldsWhenClassSettersTakeLocale(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				storeProduct(session, 402);
+				final ProductClass product = session.getEntity(ProductClass.class, 402, entityFetchAllContent())
+					.orElseThrow();
+				product.setName("localized", Locale.ENGLISH);
+				product.setWarranty("warranty", Locale.ENGLISH);
+				session.upsertEntity(product);
+				final SealedEntity stored = fetchProduct(session, 402);
+				assertEquals("localized", stored.getAttribute(NAME, Locale.ENGLISH));
+				assertEquals("warranty", stored.getAssociatedData(WARRANTY, Locale.ENGLISH));
+			});
+		}
+
 	}
 
 	/**
@@ -405,6 +492,34 @@ class AttributeAndAssociatedDataEditorProxyingFunctionalTest {
 
 		@ReferenceRef(BRAND)
 		@Nullable private Integer brandId;
+		@Attribute(name = NAME, localized = true)
+		@Setter(AccessLevel.NONE)
+		@Nullable private String name;
+
+		@AssociatedData(name = WARRANTY, localized = true)
+		@Setter(AccessLevel.NONE)
+		@Nullable private String warranty;
+
+		/**
+		 * Sets the localized name through an entity editor.
+		 *
+		 * @param name the new name
+		 * @param locale the locale to modify
+		 */
+		@AttributeRef(NAME)
+		public void setName(@Nullable String name, @Nonnull Locale locale) {
+		}
+
+		/**
+		 * Sets the localized warranty through an entity editor.
+		 *
+		 * @param warranty the new warranty
+		 * @param locale the locale to modify
+		 */
+		@AssociatedDataRef(WARRANTY)
+		public void setWarranty(@Nullable String warranty, @Nonnull Locale locale) {
+		}
+
 	}
 
 	/**
@@ -589,5 +704,26 @@ class AttributeAndAssociatedDataEditorProxyingFunctionalTest {
 		@RemoveWhenExists
 		@Nonnull
 		ProductEditor removeWarrantyAndReturnItself(@Nonnull Locale locale);
+		/**
+		 * Removes the markets attribute.
+		 *
+		 * @return the removed values, or null if absent
+		 */
+		@AttributeRef(MARKETS)
+		@RemoveWhenExists
+		@Nullable
+		Set<String> removeMarketsAsSet();
+
+		/**
+		 * Removes the localized markets attribute.
+		 *
+		 * @param locale the locale to remove
+		 * @return the removed values, or null if absent
+		 */
+		@AttributeRef(LOCALIZED_MARKETS)
+		@RemoveWhenExists
+		@Nullable
+		Set<String> removeLocalizedMarketsAsSet(@Nonnull Locale locale);
+
 	}
 }

@@ -1,7 +1,7 @@
 @EntityRef("Product")
 public interface MyEntity {
 
-	// returns attribute `name` if fetched and not null
+	// returns attribute `name` for the single fetched locale, or null if unavailable
 	@Attribute(name = "name", localized = true)
 	@Nullable String getName();
 
@@ -10,15 +10,15 @@ public interface MyEntity {
 	@AttributeRef("name")
 	@Nullable String getName(@Nonnull Locale locale);
 
-	// returns attribute `name` if fetched and not null
+	// returns attribute `name` for the single fetched locale, or null if unavailable
 	@AttributeRef("name")
 	@Nullable String getNameAgain();
 
-	// returns attribute `name` if not null, if not fetched (unknown state) throws exception
+	// returns attribute `name`, or throws when the attribute or its locale was not fetched
 	@AttributeRef("name")
 	@Nullable String getNameOrThrow() throws ContextMissingException;
 
-	// returns attribute `name` or empty optional wrapper, if not fetched (unknown state) throws exception
+	// returns an optional name, or throws when the attribute or its locale was not fetched
 	@AttributeRef("name")
 	@Nonnull Optional<String> getNameIfPresent() throws ContextMissingException;
 
@@ -31,15 +31,15 @@ public interface MyEntity {
 	@AttributeRef("markets")
 	@Nullable String[] getMarkets(@Nonnull Locale locale);
 
-	// returns attribute `markets` or empty collection if not fetched or not set (it never returns null value)
+	// returns attribute `markets` as a collection, empty if not fetched or not set
 	@AttributeRef("markets")
 	@Nonnull Collection<String> getMarketsAsCollection();
 
-	// returns attribute `markets` or empty list if not fetched or not set (it never returns null value)
+	// returns attribute `markets` as a list, empty if not fetched or not set
 	@AttributeRef("markets")
 	@Nonnull List<String> getMarketsAsList();
 
-	// returns attribute `markets` or empty set if not fetched or not set (it never returns null value)
+	// returns attribute `markets` as a set, empty if not fetched or not set
 	@AttributeRef("markets")
 	@Nonnull Set<String> getMarketsAsSet();
 

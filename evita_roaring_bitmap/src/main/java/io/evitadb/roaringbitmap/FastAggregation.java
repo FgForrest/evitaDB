@@ -43,6 +43,11 @@ import java.util.PriorityQueue;
 public final class FastAggregation {
 
 	/**
+	 * Number of 64-bit words in a {@link BitmapContainer}.
+	 */
+	private static final int BITMAP_WORDS = BitmapContainer.MAX_CAPACITY / Long.SIZE;
+
+	/**
 	 * Failure message asserting that a {@link ContainerPointer} polled from an aggregation priority
 	 * queue exposes a live container. Pointers are enqueued only while {@code getContainer() != null}
 	 * (and re-checked before re-adding), so every polled pointer is guaranteed to have a non-null
@@ -529,10 +534,14 @@ public final class FastAggregation {
 	 * @param buffer  scratch space of at least 1024 longs (8 KB); its contents are overwritten
 	 * @param bitmaps the inputs
 	 * @return their intersection; an empty (never `null`) bitmap when the keys do not intersect
+	 * @throws IllegalArgumentException if the buffer is shorter than 1024 longs
 	 */
 	@Nonnull
 	public static PersistentRoaringBitmap workShyAnd(
 		@Nonnull final long[] buffer, @Nonnull final PersistentRoaringBitmap... bitmaps) {
+		if (buffer.length < BITMAP_WORDS) {
+			throw new IllegalArgumentException("buffer should have at least 1024 elements.");
+		}
 		final long[] words = buffer;
 		final char[] keys = Util.intersectKeys(words, bitmaps);
 		if (keys.length == 0) {
@@ -552,11 +561,12 @@ public final class FastAggregation {
 		}
 
 		final RoaringArray array = new RoaringArray(keys, new Container[numContainers], 0);
+		final long[] containerWords = containerWorkspace(words);
 		outer:
 		for (int i = 0; i < numContainers; ++i) {
 			final Container[] slice = containers[i];
-			Arrays.fill(words, -1L);
-			Container tmp = new BitmapContainer(words, -1);
+			Arrays.fill(containerWords, -1L);
+			Container tmp = new BitmapContainer(containerWords, -1);
 			for (final Container container : slice) {
 				// We only assign to 'tmp' when 'tmp != tmp.iand(container)'
 				// as a garbage-collection optimization: we want to avoid
@@ -575,6 +585,21 @@ public final class FastAggregation {
 			}
 		}
 		return new PersistentRoaringBitmap(array);
+	}
+
+	/**
+	 * Returns the array a work-shy intersection may wrap in a {@link BitmapContainer}: the caller's buffer
+	 * when it is exactly one container long, otherwise a new one.
+	 *
+	 * A bitmap container is 1,024 words, and every kernel walks the whole array it is given, so spare words
+	 * of a longer buffer would be read as values. One workspace serves all keys of a call.
+	 *
+	 * @param buffer the caller's scratch space
+	 * @return an array of exactly 1,024 words
+	 */
+	@Nonnull
+	private static long[] containerWorkspace(@Nonnull final long[] buffer) {
+		return buffer.length == BITMAP_WORDS ? buffer : new long[BITMAP_WORDS];
 	}
 
 	/**
@@ -678,11 +703,12 @@ public final class FastAggregation {
 		final int numContainers = keys.length;
 
 		final RoaringArray array = new RoaringArray(keys, new Container[numContainers], 0);
+		final long[] containerWords = containerWorkspace(words);
 		outer:
 		for (int i = 0; i < numContainers; ++i) {
 			final char MatchingKey = keys[i];
-			Arrays.fill(words, -1L);
-			Container tmp = new BitmapContainer(words, -1);
+			Arrays.fill(containerWords, -1L);
+			Container tmp = new BitmapContainer(containerWords, -1);
 			for (final PersistentRoaringBitmap bitmap : bitmaps) {
 				final int idx = bitmap.highLowContainer.getIndex(MatchingKey);
 				final Container container = bitmap.highLowContainer.getContainerAtIndex(idx);

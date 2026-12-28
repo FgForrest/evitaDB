@@ -39,6 +39,7 @@ import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.function.ExceptionRethrowingFunction;
 import io.evitadb.function.TriFunction;
@@ -66,7 +67,6 @@ import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.BiFunction;
-import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 import static io.evitadb.api.proxy.impl.ProxyUtils.getResolvedTypes;
@@ -83,20 +83,6 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 	 * We may reuse singleton instance since advice is stateless.
 	 */
 	public static final GetAssociatedDataMethodClassifier INSTANCE = new GetAssociatedDataMethodClassifier();
-
-	/**
-	 * Provides default value (according to a schema or implicit rules) instead of null.
-	 */
-	@Nonnull
-	public static UnaryOperator<Serializable> createDefaultValueProvider(@Nonnull Class<? extends Serializable> returnType) {
-		final UnaryOperator<Serializable> defaultValueProvider;
-		if (boolean.class.equals(returnType)) {
-			defaultValueProvider = o -> o == null ? false : o;
-		} else {
-			defaultValueProvider = UnaryOperator.identity();
-		}
-		return defaultValueProvider;
-	}
 
 	/**
 	 * Tries to identify associated data name from the class field related to the constructor parameter.
@@ -238,23 +224,20 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		@Nonnull Class<Serializable> itemType,
 		@Nonnull BiFunction<EntityContract, String, Optional<AssociatedDataValue>> associatedDataExtractor,
 		@Nonnull TriFunction<EntityContract, String, Locale, Optional<AssociatedDataValue>> localizedAssociatedDataExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		return method.getParameterCount() == 0 ?
 			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 				() -> associatedDataExtractor.apply(theState.entity(), cleanAssociatedDataName)
 					.map(AssociatedDataValue::value)
-					.map(defaultValueProvider)
-					.map(it -> getOriginalForm(it, itemType, theState.getReflectionLookup()))
-					.orElse(null)
+					.map(it -> convertValue(it, itemType, theState.getReflectionLookup()))
+					.orElse(boolean.class.equals(itemType) ? Boolean.FALSE : null)
 			) :
 			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 				() -> localizedAssociatedDataExtractor.apply(theState.entity(), cleanAssociatedDataName, (Locale) args[0])
 					.map(AssociatedDataValue::value)
-					.map(defaultValueProvider)
-					.map(it -> getOriginalForm(it, itemType, theState.getReflectionLookup()))
-					.orElse(null)
+					.map(it -> convertValue(it, itemType, theState.getReflectionLookup()))
+					.orElse(boolean.class.equals(itemType) ? Boolean.FALSE : null)
 			);
 	}
 
@@ -268,7 +251,6 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		@Nonnull Class<Serializable> itemType,
 		@Nonnull BiFunction<EntityContract, String, Optional<AssociatedDataValue>> associatedDataExtractor,
 		@Nonnull TriFunction<EntityContract, String, Locale, Optional<AssociatedDataValue>> localizedAssociatedDataExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		Assert.isTrue(
@@ -282,12 +264,12 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		return method.getParameterCount() == 0 ?
 			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 				() -> associatedDataExtractor.apply(theState.entity(), associatedDataName)
-					.map(it -> associatedDataSetToSet(itemType, it, defaultValueProvider, theState.getReflectionLookup()))
+					.map(it -> associatedDataSetToSet(itemType, it, theState.getReflectionLookup()))
 					.orElse(Collections.emptySet())
 			) :
 			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 				() -> localizedAssociatedDataExtractor.apply(theState.entity(), associatedDataName, (Locale) args[0])
-					.map(it -> associatedDataSetToSet(itemType, it, defaultValueProvider, theState.getReflectionLookup()))
+					.map(it -> associatedDataSetToSet(itemType, it, theState.getReflectionLookup()))
 					.orElse(Collections.emptySet())
 			);
 	}
@@ -297,7 +279,6 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 	 *
 	 * @param itemType             type of the associated data element
 	 * @param associatedDataValue  associated data value
-	 * @param defaultValueProvider default value provider
 	 * @param reflectionLookup     reflection lookup
 	 * @return set of items
 	 */
@@ -305,10 +286,9 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 	private static Set<Object> associatedDataSetToSet(
 		@Nonnull Class itemType,
 		@Nonnull AssociatedDataValue associatedDataValue,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
 		@Nonnull ReflectionLookup reflectionLookup
 	) {
-		final Serializable value = defaultValueProvider.apply(associatedDataValue.value());
+		final Serializable value = associatedDataValue.value();
 		if (value == null) {
 			return null;
 		} else {
@@ -329,7 +309,6 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		@Nonnull Class<Serializable> itemType,
 		@Nonnull BiFunction<EntityContract, String, Optional<AssociatedDataValue>> associatedDataExtractor,
 		@Nonnull TriFunction<EntityContract, String, Locale, Optional<AssociatedDataValue>> localizedAssociatedDataExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		Assert.isTrue(
@@ -343,12 +322,12 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		return method.getParameterCount() == 0 ?
 			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 				() -> associatedDataExtractor.apply(theState.entity(), cleanAssociatedDataName)
-					.map(it -> associatedDataSetToList(itemType, it, defaultValueProvider, theState.getReflectionLookup()))
+					.map(it -> associatedDataSetToList(itemType, it, theState.getReflectionLookup()))
 					.orElse(Collections.emptyList())
 			) :
 			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 				() -> localizedAssociatedDataExtractor.apply(theState.entity(), cleanAssociatedDataName, (Locale) args[0])
-					.map(it -> associatedDataSetToList(itemType, it, defaultValueProvider, theState.getReflectionLookup()))
+					.map(it -> associatedDataSetToList(itemType, it, theState.getReflectionLookup()))
 					.orElse(Collections.emptyList())
 			);
 	}
@@ -358,7 +337,6 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 	 *
 	 * @param itemType             type of the associated data element
 	 * @param associatedDataValue  associated data value
-	 * @param defaultValueProvider default value provider
 	 * @param reflectionLookup     reflection lookup
 	 * @return list of items
 	 */
@@ -366,10 +344,9 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 	private static List<Object> associatedDataSetToList(
 		@Nonnull Class itemType,
 		@Nonnull AssociatedDataValue associatedDataValue,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
 		@Nonnull ReflectionLookup reflectionLookup
 	) {
-		final Serializable value = defaultValueProvider.apply(associatedDataValue.value());
+		final Serializable value = associatedDataValue.value();
 		if (value == null) {
 			return null;
 		} else {
@@ -386,15 +363,13 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		@Nonnull String associatedDataName,
 		@Nonnull Class<Serializable> itemType,
 		@Nonnull BiFunction<EntityContract, String, Optional<AssociatedDataValue>> associatedDataExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 			() -> associatedDataExtractor.apply(theState.entity(), associatedDataName)
 				.map(AssociatedDataValue::value)
-				.map(defaultValueProvider)
-				.map(it -> getOriginalForm(it, itemType, theState.getReflectionLookup()))
-				.orElse(null)
+				.map(it -> convertValue(it, itemType, theState.getReflectionLookup()))
+				.orElse(boolean.class.equals(itemType) ? Boolean.FALSE : null)
 		);
 	}
 
@@ -407,7 +382,6 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		@Nonnull Method method,
 		@Nonnull Class<Serializable> itemType,
 		@Nonnull BiFunction<EntityContract, String, Optional<AssociatedDataValue>> associatedDataExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		Assert.isTrue(
@@ -420,7 +394,7 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		);
 		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 			() -> associatedDataExtractor.apply(theState.entity(), associatedDataName)
-				.map(it -> associatedDataSetToSet(itemType, it, defaultValueProvider, theState.getReflectionLookup()))
+				.map(it -> associatedDataSetToSet(itemType, it, theState.getReflectionLookup()))
 				.orElse(Collections.emptySet())
 		);
 	}
@@ -434,7 +408,6 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		@Nonnull Method method,
 		@Nonnull Class<Serializable> itemType,
 		@Nonnull BiFunction<EntityContract, String, Optional<AssociatedDataValue>> associatedDataExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		Assert.isTrue(
@@ -447,9 +420,30 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		);
 		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 			() -> associatedDataExtractor.apply(theState.entity(), cleanAssociatedDataName)
-				.map(it -> associatedDataSetToList(itemType, it, defaultValueProvider, theState.getReflectionLookup()))
+				.map(it -> associatedDataSetToList(itemType, it, theState.getReflectionLookup()))
 				.orElse(Collections.emptyList())
 		);
+	}
+
+	/**
+	 * Converts scalar numbers and enums before falling back to deserialization of complex values.
+	 *
+	 * @param value the stored associated data
+	 * @param type the type declared in the read contract
+	 * @param reflectionLookup reflection metadata for complex values
+	 * @return the value in the form requested by the contract
+	 */
+	@Nonnull
+	private static Serializable convertValue(
+		@Nonnull Serializable value,
+		@Nonnull Class<? extends Serializable> type,
+		@Nonnull ReflectionLookup reflectionLookup
+	) {
+		if (type.isEnum() ||
+			value instanceof Number && EvitaDataTypes.isNumericType(EvitaDataTypes.toWrappedForm(type))) {
+			return EvitaDataTypes.toTargetType(value, type);
+		}
+		return getOriginalForm(value, type, reflectionLookup);
 	}
 
 	/**
@@ -549,10 +543,10 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 				)
 				.filter(Droppable::exists)
 				.map(AssociatedDataValue::value)
-				.map(value -> getOriginalForm(value, requestedType, reflectionLookup))
-				.orElse(null);
+				.map(value -> convertValue(value, requestedType, reflectionLookup))
+				.orElse(requestedType == boolean.class ? Boolean.FALSE : null);
 		} else {
-			return null;
+			return requestedType == boolean.class ? Boolean.FALSE : null;
 		}
 	}
 
@@ -609,13 +603,13 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 					)
 					.filter(Droppable::exists)
 					.map(AssociatedDataValue::value)
-					.map(it -> getOriginalForm(it, requestedType, reflectionLookup))
-					.orElse(null);
+					.map(it -> convertValue(it, requestedType, reflectionLookup))
+					.orElse(requestedType == boolean.class ? Boolean.FALSE : null);
 			} else {
-				return null;
+				return requestedType == boolean.class ? Boolean.FALSE : null;
 			}
 		} else {
-			return null;
+			return requestedType == boolean.class ? Boolean.FALSE : null;
 		}
 	}
 
@@ -642,7 +636,7 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 				)
 				.filter(Droppable::exists)
 				.map(AssociatedDataValue::value)
-				.map(value -> getOriginalForm(value, requestedType, reflectionLookup))
+				.map(value -> convertValue(value, requestedType, reflectionLookup))
 				.map(value -> Arrays.stream((Serializable[]) value).collect(Collectors.toSet()))
 				.orElse(Collections.emptySet());
 		} else {
@@ -684,7 +678,7 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 					)
 					.filter(Droppable::exists)
 					.map(AssociatedDataValue::value)
-					.map(value -> getOriginalForm(value, requestedType, reflectionLookup))
+					.map(value -> convertValue(value, requestedType, reflectionLookup))
 					.map(value -> Arrays.stream((Serializable[]) value).collect(Collectors.toSet()))
 					.orElse(Collections.emptySet());
 			} else {
@@ -716,7 +710,7 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 			return entity.getAssociatedDataValue(associatedDataName)
 				.filter(Droppable::exists)
 				.map(AssociatedDataValue::value)
-				.map(value -> getOriginalForm(value, requestedType, reflectionLookup))
+				.map(value -> convertValue(value, requestedType, reflectionLookup))
 				.map(value -> Arrays.stream((Serializable[])value).toList())
 				.orElse(Collections.emptyList());
 		} else {
@@ -758,7 +752,7 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 					)
 					.filter(Droppable::exists)
 					.map(AssociatedDataValue::value)
-					.map(value -> getOriginalForm(value, requestedType, reflectionLookup))
+					.map(value -> convertValue(value, requestedType, reflectionLookup))
 					.map(value -> Arrays.stream((Serializable[])value).toList())
 					.orElse(Collections.emptyList());
 			} else {
@@ -795,9 +789,7 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 					final String cleanAssociatedDataName = associatedDataSchema.getName();
 
 					// now we need to identify the return type
-					@SuppressWarnings("rawtypes") final Class returnType = method.getReturnType();
 					final Class<?>[] resolvedTypes = getResolvedTypes(method, proxyState.getProxyClass());
-					@SuppressWarnings("unchecked") final UnaryOperator<Serializable> defaultValueProvider = createDefaultValueProvider(returnType);
 					final ResultWrapper resultWrapper;
 					final int index = Optional.class.isAssignableFrom(resolvedTypes[0]) ? 1 : 0;
 
@@ -806,9 +798,7 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 					if (Collection.class.equals(resolvedTypes[index]) || List.class.isAssignableFrom(resolvedTypes[index]) || Set.class.isAssignableFrom(resolvedTypes[index])) {
 						collectionType = resolvedTypes[index];
 						itemType = Array.newInstance(resolvedTypes.length > index + 1 ? resolvedTypes[index + 1] : Object.class, 0).getClass();
-						resultWrapper = ProxyUtils.createOptionalWrapper(
-							method, Optional.class.isAssignableFrom(resolvedTypes[0]) ? Optional.class : null
-						);
+						resultWrapper = ProxyUtils.createCollectionWrapper(method, resolvedTypes);
 					} else if (resolvedTypes[index].isArray()) {
 						collectionType = null;
 						itemType = resolvedTypes[index];
@@ -850,21 +840,21 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 							return setOfLocalizedResults(
 								cleanAssociatedDataName, method, itemType,
 								associatedDataExtractor, localizedAssociatedDataExtractor,
-								defaultValueProvider, resultWrapper
+								resultWrapper
 							);
 						} else if (collectionType != null) {
 							//noinspection unchecked
 							return listOfLocalizedResults(
 								cleanAssociatedDataName, method, itemType,
 								associatedDataExtractor, localizedAssociatedDataExtractor,
-								defaultValueProvider, resultWrapper
+								resultWrapper
 							);
 						} else {
 							//noinspection unchecked
 							return singleLocalizedResult(
 								cleanAssociatedDataName, method, itemType,
 								associatedDataExtractor, localizedAssociatedDataExtractor,
-								defaultValueProvider, resultWrapper
+								resultWrapper
 							);
 						}
 					} else {
@@ -876,19 +866,19 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 							//noinspection unchecked
 							return setOfResults(
 								cleanAssociatedDataName, method, itemType,
-								associatedDataExtractor, defaultValueProvider, resultWrapper
+								associatedDataExtractor, resultWrapper
 							);
 						} else if (collectionType != null) {
 							//noinspection unchecked
 							return listOfResults(
 								cleanAssociatedDataName, method, itemType,
-								associatedDataExtractor, defaultValueProvider, resultWrapper
+								associatedDataExtractor, resultWrapper
 							);
 						} else {
 							//noinspection unchecked
 							return singleResult(
 								cleanAssociatedDataName, itemType,
-								associatedDataExtractor, defaultValueProvider, resultWrapper
+								associatedDataExtractor, resultWrapper
 							);
 						}
 					}

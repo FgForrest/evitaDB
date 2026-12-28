@@ -40,26 +40,26 @@ import javax.annotation.Nullable;
  */
 public class RestMutationObjectMapper implements MutationObjectMapper {
 
-	@Nonnull
-	private final ObjectMapper objectMapper;
+	/** Converts JSON nodes and nested input maps without applying the REST response serializers. */
+	@Nonnull private static final ObjectMapper INPUT_MAPPER = new ObjectMapper();
+
 	/** Serializer of mutation values emitted in the response. */
 	@Nonnull
 	private final ObjectJsonSerializer objectJsonSerializer;
 
 	/**
-	 * Keeps the configured mapper for parsing and uses the REST scalar serializer for mutation output.
+	 * Uses the REST scalar serializer for mutation output.
 	 *
-	 * @param objectMapper shared REST mapper
+	 * @param objectMapper REST response mapper
 	 */
 	public RestMutationObjectMapper(@Nonnull ObjectMapper objectMapper) {
-		this.objectMapper = objectMapper;
 		this.objectJsonSerializer = new ObjectJsonSerializer(objectMapper);
 	}
 
 	@Nullable
 	@Override
 	public Object parse(@Nullable Object inputMutationObject) {
-		return this.objectMapper.convertValue(inputMutationObject, new TypeReference<>() {});
+		return INPUT_MAPPER.convertValue(inputMutationObject, new TypeReference<>() {});
 	}
 
 	@Nullable

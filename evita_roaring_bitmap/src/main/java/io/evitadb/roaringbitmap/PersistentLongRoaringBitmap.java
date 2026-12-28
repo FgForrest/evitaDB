@@ -22,6 +22,10 @@ import java.util.Arrays;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.Spliterator;
+import java.util.Spliterators;
+import java.util.stream.LongStream;
+import java.util.stream.StreamSupport;
 
 /**
  * A compressed, memory-frugal bitmap for sets of **unsigned 64-bit** longs — evitaDB's 64-bit
@@ -166,6 +170,27 @@ public class PersistentLongRoaringBitmap implements Externalizable, LongBitmapDa
 	}
 
 	/**
+	 * {@inheritDoc}
+	 *
+	 * The sign is the high bit of the first and last high keys, so those keys decide `SORTED` without reading
+	 * the low 16 bits.
+	 */
+	@Nonnull
+	@Override
+	public LongStream stream() {
+		int characteristics = Spliterator.ORDERED | Spliterator.DISTINCT | Spliterator.SIZED;
+		if (this.highLowContainer.highKeysShareSign()) {
+			characteristics |= Spliterator.SORTED;
+		}
+		final Spliterator.OfLong spliterator =
+			Spliterators.spliterator(
+				new ImmutableLongBitmapDataProvider.RoaringOfLong(getLongIterator()), getLongCardinality(),
+				characteristics
+			);
+		return StreamSupport.longStream(spliterator, false);
+	}
+
+	/**
 	 * Get the first (smallest) integer in this PersistentRoaringBitmap,
 	 * that is, returns the minimum of the set.
 	 *
@@ -254,58 +279,49 @@ public class PersistentLongRoaringBitmap implements Externalizable, LongBitmapDa
 			rrc.acceptAllAbsent(0, length);
 			return; // nothing else to do
 		}
-		final long end = start + length;
-		final long endHigh = LongUtils.rightShiftHighPart(end);
-		long filledUntil = start;
+		// Positions are unsigned and the exclusive end may wrap to 0, so compare offsets from start.
+		long filledUntil = 0;
 
-		LeafNode node = leafIterator.next();
-		long high = node.getKey();
-		while (high <= endHigh) {
-			// fill missing values until start of container
-			final long containerStart = LongUtils.toLong(high, (char) 0);
-			if (filledUntil < containerStart) {
-				rrc.acceptAllAbsent((int) (filledUntil - start), (int) (containerStart - start));
-				filledUntil = containerStart;
+		while (leafIterator.hasNext()) {
+			final LeafNode node = leafIterator.next();
+			final long containerStart = LongUtils.toLong(node.getKey(), (char) 0);
+			// negative, and above -2^16, when the range starts within the container
+			final long containerOffset = containerStart - start;
+			final boolean startInContainer = Long.compareUnsigned(containerStart, start) < 0;
+			if (!startInContainer) {
+				if (Long.compareUnsigned(containerOffset, length) >= 0) {
+					break; // this container is beyond the end
+				}
+				// fill missing values until start of container
+				if (filledUntil < containerOffset) {
+					rrc.acceptAllAbsent((int) filledUntil, (int) containerOffset);
+				}
 			}
+			final long containerEndOffset = containerOffset + BitmapContainer.MAX_CAPACITY;
+			final boolean endInContainer = length < containerEndOffset;
+
 			// Inspect Container
-			final long containerIdx = node.getContainerIdx();
-			final Container container = this.highLowContainer.getContainer(containerIdx);
-			final long containerEnd = LongUtils.toLong(high, Character.MAX_VALUE) + 1;
-			final int containerRangeStartOffset = (int) (filledUntil - start);
-
-			final boolean startInContainer = containerStart < start;
-			final boolean endInContainer = end < containerEnd;
-
+			final Container container = this.highLowContainer.getContainer(node.getContainerIdx());
 			if (startInContainer && endInContainer) {
 				// Only part of the container is in range
-				final char containerRangeStart = LongUtils.lowPart(start);
-				final char containerRangeEnd = LongUtils.lowPart(end);
-				container.forAllInRange(LongUtils.lowPart(start), LongUtils.lowPart(end), rrc);
-				filledUntil += containerRangeEnd - containerRangeStart;
+				container.forAllInRange(LongUtils.lowPart(start), LongUtils.lowPart(start + length), rrc);
 			} else if (startInContainer) { //  && !endInContainer
 				// range begins within the container
-				final char containerRangeStart = LongUtils.lowPart(start);
-				container.forAllFrom(containerRangeStart, rrc);
-				filledUntil += BitmapContainer.MAX_CAPACITY - containerRangeStart;
+				container.forAllFrom(LongUtils.lowPart(start), rrc);
 			} else if (endInContainer) { // && !startInContainer
 				// range end within the container
-				final char containerRangeEnd = LongUtils.lowPart(end);
-				container.forAllUntil(containerRangeStartOffset, containerRangeEnd, rrc);
-				filledUntil += containerRangeEnd;
+				container.forAllUntil((int) containerOffset, LongUtils.lowPart(start + length), rrc);
 			} else {
-				container.forAll(containerRangeStartOffset, rrc);
-				filledUntil += BitmapContainer.MAX_CAPACITY;
+				container.forAll((int) containerOffset, rrc);
 			}
-			if (leafIterator.hasNext()) {
-				node = leafIterator.next();
-				high = node.getKey();
-			} else {
-				break;
+			if (endInContainer) {
+				return;
 			}
+			filledUntil = containerEndOffset;
 		}
 		// next container (if any) is beyond the end, but there may be missing values in between
-		if (filledUntil < end) {
-			rrc.acceptAllAbsent((int) (filledUntil - start), length);
+		if (filledUntil < length) {
+			rrc.acceptAllAbsent((int) filledUntil, length);
 		}
 	}
 
@@ -1006,15 +1022,15 @@ public class PersistentLongRoaringBitmap implements Externalizable, LongBitmapDa
 	 * Unlike PersistentRoaringBitmap, there is no specification for now: it may change from one java version to
 	 * another, and from one PersistentRoaringBitmap version to another.
 	 *
-	 * The current bitmap is overwritten.
+	 * The current bitmap is overwritten. If reading fails, this bitmap is left unchanged.
 	 *
 	 * @param in the DataInput stream
 	 * @throws IOException Signals that an I/O exception has occurred.
 	 */
 	public void deserialize(@Nonnull final DataInput in) throws IOException {
-		this.clear();
-		this.highLowContainer.deserialize(in);
-		this.removeEmpty();
+		final HighLowContainer deserialized = new HighLowContainer();
+		deserialized.deserialize(in);
+		replaceAfterCleanup(deserialized);
 	}
 
 	/**
@@ -1023,29 +1039,47 @@ public class PersistentLongRoaringBitmap implements Externalizable, LongBitmapDa
 	 * Unlike PersistentRoaringBitmap, there is no specification for now: it may change from one java version to
 	 * another, and from one PersistentRoaringBitmap version to another.
 	 *
-	 * The current bitmap is overwritten.
+	 * The current bitmap is overwritten. If reading fails, this bitmap is left unchanged.
+	 *
+	 * If the buffer is little-endian, its position is moved past the bitmap. If it is big-endian, its
+	 * position is left unchanged. To read what follows, deserialize a little-endian duplicate and add that
+	 * duplicate's position. {@link #serializedSizeInBytes()} can be smaller than the bytes read when empty
+	 * containers are dropped.
 	 *
 	 * @param in the ByteBuffer stream
 	 * @throws IOException Signals that an I/O exception has occurred.
 	 */
 	public void deserialize(@Nonnull final ByteBuffer in) throws IOException {
-		this.clear();
-		this.highLowContainer.deserialize(in);
-		this.removeEmpty();
+		final HighLowContainer deserialized = new HighLowContainer();
+		deserialized.deserialize(in);
+		replaceAfterCleanup(deserialized);
+	}
+
+	/**
+	 * Installs a freshly read store once its empty containers are dropped. The cleanup runs before the swap,
+	 * so a leaf naming a missing container leaves this bitmap unchanged.
+	 *
+	 * @param deserialized the store read from the input
+	 */
+	private void replaceAfterCleanup(@Nonnull final HighLowContainer deserialized) {
+		removeEmpty(deserialized);
+		this.highLowContainer = deserialized;
 	}
 
 	/**
 	 * Remove empty containers. It's an invariant that there should be no empty containers in the current implementation.
 	 * However, it is possible that the serialized form may have come from another codebase (previous implementation or
 	 * different language), so it is prudent to enforce.
+	 *
+	 * @param highLow the store to clean up
 	 */
-	private void removeEmpty() {
-		if (!this.highLowContainer.isEmpty()) {
-			final KeyIterator keyIterator = this.highLowContainer.highKeyIterator();
+	private static void removeEmpty(@Nonnull final HighLowContainer highLow) {
+		if (!highLow.isEmpty()) {
+			final KeyIterator keyIterator = highLow.highKeyIterator();
 			while (keyIterator.hasNext()) {
 				keyIterator.next();
 				final long containerIdx = keyIterator.currentContainerIdx();
-				final Container container = this.highLowContainer.getContainer(containerIdx);
+				final Container container = highLow.getContainer(containerIdx);
 				if (container.isEmpty()) {
 					keyIterator.remove();
 				}
@@ -1257,14 +1291,14 @@ public class PersistentLongRoaringBitmap implements Externalizable, LongBitmapDa
 	}
 
 	@Override
-	// 'highLowContainer' is reassigned only by clone(); hashCode delegates to its live contents, consistent with equals()
+	// 'highLowContainer' is reassigned only by clone() and deserialize(); hashCode delegates to its live contents, consistent with equals()
 	@SuppressWarnings("NonFinalFieldReferencedInHashCode")
 	public int hashCode() {
 		return this.highLowContainer.hashCode();
 	}
 
 	@Override
-	// 'highLowContainer' is reassigned only by clone(); equality compares live contents, consistent with hashCode()
+	// 'highLowContainer' is reassigned only by clone() and deserialize(); equality compares live contents, consistent with hashCode()
 	@SuppressWarnings("NonFinalFieldReferenceInEquals")
 	public boolean equals(@Nullable final Object obj) {
 		if (this == obj) {
@@ -1277,7 +1311,7 @@ public class PersistentLongRoaringBitmap implements Externalizable, LongBitmapDa
 			return false;
 		}
 		final PersistentLongRoaringBitmap other = (PersistentLongRoaringBitmap) obj;
-		return Objects.equals(this.highLowContainer, other.highLowContainer);
+		return this.highLowContainer.equals(other.highLowContainer);
 	}
 
 	/**
@@ -1433,6 +1467,10 @@ public class PersistentLongRoaringBitmap implements Externalizable, LongBitmapDa
 							return;
 						}
 					}
+				} else {
+					// no remaining container can reach the target
+					this.charIterator = null;
+					return;
 				}
 			}
 

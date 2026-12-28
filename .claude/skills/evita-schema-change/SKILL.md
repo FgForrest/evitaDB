@@ -200,7 +200,9 @@ Groups A, B, and C can run concurrently. Within Group A, the three external APIs
    - **Group B:** Layer 7 (Kryo schema serializers + backward compat)
    - **Group C:** Layer 8 (WAL mutation serializers + backward compat)
 4. **Testing** (after all groups complete): Write/update tests across all layers
-5. **Build verification**: Full `mvn clean install` with `unitAndFunctional` profile
+5. **Build verification**: `mvn clean install -DskipTests`, then the tests tagged `schema`, `serialization`, `wal` and
+   with the changed external APIs. CI runs the full suite, see
+   [what to run before a push](../../rules/testing.md#what-to-run-before-a-push)
 
 ---
 

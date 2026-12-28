@@ -7,56 +7,67 @@ proofreading: done
 translated: 'true'
 commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
 ---
-Menu je běžný způsob navigace v katalogu. Často se používá k zobrazení kategorií a podkategorií. Tato kapitola poskytuje příklady, jak vykreslit menu kategorií v typických scénářích. Menu lze vykreslit společně s vypsanými položkami v rámci jednoho požadavku. Neměli byste potřebovat samostatný požadavek na vykreslení menu, pokud jej nepředvyrábíte kvůli cachování (což je dobrá praxe u velkých variant menu, jako je [mega-menu](#mega-menu)). Všechny příklady v této kapitole budou dotazovat kolekci `Product` pro získání příslušného menu kategorií, ale nebudou vypisovat samotné produkty, jak by tomu bylo v reálném scénáři.
+Menu je běžný způsob navigace v katalogu. Často zobrazuje kategorie a podkategorie. V této kapitole najdete příklady,
+jak menu kategorií vykreslit v běžných situacích. Data pro menu i seznam položek můžete získat jedním požadavkem.
+Samostatný požadavek se hodí, pokud menu vykreslujete předem a ukládáte do cache, například u rozsáhlého
+[mega menu](#mega-menu). Všechny ukázky v této kapitole se dotazují kolekce `Product` a vracejí údaje pro menu
+kategorií. V praxi byste zároveň vypsali i samotné produkty, které ukázky vynechávají.
 
-Ukázkové dotazy také neobsahují žádná filtrační omezení na produkty. V reálném scénáři byste obvykle chtěli produkty filtrovat podle určitých kritérií, jako je dostupnost, cena nebo jiné atributy. Tato omezení byste museli do dotazu přidat podle svých požadavků. Přítomnost takových omezení by také ovlivnila výsledky výpočtu menu, automaticky by vyřadila ty kategorie, které neobsahují produkty odpovídající omezením (pokud neumožníte, aby [`LEAVE_EMPTY`](../query/requirements/hierarchy.md#hierarchie-reference) kategorie zůstaly).
+Ukázkové dotazy produkty nefiltrují. V praxi do dotazu obvykle přidáte omezení podle dostupnosti, ceny či jiných
+atributů podle toho, co potřebujete. Tato omezení ovlivní i obsah menu. Kategorie bez vyhovujících produktů z něj
+automaticky vypadnou, pokud je v menu neponecháte pomocí [`LEAVE_EMPTY`](../query/requirements/hierarchy.md#hierarchie-reference).
 
 ## Mega menu
 
-Mega menu obvykle zobrazuje dvě až tři úrovně kategorií a podkategorií. Často se používá ve velkých e-commerce aplikacích. Vypadá například takto:
+Mega menu obvykle zobrazuje dvě až tři úrovně kategorií a podkategorií. Často se používá ve velkých e-shopech.
+Vypadá například takto:
 
-![Mega-menu example](../../en/query/requirements/assets/mega-menu.png "Mega-menu example")
+![Příklad mega menu](../../en/query/requirements/assets/mega-menu.png "Mega-menu example")
 
-Následující příklad ukazuje, jak získat všechna data potřebná pro vykreslení mega-menu v rámci jednoho dotazu:
+Následující příklad ukazuje, jak jedním dotazem získat všechna data pro vykreslení mega menu:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získání dat pro mega menu do hloubky 2 úrovní](/documentation/user/en/solve/examples/render-category-menu/mega-menu.evitaql)
+[Získání dat pro dvouúrovňové mega menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu.evitaql)
 
 </SourceCodeTabs>
 
-Což vrátí následující výsledek:
+Dotaz vrátí následující výsledek:
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="extraResults.Hierarchy.referenceHierarchies.categories.megaMenu">[Výsledek pro mega-menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu.evitaql.json.md)</MDInclude>
+<MDInclude sourceVariable="extraResults.Hierarchy.referenceHierarchies.categories.megaMenu">[Výsledek pro mega menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu.evitaql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.extraResults.hierarchy.categories.megaMenu">[Výsledek pro mega-menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.extraResults.hierarchy.categories.megaMenu">[Výsledek pro mega menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude sourceVariable="extraResults.hierarchy.categories.megaMenu">[Výsledek pro mega-menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="extraResults.hierarchy.categories.megaMenu">[Výsledek pro mega menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu.rest.json.md)</MDInclude>
 
 </LS>
 
-Někdy budete chtít zobrazit počet produktů v každé kategorii. 
-Toho lze dosáhnout přidáním požadavku na <LS to="e,j,c,r">[`QUERIED_ENTITY_COUNT` statistiky](../query/requirements/hierarchy.md#statistics)</LS><LS to="g">[`queriedEntityCount` statistiky](../query/requirements/hierarchy.md#statistics)</LS> do dotazu:
+Pokud chcete zobrazit počet produktů v každé kategorii, přidejte do dotazu požadavek na
+<LS to="e,j,c,r">[statistiku `QUERIED_ENTITY_COUNT`](../query/requirements/hierarchy.md#statistiky)</LS><LS to="g">[statistiku `queriedEntityCount`](../query/requirements/hierarchy.md#statistiky)</LS>:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získání dat pro mega menu do hloubky 2 úrovní s produktovými statistikami](/documentation/user/en/solve/examples/render-category-menu/mega-menu-with-product-statistics.evitaql)
+[Získání dat pro dvouúrovňové mega menu s počty produktů](/documentation/user/en/solve/examples/render-category-menu/mega-menu-with-product-statistics.evitaql)
 
 </SourceCodeTabs>
 
 <Note type="warning">
 
-<strong>Dejte si však pozor!</strong> Výpočet statistik v tomto případě pravděpodobně vyžaduje projít všechny produkty v databázi (pokud jsou přiřazeny k některé z kategorií v hierarchii). To může být náročná operace a nedoporučujeme ji provádět při každém požadavku. Zvažte předvyrábění mega-menu a cachování výsledku. Nebo se ujistěte, že je cache v evitaDB povolena a správně nakonfigurována. Pokud se požadavek na mega-menu opakuje často, měl by být pravděpodobně cachován, protože výpočet menu je nákladná operace.
+<strong>Pozor!</strong> Výpočet statistik v tomto případě pravděpodobně projde všechny produkty v databázi, které
+patří do některé z kategorií v hierarchii. To může být náročné, proto výpočet nedoporučujeme spouštět při každém
+požadavku. Zvažte, zda mega menu nevykreslit předem a výsledek neuložit do cache. Můžete také využít cache v evitaDB
+a ověřit, že je zapnutá a správně nastavená. Pokud se požadavek na mega menu často opakuje, vyplatí se kvůli
+náročnému výpočtu ukládat výsledek do cache.
 
 </Note>
 
@@ -64,32 +75,32 @@ Výsledky nyní také obsahují počet produktů odpovídajících filtru v kaž
 
 <LS to="e,j,c">
 
-<MDInclude sourceVariable="extraResults.Hierarchy.referenceHierarchies.categories.megaMenu">[Výsledek pro mega-menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu-with-product-statistics.evitaql.json.md)</MDInclude>
+<MDInclude sourceVariable="extraResults.Hierarchy.referenceHierarchies.categories.megaMenu">[Výsledek pro mega menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu-with-product-statistics.evitaql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.extraResults.hierarchy.categories.megaMenu">[Výsledek pro mega-menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu-with-product-statistics.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.extraResults.hierarchy.categories.megaMenu">[Výsledek pro mega menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu-with-product-statistics.graphql.json.md)</MDInclude>
 
 </LS>
 
 <LS to="r">
 
-<MDInclude sourceVariable="extraResults.hierarchy.categories.megaMenu">[Výsledek pro mega-menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu-with-product-statistics.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="extraResults.hierarchy.categories.megaMenu">[Výsledek pro mega menu](/documentation/user/en/solve/examples/render-category-menu/mega-menu-with-product-statistics.rest.json.md)</MDInclude>
 
 </LS>
 
 ## Dynamické rozbalovací menu
 
-Dalším běžným scénářem je dynamické rozbalovací menu. Je podobné mega menu, ale obvykle se používá 
-v administrátorských rozhraních. Pro ilustraci tohoto typu menu se podívejte na následující obrazovku:
+Další běžnou variantou je dynamické rozbalovací menu. Podobá se mega menu a obvykle se používá v administračních
+rozhraních. Na obrázku vidíte, jak může vypadat:
 
 ![Příklad dynamického rozbalovacího menu](../../en/query/requirements/assets/dynamic-tree.png "Dynamic collapsible menu example")
 
-Menu zobrazuje pouze jednu úroveň kategorií s možností otevřít každou z nich na požádání. Pro vykreslení takového menu 
-potřebujete velmi jednoduchý dotaz, který však musí obsahovat požadavek na výpočet 
-<LS to="e,j,c,r">[`CHILDREN_COUNT` statistiky](../query/requirements/hierarchy.md#statistics)</LS><LS to="g">[`childrenCount` statistiky](../query/requirements/hierarchy.md#statistics)</LS>:
+Menu zobrazuje jedinou úroveň kategorií a každou z nich může uživatel podle potřeby rozbalit. Pro vykreslení stačí
+jednoduchý dotaz s požadavkem na
+<LS to="e,j,c,r">[statistiku `CHILDREN_COUNT`](../query/requirements/hierarchy.md#statistiky)</LS><LS to="g">[statistiku `childrenCount`](../query/requirements/hierarchy.md#statistiky)</LS>:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -97,8 +108,8 @@ potřebujete velmi jednoduchý dotaz, který však musí obsahovat požadavek na
 
 </SourceCodeTabs>
 
-Výsledek bude obsahovat počet podkategorií v každé kategorii, takže můžete zobrazit znaménko plus vedle 
-názvu kategorie a umožnit uživateli rozbalit kategorii:
+Ve výsledku najdete počet podkategorií každé kategorie. Díky tomu můžete vedle názvu zobrazit znaménko plus,
+kterým uživatel kategorii rozbalí:
 
 <LS to="e,j,c">
 
@@ -118,8 +129,7 @@ názvu kategorie a umožnit uživateli rozbalit kategorii:
 
 </LS>
 
-Když uživatel rozbalí kategorii, můžete zadat další dotaz pro získání podkategorií rozbalených 
-kategorií podobným způsobem:
+Když uživatel kategorii rozbalí, můžete její podkategorie načíst podobným dotazem:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -127,11 +137,11 @@ kategorií podobným způsobem:
 
 </SourceCodeTabs>
 
-Všimněte si, že primární klíč nadřazené kategorie je použit ve filtru požadavku na výpočet podhierarchie. 
-Také <LS to="e,j,c">`stop(level(1))`</LS><LS to="g,r">`stopAt: { level: 1 }`</LS> bylo nahrazeno <LS to="e,j,c">`stop(distance(1))`</LS><LS to="g,r">`stopAt: { distance: 1 }`</LS>,
-protože úroveň je pro každou nadřazenou kategorii jiná, zatímco vzdálenost je relativní k nadřazenému uzlu a umožňuje 
-nám obecněji vyjádřit požadovanou hloubku načtení. 
-Výsledek bude totožný s výpisem kořenových kategorií:
+Všimněte si, že filtr požadavku na výpočet části hierarchie používá primární klíč nadřazené kategorie.
+Místo <LS to="e,j,c">`stop(level(1))`</LS><LS to="g,r">`stopAt: { level: 1 }`</LS> dotaz používá
+<LS to="e,j,c">`stop(distance(1))`</LS><LS to="g,r">`stopAt: { distance: 1 }`</LS>. Nadřazená kategorie může ležet
+na různých úrovních stromu. Vzdálenost se počítá od nadřazeného uzlu, takže hloubku načtení můžete zadat stejně
+pro jakoukoli nadřazenou kategorii. Výsledek má stejnou strukturu jako výpis kořenových kategorií:
 
 <LS to="e,j,c">
 
@@ -153,12 +163,12 @@ Výsledek bude totožný s výpisem kořenových kategorií:
 
 ## Výpis podkategorií
 
-Je poměrně běžné zobrazit několik propagovaných podkategorií aktuální kategorie těsně nad seznamem produktů. Podobné výpisy
-najdete po celém webu:
+Nad seznamem produktů se často zobrazuje několik zvýrazněných podkategorií aktuální kategorie. Podobné výpisy
+najdete na mnoha webech:
 
 ![Příklad výpisu podkategorií](../../en/query/requirements/assets/category-listing.png "Sub-categories listing example")
 
-Následující dotaz vám pomůže získat takový seznam pro libovolný z vykreslených výpisů kategorií:
+Následujícím dotazem získáte takový seznam pro kteroukoli ze zobrazených kategorií:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -166,9 +176,9 @@ Následující dotaz vám pomůže získat takový seznam pro libovolný z vykre
 
 </SourceCodeTabs>
 
-Protože používáme požadavek [`children`](../query/requirements/hierarchy.md#children), výsledek bude vypočítán
-správně i v případě, že se aktuální kategorie změní ve filtrační části `hierarchyWithin`, a bude vždy obsahovat
-aktuálně filtrovanou kategorii spolu s jednou úrovní jejích podkategorií:
+Díky požadavku [`children`](../query/requirements/hierarchy.md#potomci) dotaz vrátí správný výsledek i po změně
+kategorie ve filtru `hierarchyWithin`. Výsledek vždy obsahuje kategorii zadanou ve filtru a jednu úroveň jejích
+podkategorií:
 
 <LS to="e,j,c">
 
@@ -190,11 +200,13 @@ aktuálně filtrovanou kategorii spolu s jednou úrovní jejích podkategorií:
 
 ## Hybridní menu
 
-Existuje mnoho variant menu, ale pojďme náš článek zakončit příkladem hybridního menu. Toto menu se často používá jako vertikální menu, které zobrazuje kategorie na kořenové úrovni s otevřenou osou k aktuálně vybrané kategorii, doplněné o sourozenecké kategorie na stejné úrovni. Vypadá to takto:
+Poslední ukázka představuje hybridní menu. Často má podobu svislého menu, které zobrazuje kořenové kategorie,
+rozbalenou větev vedoucí k vybrané kategorii a její sourozenecké kategorie. Vypadá například takto:
 
 ![Příklad hybridního menu](../../en/query/requirements/assets/hybrid-menu.png "Hybrid menu example")
 
-Toto menu musí být složeno ze tří vypočítaných výsledků. První, nazvaný `topLevel`, bude obsahovat kategorie na kořenové úrovni, druhý, nazvaný `siblings`, bude obsahovat sourozenecké kategorie aktuálně vybrané kategorie a třetí, nazvaný `parents`, bude obsahovat rodiče vybrané kategorie. Kombinací těchto tří výsledků můžete snadno vykreslit hybridní menu:
+Hybridní menu sestavíte ze tří výsledků. V `topLevel` najdete kořenové kategorie, v `siblings` sourozenecké
+kategorie vybrané kategorie a v `parents` její nadřazené kategorie. Z těchto tří výsledků můžete menu snadno vykreslit:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -224,15 +236,22 @@ Výsledkem budou kategorie na kořenové úrovni a sourozenecké kategorie aktu�
 
 ## Skrývání částí stromu kategorií
 
-Možná jste si někdy všimli, že určitá část regálů v nákupních centrech je schovaná za závěsem – protože se tam připravuje nová prodejní plocha se speciální nabídkou. Podobně se v katalozích často připravují nové sekce, ke kterým mají přístup pouze lidé, kteří na nich pracují. V našem demo datasetu máme atribut s názvem `status`, který může nabývat hodnot `ACTIVE` nebo `PRIVATE`. Hodnota `ACTIVE` znamená, že kategorie ještě není připravena pro veřejnost, a proto by neměla být v menu viditelná ani přístupná. Abyste toho dosáhli, můžete pro návštěvníky vypsat produkty a vykreslit menu pomocí následujícího dotazu:
+Možná jste si v obchodě někdy všimli regálů schovaných za závěsem, za kterým se chystá nová prodejní plocha se
+speciální nabídkou. Podobně mají v katalogu k rozpracovaným sekcím často přístup jen lidé, kteří je chystají.
+V ukázkové datové sadě může atribut `status` nabývat hodnot `ACTIVE` nebo `PRIVATE`. Hodnota `ACTIVE` znamená,
+že kategorie ještě není připravená pro veřejnost. Návštěvníci ji proto nemají v menu vidět ani do ní mít přístup.
+Produkty i data pro menu můžete pro návštěvníky získat následujícím dotazem:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Získání dat pro menu bez privátních kategorií](/documentation/user/en/solve/examples/render-category-menu/excluding-private-categories.evitaql)
+[Získání dat pro menu bez neveřejných kategorií](/documentation/user/en/solve/examples/render-category-menu/excluding-private-categories.evitaql)
 
 </SourceCodeTabs>
 
-Dočasné nabídky lze řešit podobně elegantním způsobem. Představme si, že chceme v kategorii *Příslušenství* připravit předem sekci *„Vánoční elektronika“*, která bude obsahovat například LED vánoční osvětlení, pyrotechniku a podobně. Pokud v entitě kategorie vytvoříme atribut typu `DateTimeRange` s názvem `validity` a nastavíme jeho hodnotu pouze na období Vánoc (tak, jak jsme to udělali v našem demo datasetu), můžeme pak definovat následující dotaz:
+Podobně můžete pracovat i s dočasnými nabídkami. Představte si, že v kategorii *Příslušenství* chcete předem nachystat
+sekci *„Vánoční elektronika“*, třeba s LED osvětlením na stromeček a pyrotechnikou. Pokud entitě kategorie přidáte
+atribut `validity` typu `DateTimeRange` a omezíte jeho hodnotu na období Vánoc, jako jsme to udělali v ukázkové
+datové sadě, můžete použít následující dotaz:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -240,7 +259,10 @@ Dočasné nabídky lze řešit podobně elegantním způsobem. Představme si, �
 
 </SourceCodeTabs>
 
-Tedy: vypiš mi všechny produkty v kategorii `accessories`, za předpokladu, že jsou v kategorii bez definované platnosti nebo mají nastavený rozsah platnosti, který zahrnuje aktuální okamžik. Všimněte si, že ve výsledku není kategorie *„Vánoční elektronika“*, protože v tuto chvíli není platná. Pokud však dotaz trochu upravíme a posuneme čas do období Vánoc, tuto kategorii ve výsledku získáme:
+Dotaz vypíše všechny produkty v kategorii `accessories`, které patří do kategorie bez nastavené platnosti nebo
+do kategorie, jejíž rozsah platnosti zahrnuje aktuální okamžik. Všimněte si, že kategorie *„Vánoční elektronika“*
+ve výsledku chybí, protože právě není platná. Pokud dotaz upravíte a zadáte čas z období Vánoc, kategorie se
+ve výsledku objeví:
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -250,6 +272,9 @@ Tedy: vypiš mi všechny produkty v kategorii `accessories`, za předpokladu, ž
 
 <Note type="info">
 
-Některé položky bývají zařazeny do více než jedné kategorie – například žvýkačky najdete v sekci *cukrovinky* v obchodě, ale také u pokladen mezi produkty, na které máte čas se podívat před zaplacením. Pokud obchodní dům ohradí sekci cukrovinek kvůli její rekonstrukci, měli byste přijít o možnost koupit si žvýkačky u pokladny? Samozřejmě že ne. evitaDB se zachová stejně – pokud najde alespoň jeden odkaz na produkt ve viditelné části hierarchického stromu, zahrne tento produkt do výsledků vyhledávání.
+Některé položky patří do více kategorií. Žvýkačky v obchodě najdete v oddělení s *cukrovinkami* i u pokladen mezi
+výrobky, které si můžete prohlédnout před zaplacením. Když obchod kvůli rekonstrukci oddělení cukrovinek uzavře,
+žvýkačky si pořád můžete koupit u pokladny. Stejně funguje evitaDB. Pokud na produkt odkazuje alespoň jedna
+kategorie ve viditelné části stromu, produkt se objeví ve výsledcích vyhledávání.
 
 </Note>

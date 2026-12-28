@@ -1451,6 +1451,8 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * @param request request that specifies the criteria for the changes to be returned, multiple criteria definitions
 	 *                are combined with logical OR
 	 * @return stream of change data captures that match the specified criteria in forward chronological order
+	 * @throws InstanceTerminatedException when session has been already terminated, the stream of an embedded session
+	 *                throws it also when the session is closed while the stream is being read
 	 * @throws TemporalDataNotAvailableException when data for particular moment is not available anymore
 	 * @throws ChangeCaptureResumePositionInvalidException when the request expects another catalog incarnation
 	 */
@@ -1473,6 +1475,8 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * @param request request that specifies the criteria for the changes to be returned, multiple criteria definitions
 	 *                are combined with logical OR
 	 * @return stream of change data captures that match the specified criteria in reverse chronological order
+	 * @throws InstanceTerminatedException when session has been already terminated, the stream of an embedded session
+	 *                throws it also when the session is closed while the stream is being read
 	 * @throws TemporalDataNotAvailableException when data for particular moment is not available anymore
 	 * @throws ChangeCaptureResumePositionInvalidException when the request expects another catalog incarnation
 	 */

@@ -44,7 +44,6 @@ public interface MyEntity {
 	// simplified ProductParameter entity interface
 	// this example demonstrates the option to return interfaces covering the references that provide further access
 	// to the referenced entities (both grouping and referenced entities)
-	@EntityRef("Parameter")
 	public interface ProductParameter extends Serializable {
 
 		@ReferencedEntity
@@ -75,16 +74,15 @@ public interface MyEntity {
 		@ReferencedEntityGroup
 		@Nullable EntityReferenceContract getParameterGroupEntityClassifier();
 
-		// reference to the grouping entity of the reference to the Parameter entity
-		// throws ContextMissingException if the referenced entity was not fetched from the server
+		// group body for the Parameter reference
+		// throws ContextMissingException if the group exists and its body was not fetched
 		@ReferencedEntityGroup
 		@Nullable ParameterGroup getParameterGroupEntity() throws ContextMissingException;
 
 	}
 
 	// method returns referenced entity Brand if such reference with cardinality ZERO_OR_ONE exists
-	// and the Brand entity is fetched along with MyEntity
-	// throws ContextMissingException if the reference information was not fetched from the server
+	// throws ContextMissingException if the reference or the Brand body was not fetched
 	@ReferenceRef("brand")
 	@Nullable Brand getBrand() throws ContextMissingException;
 
@@ -111,19 +109,24 @@ public interface MyEntity {
 	@ReferenceRef("parameters")
 	@Nonnull ProductParameter[] getParameterAsArray() throws ContextMissingException;
 
-	// method returns array of referenced Parameter entities or empty value if the reference information
-	// was not fetched from the server or there is no reference to Parameter from the current product
+	// returns the fetched Parameter bodies, or an empty list when no bodies were fetched
+	// throws ContextMissingException if the reference information was not fetched
+	@ReferenceRef("parameters")
+	@Nonnull List<Parameter> getParameterBodies() throws ContextMissingException;
+
+	// method returns an optional array of ProductParameter references, empty if the reference information
+	// was not fetched or the product has no Parameter references
 	@ReferenceRef("parameters")
 	@Nonnull Optional<ProductParameter[]> getParametersIfPresent();
 
-	// method returns array of referenced Parameter entities or null
+	// method returns array of referenced Parameter primary keys or null
 	// reference `parameters` has cardinality ZERO_OR_MORE
 	// throws ContextMissingException if the reference information was not fetched from the server
 	@ReferenceRef("parameters")
 	@Nullable int[] getParameterIds() throws ContextMissingException;
 
 	// method returns array of referenced Parameter entity primary keys or empty value if the reference information
-	// was not fetched from the server or there is no reference to Parameter from the current product
+	// was not fetched or the product has no Parameter references
 	@ReferenceRef("parameters")
 	@Nonnull Optional<int[]> getParameterIdsIfPresent();
 

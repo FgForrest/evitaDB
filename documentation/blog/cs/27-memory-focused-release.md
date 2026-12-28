@@ -111,13 +111,13 @@ Každý příznak indexu ve schématu (`filterable`, `sortable`, `unique` nebo f
 
 Vedle nákladů evitaDB nově počítá, jak často dotazy využívají jednotlivé indexy a schopnosti schématu. Pokud podle řaditelného atributu žádný dotaz už týdny neřadil, můžete zvážit odebrání jeho příznaku `sortable` a ušetřit paměť i práci při zápisu, které s ním souvisejí. Sledování využití je ve výchozím stavu zapnuté a vypnout ho lze nastavením `usageStatisticsTracking`. Když je vypnuté, statistiky hlásí využití jako neměřené, takže index nevypadá nepoužívaný jen proto, že se nic nepočítalo.
 
-Produkční katalog může mít stovky tisíc indexů a jejich statistiky se ze surové odpovědi API čtou špatně. evitaLab je proto zobrazuje přímo.
+Produkční katalog může mít stovky tisíc indexů a jejich statistiky se ze surové odpovědi API čtou špatně. evitaLab je proto zobrazuje přímo. V evitaLab je mnohem víc novinek, než se sem vejde, a proto je popisujeme v [samostatném článku](https://evitadb.io/blog/28-whats-new-in-evitalab).
 
 ## Hledání příčin pomalých dotazů
 
 Telemetrie dotazu dříve ukazovala jen to, jak dlouho trvaly jednotlivé fáze. Nyní je to profil dotazu. Kromě časů fází nese jeho kořenový krok metriky celého dotazu, například odhadovaný a skutečný počet vyhovujících záznamů. Na požádání obsahuje profil také plán vzorců, který databázový stroj sestavil, spolu s alternativními indexy, jejichž cenu plánovač spočítal a které zamítl. Vykreslení plánu nepočítá žádný vzorec, takže když si o plán řeknete, nikdy se nespustí části dotazu, které se databázový stroj rozhodl přeskočit. Vykreslení ale do profilu přidá vlastní čas, a proto běh s plánem nelze přímo srovnávat s během bez něj. O jednotlivé části profilu si říkáte vnořenými omezeními, například `queryTelemetry(plan())`, takže později půjde přidávat další části, aniž by se rozbily existující dotazy. Podrobnosti najdete v [kapitole o telemetrii](https://evitadb.io/documentation/query/requirements/telemetry).
 
-Profil zobrazuje i evitaLab, takže se do pomalého dotazu můžete podívat bez čtení surového výstupu telemetrie.
+Profil zobrazuje i evitaLab, takže se do pomalého dotazu můžete podívat bez čtení surového výstupu telemetrie. Jak to vypadá, ukazuje [článek o evitaLab](https://evitadb.io/blog/28-whats-new-in-evitalab).
 
 ## Drobnosti, které se hodí
 

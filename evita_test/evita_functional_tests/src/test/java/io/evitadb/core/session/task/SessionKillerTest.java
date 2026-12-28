@@ -26,11 +26,14 @@ package io.evitadb.core.session.task;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.ServerOptions;
 import io.evitadb.api.exception.ConcurrentSessionAccessException;
+import io.evitadb.api.requestResponse.data.annotation.EntityRef;
+import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.core.Evita;
 import io.evitadb.core.executor.ImmediateScheduledThreadPoolExecutor;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.core.session.task.SessionKillerTestSupport.HeldInvocation;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.test.EvitaTestSupport.TestPaths;
 import org.junit.jupiter.api.AfterEach;
@@ -42,7 +45,9 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
+import javax.annotation.Nonnull;
 import java.io.IOException;
+import java.io.Serializable;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -135,6 +140,33 @@ class SessionKillerTest implements EvitaTestSupport {
 	@Nested
 	@DisplayName("Inactivity detection")
 	class InactivityDetectionTest {
+
+		/** Verifies that killing an idle session invalidates editors stored in its rolled-back transaction. */
+		@Test
+		@DisplayName("Refuses reuse of an editor stored by a killed session")
+		void shouldRefuseEditorWhenIdleWriterIsKilled() throws Exception {
+			final Evita engine = SessionKillerTest.this.evita;
+			engine.defineCatalog("test");
+			engine.updateCatalog("test", session -> {
+				session.defineEntitySchema("item").withoutGeneratedPrimaryKey()
+					.withAttribute("code", String.class, AttributeSchemaEditor::nullable)
+					.updateVia(session);
+				session.goLiveAndClose();
+			});
+			final EvitaSessionContract idle = engine.createReadWriteSession("test");
+			final ItemEditor editor = idle.createNewEntity(ItemEditor.class, 1);
+			editor.setCode("discarded");
+			idle.upsertEntity(editor);
+
+			awaitExpiry(internal(idle), INACTIVITY_TIMEOUT_SECONDS);
+			SessionKillerTest.this.sessionKiller.run();
+
+			assertFalse(idle.isActive());
+			engine.updateCatalog("test", session -> {
+				assertThrows(EvitaInvalidUsageException.class, () -> session.upsertEntity(editor));
+				assertTrue(session.getEntity("item", 1).isEmpty());
+			});
+		}
 
 		@Test
 		@DisplayName("should kill session after interval of inactivity")
@@ -338,5 +370,17 @@ class SessionKillerTest implements EvitaTestSupport {
 			// direct run() should still work even after close() stops scheduling
 			assertDoesNotThrow(() -> SessionKillerTest.this.sessionKiller.run());
 		}
+	}
+
+	/** Custom contract for an entity written by the idle session. */
+	@EntityRef("item")
+	public interface ItemEditor extends Serializable {
+
+		/**
+		 * Sets the item code.
+		 *
+		 * @param code the new code
+		 */
+		void setCode(@Nonnull String code);
 	}
 }

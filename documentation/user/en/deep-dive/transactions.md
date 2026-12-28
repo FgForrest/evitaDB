@@ -55,11 +55,17 @@ The first step is for the transaction processor to check that changes made by pa
 
 These two versions define exactly which pairs of transactions can conflict. Two transactions are **successors** when the later transaction's snapshot version is greater than or equal to the earlier transaction's commit version — the later transaction already saw the earlier one's changes, so no conflict between them is possible. They are **concurrent** when the earlier transaction's commit version is greater than the later transaction's snapshot version — the earlier transaction's changes were invisible to the later one's snapshot. The conflict resolver therefore examines every change committed after the committing transaction's snapshot version, up to the latest version written to the write-ahead log — including transactions that are already durable but not yet visible in the live view. All mutations in the transaction produce a so-called conflict key, which is compared with the conflict keys registered by the transactions committed in that window (each registered under its commit version). If there is a conflict, an exception is raised and the incoming transaction is rolled back — the transaction that committed first always wins.
 
+Schema changes are checked the same way. Two concurrent transactions conflict when they change the schema of the same
+collection, when they introduce collection names that exclude each other, or when one of them depends on a collection
+schema that the other one changes, for example when it adds a reference to a collection that the other one removes.
+
 <Note type="info">
 
 Recently committed conflict keys are kept in an in-memory ring buffer of configurable size. When a transaction commits from a snapshot so old that the buffer no longer covers it (e.g. a very long-running session under heavy write traffic), the resolver falls back to replaying the conflict keys of the missing window directly from the write-ahead log, so the concurrency check is never silently skipped.
 
 </Note>
+
+An upper cardinality limit of a reflected reference, or of the reference it reflects, is guarded under every conflict policy. If a brand may have only one product, two parallel transactions that assign the brand to different products conflict, and the one that commits later is refused. A reflected reference that inherits its cardinality has no limit of its own. When an entity moves between scopes, the limit is checked only within the transaction that moves it.
 
 #### Conflict resolution levels
 

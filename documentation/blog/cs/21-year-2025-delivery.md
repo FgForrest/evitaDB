@@ -12,8 +12,8 @@ commit: ac51bc20025832d2c01c6678b1b7fc0eaa97f820
 Rekapitulaci rozdělím na několik tématických okruhů:
 
 1. Vylepšení a nové funkce:
-   1. [jádra evitaDB](#rozvoj-jadra-evitadb)
-   2. [evitaLab](#posun-v-oblasti-evitalab-konzole)
+   1. [jádra evitaDB](#rozvoj-jádra-evitadb)
+   2. [evitaLab](#posun-v-oblasti-evitalab)
    3. [infrastrukturní a architektonické změny](#infrastrukturní-a-architektonické-změny)
 2. [Optimalizace a stabilita](#optimalizace-a-stabilita)
 3. [Zamyšlení do nového roku 2026](#zamyšlení-do-nového-roku-2026)

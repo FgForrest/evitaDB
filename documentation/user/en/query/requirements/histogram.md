@@ -198,7 +198,7 @@ The simplified result looks like this:
 
 <NoteTitle toggles="true">
 
-##### The optimized result of `width` and `height` attribute histogram in JSON format
+##### The optimized result of `width` attribute histogram in JSON format
 
 </NoteTitle>
 

@@ -24,12 +24,12 @@
 package io.evitadb.api.proxy.impl.entity;
 
 import io.evitadb.api.exception.AttributeNotFoundException;
+import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.exception.EntityClassInvalidException;
 import io.evitadb.api.proxy.impl.ProxyUtils;
 import io.evitadb.api.proxy.impl.ProxyUtils.OptionalProducingOperator;
 import io.evitadb.api.proxy.impl.ProxyUtils.ResultWrapper;
 import io.evitadb.api.proxy.impl.SealedEntityProxyState;
-import io.evitadb.api.requestResponse.data.AttributesContract;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
 import io.evitadb.api.requestResponse.data.Droppable;
 import io.evitadb.api.requestResponse.data.EntityContract;
@@ -39,12 +39,12 @@ import io.evitadb.api.requestResponse.data.annotation.CreateWhenMissing;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.data.structure.ExistingEntityBuilder;
+import io.evitadb.api.requestResponse.data.structure.predicate.AttributeValueSerializablePredicate;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.function.ExceptionRethrowingFunction;
-import io.evitadb.function.TriFunction;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassUtils;
 import io.evitadb.utils.CollectionUtils;
@@ -139,13 +139,13 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			if (attributeSchema.isLocalized()) {
 				if (attributeSchema.getType().isArray()) {
 					if (parameterType.isArray()) {
-						if (attributeSchema.getType().isArray()) {
-							return entity -> getLocalizedAttributeAsSingleValue(
+						return entity -> {
+							requireLocaleForLocalizedArray(entity, attributeName);
+							return getLocalizedAttributeAsSingleValue(
 								entity, attributeName, parameterType,
-								attributeSchema.getIndexedDecimalPlaces(),
-								defaultValueProvider
+								attributeSchema.getIndexedDecimalPlaces(), defaultValueProvider
 							);
-						}
+						};
 					} else if (Set.class.equals(parameterType)) {
 						Assert.isTrue(resolvedTypes.length == 2, "Parameter `" + parameterName + "` in constructor class `" + expectedType + "` is expected to have a generic type!");
 						final Class<?> specificType = resolvedTypes[1];
@@ -306,8 +306,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Method method,
 		@Nonnull Class<? extends Serializable> itemType,
 		int indexedDecimalPlaces,
-		@Nonnull BiFunction<EntityContract, String, Serializable> attributeExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
+		@Nonnull BiFunction<EntityContract, Locale, Serializable> attributeExtractor,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		Assert.isTrue(
@@ -316,7 +315,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		);
 		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 			() -> toTargetType(
-				defaultValueProvider.apply(attributeExtractor.apply(theState.entity(), cleanAttributeName)),
+				attributeExtractor.apply(theState.entity(), null),
 				itemType, indexedDecimalPlaces
 			)
 		);
@@ -331,8 +330,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Method method,
 		@Nonnull Class<? extends Serializable> itemType,
 		int indexedDecimalPlaces,
-		@Nonnull BiFunction<EntityContract, String, Serializable> attributeExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
+		@Nonnull BiFunction<EntityContract, Locale, Serializable> attributeExtractor,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		Assert.isTrue(
@@ -342,7 +340,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 			() -> ofNullable(
 				toTargetType(
-					defaultValueProvider.apply(attributeExtractor.apply(theState.entity(), cleanAttributeName)),
+					attributeExtractor.apply(theState.entity(), null),
 					itemType, indexedDecimalPlaces
 				)
 			)
@@ -365,8 +363,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Method method,
 		@Nonnull Class<? extends Serializable> itemType,
 		int indexedDecimalPlaces,
-		@Nonnull BiFunction<EntityContract, String, Serializable> attributeExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
+		@Nonnull BiFunction<EntityContract, Locale, Serializable> attributeExtractor,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		Assert.isTrue(
@@ -376,7 +373,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 			() -> ofNullable(
 				toTargetType(
-					defaultValueProvider.apply(attributeExtractor.apply(theState.entity(), cleanAttributeName)),
+					attributeExtractor.apply(theState.entity(), null),
 					itemType, indexedDecimalPlaces
 				)
 			)
@@ -394,8 +391,8 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Method method,
 		@Nonnull Class<? extends Serializable> itemType,
 		int indexedDecimalPlaces,
-		@Nonnull TriFunction<EntityContract, String, Locale, Serializable> localizedAttributeExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
+		@Nonnull BiFunction<EntityContract, Locale, Serializable> attributeExtractor,
+		boolean declaresMissingContext,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		return method.getParameterCount() == 0 ?
@@ -405,21 +402,17 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 				if (locale != null) {
 					return resultWrapper.wrap(
 						() -> toTargetType(
-							defaultValueProvider.apply(localizedAttributeExtractor.apply(sealedEntity, cleanAttributeName, locale)),
+							attributeExtractor.apply(sealedEntity, locale),
 							itemType, indexedDecimalPlaces
 						)
 					);
-				} else if (resultWrapper instanceof OptionalProducingOperator) {
-					return resultWrapper.wrap(() -> null);
 				} else {
-					return defaultValueProvider.apply(null);
+					return readWithoutLocale(sealedEntity, cleanAttributeName, declaresMissingContext, resultWrapper);
 				}
 			} :
 			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 				() -> toTargetType(
-					defaultValueProvider.apply(
-						localizedAttributeExtractor.apply(theState.entity(), cleanAttributeName, (Locale) args[0])
-					),
+					attributeExtractor.apply(theState.entity(), (Locale) args[0]),
 					itemType, indexedDecimalPlaces
 				)
 			);
@@ -440,6 +433,57 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			return entityBuilder.getRequestedLocale();
 		}
 		return null;
+	}
+
+	/**
+	 * Checks whether an optional getter can read its attribute in the requested context.
+	 *
+	 * @param entity the entity being read
+	 * @param attributeName the attribute to read
+	 * @param locale the locale to read, or null for a non-localized lookup
+	 * @return whether the read can use the fetched attribute data
+	 */
+	private static boolean attributeAvailable(
+		@Nonnull EntityContract entity,
+		@Nonnull String attributeName,
+		@Nullable Locale locale
+	) {
+		if (locale == null) {
+			return entity.attributeAvailable(attributeName);
+		}
+		if (entity.attributeAvailable(attributeName, locale)) {
+			return true;
+		}
+		// The decorator also accepts its resolved locale for reads.
+		final AttributeValueSerializablePredicate predicate =
+			entity instanceof EntityDecorator decorator ? decorator.getAttributePredicate() :
+				entity instanceof ExistingEntityBuilder builder ? builder.getAttributePredicate() : null;
+		return predicate != null && locale.equals(predicate.getLocale()) && entity.attributeAvailable(attributeName);
+	}
+
+	/**
+	 * Reports missing context when a localized getter cannot choose a translation.
+	 *
+	 * @param entity the entity being read
+	 * @param attributeName the localized attribute
+	 * @param declaresMissingContext whether the getter expects missing context to be reported
+	 * @param resultWrapper the wrapper for the getter's empty value
+	 * @return the getter's empty value when it does not declare missing context
+	 * @throws ContextMissingException when the getter declares it
+	 */
+	@Nullable
+	private static Object readWithoutLocale(
+		@Nonnull EntityContract entity,
+		@Nonnull String attributeName,
+		boolean declaresMissingContext,
+		@Nonnull ResultWrapper resultWrapper
+	) {
+		if (declaresMissingContext) {
+			throw entity.attributeAvailable(attributeName) ?
+				ContextMissingException.localeForAttributeContextMissing(attributeName) :
+				ContextMissingException.attributeContextMissing(attributeName);
+		}
+		return resultWrapper.wrap(() -> null);
 	}
 
 	/**
@@ -466,8 +510,8 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Method method,
 		@Nonnull Class<? extends Serializable> itemType,
 		int indexedDecimalPlaces,
-		@Nonnull TriFunction<EntityContract, String, Locale, Serializable> localizedAttributeExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
+		@Nonnull BiFunction<EntityContract, Locale, Serializable> attributeExtractor,
+		boolean declaresMissingContext,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		return method.getParameterCount() == 0 ?
@@ -478,42 +522,21 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 					return resultWrapper.wrap(
 						() -> ofNullable(
 							toTargetType(
-								defaultValueProvider.apply(localizedAttributeExtractor.apply(sealedEntity, cleanAttributeName, locale)),
+								attributeExtractor.apply(sealedEntity, locale),
 								itemType, indexedDecimalPlaces
 							)
 						)
 							.map(it -> arrayToSet((Object[]) it))
 							.orElse(Collections.emptySet())
 					);
-				} else if (
-					resultWrapper instanceof OptionalProducingOperator &&
-						!sealedEntity.attributeAvailable(cleanAttributeName)
-				) {
-					return resultWrapper.wrap(Collections::emptySet);
 				} else {
-					return sealedEntity.getLocales()
-						.stream()
-						.map(
-							theLocale -> resultWrapper.wrap(
-								() -> ofNullable(
-									toTargetType(
-										defaultValueProvider.apply(localizedAttributeExtractor.apply(sealedEntity, cleanAttributeName, theLocale)),
-										itemType, indexedDecimalPlaces
-									)
-								)
-							)
-						)
-						.collect(Collectors.toSet());
+					return readWithoutLocale(sealedEntity, cleanAttributeName, declaresMissingContext, resultWrapper);
 				}
 			} :
 			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 				() -> ofNullable(
 					toTargetType(
-						defaultValueProvider.apply(
-							localizedAttributeExtractor.apply(
-								theState.entity(), cleanAttributeName, (Locale) args[0]
-							)
-						),
+						attributeExtractor.apply(theState.entity(), (Locale) args[0]),
 						itemType, indexedDecimalPlaces
 					)
 				)
@@ -544,8 +567,8 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Method method,
 		@Nonnull Class<? extends Serializable> itemType,
 		int indexedDecimalPlaces,
-		@Nonnull TriFunction<EntityContract, String, Locale, Serializable> localizedAttributeExtractor,
-		@Nonnull UnaryOperator<Serializable> defaultValueProvider,
+		@Nonnull BiFunction<EntityContract, Locale, Serializable> attributeExtractor,
+		boolean declaresMissingContext,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		return method.getParameterCount() == 0 ?
@@ -556,48 +579,43 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 					return resultWrapper.wrap(
 						() -> ofNullable(
 							toTargetType(
-								defaultValueProvider.apply(localizedAttributeExtractor.apply(sealedEntity, cleanAttributeName, locale)),
+								attributeExtractor.apply(sealedEntity, locale),
 								itemType, indexedDecimalPlaces
 							)
 						)
 							.map(it -> List.of((Object[]) it))
 							.orElse(Collections.emptyList())
 					);
-				} else if (
-					resultWrapper instanceof OptionalProducingOperator &&
-						!sealedEntity.attributeAvailable(cleanAttributeName)
-				) {
-					return resultWrapper.wrap(Collections::emptyList);
 				} else {
-					return sealedEntity.getLocales()
-						.stream()
-						.map(
-							theLocale -> resultWrapper.wrap(
-								() -> ofNullable(
-									toTargetType(
-										defaultValueProvider.apply(localizedAttributeExtractor.apply(sealedEntity, cleanAttributeName, theLocale)),
-										itemType, indexedDecimalPlaces
-									)
-								)
-							)
-						)
-						.toList();
+					return readWithoutLocale(sealedEntity, cleanAttributeName, declaresMissingContext, resultWrapper);
 				}
 			} :
 			(entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 				() -> ofNullable(
 					toTargetType(
-						defaultValueProvider.apply(
-							localizedAttributeExtractor.apply(
-								theState.entity(), cleanAttributeName, (Locale) args[0]
-							)
-						),
+						attributeExtractor.apply(theState.entity(), (Locale) args[0]),
 						itemType, indexedDecimalPlaces
 					)
 				)
 					.map(it -> List.of((Object[]) it))
 					.orElse(Collections.emptyList())
 			);
+	}
+
+	/**
+	 * Rejects collapsing translations of an array attribute into a single array or collection.
+	 *
+	 * @param entity the entity being read
+	 * @param attributeName the localized array attribute
+	 */
+	private static void requireLocaleForLocalizedArray(@Nonnull EntityContract entity, @Nonnull String attributeName) {
+		if (getRequestedLocale(entity) == null && isMultipleLocalesRequested(entity) &&
+			entity.attributeAvailable(attributeName)) {
+			throw new EvitaInvalidUsageException(
+				"Cannot initialize array attribute `" + attributeName + "` in a constructor because concatenating " +
+					"arrays from multiple locales would lose their associated locale!"
+			);
+		}
 	}
 
 	/**
@@ -632,7 +650,8 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 				indexedDecimalPlaces
 			);
 		} else {
-			return defaultValueProvider.apply(null);
+			// Apply the schema default only after reading a fetched attribute.
+			return boolean.class.equals(requestedType) ? false : null;
 		}
 	}
 
@@ -699,7 +718,8 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 				indexedDecimalPlaces
 			);
 		} else {
-			return defaultValueProvider.apply(null);
+			// Apply the schema default only after reading a fetched attribute.
+			return boolean.class.equals(requestedType) ? false : null;
 		}
 	}
 
@@ -739,12 +759,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 				)
 				.collect(Collectors.toSet());
 		} else {
-			final Serializable defaultValue = defaultValueProvider.apply(null);
-			if (defaultValue == null) {
-				return Collections.emptySet();
-			} else {
-				return Collections.singleton(defaultValue);
-			}
+			return Collections.emptySet();
 		}
 	}
 
@@ -769,14 +784,8 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 	) {
 		final Locale locale = getRequestedLocale(entity);
 		final Serializable[] value;
-		if (locale == null && isMultipleLocalesRequested(entity) && entity.attributeAvailable(attributeName)) {
-			throw new EvitaInvalidUsageException(
-				"Cannot initialize attribute `" + attributeName + "` in a constructor as a set since " +
-					"it could be localized to multiple locales, and it's expected to be an array data type. " +
-					"When none or multiple locales was requested when fetching the entity, it would require concatenating " +
-					"multiple arrays and losing the information about the associated locale!"
-			);
-		} else if (locale != null && entity.attributeAvailable(attributeName, locale)) {
+		requireLocaleForLocalizedArray(entity, attributeName);
+		if (locale != null && entity.attributeAvailable(attributeName, locale)) {
 			value = (Serializable[]) defaultValueProvider.apply(
 				entity.getAttributeValue(
 						attributeName,
@@ -837,12 +846,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 				)
 				.toList();
 		} else {
-			final Serializable defaultValue = defaultValueProvider.apply(null);
-			if (defaultValue == null) {
-				return Collections.emptyList();
-			} else {
-				return Collections.singletonList(defaultValue);
-			}
+			return Collections.emptyList();
 		}
 	}
 
@@ -867,14 +871,8 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 	) {
 		final Locale locale = getRequestedLocale(entity);
 		final Serializable[] value;
-		if (locale == null && isMultipleLocalesRequested(entity) && entity.attributeAvailable(attributeName)) {
-			throw new EvitaInvalidUsageException(
-				"Cannot initialize attribute `" + attributeName + "` in a constructor as a set since " +
-					"it could be localized to multiple locales, and it's expected to be an array data type. " +
-					"When none or multiple locales was requested when fetching the entity, it would require concatenating " +
-					"multiple arrays and losing the information about the associated locale!"
-			);
-		} else if (locale != null && entity.attributeAvailable(attributeName, locale)) {
+		requireLocaleForLocalizedArray(entity, attributeName);
+		if (locale != null && entity.attributeAvailable(attributeName, locale)) {
 			value = (Serializable[]) defaultValueProvider.apply(
 				entity.getAttributeValue(
 						attributeName,
@@ -925,7 +923,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			);
 			return enumName == null ? null : Enum.valueOf(parameterType, enumName);
 		} else {
-			return (Enum<?>) defaultValueProvider.apply(null);
+			return null;
 		}
 	}
 
@@ -964,7 +962,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			);
 			return enumName == null ? null : Enum.valueOf(parameterType, enumName);
 		} else {
-			return (Enum<?>) defaultValueProvider.apply(null);
+			return null;
 		}
 	}
 
@@ -999,7 +997,8 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 					// now we need to identify the return type
 					@SuppressWarnings("rawtypes") final Class returnType = method.getReturnType();
 					final Class<?>[] resolvedTypes = getResolvedTypes(method, proxyState.getProxyClass());
-					final UnaryOperator<Serializable> defaultValueProvider = createDefaultValueProvider(attributeSchema, returnType);
+					final UnaryOperator<Serializable> defaultValueProvider =
+						createDefaultValueProvider(attributeSchema, returnType);
 					final ResultWrapper resultWrapper;
 					final int index = Optional.class.isAssignableFrom(resolvedTypes[0]) ? 1 : 0;
 
@@ -1008,7 +1007,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 					if (Collection.class.equals(resolvedTypes[index]) || List.class.isAssignableFrom(resolvedTypes[index]) || Set.class.isAssignableFrom(resolvedTypes[index])) {
 						collectionType = resolvedTypes[index];
 						itemType = Array.newInstance(resolvedTypes.length > index + 1 ? resolvedTypes[index + 1] : Object.class, 0).getClass();
-						resultWrapper = ProxyUtils.createOptionalWrapper(method, Optional.class.isAssignableFrom(resolvedTypes[0]) ? Optional.class : null);
+						resultWrapper = ProxyUtils.createCollectionWrapper(method, resolvedTypes);
 					} else if (resolvedTypes[index].isArray()) {
 						collectionType = null;
 						itemType = resolvedTypes[index];
@@ -1030,30 +1029,42 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 						}
 					}
 
-					if (attributeSchema.isLocalized()) {
+					final boolean localized = attributeSchema.isLocalized();
+					final BiFunction<EntityContract, Locale, Serializable> readAttribute = localized ?
+						(entity, locale) ->
+							defaultValueProvider.apply(entity.getAttribute(cleanAttributeName, locale)) :
+						(entity, locale) -> defaultValueProvider.apply(
+							entity.getAttributeValue(cleanAttributeName)
+								.filter(Droppable::exists)
+								.map(AttributeValue::value)
+								.orElse(null)
+						);
+					final BiFunction<EntityContract, Locale, Serializable> attributeExtractor =
+						resultWrapper instanceof OptionalProducingOperator ?
+							(entity, locale) -> attributeAvailable(entity, cleanAttributeName, locale) ?
+								readAttribute.apply(entity, locale) : null :
+							readAttribute;
 
-						final TriFunction<EntityContract, String, Locale, Serializable> localizedAttributeExtractor =
-							resultWrapper instanceof OptionalProducingOperator ?
-								(entity, attributeName, locale) -> entity.attributeAvailable(attributeName, locale) ? entity.getAttribute(attributeName, locale) : null :
-								AttributesContract::getAttribute;
+					if (localized) {
+						final boolean declaresMissingContext = ProxyUtils.declaresMissingContext(method);
 
 						if (collectionType != null && Set.class.isAssignableFrom(collectionType)) {
 							//noinspection unchecked
 							return setOfLocalizedResults(
 								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								localizedAttributeExtractor, defaultValueProvider, resultWrapper
+								attributeExtractor, declaresMissingContext, resultWrapper
 							);
 						} else if (collectionType != null) {
 							//noinspection unchecked
 							return listOfLocalizedResults(
 								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								localizedAttributeExtractor, defaultValueProvider, resultWrapper
+								attributeExtractor, declaresMissingContext, resultWrapper
 							);
 						} else {
 							//noinspection unchecked
 							return singleLocalizedResult(
 								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								localizedAttributeExtractor, defaultValueProvider, resultWrapper
+								attributeExtractor, declaresMissingContext, resultWrapper
 							);
 						}
 					} else {
@@ -1062,29 +1073,23 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 							"Non-localized attribute `" + attributeSchema.getName() + "` must not have a locale parameter!"
 						);
 
-						final BiFunction<EntityContract, String, Serializable> attributeExtractor =
-							resultWrapper instanceof OptionalProducingOperator ?
-								(entity, attributeName) -> entity.attributeAvailable(attributeName) ?
-									entity.getAttributeValue(attributeName).filter(Droppable::exists).map(AttributeValue::value).orElse(null) : null :
-								(theEntity, theAttributeName) -> theEntity.getAttributeValue(theAttributeName).filter(Droppable::exists).map(AttributeValue::value).orElse(null);
-
 						if (collectionType != null && Set.class.isAssignableFrom(collectionType)) {
 							//noinspection unchecked
 							return setOfResults(
 								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, defaultValueProvider, resultWrapper
+								attributeExtractor, resultWrapper
 							);
 						} else if (collectionType != null) {
 							//noinspection unchecked
 							return listOfResults(
 								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, defaultValueProvider, resultWrapper
+								attributeExtractor, resultWrapper
 							);
 						} else {
 							//noinspection unchecked
 							return singleResult(
 								cleanAttributeName, method, itemType, indexedDecimalPlaces,
-								attributeExtractor, defaultValueProvider, resultWrapper
+								attributeExtractor, resultWrapper
 							);
 						}
 					}

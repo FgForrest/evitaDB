@@ -43,6 +43,7 @@ import javax.annotation.concurrent.NotThreadSafe;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
@@ -390,11 +391,8 @@ class BuilderReferenceBundle {
 			);
 		}
 		this.internalPkToRepRefKeys.put(internalPk, newRRK);
-		final Integer removedPk = this.repRefKeysToInternalPk.remove(currentRRK);
-		Assert.isPremiseValid(
-			removedPk == null || removedPk == internalPk,
-			() -> "Inconsistent internal structure!"
-		);
+		// another reference may share the old key until its own values are changed
+		removeRepresentativeOwner(currentRRK, internalPk);
 	}
 
 	/**
@@ -433,7 +431,7 @@ class BuilderReferenceBundle {
 		);
 		final int internalPk = referenceKey.internalPrimaryKey();
 		final RepresentativeReferenceKey genericRRK = new RepresentativeReferenceKey(referenceKey);
-		final Integer genericInternalPk = this.repRefKeysToInternalPk.remove(genericRRK);
+		final Integer genericInternalPk = this.repRefKeysToInternalPk.get(genericRRK);
 		Assert.isPremiseValid(
 			genericInternalPk != null,
 			() -> "The reference `" + reference.getReferenceName() + "` is not present in the structure!"
@@ -453,6 +451,9 @@ class BuilderReferenceBundle {
 				previousReference.getReferenceKey(),
 				rad.getRepresentativeValues(previousReference)
 			);
+			if (!allowTemporaryCollision) {
+				RepresentativeReferenceKey.verifyDistinct(List.of(previousReference, reference), rad);
+			}
 			// zero in the map means that there are duplicates for this generic key
 			this.repRefKeysToInternalPk.put(genericRRK, 0);
 			this.repRefKeysToInternalPk.put(newRRK, previousRefInternalPk);
@@ -696,8 +697,8 @@ class BuilderReferenceBundle {
 
 	/**
 	 * Removes the specified reference key from the used reference keys map.
-	 * If the reference key's associated cardinality is 1 or less, the key is removed entirely.
-	 * Otherwise, the cardinality is decremented by 1.
+	 * Decrements the cardinality by 1. The last row removes the key entirely, together with the marker that put
+	 * its target in duplicate mode.
 	 *
 	 * @param rrk the RepresentativeReferenceKey object that contains the reference key to be removed
 	 */
@@ -706,6 +707,7 @@ class BuilderReferenceBundle {
 			rrk.referenceKey(),
 			(rk, cardinality) -> {
 				if (cardinality == null || cardinality <= 1) {
+					this.repRefKeysToInternalPk.remove(new RepresentativeReferenceKey(rk), 0);
 					return null;
 				} else {
 					return cardinality - 1;

@@ -163,7 +163,7 @@ public class EntityReferenceBuilderAdvice implements Advice<SealedEntityReferenc
 			"upsertVia",
 			(method, proxyState) -> ReflectionUtils.isMatchingMethodPresentOn(method, InstanceEditor.class) && "upsertVia".equals(method.getName()),
 			(method, proxyState) -> method,
-			(proxy, method, args, methodContext, proxyState, invokeSuper) -> proxyState.getReferenceBuilderIfPresent()
+			(proxy, method, args, methodContext, proxyState, invokeSuper) -> proxyState.getReferenceBuilderForUpsert()
 				.filter(ReferenceBuilder::hasChanges)
 				.map(
 					it -> new EntityUpsertMutation(
@@ -201,7 +201,7 @@ public class EntityReferenceBuilderAdvice implements Advice<SealedEntityReferenc
 			"toMutation",
 			(method, proxyState) -> ReflectionUtils.isMatchingMethodPresentOn(method, InstanceEditor.class) && "toMutation".equals(method.getName()),
 			(method, proxyState) -> method,
-			(proxy, method, args, methodContext, proxyState, invokeSuper) -> proxyState.getReferenceBuilderIfPresent()
+			(proxy, method, args, methodContext, proxyState, invokeSuper) -> proxyState.getReferenceBuilderForUpsert()
 				.filter(ReferenceBuilder::hasChanges)
 				.map(
 					it -> new EntityUpsertMutation(

@@ -65,6 +65,7 @@ import io.evitadb.function.Functions;
 import io.evitadb.test.Entities;
 import io.evitadb.test.generator.DataGenerator;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
@@ -1359,6 +1360,36 @@ class InitialEntityBuilderTest extends AbstractBuilderTest {
         );
 
 		assertTrue(builder.getReference(BRAND, 25).isEmpty());
+	}
+
+	/**
+	 * Reference mutations on a new entity describe its final rows.
+	 */
+	@Nested
+	@DisplayName("Pending reference lifetimes")
+	class PendingReferenceLifetimeTest {
+
+		/**
+		 * Cancels a draft's insert and attribute edit while still creating the new entity.
+		 */
+		@Test
+		@DisplayName("Creates a new entity with no reference mutations after removing its draft reference")
+		void shouldCreateEntityWithoutReferenceMutationsWhenDraftRowIsRemoved() {
+			final EntitySchemaContract schema = new InternalEntitySchemaBuilder(CATALOG_SCHEMA, PRODUCT_SCHEMA)
+				.withReferenceToEntity(BRAND, BRAND, Cardinality.ZERO_OR_MORE,
+					ref -> ref.withAttribute(BRAND_PRIORITY, Integer.class))
+				.toInstance();
+			final InitialEntityBuilder builder = new InitialEntityBuilder(schema, 1);
+			final ReferenceKey key = new ReferenceKey(BRAND, 25, -1);
+			builder.mutateReference(new InsertReferenceMutation(key, Cardinality.ZERO_OR_MORE, BRAND));
+			builder.mutateReference(
+				new ReferenceAttributeMutation(key, new UpsertAttributeMutation(BRAND_PRIORITY, 1))
+			);
+			builder.mutateReference(new RemoveReferenceMutation(key));
+
+			assertTrue(builder.getReferences().isEmpty());
+			assertTrue(builder.toMutation().orElseThrow().getLocalMutations().isEmpty());
+		}
 	}
 
 	@Test

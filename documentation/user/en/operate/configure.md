@@ -298,7 +298,7 @@ Yes there are - you can use standardized metric system shortcuts for counts and 
     </Thead>
     <Tbody>
         <Tr>
-            <Td>1s</Td>
+            <Td>s</Td>
             <Td>one second</Td>
             <Td>1s &rightarrow; 1 secs</Td>
         </Tr>
@@ -318,7 +318,7 @@ Yes there are - you can use standardized metric system shortcuts for counts and 
             <Td>1d &rightarrow; 86,400 secs</Td>
         </Tr>
         <Tr>
-            <Td>d</Td>
+            <Td>w</Td>
             <Td>one week</Td>
             <Td>1w &rightarrow; 604,800 secs</Td>
         </Tr>
@@ -1389,7 +1389,7 @@ It allows configuring these settings:
     </NoteTitle>
 
       It is recommended to provide the private key password using command line argument (environment variable) 
-      `api.certificate.custom.privateKeyPasssword` and store id in a CI server secrets vault.
+      `api.certificate.custom.privateKeyPassword` and store id in a CI server secrets vault.
     </Note>
 
     <Note type="question">

@@ -27,6 +27,7 @@ import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.InstanceTerminatedException;
+import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.require.EntityFetch;
@@ -38,6 +39,7 @@ import io.evitadb.externalApi.http.EndpointExecutionContext;
 import io.evitadb.externalApi.rest.exception.RestInternalError;
 import io.evitadb.externalApi.rest.metric.event.request.ExecutedEvent;
 import io.evitadb.utils.Assert;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -49,6 +51,7 @@ import java.util.UUID;
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023
  */
+@Slf4j
 public class RestEndpointExecutionContext extends EndpointExecutionContext {
 
 	@Nonnull private final ExecutedEvent requestExecutedEvent;
@@ -217,9 +220,21 @@ public class RestEndpointExecutionContext extends EndpointExecutionContext {
 	public void close() {
 		super.close();
 
-		// the session may not be properly closed in case of exception during request handling
-		closeSessionIfOpen();
-
-		this.requestExecutedEvent.finish().commit();
+		try {
+			// a successful request has closed its session already, so this one ended with an error and its changes
+			// must not be stored
+			if (this.session != null && this.session.isActive()) {
+				if (this.session.isTransactionOpen()) {
+					this.session.setRollbackOnly();
+				}
+				closeSessionIfOpen();
+			}
+		} catch (RollbackException ignored) {
+			// expected, the client gets the error that the request ended with
+		} catch (RuntimeException ex) {
+			log.error("Failed to close the REST request session.", ex);
+		} finally {
+			this.requestExecutedEvent.finish().commit();
+		}
 	}
 }

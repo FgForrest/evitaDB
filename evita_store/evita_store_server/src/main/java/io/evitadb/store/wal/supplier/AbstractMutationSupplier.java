@@ -26,6 +26,7 @@ package io.evitadb.store.wal.supplier;
 import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.KryoException;
 import com.esotericsoftware.kryo.util.Pool;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -56,6 +57,7 @@ import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
@@ -88,6 +90,15 @@ import static java.util.Optional.ofNullable;
  */
 abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Supplier<T>, Closeable
 	permits MutationSupplier, ReverseMutationSupplier {
+	/**
+	 * Held while a mutation is read and while the supplier is marked as closed. A session can be closed by another
+	 * thread than the one that reads its history, and {@link #kryo} must not return to the pool during a read.
+	 */
+	private final ReentrantLock readCloseLock = new ReentrantLock();
+	/**
+	 * Set by the first close, no mutation is read afterwards. Guarded by {@link #readCloseLock}.
+	 */
+	private boolean closed;
 	/**
 	 * The version the caller asserts is already durably written, or {@code null} for a greedy read that makes no
 	 * such assertion.
@@ -478,29 +489,61 @@ abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Su
 	}
 
 	/**
-	 * Returns the next mutation from the WAL file. Implemented by subclasses to provide forward
-	 * or reverse iteration order.
+	 * Reads the next mutation. Called with {@link #readCloseLock} held, on a supplier that is not closed.
 	 *
-	 * @return the next mutation, or {@code null} if all transactions have been exhausted
+	 * @return the next mutation, or `null` when the history is exhausted
+	 */
+	@Nullable
+	protected abstract T readNext();
+
+	/**
+	 * Returns the next mutation. A read after the close fails, because `null` would tell the reader that it has got
+	 * the complete history.
+	 *
+	 * @return the next mutation, or `null` when the history is exhausted
+	 * @throws InstanceTerminatedException if the supplier has been closed
 	 */
 	@Nullable
 	@Override
-	public abstract T get();
+	public final T get() {
+		this.readCloseLock.lock();
+		try {
+			if (this.closed) {
+				throw new InstanceTerminatedException("mutation history");
+			}
+			return readNext();
+		} finally {
+			this.readCloseLock.unlock();
+		}
+	}
 
 	/**
-	 * Releases all resources held by this supplier: returns the Kryo instance to the pool,
-	 * closes the WAL file input stream, and invokes the optional close callback.
+	 * Waits until the mutation being read is complete, then closes the input, returns the Kryo to the pool and runs
+	 * the optional close callback. Only the first call does so.
 	 */
 	@Override
-	public void close() {
-		if (this.kryo != null) {
-			this.catalogKryoPool.free(this.kryo);
+	public final void close() {
+		this.readCloseLock.lock();
+		try {
+			if (this.closed) {
+				return;
+			}
+			this.closed = true;
+		} finally {
+			this.readCloseLock.unlock();
 		}
-		if (this.observableInput != null) {
-			this.observableInput.close();
-		}
-		if (this.onClose != null) {
-			this.onClose.run();
+		// no read is running and none can start, so the resources can be released without the lock
+		try {
+			if (this.observableInput != null) {
+				this.observableInput.close();
+			}
+		} finally {
+			if (this.kryo != null) {
+				this.catalogKryoPool.free(this.kryo);
+			}
+			if (this.onClose != null) {
+				this.onClose.run();
+			}
 		}
 	}
 
