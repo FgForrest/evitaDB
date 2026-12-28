@@ -81,9 +81,7 @@ public class GraphQLWebSocketHandler implements WebSocketHandler, HttpService {
 	@Nonnull
 	@Override
 	public WebSocket handle(@Nonnull ServiceRequestContext ctx, @Nonnull RoutableWebSocket in) {
-		if (!isSubprotocolSupported(ctx, GRAPHQL_WS_SUB_PROTOCOL)) {
-			return subprotocolNotSupported();
-		}
+		negotiateSubprotocol(ctx, GRAPHQL_WS_SUB_PROTOCOL);
 
 		final WebSocketWriter outgoing = WebSocket.streaming();
 		final GraphQLWSSubProtocol protocol = new GraphQLWSSubProtocol(ctx, this.graphQL, this.instanceType, this.objectMapper);
