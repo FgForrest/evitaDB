@@ -39,6 +39,7 @@ import io.evitadb.utils.CollectionUtils;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Closeable;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -57,7 +58,7 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * A true miss resolves content and shares chains through resolved-content equality, including query-only resources.
  * Compilation runs outside the publication lock; a concurrent loser closes its own unpublished chains. Publication
- * retains eight schema instances in insertion order and drops content entries no retained memo uses. Splitting is
+ * keeps up to eight memos in insertion order and drops content entries no retained memo uses. Splitting is
  * shared separately; an entry with query text steps also owns a text-aware splitter. Only publication, eviction
  * and close take the lock, so compiling a miss cannot block hits.
  *
@@ -71,7 +72,7 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public class FulltextAnalyzerRegistry implements Closeable {
 
-	/** The maximum number of catalog schema identities retained by the fast memo. */
+	/** The maximum number of schema memos in the fast lookup window. */
 	private static final int SCHEMA_MEMO_LIMIT = 8;
 	/** The compiler over the catalog's installed analysis steps. */
 	@Nonnull private final FulltextChainCompiler compiler;
@@ -91,13 +92,16 @@ public class FulltextAnalyzerRegistry implements Closeable {
 	private volatile boolean closed;
 
 	/**
-	 * Immutable lookups published for one schema instance.
+	 * Immutable lookups published for one schema instance. A schema can reach its entire catalog snapshot through
+	 * its entity schema accessor. Keep only a weak identity shortcut so the shared registry can outlive that
+	 * snapshot. The definition references remain usable after collection.
 	 *
-	 * @param schema the schema instance, compared by identity
+	 * @param schema weak identity of the schema that supplied the definitions
 	 * @param lookups compiled entries keyed by analyzer name and locale
 	 */
 	private record SchemaMemo(
-		@Nonnull CatalogSchemaContract schema, @Nonnull Map<AnalyzerLocale, DefinitionReferences> lookups
+		@Nonnull WeakReference<CatalogSchemaContract> schema,
+		@Nonnull Map<AnalyzerLocale, DefinitionReferences> lookups
 	) { }
 
 	/**
@@ -181,7 +185,7 @@ public class FulltextAnalyzerRegistry implements Closeable {
 		final AnalyzerLocale key = new AnalyzerLocale(analyzer, locale);
 		for (final SchemaMemo memo : this.schemaMemos) {
 			final DefinitionReferences entry = memo.lookups().get(key);
-			if (entry != null && (memo.schema() == schema || entry.matches(schema, locale))) {
+			if (entry != null && (memo.schema().refersTo(schema) || entry.matches(schema, locale))) {
 				assertNotClosed();
 				return entry.compiled();
 			}
@@ -234,14 +238,14 @@ public class FulltextAnalyzerRegistry implements Closeable {
 			final Map<AnalyzerLocale, DefinitionReferences> lookups = CollectionUtils.createHashMap(8);
 			int memoIndex = -1;
 			for (int i = 0; i < memos.size(); i++) {
-				if (memos.get(i).schema() == schema) {
+				if (memos.get(i).schema().refersTo(schema)) {
 					lookups.putAll(memos.get(i).lookups());
 					memoIndex = i;
 					break;
 				}
 			}
 			lookups.put(key, references);
-			final SchemaMemo updatedMemo = new SchemaMemo(schema, Map.copyOf(lookups));
+			final SchemaMemo updatedMemo = new SchemaMemo(new WeakReference<>(schema), Map.copyOf(lookups));
 			if (memoIndex < 0) {
 				memos.addFirst(updatedMemo);
 			} else {

@@ -41,6 +41,7 @@ import org.junit.jupiter.api.Test;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Locale;
@@ -126,6 +127,27 @@ class FulltextAnalyzerRegistryTest {
 	@Nested
 	@DisplayName("Instance resolution")
 	class InstanceResolution {
+		/** A schema can retain an entire retired catalog. Simulate collection without relying on GC timing. */
+		@Test
+		@DisplayName("Retains only a weak schema identity while reusing compiled definitions")
+		void shouldReleaseSchemaWhenRegistryOutlivesIt() throws ReflectiveOperationException {
+			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
+				final CompiledFulltextAnalyzer compiled = lookup(registry, "en");
+				final Field memos = FulltextAnalyzerRegistry.class.getDeclaredField("schemaMemos");
+				memos.setAccessible(true);
+				final Object memo = ((List<?>) memos.get(registry)).getFirst();
+				final Field identity = memo.getClass().getDeclaredField("schema");
+				identity.setAccessible(true);
+				final WeakReference<?> reference = assertInstanceOf(WeakReference.class, identity.get(memo));
+				assertSame(SCHEMA, reference.get());
+				reference.clear();
+				assertSame(compiled, lookup(registry, "en"));
+				final CatalogSchemaContract next = new InternalCatalogSchemaBuilder(SCHEMA)
+					.withFulltextAnalyzer("unused", a -> a.words(lowercase())).toInstance();
+				assertSame(compiled, registry.getCompiledAnalyzer(next, "text", Locale.ENGLISH));
+			}
+		}
+
 		/** Collections share a catalog cache; full locale is part of the content context. */
 		@Test
 		@DisplayName("should share compiled content and preserve language output across countries")
