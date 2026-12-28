@@ -9,7 +9,7 @@ perex: |
   result set. The benefits are twofold: it improves the user experience by making search far more targeted, and it
   measurably increases conversion on e-commerce sites by helping shoppers home in on the products that match their
   criteria.
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

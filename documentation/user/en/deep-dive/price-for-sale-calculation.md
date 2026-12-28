@@ -4,7 +4,7 @@ date: '7.11.2023'
 perex: |
   Learn how evitaDB selects selling prices by currency, evaluation time and price-list priority. The examples show
   how the engine uses prices to match standard products, products with variants and bundles.
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'needed'
 ---
 

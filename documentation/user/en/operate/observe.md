@@ -5,7 +5,7 @@ perex: |
   optimize your application during development. All monitoring facilities are based on our operational experience and
   development of e-commerce projects.
 date: '17.1.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---

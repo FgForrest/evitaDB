@@ -5,7 +5,7 @@ perex: |
     the relationships between them. It allows you to maintain the consistency of your data and is very useful
     for automatic generation of the web APIs on top of it.
 date: '11.5.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---

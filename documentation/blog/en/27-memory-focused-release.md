@@ -4,7 +4,7 @@ perex: |
   evitaDB 2026.3 is the last release of the year, and its main theme is memory. Measurements of whole production catalogs showed us that a small fixed overhead per index, negligible on small datasets, adds up to two orders of magnitude more memory in production. We removed the largest of these costs one by one: the arrays in B+ tree leaves now grow with their content, partitions with a single owner are stored as compact rows, and several smaller changes save memory as well. The release also uses SIMD instructions on Java 21 to speed up bitmap operations, adds an index for fast substring search and lets you restore a catalog to an earlier version. Backups and engine control are now available over REST and GraphQL, and new statistics show what each index costs and how often queries use it.
 category: release
 date: '14.12.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 motive: assets/images/27-memory-focused-release.png
 proofreading: 'needed'
 ---

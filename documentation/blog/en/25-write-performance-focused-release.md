@@ -4,7 +4,7 @@ perex: |
   evitaDB 2026.2 brings fundamental changes to the write side of the database. New granular, persistent data structures dramatically cut the amount of data that has to be copied, relieve the pressure on the garbage collector and — together with storing only the parts of an index that actually changed — make datasets in the millions of records comfortable to work with. Beyond higher write throughput, the release widens the control you have over transaction conflicts, fixes the atomicity of entity-level operations and adds histograms over reference attributes and over range values, aimed at advanced filtering in e-commerce applications.
 category: release
 date: '28.07.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 motive: assets/images/25-write-performance-focused-release.png
 proofreading: 'needed'
 ---

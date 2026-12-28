@@ -3,7 +3,7 @@ title: Change data capture
 perex: |
     Change data capture (CDC) is a design pattern used to track and capture changes made to schema and data in a database. evitaDB supports CDC through all its APIs, allowing developers to monitor and respond to data changes very easily in near real-time in their preferred programming language. This document explains how to implement CDC using our API.
 date: '21.10.2025'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'needed'
 preferredLang: 'java'
 ---

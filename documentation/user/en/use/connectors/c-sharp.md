@@ -6,7 +6,7 @@ perex: |
   between the two languages, so the C# API is not 100% identical to the Java one. Many of mentioned differences are mostly
   semantics and language conventions.
 date: '10.11.2023'
-author: 'Ing. Tomáš Pozler'
+author: 'Tomáš Pozler'
 preferredLang: 'cs'
 ---
 

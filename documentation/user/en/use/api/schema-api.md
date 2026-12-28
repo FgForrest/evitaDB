@@ -4,7 +4,7 @@ perex: |
     Currently, you can define the schema using the Java, C#, REST, and GraphQL APIs. All of these approaches are covered in
     this chapter.
 date: '17.1.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---

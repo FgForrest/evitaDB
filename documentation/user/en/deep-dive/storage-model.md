@@ -3,7 +3,7 @@ title: Storage Model
 perex: |
   If you're interested in the internal data storage model of the system, then this article is meant for you. From a user perspective, knowledge of this model isn't necessary, but it can help you understand certain aspects of the system and its behavior. Unlike many other systems, evitaDB uses its own data storage model built on the key-value store principle with variable value length. At the same time, data storage is strictly append-only, meaning once written, the data never changes.
 date: '5.4.2024'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 ---
 
 ## Basic File Types and Their Relationships

@@ -4,7 +4,7 @@ date: '11.5.2026'
 perex: |
   Special behavioural filter constraint containers are used to define a filter constraint scope, which has a different 
   treatment in calculations, or to define a scope in which the entities are searched. 
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

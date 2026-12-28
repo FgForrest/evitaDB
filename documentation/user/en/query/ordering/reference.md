@@ -5,7 +5,7 @@ perex: |
   attributes or by attributes of references that point to them. Although these are fundamentally different scenarios,
   both are described in this section.
 date: '25.6.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'needed'
 preferredLang: 'evitaql'
 ---

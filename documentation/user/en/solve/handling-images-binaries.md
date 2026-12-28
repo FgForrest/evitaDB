@@ -2,7 +2,7 @@
 title: Handling images & binaries
 perex:
 date: '17.1.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 ---
 
 **Work in progress**

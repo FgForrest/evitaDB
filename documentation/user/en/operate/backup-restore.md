@@ -2,7 +2,7 @@
 title: Backup & restore
 perex: Learn how to back up and restore your data in evitaDB using various methods, including current snapshots, point-in-time snapshots, and full file system copies.
 date: '24.8.2025'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 ---
 
 evitaDB offers multiple ways to back up your data, and all of them are available through the gRPC/Java API, evitaLab, and the [REST and GraphQL system APIs](#backup-and-restore-through-the-rest-and-graphql-apis). There are three main ways to back up your data - the PIT (point-in-time) backup is available only when the *time-travel* option is enabled in the [configuration](configure.md#storage-configuration):

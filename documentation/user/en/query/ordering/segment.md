@@ -5,7 +5,7 @@ perex: |
   show new products first in the default view, while others might use top picks for the user based on their preferences 
   (top low cost, top high quality, golden middle, etc.). This is where segmentation comes in.
 date: '15.10.2024'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

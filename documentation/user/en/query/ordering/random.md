@@ -4,7 +4,7 @@ date: '25.6.2023'
 perex: |
   Random ordering is useful in situations where you want to present the end user with the unique entity listing every
   time he/she accesses it.
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'needed'
 preferredLang: 'evitaql'
 ---

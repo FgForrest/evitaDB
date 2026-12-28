@@ -5,7 +5,7 @@ perex: |
    binary and requires encryption. Because of this fact, all evitaDB external APIs work by default on secure protocol
    to keep the security uniform.
 date: '1.3.2023'
-author: 'Bc. Tomáš Pozler'
+author: 'Tomáš Pozler'
 proofreading: 'done'
 ---
 

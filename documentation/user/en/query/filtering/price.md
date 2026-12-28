@@ -6,7 +6,7 @@ perex: |
   understanding, accurate selling prices from the correct price list, and timely offers that may only be valid during
   specific periods. Catering to these expectations with sophisticated database filtering not only enhances user
   experience but also streamlines the shopping process, boosting satisfaction and sales.
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

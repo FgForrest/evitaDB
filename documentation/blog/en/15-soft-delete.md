@@ -5,7 +5,7 @@ perex: |
   by handling archived entities directly within the database. 
 category: deep-dive
 date: '23.09.2024'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 motive: assets/images/15-soft-delete.png
 proofreading: 'done'
 ---
