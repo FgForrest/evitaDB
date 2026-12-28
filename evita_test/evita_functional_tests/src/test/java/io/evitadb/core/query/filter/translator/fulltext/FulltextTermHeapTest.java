@@ -95,8 +95,8 @@ class FulltextTermHeapTest {
 			final Entry other = heap.offer("other", postings, impacts, 1, 1);
 			assertSame(other, heap.get(0));
 			assertSame(winner, heap.get(1));
-			assertSame(winner, heap.find(new StringBuilder("winner")));
-			assertNull(heap.find(new StringBuilder("absent")));
+			assertSame(winner, heap.find(new StringBuilder("winner"), "winner".hashCode()));
+			assertNull(heap.find(new StringBuilder("absent"), "absent".hashCode()));
 			assertSame(other, heap.get(0));
 			assertSame(winner, heap.get(1));
 		}
@@ -139,7 +139,8 @@ class FulltextTermHeapTest {
 				final String term = String.format(Locale.ROOT, "term%05d", i);
 				final int distance = i % 3;
 				final int frequency = i % 17;
-				heap.offer(term, postings, impacts, distance, frequency);
+				final boolean accepted = heap.canOffer(new StringBuilder(term), term.hashCode(), distance, frequency);
+				assertEquals(accepted, heap.offer(term, postings, impacts, distance, frequency) != null);
 				assertTrue(heap.size() <= CAP);
 				expected.add(new Expected(term, distance, frequency));
 			}
@@ -179,6 +180,28 @@ class FulltextTermHeapTest {
 				assertArrayEquals(new int[]{2 * i + 1, 2 * i + 2}, entry.postings().getArray());
 				assertArrayEquals(new byte[]{(byte) (i % 100), (byte) (100 + i % 100)}, entry.impacts().toArray());
 			}
+		}
+
+		/** A borrowed stem can collide with a better slot and still displace the root or improve its own slot. */
+		@Test
+		@DisplayName("Checks borrowed characters on a hash collision and preserves the full heap cutoff")
+		void shouldDistinguishCollidingBorrowedStemsAtCapacity() {
+			final FulltextTermHeap heap = new FulltextTermHeap(2);
+			final Bitmap postings = new ArrayBitmap(1);
+			final ImpactView impacts = ImpactView.of(new byte[]{1});
+			heap.offer("Aa", postings, impacts, 0, 1);
+			heap.offer("z", postings, impacts, 1, 1);
+			final StringBuilder term = new StringBuilder("BB");
+			final int hash = "BB".hashCode();
+			assertEquals("Aa".hashCode(), hash);
+			assertNull(heap.find(term, hash));
+			assertFalse(heap.canOffer(term, hash, 2, 1));
+			assertTrue(heap.canOffer(term, hash, 1, 1));
+			final Entry entry = heap.offer("BB", postings, impacts, 1, 1);
+			assertSame(entry, heap.find(term, hash));
+			assertFalse(heap.canOffer(term, hash, 1, 1));
+			assertTrue(heap.canOffer(term, hash, 0, 1));
+			assertFalse(heap.canOffer(new StringBuilder("Aa"), hash, 0, 1));
 		}
 
 		/** A term hash collision cannot conflate different stems or disturb duplicate no-ops. */
@@ -221,9 +244,11 @@ class FulltextTermHeapTest {
 			final ImpactView impacts = ImpactView.of(new byte[]{7});
 			heap.offer("improved", postings, impacts, reverse ? 1 : 2, 1);
 			heap.offer("other", new ArrayBitmap(2), ImpactView.of(new byte[]{8}), 2, 2);
-			assertEquals(!reverse, heap.canOffer(new StringBuilder("improved"), reverse ? 2 : 1, 1));
+			assertEquals(!reverse, heap.canOffer(
+				new StringBuilder("improved"), "improved".hashCode(), reverse ? 2 : 1, 1
+			));
 			heap.offer("improved", new ArrayBitmap(99), ImpactView.of(new byte[]{99}), reverse ? 2 : 1, 999);
-			assertFalse(heap.canOffer("improved", 1, 1));
+			assertFalse(heap.canOffer("improved", "improved".hashCode(), 1, 1));
 			heap.offer("winner", new ArrayBitmap(3), ImpactView.of(new byte[]{9}), 1, 2);
 			assertEquals(2, heap.size());
 			for (int i = 0; i < heap.size(); i++) {

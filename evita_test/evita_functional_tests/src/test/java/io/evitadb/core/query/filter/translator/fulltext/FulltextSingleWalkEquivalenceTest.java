@@ -816,8 +816,8 @@ class FulltextSingleWalkEquivalenceTest {
 	}
 
 	/**
-	 * Frozen implementation from 9cf5c68ea4. Only band-one coverage counters were added. Keeping the full reference
-	 * here also preserves baseline tie-breaking and the order of retained versus reacquired field views.
+	 * Frozen implementation from 9cf5c68ea4 with band-one coverage counters and the current heap signature.
+	 * This preserves baseline tie-breaking and the order of retained versus reacquired field views.
 	 */
 	private static final class CascadeExpansion {
 		/** Interim per-word, per-group term limit; exact lookups never consume it. */
@@ -1335,7 +1335,8 @@ class FulltextSingleWalkEquivalenceTest {
 						continue;
 					}
 					final int frequency = lookup.size();
-					if (heaps == null || heaps[i].canOffer(this.probe.characters, distance, frequency)) {
+					if (heaps == null ||
+						heaps[i].canOffer(this.probe.characters, this.probe.hash, distance, frequency)) {
 						if (retained == null) {
 							retained = this.probe.characters.toString();
 						}

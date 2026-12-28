@@ -679,7 +679,7 @@ final class FulltextTermExpansion {
 					continue;
 				}
 				final int frequency = lookup.size();
-				if (heaps == null || heaps[i].canOffer(this.probe.characters, distance, frequency)) {
+				if (heaps == null || heaps[i].canOffer(this.probe.characters, this.probe.hash, distance, frequency)) {
 					if (retained == null) {
 						retained = this.probe.characters.toString();
 					}
@@ -702,7 +702,7 @@ final class FulltextTermExpansion {
 					}
 				} else if (evidence != null) {
 					evidence.offerStem(this.probe.characters);
-					final Entry entry = heaps[i].find(this.probe.characters);
+					final Entry entry = heaps[i].find(this.probe.characters, this.probe.hash);
 					if (entry != null) {
 						evidence.attachSlot(entry, surfaceReach(distance, heaps, input));
 					}

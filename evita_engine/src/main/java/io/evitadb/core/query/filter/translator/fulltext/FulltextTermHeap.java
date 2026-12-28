@@ -124,37 +124,35 @@ final class FulltextTermHeap {
 	 * needs another offer only when its distance improves: its field views and frequency do not depend on the
 	 * variant or surface form that reached it.
 	 * @param term decoded borrowed stem
+	 * @param hash String-compatible hash already computed for the exclusion probe
 	 * @param distance classified edit distance
 	 * @param frequency current field's document frequency
 	 * @return true when a subsequent offer would retain a new entry, replace the worst, or improve a distance
 	 */
-	boolean canOffer(@Nonnull CharSequence term, int distance, int frequency) {
-		for (int i = 0; i < this.size; i++) {
-			final Entry existing = this.heap[i];
-			if (CharSequence.compare(term, existing.term) == 0) {
-				return distance < existing.distance;
+	boolean canOffer(@Nonnull CharSequence term, int hash, int distance, int frequency) {
+		if (this.size == this.heap.length) {
+			// A smaller distance for a retained stem always beats the worst slot, even before checking its name.
+			final Entry worst = this.heap[0];
+			if (distance > worst.distance || distance == worst.distance && (frequency < worst.frequency ||
+				frequency == worst.frequency && CharSequence.compare(term, worst.term) >= 0)) {
+				return false;
 			}
 		}
-		if (this.size < this.heap.length) {
-			return true;
-		}
-		final Entry worst = this.heap[0];
-		final int byDistance = Integer.compare(distance, worst.distance);
-		final int byFrequency = Integer.compare(worst.frequency, frequency);
-		return byDistance < 0 || byDistance == 0 && (byFrequency < 0 ||
-			byFrequency == 0 && CharSequence.compare(term, worst.term) < 0);
+		final Entry existing = find(term, hash);
+		return existing == null || distance < existing.distance;
 	}
 
 	/**
 	 * Finds a retained stem without freezing its characters or changing heap order.
 	 * @param term borrowed stem to look up
+	 * @param hash String-compatible hash of the borrowed stem
 	 * @return holding entry, borrowed until the next offer, or null if the stem is absent
 	 */
 	@Nullable
-	Entry find(@Nonnull CharSequence term) {
+	Entry find(@Nonnull CharSequence term, int hash) {
 		for (int i = 0; i < this.size; i++) {
 			final Entry entry = this.heap[i];
-			if (CharSequence.compare(term, entry.term) == 0) {
+			if (entry.termHash == hash && CharSequence.compare(term, entry.term) == 0) {
 				return entry;
 			}
 		}
