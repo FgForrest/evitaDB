@@ -3,6 +3,7 @@ title: Implementing Change Data Capture
 perex: |
   Change Data Capture (CDC) is a pattern for detecting and streaming inserts, updates, and deletes from a source database in near real-time.
   It enables low-latency data replication, event-driven workflows, and keeps services in sync without heavy batch jobs. If you're wondering how CDC is implemented in evitaDB and how we ensure its reliability, read on.
+category: deep-dive
 date: '1.11.2025'
 author: 'Jan Novotný, Lukáš Hornych'
 motive: assets/images/20-change-data-capture.png

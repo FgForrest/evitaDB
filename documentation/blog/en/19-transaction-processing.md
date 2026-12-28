@@ -2,6 +2,7 @@
 title: Listening to the pulse of transaction processing
 perex: |
   Data writes in evitaDB are specific, as it treats data on disk as immutable. All changes are appended incrementally to the end of files. This approach has its advantages and disadvantages. One drawback is the need for data compaction, as files gradually fill with outdated records. Compaction happens synchronously during transaction processing once certain conditions indicating an excessive amount of outdated data are met. This can impact transaction commit latency. This article discusses how clients can respond to this scenario.
+category: deep-dive
 date: '16.05.2025'
 author: 'Jan Novotný'
 motive: assets/images/19-transaction-processing.png

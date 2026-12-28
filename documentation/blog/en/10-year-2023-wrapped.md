@@ -4,6 +4,7 @@ perex: |
   A lot has happened this year - and a lot is being prepared for next year. For those who want to follow the development
   of the project, we have prepared a summary of the most important events of the year 2023 and a brief overview of 
   the plans for next year.
+category: company
 date: '31.12.2023'
 author: 'Jan Novotný'
 motive: assets/images/10-year-2023-wrapped.png

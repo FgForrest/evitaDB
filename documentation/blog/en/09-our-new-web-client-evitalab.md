@@ -6,6 +6,7 @@ perex: |
   the information that you need. We feel the same way. That's why we've created a hopefully handy GUI client for evitaDB
   called evitaLab, so you have a buddy when you're either just playing with evitaDB or you're already debugging production
   data.
+category: evitalab
 date: '21.10.2023'
 author: 'Lukáš Hornych'
 motive: assets/images/09-our-new-web-client-evitalab.png
