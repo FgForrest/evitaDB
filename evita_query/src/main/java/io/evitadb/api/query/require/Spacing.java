@@ -59,7 +59,7 @@ import java.util.Arrays;
  * Each `gap` expression has access to a single variable, `$pageNumber`, representing the one-based index of the
  * page currently being evaluated. The expression must evaluate to a boolean value. The full grammar of the expression
  * language is documented at
- * [the separate page](https://evitadb.io/documentation/user/en/query/expression-language.md).
+ * <a href="https://evitadb.io/documentation/use/expression-language">the EvitaEL reference</a>.
  *
  * ## Applicability
  *

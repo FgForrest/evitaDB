@@ -2,7 +2,7 @@
 title: Label
 date: '12.12.2024'
 perex: Labels allow tagging the query for later identification.
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

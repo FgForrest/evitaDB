@@ -2,7 +2,7 @@
 title: Configuration
 perex: This article is a complete configuration guide for evitaDB instance.
 date: '14.7.2024'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 ---
 

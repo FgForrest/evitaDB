@@ -2,10 +2,10 @@
 title: Licence
 perex: evitaDB je licencována pod licencí Business Source License 1.1. Technicky se nejedná o open source licenci, ale je to licence přátelská k open source, protože se po uplynutí doby stanovené v licenci automaticky změní na open source licenci.
 date: '22.2.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 translated: 'true'
-commit: '21a5e24c2e0820f1bca79eb810e72b21dfee0332'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 Na evitaDB se vztahuje [Business Source License 1.1](https://github.com/FgForrest/evitaDB/blob/dev/LICENSE).
 Technicky vzato se nejedná o open source licenci, ale je to licence [přátelská k open source](https://itsfoss.com/making-the-business-source-license-open-source-compliant/), protože se po uplynutí doby stanovené v licenci automaticky změní na open source licenci.

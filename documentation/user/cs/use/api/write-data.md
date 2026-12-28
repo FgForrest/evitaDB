@@ -2,11 +2,11 @@
 title: Zápis dat
 perex: Tento článek obsahuje hlavní principy pro vytváření dat v evitaDB, popis datového API týkajícího se vkládání, aktualizace a mazání entit a související doporučení.
 date: '31.10.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '3081ea7579f746b7c43c2945d09c3e547bb3ca82'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 
 <LS to="e">

@@ -5,7 +5,7 @@ perex: |
   All attribute data types in evitaDB have mutually comparable values - it is always possible to unambiguously tell
   whether two values are the same, one is smaller than the other, or vice versa. This fact underlies the basic set of
   filtering constraints that you will commonly use when building queries.
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

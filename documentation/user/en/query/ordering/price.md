@@ -4,7 +4,7 @@ date: '2.7.2023'
 perex: |
   Ordering by selling price is one of the basic requirements for e-commerce applications. The price ordering constraint
   allows to sort the output entities by their selling price in ascending or descending order.
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

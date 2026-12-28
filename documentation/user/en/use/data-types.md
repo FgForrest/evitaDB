@@ -4,7 +4,7 @@ perex: |
     The article gives an introduction to data types in EvitaDB query language, including basic and complex types,
     and provides code examples to demonstrate their usage.
 date: '23.8.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---

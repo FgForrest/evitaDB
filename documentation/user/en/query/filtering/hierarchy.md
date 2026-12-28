@@ -6,7 +6,7 @@ perex: |
   usually products or some kind of "inventory". This functionality is closely related to menu traversal and listing
   the items relevant to the currently viewed category.
 date: '5.5.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

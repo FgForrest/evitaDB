@@ -2,9 +2,9 @@
 title: Mezipaměť
 perex: Mezipaměť výsledků vzorců umožňuje opakovaně využít vhodné mezivýsledky v dalších dotazech. Má stanovený paměťový rozpočet a uložené výsledky ověřuje na vzorku.
 date: '14.11.2026'
-author: Ing. Jan Novotný
+author: Jan Novotný
 translated: 'true'
-commit: fc76bda5cefe5473b07716bdf354487484e4d093
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 Mezipaměť výsledků vzorců uchovává mezivýsledky, které lze využít v dalších dotazech. Ve výchozím nastavení je **vypnutá**. Zapnout ji můžete v [konfiguraci mezipaměti](../operate/configure.md#konfigurace-cache). V každé instanci databázového stroje pak všechny její katalogy sdílejí jednu mezipaměť výsledků vzorců.
 

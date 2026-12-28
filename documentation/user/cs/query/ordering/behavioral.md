@@ -2,11 +2,11 @@
 title: Kontejnery pro behaviorální řazení
 date: '29.11.2024'
 perex: Speciální kontejnery pro behaviorální řazení určují rozsah platnosti podmínek řazení.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: 3081ea7579f746b7c43c2945d09c3e547bb3ca82
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 ## In Scope
 

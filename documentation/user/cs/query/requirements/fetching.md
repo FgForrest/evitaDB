@@ -2,11 +2,11 @@
 title: Načítání
 perex: Požadavky na načítání pomáhají řídit množství dat vrácených v odpovědi na dotaz. Tato technika se používá ke snížení objemu dat přenášených po síti a ke snížení zátěže serveru. Načítání je podobné spojování (joins) a výběru sloupců v SQL, ale je inspirováno načítáním dat v protokolu GraphQL postupným sledováním vztahů v datech.
 date: '5.5.2026'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: 'baef173808b0434d4dcb884177e552540a3e674f'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <LS to="e,j,c,r">
 

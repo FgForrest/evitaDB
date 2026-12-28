@@ -3,9 +3,9 @@ title: Původ evitaDB
 perex: Naše společnost vstoupila do světa e-commerce kolem roku 2010. V té době jsme se již více než 10 let věnovali webovému vývoji, a to již před vznikem .com bubliny.
 category: company
 date: '12.1.2022'
-author: Ing. Jan Novotný
+author: Jan Novotný
 motive: ../en/assets/images/01-origins-of-the-evita-db.png
-commit: '5d364c31e78116ab2c31b2767329016e6aff8045'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 Naši klienti byli středně velké firmy, které měly specifické požadavky na svou webovou prezentaci a integraci e-commerce, ale během let rostly spolu se svými požadavky. Portfolio jejich produktů začínalo na tisících položek a postupně narostlo na desítky tisíc a stovky tisíc. Přesunuli svou B2B komunikaci na web a vyžadovali specifické cenové politiky založené na mnoha faktorech. Místo několika cen za produkt tak potřebovali desítky a někdy i stovky různých cen. SEO optimalizace vyžadovala velké množství informací o produktu v několika jazycích. Každý produkt potřeboval nejen základní popis a název, ale také komplexní sadu vzájemně propojených lokalizovaných parametrů a atributů. Všechny tyto informace musely být vyhledatelné s milisekundovou latencí a aktualizovatelné během několika sekund. Náš příběh je velmi podobný příběhům jiných firem v tomto odvětví.
 

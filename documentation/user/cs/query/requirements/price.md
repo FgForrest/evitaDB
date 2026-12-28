@@ -2,11 +2,11 @@
 title: Cena
 date: '9.6.2025'
 perex: Tato kapitola se zabývá zpracováním cen s daní i bez daně pro B2C a B2B scénáře a také nastavením výchozích priorit ceníků pro zajištění konzistentních cen ve vašich dotazech.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '3081ea7579f746b7c43c2945d09c3e547bb3ca82'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Typ ceny
 

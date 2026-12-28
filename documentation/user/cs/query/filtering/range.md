@@ -2,11 +2,11 @@
 title: Filtrování podle rozsahu
 date: '17.1.2023'
 perex: Filtrování podle rozsahu se používá k filtrování entit podle hodnoty jejich atributů, které jsou typu rozsah. Umožňuje zúžit množinu entit na ty, jejichž atribut rozsahu zahrnuje hodnotu parametru. Pokud je hodnota parametru sama o sobě rozsahem, budou vybrány pouze ty entity, jejichž rozsahový atribut se překrývá s tímto rozsahem.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 <Note type="info">
 Pro omezení v této kapitole platí obecná pravidla pro práci s datovými typy a poli ze

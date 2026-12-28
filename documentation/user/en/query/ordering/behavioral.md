@@ -3,7 +3,7 @@ title: Behavioral ordering containers
 date: '29.11.2024'
 perex: |
   Special behavioural order constraint containers are used to define a order constraint scope. 
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

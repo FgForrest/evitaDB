@@ -7,7 +7,7 @@ perex: |
   while optimizing its indexes so that queries into the hierarchical structure are faster than queries without 
   this targeting.
 date: '4.2.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 ---
 

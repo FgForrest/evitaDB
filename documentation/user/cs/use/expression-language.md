@@ -1,6 +1,6 @@
 ---
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '9ab772afe8a5f0050faeb0baaa4d21b78e24c26f'
 ---
 # Výrazový jazyk (EvitaEL)
 

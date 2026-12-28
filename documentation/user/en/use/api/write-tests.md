@@ -5,7 +5,7 @@ perex: |
     you with a support to write fast tests with evitaDB with ease. Your integration tests shouldn't take minutes
     but seconds.
 date: '17.1.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---

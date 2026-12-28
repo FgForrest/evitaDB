@@ -2,11 +2,11 @@
 title: Schéma
 perex: Schéma je logické znázornění katalogu, které určuje typy entit, jež mohou být uloženy, a vztahy mezi nimi. Umožňuje udržovat konzistenci vašich dat a je velmi užitečné pro automatické generování webových API nad tímto schématem.
 date: '11.5.2026'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '3081ea7579f746b7c43c2945d09c3e547bb3ca82'
+commit: '9ab772afe8a5f0050faeb0baaa4d21b78e24c26f'
 ---
 evitaDB si interně udržuje schéma každé [kolekce entit](data-model.md#kolekce) i každého [katalogu](data-model.md#katalog).
 Podporuje také [volnější režim](#evoluce), ve kterém schéma vytváří automaticky podle dat vkládaných do databáze.
@@ -927,7 +927,7 @@ skupinu do příslušného typu indexu.
 
 </Note>
 
-Při definici histogramu zadáte **výraz pro hodnotu**. Jde o [výraz v EvitaEL](../query/expression-language.md),
+Při definici histogramu zadáte **výraz pro hodnotu**. Jde o [výraz v EvitaEL](expression-language.md),
 který určuje hodnotu atributu pro zařazení každé instance reference do bucketu histogramu. Například
 `$reference.referencedEntity.attributes['basicUnitValue']` načte atribut `basicUnitValue` z referencované entity.
 Pro jednu referenci můžete v každém rozsahu definovat více **pojmenovaných indexů histogramů**. Název histogramu
@@ -981,7 +981,7 @@ do indexu histogramů. Pokud reference používá fasety i histogramy, můžete 
 mezi oba typy indexů. Například parametry pro zaškrtávací políčka přidáte do indexu faset a parametry pro
 posuvníky do indexu histogramů. Obě podmínky patří do jedné definice reference.
 
-Oba výrazy používají jazyk [EvitaEL](../query/expression-language.md) a evitaDB je **vyhodnocuje při indexování**,
+Oba výrazy používají jazyk [EvitaEL](expression-language.md) a evitaDB je **vyhodnocuje při indexování**,
 tedy při vytvoření nebo změně entity. Podle výsledku přidá instanci reference do příslušného indexu nebo ji z něj
 odebere. Při dotazu už indexy obsahují pouze instance, které splnily podmínky. Při výpočtu souhrnu tedy není
 třeba výrazy znovu vyhodnocovat.

@@ -2,11 +2,11 @@
 title: Spuštění evitaDB
 perex: Pokud jste v evitaDB noví, vyzkoušejte tyto jednoduché kroky pro spuštění vlastního serveru.
 date: '1.3.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '9fce2ef90e45132cf96c17ec225a1ae3361ed266'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 evitaDB je [aplikace v Javě](https://openjdk.org/), kterou můžete spustit jako
 [vestavěnou databázi](../use/connectors/java.md) v libovolné aplikaci v Javě nebo jako

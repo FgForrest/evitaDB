@@ -4,7 +4,7 @@ perex: |
     This article contains the main principles for querying data in evitaDB, the description of the data API regarding
     entity fetching and related recommendations.
 date: '17.1.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---

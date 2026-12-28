@@ -2,10 +2,10 @@
 title: Zobrazit nabídku kategorií
 perex: Drtivá většina katalogů zobrazuje položky prostřednictvím hierarchicky uspořádané nabídky kategorií různých typů, obvykle tak, že zobrazuje položky z kategorie, kterou uživatel vybral, a také ze všech podkategorií této kategorie. Protože se jedná o velmi běžný scénář, nabízí evitaDB kompletní sadu výrazných nástrojů pro tuto oblast a zároveň optimalizuje své indexy tak, aby dotazy do hierarchické struktury byly rychlejší než dotazy bez tohoto zaměření.
 date: '4.2.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 translated: 'true'
-commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 Menu je běžný způsob navigace v katalogu. Často zobrazuje kategorie a podkategorie. V této kapitole najdete příklady,
 jak menu kategorií vykreslit v běžných situacích. Data pro menu i seznam položek můžete získat jedním požadavkem.

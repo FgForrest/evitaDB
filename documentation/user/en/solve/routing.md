@@ -6,7 +6,7 @@ perex: |
   developers don't like it, the business dictates the rules and we have to follow them. In this article, we will look
   at some approaches to solving routing problems in e-commerce catalogs.
 date: '4.2.2024'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 ---
 

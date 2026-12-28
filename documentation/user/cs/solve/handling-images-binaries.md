@@ -1,9 +1,9 @@
 ---
 title: Práce s obrázky a binárními soubory
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 translated: 'true'
-commit: '100ac8e256be7a6cc5aa876484bbfdb21c276865'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 **Článek se připravuje**
 

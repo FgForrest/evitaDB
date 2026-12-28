@@ -5,7 +5,7 @@ perex: |
     document in some NoSQL databases). Understanding the entity structure is crucial for working with
     evitaDB.
 date: '11.5.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---
