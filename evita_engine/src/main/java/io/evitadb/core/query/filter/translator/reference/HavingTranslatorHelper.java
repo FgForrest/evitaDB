@@ -1205,20 +1205,32 @@ public class HavingTranslatorHelper {
 		final ReferenceOwnerFulltextScoreAccessor accessor = ReferenceOwnerFulltextScoreAccessor.create(
 			nestedResult.filter(),
 			targetPrimaryKey -> {
-				final PersistentRoaringBitmap[] owners = Arrays.stream(ownerScopes)
-					.flatMap(
-						scope -> groups ?
-							queryContext.getReducedGroupEntityIndexes(
-								scope, targetPrimaryKey, entitySchema, referenceSchema, (schema, key) -> null
-							).map(EntityIndex::getAllPrimaryKeys) :
-							Arrays.stream(
-								queryContext.resolvePartitionsOfTargetForRead(
-									entitySchema, referenceSchema, scope, targetPrimaryKey
-								)
-							).map(ReferencePartition::getAllPrimaryKeys)
-					)
-					.map(RoaringBitmapBackedBitmap::getRoaringBitmap)
-					.toArray(PersistentRoaringBitmap[]::new);
+				final PersistentRoaringBitmap[] owners;
+				if (!groups && ownerScopes.length == 1) {
+					// Resolve directly in the common single-scope case. Duplicate references may span partitions.
+					final ReferencePartition[] partitions = queryContext.resolvePartitionsOfTargetForRead(
+						entitySchema, referenceSchema, ownerScopes[0], targetPrimaryKey
+					);
+					owners = new PersistentRoaringBitmap[partitions.length];
+					for (int i = 0; i < partitions.length; i++) {
+						owners[i] = RoaringBitmapBackedBitmap.getRoaringBitmap(partitions[i].getAllPrimaryKeys());
+					}
+				} else {
+					owners = Arrays.stream(ownerScopes)
+						.flatMap(
+							scope -> groups ?
+								queryContext.getReducedGroupEntityIndexes(
+									scope, targetPrimaryKey, entitySchema, referenceSchema, (schema, key) -> null
+								).map(EntityIndex::getAllPrimaryKeys) :
+								Arrays.stream(
+									queryContext.resolvePartitionsOfTargetForRead(
+										entitySchema, referenceSchema, scope, targetPrimaryKey
+									)
+								).map(ReferencePartition::getAllPrimaryKeys)
+						)
+						.map(RoaringBitmapBackedBitmap::getRoaringBitmap)
+						.toArray(PersistentRoaringBitmap[]::new);
+				}
 				final PersistentRoaringBitmap combined = owners.length == 1 ?
 					owners[0] : PersistentRoaringBitmap.or(owners);
 				return combined.isEmpty() ? EmptyBitmap.INSTANCE : new BaseBitmap(combined);

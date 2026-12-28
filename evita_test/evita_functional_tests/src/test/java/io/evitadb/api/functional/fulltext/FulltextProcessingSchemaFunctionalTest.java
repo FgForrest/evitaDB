@@ -60,6 +60,7 @@ import io.evitadb.index.VirtualReferencePartitionIndexEntries;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.utils.Functions;
 import io.evitadb.utils.PlanPreference;
 import net.openhft.hashing.LongHashFunction;
 import org.junit.jupiter.api.AfterEach;
@@ -86,6 +87,7 @@ import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.HIERARCHY;
 import static io.evitadb.test.TestTags.QUERY;
+import static io.evitadb.test.TestTags.REFERENCE;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Real-catalog regressions for processing-schema policies and reference score registration. */
@@ -327,6 +329,37 @@ class FulltextProcessingSchemaFunctionalTest implements EvitaTestSupport {
 					Scope.LIVE, new RepresentativeReferenceKey(new ReferenceKey(referenceName, 2)))));
 			}
 			// One exact label hit: raw impact 191, target weight 4, scale 8, reference weight 0.5.
+			final long score = 0x01ffff0000000000L | (3056L << FulltextScoringPolicy.STRENGTH_SHIFT);
+			for (final PlanPreference preference : PlanPreference.values()) {
+				assertPlanScores(session, preference, filter, 1, new long[]{score, score}, 1, 2);
+			}
+		});
+	}
+
+	/** A matching target can own several representative partitions, while another matching target has no owner. */
+	@Test
+	@Tag(REFERENCE)
+	@DisplayName("should score owners from every duplicate reference partition on both plans")
+	void shouldProjectScoresAcrossDuplicatePartitions() {
+		final String reference = "variants";
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.getEntitySchemaOrThrowException(OWNER).openForWrite()
+				.withReferenceToEntity(reference, TARGET, Cardinality.ZERO_OR_MORE_WITH_DUPLICATES,
+					r -> r.indexedForFiltering().withAttribute("variant", Integer.class,
+						a -> a.filterable().representative()))
+				.updateVia(session);
+			session.upsertEntity(session.createNewEntity(TARGET, 3)
+				.setAttribute("name", Locale.ENGLISH, "amber")
+				.setAttribute("label", Locale.ENGLISH, "green").setAttribute("enabled", true));
+			session.upsertEntity(session.getEntity(OWNER, 1, entityFetchAllContent()).orElseThrow().openForWrite()
+				.setOrUpdateReference(reference, 2, Functions.alwaysFalse(), r -> r.setAttribute("variant", 1))
+				.setOrUpdateReference(reference, 2, Functions.alwaysFalse(), r -> r.setAttribute("variant", 2)));
+			session.upsertEntity(session.getEntity(OWNER, 2, entityFetchAllContent()).orElseThrow().openForWrite()
+				.setOrUpdateReference(reference, 2, Functions.alwaysFalse(), r -> r.setAttribute("variant", 3)));
+		});
+		this.evita.queryCatalog(TEST_CATALOG, session -> {
+			final FilterConstraint filter = referenceHaving(reference,
+				entityHaving(textMatches("green ", inAttribute("label"))));
 			final long score = 0x01ffff0000000000L | (3056L << FulltextScoringPolicy.STRENGTH_SHIFT);
 			for (final PlanPreference preference : PlanPreference.values()) {
 				assertPlanScores(session, preference, filter, 1, new long[]{score, score}, 1, 2);
