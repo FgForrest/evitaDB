@@ -265,6 +265,23 @@ class FulltextSurfaceFormDerivationTest {
 			assertTrue(surfaceReferenceCounts(restored, phase).isEmpty());
 		}
 
+		/** A later array element can share the same folded form and stem while spelling the word differently. */
+		@Test
+		@DisplayName("should retain the first display spelling of a repeated pair across array elements and reload")
+		void shouldKeepFirstSpellingAcrossElements() {
+			final FulltextIndex index = new FulltextIndex();
+			final FulltextFieldKey name = attribute("name");
+			final long phase = testAnalyzer().fingerprint().wordPhase();
+			index.addValue(name, 1, testAnalyzer(), 25, null, "Černé", "cerne");
+			final FulltextIndex restored = reload(index, null, "cerne/cern/černé");
+			assertEquals(Map.of("cerne\0cern", 1L), surfaceReferenceCounts(restored, phase));
+			restored.removeValue(name, 1, testAnalyzer(), 25, "Černé", "cerne");
+			assertTrue(surfaceReferenceCounts(restored, phase).isEmpty());
+
+			restored.addValue(name, 1, testAnalyzer(), 25, null, "cerne", "Černé");
+			assertEquals(List.of("cerne/cern/cerne"), collectPersistedSurfaceEntries(restored, phase));
+		}
+
 		/** Persisted identities must not repeat folded text or contain ambiguous escape sequences. */
 		@Test
 		@DisplayName("should reject malformed or noncanonical persisted components")

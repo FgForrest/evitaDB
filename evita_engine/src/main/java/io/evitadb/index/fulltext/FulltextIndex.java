@@ -1556,14 +1556,7 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 				}
 			}
 		}
-		final Map<String, String> surfacePairs = CollectionUtils.createLinkedHashMap(distinctPairs.size());
-		for (final Map.Entry<SurfacePair, String> entry : distinctPairs.entrySet()) {
-			final SurfacePair pair = entry.getKey();
-			final String folded = pair.folded.toString();
-			final String stem = pair.stem.equals(folded) ? "" : encodeDistinctSurfaceComponent(pair.stem);
-			surfacePairs.put(encodeSurfaceComponent(folded) + '\0' + stem + '\0', entry.getValue());
-		}
-		return new AnalyzedValue(termImpacts, surfacePairs, totalLength);
+		return new AnalyzedValue(termImpacts, distinctPairs, totalLength);
 	}
 
 	/**
@@ -1688,12 +1681,15 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 * @param pairs distinct folded/stem pairs with candidate display spellings
 	 * @param delta one for addition, minus one for removal
 	 */
-	private void updateSurfaceForms(int fieldId, @Nonnull Map<String, String> pairs, int delta) {
+	private void updateSurfaceForms(int fieldId, @Nonnull Map<SurfacePair, String> pairs, int delta) {
 		final WordPhaseId phaseId = this.wordPhaseIds.get(fieldAt(fieldId).wordPhaseId());
 		Assert.isPremiseValid(phaseId != null, "A written field must own a word-phase id!");
 		final String phasePrefix = surfacePhasePrefix(phaseId);
-		for (final Map.Entry<String, String> pair : pairs.entrySet()) {
-			final String prefix = phasePrefix + pair.getKey();
+		for (final Map.Entry<SurfacePair, String> entry : pairs.entrySet()) {
+			final SurfacePair pair = entry.getKey();
+			final String folded = pair.folded.toString();
+			final String stem = pair.stem.equals(folded) ? "" : encodeDistinctSurfaceComponent(pair.stem);
+			final String prefix = phasePrefix + encodeSurfaceComponent(folded) + '\0' + stem + '\0';
 			final BucketCursor<String> cursor = this.surfaceForms.cursor(prefix);
 			final boolean present = cursor.next() && cursor.value().startsWith(prefix);
 			Assert.isPremiseValid(present || delta > 0, "A removed surface pair must exist!");
@@ -1706,9 +1702,8 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 				key = updateSurfaceFields(previous, total, fieldId, delta);
 				this.surfaceForms.removeLongRecord(previous);
 			} else {
-				final String folded = decodeSurfaceComponent(pair.getKey().substring(0, pair.getKey().indexOf('\0')));
-				final String display = folded.equals(pair.getValue()) ? "" :
-					encodeDistinctSurfaceComponent(pair.getValue());
+				final String spelling = entry.getValue();
+				final String display = folded.equals(spelling) ? "" : encodeDistinctSurfaceComponent(spelling);
 				key = prefix + display + '\0' + fieldId;
 				count = 1;
 			}
@@ -2392,11 +2387,11 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 * One value after analysis.
 	 *
 	 * @param termImpacts each distinct term with its best per-value impact in a one-element array
-	 * @param surfacePairs distinct folded/stem pair prefixes with their first accented spelling
+	 * @param surfacePairs distinct frozen folded/stem pairs with their first accented spelling
 	 * @param length          the value's length in token positions, summed over its elements
 	 */
 	private record AnalyzedValue(
-		@Nonnull Map<String, int[]> termImpacts, @Nonnull Map<String, String> surfacePairs, int length
+		@Nonnull Map<String, int[]> termImpacts, @Nonnull Map<SurfacePair, String> surfacePairs, int length
 	) {
 	}
 
