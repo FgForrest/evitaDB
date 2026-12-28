@@ -46,6 +46,7 @@ import org.junit.jupiter.api.Test;
 import javax.annotation.Nonnull;
 import java.util.Map;
 import java.util.function.IntFunction;
+import java.util.stream.IntStream;
 
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.defaultScoringPolicy;
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.rankedScores;
@@ -191,6 +192,33 @@ class ReferenceOwnerFulltextScoreAccessorTest {
 			final Result result = rankedScores(accessor, new int[]{10, 12}, 1);
 
 			assertArrayEquals(new int[]{12}, result.primaryKeys());
+		}
+
+		/** A popular target spans both signs, with holes in the filter and a stronger overlapping target. */
+		@Test
+		@DisplayName("Projects dense owner runs across filtered keys and the unsigned bitmap boundary")
+		void shouldResumeProjectionAcrossGapsAndNegativeKeys() {
+			final Bitmap common = new BaseBitmap(IntStream.rangeClosed(-5_000, 5_000).toArray());
+			final Bitmap rare = new BaseBitmap(-4_999, -7, 0, 4_999, 5_001);
+			final ReferenceOwnerFulltextScoreAccessor accessor = ReferenceOwnerFulltextScoreAccessor.create(
+				new ScoringFormula(new ArrayBitmap(1, 2), Map.of(1, WORSE, 2, BETTER), true),
+				target -> target == 1 ? common : rare, () -> defaultScoringPolicy()
+			);
+			assertNotNull(accessor);
+			// Drop -7, include an unrelated owner before the run and a rare-only owner at its end.
+			final int[] candidates = IntStream.rangeClosed(-5_001, 5_001).filter(id -> id != -7).toArray();
+			final long[] expected = new long[candidates.length];
+			for (int i = 0; i < candidates.length; i++) {
+				final int owner = candidates[i];
+				expected[i] = rare.contains(owner) ? BETTER : common.contains(owner) ? WORSE : 0L;
+			}
+			final Result result = accessor.getFulltextScores(candidates, Map.of());
+			assertArrayEquals(expected, result.composites());
+			assertEquals(candidates.length - 1, result.matchedDocuments());
+			assertEquals(2L, result.postingsWalked());
+			final int[] selected = {-5_001, -4_999, -8, 0, 5_001};
+			assertArrayEquals(new long[]{0L, BETTER, WORSE, BETTER, BETTER},
+				accessor.explainFulltextScores(selected, Map.of()).composites());
 		}
 
 		@Test

@@ -1073,7 +1073,7 @@ public final class FulltextPhaseOneScorer {
 	 * @param target     the value to find
 	 * @return index of the first candidate at or above `target` in `[from, to)`, or `to` when there is none
 	 */
-	private static int gallopTo(@Nonnull int[] candidates, int from, int to, int target) {
+	public static int gallopTo(@Nonnull int[] candidates, int from, int to, int target) {
 		int low = from;
 		if (candidates[low] >= target) {
 			return low;

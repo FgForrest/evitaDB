@@ -50,7 +50,8 @@ import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.performance.setup.BenchmarkForkArgs.*;
 
 /**
- * Measures the cost of projecting one matching brand onto many products through the embedded planner.
+ * Measures the cost of projecting matching brands onto many products through the embedded planner.
+ * Use `-p matchingBrands=1,2,1000` to compare one owner run with interleaved runs of equal strength.
  * Product 1 must never appear. The final product alone refers to a stronger match, so its position
  * distinguishes relevance ordering from the plain primary key order.
  * Run `java -jar benchmarks.jar ReferenceFanOutBenchmark -p owners=1000,10000,100000 -prof gc`.
@@ -68,9 +69,13 @@ public class ReferenceFanOutBenchmark {
 	private static final String CATALOG = "referenceFanOut";
 	private static final int PAGE_SIZE = 20;
 
-	/** Number of products referencing the shared brand, excluding the two controls. */
+	/** Number of products referencing the shared brands, excluding the two controls. */
 	@Param({"1000", "10000"})
 	public int owners;
+
+	/** Shared brands, excluding the stronger match. Two gives each brand every other product. */
+	@Param({"1"})
+	public int matchingBrands;
 
 	private Path directory;
 	private Evita evita;
@@ -85,6 +90,9 @@ public class ReferenceFanOutBenchmark {
 	 */
 	@Setup
 	public void setup() throws IOException {
+		if (this.matchingBrands < 1 || this.owners < this.matchingBrands) {
+			throw new IllegalArgumentException("Provide at least one shared brand and at least one product per brand.");
+		}
 		this.directory = Files.createTempDirectory("evita-reference-fanout-");
 		try {
 			this.evita = new Evita(EvitaConfiguration.builder()
@@ -110,9 +118,15 @@ public class ReferenceFanOutBenchmark {
 				writer.createNewEntity("Brand", 2).setAttribute("name", Locale.ENGLISH, "silver").upsertVia(writer);
 				writer.createNewEntity("Brand", 3).setAttribute("name", Locale.ENGLISH, "amber amber amber")
 					.upsertVia(writer);
+				for (int i = 1; i < this.matchingBrands; i++) {
+					writer.createNewEntity("Brand", i + 3).setAttribute("name", Locale.ENGLISH, "amber")
+						.upsertVia(writer);
+				}
 				for (int i = 1; i <= this.owners + 1; i++) {
+					final int slot = (i - 2) % this.matchingBrands;
+					final int sharedBrand = slot == 0 ? 1 : slot + 3;
 					writer.createNewEntity("Product", i).setAttribute("title", Locale.ENGLISH, "lamp")
-						.setReference("brand", i == 1 ? 2 : 1).upsertVia(writer);
+						.setReference("brand", i == 1 ? 2 : sharedBrand).upsertVia(writer);
 				}
 				writer.createNewEntity("Product", this.owners + 2).setAttribute("title", Locale.ENGLISH, "lamp")
 					.setReference("brand", 3).upsertVia(writer);

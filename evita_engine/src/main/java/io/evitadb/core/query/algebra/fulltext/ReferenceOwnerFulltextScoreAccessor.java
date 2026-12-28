@@ -28,6 +28,7 @@ import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.MappedRef
 import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder.LookUp;
 import io.evitadb.index.bitmap.Bitmap;
+import io.evitadb.index.fulltext.FulltextPhaseOneScorer;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
@@ -217,11 +218,23 @@ public class ReferenceOwnerFulltextScoreAccessor implements FulltextScoreAccesso
 				continue;
 			}
 			final OfInt owners = this.ownerLookup.apply(targets[i]).iterator();
+			// Owners of one target often cluster in the candidate array. Start with a binary search and
+			// advance from the last position, restarting if a bitmap wraps from positive to negative ids.
+			int index = -1;
 			while (owners.hasNext()) {
-				// Each owner is looked up independently in the signed candidate array.
-				final int index = Arrays.binarySearch(candidates, owners.nextInt());
-				if (index >= 0) {
+				final int owner = owners.nextInt();
+				if (index < 0 || (index > 0 && candidates[index - 1] >= owner)) {
+					index = Arrays.binarySearch(candidates, owner);
+					if (index < 0) {
+						index = ~index;
+						continue;
+					}
+				} else if (index < candidates.length) {
+					index = FulltextPhaseOneScorer.gallopTo(candidates, index, candidates.length, owner);
+				}
+				if (index < candidates.length && candidates[index] == owner) {
 					composites[index] = FulltextScoreCombiner.mergeBest(composite, composites[index]);
+					index++;
 				}
 			}
 		}

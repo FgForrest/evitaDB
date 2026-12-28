@@ -1341,6 +1341,18 @@ class FulltextPhaseOneScorerTest {
 			);
 		}
 
+		/** Reference projection can resume after a miss and cross from negative to positive candidate keys. */
+		@Test
+		@DisplayName("Finds the first remaining candidate across gaps and respects the exclusive upper bound")
+		void shouldGallopWithinTheRemainingCandidateRange() {
+			final int[] candidates = {Integer.MIN_VALUE, -9, -4, 1, 7, 42, Integer.MAX_VALUE};
+			assertEquals(1, FulltextPhaseOneScorer.gallopTo(candidates, 1, 6, Integer.MIN_VALUE));
+			assertEquals(3, FulltextPhaseOneScorer.gallopTo(candidates, 1, 6, 0));
+			assertEquals(3, FulltextPhaseOneScorer.gallopTo(candidates, 3, 6, 1));
+			assertEquals(5, FulltextPhaseOneScorer.gallopTo(candidates, 1, 6, 42));
+			assertEquals(6, FulltextPhaseOneScorer.gallopTo(candidates, 4, 6, Integer.MAX_VALUE));
+		}
+
 		/** Covers the exclusive end of a run even when the probe position would exceed the int range. */
 		@Test
 		@DisplayName("A galloping probe past the end of a run stays outside it even where the index would overflow")
