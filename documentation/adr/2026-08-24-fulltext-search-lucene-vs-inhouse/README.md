@@ -2276,6 +2276,8 @@ fuzzy `contains` is decided. What is still open:
 
 ## Supporting material
 
+- [Surface form measurements](surface-form-measurements.md) compares two changes to index writes and records
+  the cost of ranking unfinished queries and following references.
 - [Query-side measurements](query-side-measurements.md) preserves the anonymized click replays and timed
   comparisons on production-derived corpora, including the conditions needed to interpret their numbers.
 - [`management-summary.md`](management-summary.md) — the decision basis written for management: what
