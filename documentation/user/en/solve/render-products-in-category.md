@@ -368,6 +368,22 @@ since all product filters are mandatory).
 Buckets that are intersected by the user's selection are marked as `requested`, and you can visualize them in 
 a different way (for example, with a different color) to indicate the user's selection.
 
+## Combining facets with a price histogram
+
+The smartwatch listing on the evitaDB home page starts with *Apple* selected. In the demo catalog, the primary
+key of this brand is `66465`. The query fetches the first four watches and their current prices in euros from
+the `basic` price list. In the demo dataset, 85 products match the filter.
+
+You can also build the filter panel from the same response. For each brand and material, the summary shows
+how selecting that option would change the number of matches. For the price filter, the query requests a
+histogram with ten buckets.
+
+<SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
+
+[Apple smartwatches with brand and material filters](/documentation/user/en/solve/examples/filtering-products-in-category/smartwatch-faceted-search.evitaql)
+
+</SourceCodeTabs>
+
 ## Sorting options
 
 The last part of the product listing page is the sort options. The sort options are usually displayed as a drop-down 

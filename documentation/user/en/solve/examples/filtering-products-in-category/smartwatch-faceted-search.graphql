@@ -1,0 +1,51 @@
+{
+  queryProduct(
+    filterBy: {
+      entityLocaleEquals: en
+      hierarchyCategoriesWithin: {
+        ofParent: { attributeUrlEquals: "/en/smartwatches" }
+      }
+      priceInCurrency: EUR
+      priceInPriceLists: ["basic"]
+      priceValidInNow: true
+      userFilter: [{
+        facetBrandHaving: {
+          entityPrimaryKeyInSet: [66465] }
+      }]
+    }
+    orderBy: [{ attributeOrderNatural: ASC }]
+  ) {
+    recordPage(size: 4) {
+      totalRecordCount
+      data {
+        attributes { name }
+        priceForSale { priceWithTax priceWithoutTax }
+      }
+    }
+    extraResults {
+      referenceSummary {
+        brand {
+          facetStatistics(orderBy: [{ attributeNameNatural: ASC }]) {
+            count
+            impact { difference matchCount hasSense }
+            facetEntity { primaryKey attributes { name } }
+          }
+        }
+        parameterValues(
+          filterGroupBy: { attributeCodeEquals: "material" }
+        ) {
+          facetStatistics(orderBy: [{ attributeOrderNatural: ASC }]) {
+            count
+            impact { difference matchCount hasSense }
+            facetEntity { primaryKey attributes { name } }
+          }
+        }
+      }
+      priceHistogram {
+        min
+        max
+        buckets(requestedCount: 10) { occurrences }
+      }
+    }
+  }
+}
