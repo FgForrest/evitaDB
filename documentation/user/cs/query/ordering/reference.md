@@ -2,11 +2,11 @@
 title: Řazení referencí / podle atributu reference
 perex: Můžete řadit entity podle atributů na referencích a také můžete řadit načtené referencované entity podle jejich atributů nebo podle atributů referencí, které na ně ukazují. Přestože se jedná o zásadně odlišné scénáře, oba jsou popsány v této sekci.
 date: '25.6.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: needed
 preferredLang: evitaql
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Reference property
 

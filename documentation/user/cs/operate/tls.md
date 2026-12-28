@@ -2,10 +2,10 @@
 title: Nastavení TLS
 perex: Všechna API evitaDB podporují zabezpečenou vrstvu (HTTPS). gRPC je zcela založeno na protokolu HTTP/2, který je binární a vyžaduje šifrování. Z tohoto důvodu všechna externí API evitaDB ve výchozím nastavení fungují na zabezpečeném protokolu, aby byla zajištěna jednotná úroveň bezpečnosti.
 date: '1.3.2023'
-author: Bc. Tomáš Pozler
+author: Tomáš Pozler
 proofreading: done
 translated: 'true'
-commit: '79ac57258170c4a3d736a6494e5b757720cd600b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <UsedTerms>
     <h4>Použité pojmy</h4>

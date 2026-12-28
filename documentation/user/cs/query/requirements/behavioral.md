@@ -2,11 +2,11 @@
 title: Kontejnery pro behaviorální požadavky
 date: '11.5.2026'
 perex: Speciální kontejnery pro behaviorální požadavky určují, v jakém rozsahu požadavek platí.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '3d21b4294f6d14152a267beab6f0488c1187e991'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Požadavky v určitém rozsahu
 

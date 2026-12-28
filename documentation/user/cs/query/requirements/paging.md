@@ -2,11 +2,11 @@
 title: Stránkování
 perex: Omezení požadavků na stránkování pomáhají procházet velké seznamy záznamů tím, že je rozdělí na několik částí, které jsou požadovány samostatně. Tato technika se používá ke snížení množství dat přenášených po síti a ke snížení zátěže serveru. evitaDB podporuje několik způsobů stránkování výsledků dotazů, které jsou popsány v této sekci.
 date: '23.7.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <LS to="g">
 

@@ -2,10 +2,10 @@
 title: Spuštění
 perex: Pokud chcete provozovat evitaDB jako samostatnou službu na svém serveru, můžete použít Docker. Tato kapitola popisuje, jak spustit evitaDB v Dockeru a jak ji nakonfigurovat.
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 translated: 'true'
-commit: '5b3889243f9c6cc88c5bc7360875a72804d1126e'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 Docker image pro evitaDB vychází z image Azul Zulu OpenJDK 21 (viz <SourceClass>docker/Dockerfile</SourceClass>)
 a najdete ho na [Docker Hubu](https://hub.docker.com/repository/docker/evitadb/evitadb/general).

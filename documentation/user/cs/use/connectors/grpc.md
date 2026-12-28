@@ -2,10 +2,10 @@
 title: gRPC
 perex: Rozhraní gRPC bylo navrženo tak, aby poskytovalo velmi výkonný a jednotný způsob ovládání databáze evitaDB z různých programovacích jazyků pomocí stávajícího rozhraní Java API evitaDB.
 date: '26.7.2023'
-author: Ing. Tomáš Pozler
+author: Tomáš Pozler
 preferredLang: java
 translated: 'true'
-commit: e8e06af7e9b2183c73ba8a77c6bc034e39ac6129
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 <LS to="e,g,r">
 Tato kapitola popisuje protokol gRPC pro evitaDB a týká se pouze ovladačů pro Javu a C#. Pokud vás zajímají

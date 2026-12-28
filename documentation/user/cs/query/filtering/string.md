@@ -2,11 +2,11 @@
 title: Filtrování řetězců
 date: '17.1.2023'
 perex: Existuje několik filtračních omezení navržených speciálně pro práci s řetězcovými atributy. Jsou užitečná pro vyhledávání entit s atributy, které obsahují konkrétní řetězec.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '044b3d295fbf419acd145e3f373e656a32e2aa16'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <Note type="info">
 Při práci s omezeními v této kapitole se vám mohou hodit obecná pravidla pro práci s datovými typy a poli ze [základů dotazovacího jazyka](../basics.md#obecná-pravidla-dotazů).

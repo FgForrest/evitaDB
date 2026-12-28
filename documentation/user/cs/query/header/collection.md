@@ -2,11 +2,11 @@
 title: Kolekce
 date: '12.12.2024'
 perex: Pouze několik omezení lze použít v hlavičce dotazu. Kolekce určuje cílovou entitní kolekci pro dotaz.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: cef96d8320d36c91c100c5dfc9c45020b5a7ad0d
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 ## Kolekce
 

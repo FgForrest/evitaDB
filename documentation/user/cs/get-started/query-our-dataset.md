@@ -2,11 +2,11 @@
 title: Dotazy nad naší datovou sadou
 perex: Tento článek vám ukáže, jak se připojit k naší ukázkové instanci nebo jak spustit ukázkovou instanci na vlastním hardwaru a experimentovat s dotazovacím jazykem evitaDB.
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '9fce2ef90e45132cf96c17ec225a1ae3361ed266'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 Nejvíc vám dá práce se schématem a daty, které odpovídají tomu, co ve svém e-shopu řešíte. Mnozí z vás si ale
 budou chtít dotazovací API nejdřív vyzkoušet bez větší námahy. Proto jsme připravili ukázkové schéma

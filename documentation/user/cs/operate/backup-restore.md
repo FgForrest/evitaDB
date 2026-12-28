@@ -2,9 +2,9 @@
 title: Zálohování a obnovení
 perex: Zjistěte, jak zálohovat a obnovovat svá data v evitaDB pomocí různých metod, včetně aktuálních snímků, snímků v konkrétním čase a úplných kopií souborového systému.
 date: '24.8.2025'
-author: Ing. Jan Novotný
+author: Jan Novotný
 translated: 'true'
-commit: d5e645018ad5caf4f9e1005b8406b16f7d2bb098
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 Data v evitaDB můžete zálohovat třemi hlavními způsoby. Všechny jsou dostupné přes gRPC/Java API, evitaLab a [systémová API REST a GraphQL](#zálohování-a-obnova-přes-api-rest-a-graphql). K vytvoření zálohy k určitému okamžiku (PIT, point-in-time) musíte v [konfiguraci](configure.md#konfigurace-úložiště) zapnout *time-travel*:
 

@@ -4,11 +4,11 @@ perex: |
   Požadavky na hierarchii umožňují vypočítat datové struktury ze stromově orientovaných dat, které jsou relevantní pro vykreslování menu.
   V e-commerce projektech je hierarchická struktura reprezentována stromem kategorií a položky, které na něj odkazují, jsou obvykle produkty nebo nějaký druh „inventáře“.
 date: '5.5.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 E-shopy používají různé typy menu. Od různých podob velkých rozbalovacích menu…
 

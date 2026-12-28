@@ -2,11 +2,11 @@
 title: API pro práci se schématem
 perex: 'V současné době můžete definovat schéma pomocí rozhraní API pro Javu, C#, REST a GraphQL. Tato kapitola popisuje všechny uvedené možnosti.'
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <LS to="j">
 

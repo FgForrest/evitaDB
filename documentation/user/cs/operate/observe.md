@@ -2,11 +2,11 @@
 title: Pozorovatelnost
 perex: Nástroje pro pozorovatelnost v evitaDB jsou navrženy tak, aby vám pomohly monitorovat běžící instance evitaDB a zároveň optimalizovat vaši aplikaci během vývoje. Všechny monitorovací nástroje vycházejí z našich provozních zkušeností a vývoje projektů elektronického obchodu.
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '3081ea7579f746b7c43c2945d09c3e547bb3ca82'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 **Funkce se stále vyvíjejí**
 

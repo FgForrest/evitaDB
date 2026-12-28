@@ -2,11 +2,11 @@
 title: Konstantní pořadí
 perex: Existují situace, kdy je pořadí entit určeno mimo evitaDB. Omezení konstantního pořadí umožňují ovládat pořadí vybraných entit pomocí logiky volajícího.
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: needed
 preferredLang: evitaql
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 Omezení pro konstantní řazení se hodí, když externí systém dodá seřazené hodnoty unikátních atributů
 nebo přímo primární klíče entit a evitaDB má toto pořadí zachovat. Může například jít o pořadí podle relevance

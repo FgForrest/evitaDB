@@ -2,11 +2,11 @@
 title: Dotazovací jazyk
 perex: Dotazovací jazyk je jádrem každého databázového stroje. evitaDB zvolila funkcionální formu jazyka namísto jazyka podobného SQL, což je více v souladu s jejím vnitřním fungováním a především to umožňuje mnohem větší otevřenost pro transformace.
 date: '11.5.2026'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <LS to="e,j,c">
 

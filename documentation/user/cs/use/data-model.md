@@ -2,11 +2,11 @@
 title: Datový model
 perex: Tento článek popisuje strukturu databázové entity (alternativy k záznamu v relační databázi nebo dokumentu v některých NoSQL databázích). Porozumění struktuře entity je klíčové pro práci s evitaDB.
 date: '11.5.2026'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '3081ea7579f746b7c43c2945d09c3e547bb3ca82'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <UsedTerms>
     <h4>Použité pojmy v tomto dokumentu</h4>

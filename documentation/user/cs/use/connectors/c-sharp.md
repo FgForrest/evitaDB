@@ -2,10 +2,10 @@
 title: 'C#'
 perex: 'Hlavním cílem klienta evitaDB pro C# bylo vytvořit co nejpodobnější API tomu v Javě, a to kvůli konzistenci a usnadnění přechodu vývojářů mezi jazyky. Nicméně mezi těmito dvěma jazyky existují drobné rozdíly, takže C# API není na 100 % totožné s tím v Javě. Mnohé z uvedených rozdílů jsou převážně sémantické a vycházejí z jazykových konvencí.'
 date: '10.11.2023'
-author: Ing. Tomáš Pozler
+author: Tomáš Pozler
 preferredLang: cs
 translated: 'true'
-commit: '22adbd8855fabad88d8f3819feace232a034a427'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <LS to="e,j,g,r">
 Tato kapitola se týká pouze klienta evitaDB pro C#. Pokud vás zajímají podrobnosti implementace v C#, změňte preferovaný jazyk v pravém horním rohu.

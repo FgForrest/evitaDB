@@ -1,10 +1,10 @@
 ---
 title: Úvod
 date: '11.5.2026'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 translated: 'true'
-commit: '4f4bf94120e5667bded014a2e6e81839c94d4a17'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 evitaDB pomáhá vývojářům vytvářet rychlé aplikace pro produktové katalogy. Ty jsou srdcem každého e-shopu.
 Katalogy pracují s hierarchiemi a lokalizací a potřebují fasetové a fulltextové vyhledávání i vyhledávání podle ceny

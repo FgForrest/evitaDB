@@ -4,7 +4,7 @@ perex: |
   Verze evitaDB 2026.2 přináší zásadní změny na zápisové straně databáze. Nové granulární a persistentní datové struktury výrazně omezují množství kopírovaných dat, snižují tlak na garbage collector a spolu s ukládáním jen skutečně změněných částí indexů umožňují stabilní práci s datovými sadami v řádu milionů záznamů. Vedle vyšší propustnosti zápisu verze rozšiřuje možnosti řízení transakčních konfliktů, opravuje atomičnost operací nad entitami a přidává histogramy nad atributy referencí a nad rozsahovými hodnotami, které cílí na pokročilé filtrování v e-commerce aplikacích.
 category: release
 date: '28.07.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 motive: ../en/assets/images/25-write-performance-focused-release.png
 proofreading: 'done'
 ---

@@ -2,10 +2,10 @@
 title: Modelování cenových politik
 perex: Cenové politiky v B2B prostředí jsou často složité a vyžadují velkou dávku kreativity, aby byly přesně namodelovány a zároveň byly výpočty efektivní a rychlé. Tento článek obsahuje různé přístupy, které jsme v minulosti použili a které by vám mohly být užitečné. Očekává se, že tento článek bude postupně rozšiřován, jak budeme objevovat nové přístupy.
 date: '25.2.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 translated: 'true'
-commit: '734e5a570edecd6d7697813622fe09fc1de1cd83'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Základní model ceníků
 

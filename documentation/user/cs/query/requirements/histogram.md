@@ -2,11 +2,11 @@
 title: Histogram
 date: '7.11.2023'
 perex: Histogramy hrají klíčovou roli v parametrickém filtrování v e-commerce tím, že vizuálně zobrazují rozložení produktových atributů, což zákazníkům umožňuje efektivně upravovat kritéria vyhledávání. Usnadňují interaktivnější a přesnější filtrování, kdy uživatelé mohou měnit rozsah vlastností, jako je cena nebo velikost, na základě skutečné dostupnosti položek.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 Histogramy se v e-commerce používají jen v několika situacích. Nejčastěji slouží k filtrování produktů podle ceny. Příklad takového histogramu najdete na webu Booking.com:
 

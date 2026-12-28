@@ -2,11 +2,11 @@
 title: Vytvoření první databáze
 perex: Tento článek vás provede základy práce s evitaDB API pro vytváření, aktualizaci, dotazování a mazání entit v katalogu.
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: 'a60032f479b04f0bc211ab317353e9cba0060a78'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <LS to="j">
 

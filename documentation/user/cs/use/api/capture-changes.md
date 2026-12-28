@@ -2,11 +2,11 @@
 title: Zachytávání změn dat
 perex: Zachytávání změn dat (CDC) je návrhový vzor používaný ke sledování a zachycování změn provedených ve schématu a datech v databázi. evitaDB podporuje CDC prostřednictvím všech svých API, což umožňuje vývojářům velmi snadno monitorovat a reagovat na změny dat téměř v reálném čase v jejich preferovaném programovacím jazyce. Tento dokument vysvětluje, jak implementovat CDC pomocí našeho API.
 date: '21.10.2025'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: needed
 preferredLang: java
 translated: 'true'
-commit: '6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 Databáze zapisuje všechny změny do logu [Write-Ahead Log (WAL)](https://en.wikipedia.org/wiki/Write-ahead_logging). Tento log zajišťuje integritu a trvanlivost dat a slouží také k zachytávání změn dat (CDC). Jakmile se katalog přepne do transakčního stavu `ACTIVE`, mohou klienti začít odebírat změny schématu i dat katalogu.
 

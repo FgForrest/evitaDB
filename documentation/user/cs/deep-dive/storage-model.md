@@ -2,9 +2,9 @@
 title: Model ukládání dat
 perex: Pokud vás zajímá interní model ukládání dat systému, je tento článek určen právě vám. Z pohledu uživatele není znalost tohoto modelu nutná, ale může vám pomoci pochopit určité aspekty systému a jeho chování. Na rozdíl od mnoha jiných systémů používá evitaDB vlastní model ukládání dat postavený na principu úložiště typu klíč–hodnota s proměnnou délkou hodnoty. Zároveň je ukládání dat výhradně přírůstkové, což znamená, že jednou zapsaná data se již nikdy nemění.
 date: '5.4.2024'
-author: Ing. Jan Novotný
+author: Jan Novotný
 translated: 'true'
-commit: '6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Základní typy souborů a jejich vztahy
 

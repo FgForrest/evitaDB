@@ -2,11 +2,11 @@
 title: Psaní testů
 perex: Testy píše každý – i vy. Máme pravdu, že ano?! Psaní testů by mělo být potěšením, a proto se vám snažíme poskytnout podporu, abyste mohli s evitaDB snadno psát rychlé testy. Vaše integrační testy by neměly trvat minuty, ale sekundy.
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '22adbd8855fabad88d8f3819feace232a034a427'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <LS to="e">
 Tento článek neobsahuje ukázky v evitaQL.
