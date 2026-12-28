@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '3d21b4294f6d14152a267beab6f0488c1187e991'
+commit: '1f23bdccf66b7d6ddcf0d3ad274be774035312a4'
 ---
 ![Příklad filtrování podle faset](../../../en/query/requirements/assets/facet-filtering.png "Příklad filtrování podle faset")
 
@@ -309,10 +309,18 @@ s následujícími údaji:
   </dd>
   <dt>hasSense</dt>
   <dd>
-    `TRUE`, pokud možnost v kombinaci s aktuálním dotazem stále vrací nějaké výsledky (matchCount > 0), jinak `FALSE`.
-    Umožňuje UI označit odpovídající zaškrtávací políčko jako *neaktivní*, pokud by jeho výběr vedl k nulovému výsledku.
+    Pokud by výběr možnosti vedl k prázdnému výsledku, má `hasSense` hodnotu `false`. Pokud alespoň jedna entita
+    zůstane a počet výsledků se změní, má `hasSense` hodnotu `true`. Když se počet výsledků nezmění, evitaDB
+    ponechá v každé skupině, do které daná možnost patří, vybranou pouze tuto možnost. Ostatní filtry zachová.
+    Pokud takto upravenému dotazu vyhovuje alespoň jedna entita, má `hasSense` hodnotu `true`, jinak `false`.
   </dd>
 </dl>
+
+Představte si, že jste vybrali značku *Apple* a materiál *Titanium*. Zobrazí se některé produkty značky
+Apple. Žádný produkt značky Fitbit ale nemá požadovaný materiál. Když jako další značku přidáte *Fitbit*,
+ve výsledcích zůstanou produkty Apple, takže `matchCount` je kladný a `difference` je nula. Pokud jako jedinou značku
+ponecháte *Fitbit* a materiál *Titanium* zůstane vybraný, dotazu nevyhoví žádný produkt. Proto pro značku
+*Fitbit* vrátí evitaDB `hasSense: false`.
 
 ### Načítání referencovaných entit a entit skupin
 

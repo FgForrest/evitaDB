@@ -346,10 +346,17 @@ following data:
   </dd>
   <dt>hasSense</dt>
   <dd>
-    `TRUE` if the option combined with the current query still returns some results (matchCount > 0), `FALSE`
-    otherwise. Lets the UI mark the corresponding checkbox as *disabled* when selecting it would yield zero results.
+    If selecting the option would leave no matches, `hasSense` is `false`. If at least one match remains and
+    the count changes, it is `true`. When the count stays the same, evitaDB checks whether any entity would
+    match with this option selected alone in each of its groups. All other filters stay in place.
+    If at least one entity matches, `hasSense` is `true`. Otherwise, it is `false`.
   </dd>
 </dl>
+
+Suppose you filter by the brand *Apple* and the material *Titanium*. Some Apple products match, but no Fitbit
+products do. Adding *Fitbit* as an alternative brand keeps the Apple products in the results, so `matchCount`
+is positive and `difference` is zero. With *Fitbit* as the only brand and *Titanium* still selected, no products
+match. For *Fitbit*, evitaDB therefore returns `hasSense: false`.
 
 ### Fetching reference (group) bodies
 
