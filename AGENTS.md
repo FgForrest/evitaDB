@@ -48,7 +48,9 @@ applies to Java APIs.
   [project utilities](documentation/developer/utilities.md) before adding a helper.
 - Generate new formula class IDs with `tools/generate-class-id.sh <fully.qualified.ClassName>`.
   Keep existing IDs stable.
-- Write user documentation in English under `documentation/user/en/`. The Czech mirror is machine-translated.
+- Keep `documentation/user/en/` as the source of truth. Use Comenius for new or substantially revised
+  Czech translations and preserve reviewed wording with targeted edits in `documentation/user/cs/`.
+  Follow the [documentation workflow](.claude/rules/documentation.md) for source tracking and link checks.
 - In a Piper/Hole session, use its mounted worktree pool for work that requires a separate checkout.
   When `$HOLE_WORKTREES_DIR` is set, create worktrees there. Outside Hole, use the project's normal Git workflow.
 

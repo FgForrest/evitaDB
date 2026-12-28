@@ -31,31 +31,34 @@ The note blocks follow the same line:
 
 This applies to what you write; it is not a mandate to rewrite existing pages.
 
-## English is the only hand-written source
+## Maintain the Czech translation
 
-User documentation lives under `documentation/user/en/**`. Edit only the English files.
+English user documentation in `documentation/user/en/` is the source of truth. The Czech translation in
+`documentation/user/cs/` combines machine translation with editorial review. Preserve reviewed wording when
+making small corrections. A later translation can replace edits in a changed section.
 
-## Czech is machine-translated, never hand-edited
+- For new pages and substantial rewrites, commit the English source first. Run `tools/translate.sh` from the
+  repository root when a Czech sync is wanted. It uses [Comenius](https://github.com/FgForrest/comenius-maven-plugin)
+  and requires `OPENAI_API_KEY`. It processes all stale pages. Review the complete diff, including changes
+  outside the page you started with.
+- For a small English change, update the corresponding Czech passages by hand. Compare the English file at
+  the Czech front matter's `commit` with the full current English file. Only after accounting for every
+  change, set `commit` to the latest committed revision of that English file, obtained with
+  `git log -1 --format=%H -- documentation/user/en/<path>.md`. Leave it unchanged for a partial sync.
+- For Czech-only corrections to meaning, grammar, terminology, links or markup, edit the affected passages
+  directly and keep `commit` unchanged. Report recurring translation defects to Comenius with a reproducer.
 
-`documentation/user/cs/**` is generated from the English source by the
-[Comenius Maven plugin](https://github.com/FgForrest/comenius-maven-plugin) (see
-`documentation/blog/en/23-maven-comenius-plugin.md`), configured in the root `pom.xml`
-(`one.edee.oss:comenius-maven-plugin`). Run it with `tools/translate.sh`
-(`mvn -N comenius:run -Dcomenius.action=translate`); it needs an `OPENAI_API_KEY` env var and, per
-run, re-translates every English file whose tracked source commit is stale — not just the one you
-just edited — so only run it when a Czech sync is actually wanted, not after every English edit.
+### Verify links and markup
 
-Do not write or edit a Czech mirror file by hand when adding/changing English documentation — run
-the translation step instead (or leave it for Johnny/CI) to regenerate it from the English source.
+Run `mvn -N comenius:run -Dcomenius.action=check` after committing documentation changes. Comenius checks
+both languages, including anchors, and reports uncommitted documentation files. Review any proposed link
+repairs against the intended headings, especially after renaming or moving sections.
 
-### Exception: a translation bug that reproduces across independent runs
-
-Comenius can mistranslate the same source passage identically on two independent runs (e.g. an
-internal `#anchor` link resolving to a real but wrong heading) — a reproducible model failure mode,
-not translation drift a re-run will fix. If a translation defect survives a second independent
-translation attempt, a narrow hand-fix of just the broken span is allowed instead of a third
-automated retry. Scope the edit to the minimum needed to correct the defect, and call out in the
-commit message that it's a hand-fix and why (bug class, that it reproduced twice).
+Prefer relative Markdown links between documentation pages. In Czech, use the fragment of the Czech heading.
+An absolute link to `/documentation/user/en/…` can pass the check against the English file while the website
+opens the Czech page with the original fragment. For localized routes and HTML links, verify the destination
+on the rendered site. After translation, check that `<Term>` definitions and `<LS>` language selectors still
+work. Use the `name` attribute to map inflected Czech terms to their dictionary forms.
 
 ### A rejected file is a tool bug, not a hand-fix case
 
