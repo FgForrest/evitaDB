@@ -51,7 +51,7 @@ případně vyhrazené slovo `system` pro <Term>systémové API</Term>.
 [Schéma OpenAPI](https://swagger.io/specification/v3/) se seznamem všech dostupných endpointů dané instance
 stáhnete požadavkem HTTP `GET` na její základní URL.
 
-Za základní URL následuje cesta ke konkrétnímu zdroji. U <Term>systémového API</Term> jsou těmito zdroji
+Za základní URL následuje cesta ke konkrétnímu zdroji. U <Term name="systémové API">systémového API</Term> jsou těmito zdroji
 obvykle katalogy. <Term>Katalogové API</Term> má zdroje pro jednotlivé
 [kolekce](../data-model.md#kolekce) a operace nad nimi.
 
