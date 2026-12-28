@@ -149,14 +149,18 @@ public class ExpressionWithEntityDataTest {
 						put(LOCALE_CZECH, "https://example.com/cs/SX87Y800BE");
 						put(Locale.ENGLISH, "https://example.com/en/SX87Y800BE");
 					}},
-					evaluate("$entity.localizedAttributes['url']", product) // localized attributes are not supported
+					evaluate("$entity.localizedAttributes['url']", product)
+				);
+				assertEquals(
+					"https://example.com/en/SX87Y800BE",
+					evaluate("$entity.localizedAttributes['url']['en']", product)
 				);
 				assertEquals(
 					new HashMap<>() {{
 						put(LOCALE_CZECH, "https://old.example.com/cs/SX87Y800BE");
 						put(Locale.ENGLISH, null);
 					}},
-					evaluate("$entity.localizedAttributes['prevUrl']", product) // localized attributes are not supported
+					evaluate("$entity.localizedAttributes['prevUrl']", product)
 				);
 				// accessing localized attributes via global attributes
 				assertThrows(
@@ -167,14 +171,14 @@ public class ExpressionWithEntityDataTest {
 					new HashMap<>() {{
 						put(LOCALE_CZECH, "https://old.example.com/cs/SX87Y800BE");
 					}},
-					evaluate("$entity.localizedAttributes['prevUrl'].*![$]", product) // localized attributes are not supported
+					evaluate("$entity.localizedAttributes['prevUrl'].*![$]", product)
 				);
 				assertEquals(
 					new HashMap<>() {{
 						put(LOCALE_CZECH, "https://old.example.com/cs/SX87Y800BE");
 						put(Locale.ENGLISH, "https://example.com");
 					}},
-					evaluate("$entity.localizedAttributes['prevUrl'] *? 'https://example.com'", product) // localized attributes are not supported
+					evaluate("$entity.localizedAttributes['prevUrl'] *? 'https://example.com'", product)
 				);
 				assertEquals(
 					1,
@@ -190,6 +194,10 @@ public class ExpressionWithEntityDataTest {
 				assertEquals(
 					"new",
 					evaluate("$entity.references['brand'].attributes['brandTag'] ?? 'new'", product)
+				);
+				assertEquals(
+					"new",
+					evaluate("$entity.references['brand']?.attributes['brandTag'] ?? 'new'", product)
 				);
 				assertEquals(
 					List.of(1, 2),
