@@ -6,7 +6,7 @@ author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
+commit: '9ab772afe8a5f0050faeb0baaa4d21b78e24c26f'
 ---
 <LS to="g">
 
@@ -470,7 +470,7 @@ gap(
     </dd>
     <dt>argument:expression</dt>
     <dd>
-        povinný [výraz](../expression-language.md), jehož logická hodnota určuje, zda se na dané stránce ponechá mezera
+        povinný [výraz](../../use/expression-language.md), jehož logická hodnota určuje, zda se na dané stránce ponechá mezera
     </dd>
 </dl>
 

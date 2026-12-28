@@ -6,7 +6,7 @@ author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
+commit: '9ab772afe8a5f0050faeb0baaa4d21b78e24c26f'
 ---
 <LS to="j">
 
@@ -122,7 +122,7 @@ K popisu modelu slouží následující anotace:
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Expression.java</SourceClass></dt>
     <dd>
-        <p>Anotace představuje hodnotu [výrazu v EvitaEL](../../query/expression-language.md). V anotacích
+        <p>Anotace představuje hodnotu [výrazu v EvitaEL](../expression-language.md). V anotacích
         `@Reference` a `@ScopeReferenceSettings` určuje vypočítané hodnoty nebo logické podmínky.</p>
         <p>Například `@Expression("$reference.referencedEntity.attributes['status'] == 'ACTIVE'")` definuje podmínku
         pro [podmíněné indexování faset](../schema.md#podmíněné-indexování-pomocí-výrazů) a
