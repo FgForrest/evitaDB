@@ -5,7 +5,7 @@ date: '21.3.2023'
 author: Lukáš Hornych
 preferredLang: graphql
 translated: 'true'
-commit: ba616bb27bec73466eba3bf073aef71c3f5c5f38
+commit: 6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0
 ---
 <LS to="e,j,c,r">
 Tato kapitola se věnuje protokolu GraphQL v evitaDB. Podrobnosti o jeho implementaci se zobrazí, když v pravém horním
@@ -58,7 +58,7 @@ Datové typy atributů navíc odpovídají typům, které jste definovali v evit
     </dl>
 </UsedTerms>
 
-Každý [katalog](/documentation/user/en/use/data-model.md#catalog) má dvě vlastní instance GraphQL API na
+Každý [katalog](../data-model.md#katalog) má dvě vlastní instance GraphQL API na
 samostatných URL, přes které jsou dostupná jen data daného katalogu. Pro správu celé evitaDB, například pro
 vytváření a odstraňování katalogů, slouží samostatná instance zvaná <Term>systémové API</Term>.
 
@@ -116,8 +116,8 @@ vlastní schéma GraphQL:
 ### Struktura API pro data katalogu
 
 <Term>API pro data katalogu</Term> obsahuje jen několik typů dotazů a mutací. Většina z nich má vlastní variantu pro
-každou [kolekci](/documentation/user/en/use/data-model.md#collection) v katalogu. Jednotlivé dotazy a mutace pak
-přijímají argumenty a vracejí data podle dané kolekce a [jejího schématu](/documentation/user/en/use/schema.md#entity).
+každou [kolekci](../data-model.md#kolekce) v katalogu. Jednotlivé dotazy a mutace pak
+přijímají argumenty a vracejí data podle dané kolekce a [jejího schématu](../schema.md#entita).
 
 Vedle kolekcí definovaných uživatelem má každý katalog v GraphQL API i zjednodušenou virtuální kolekci `entity`.
 Přes ni můžete načítat entity podle globálních atributů bez znalosti cílové kolekce. Kolekce `entity` ale podporuje
@@ -311,7 +311,7 @@ V klientském kódu preferujte názvy bez hashe (`ProductImageReference`, `Image
 ### Struktura API pro schéma katalogu
 
 <Term>API pro schéma katalogu</Term> obsahuje jen základní dotazy a mutace pro čtení a změny schématu jednotlivých
-[kolekcí](/documentation/user/en/use/data-model.md#collection) i celého [katalogu](/documentation/user/en/use/data-model.md#catalog).
+[kolekcí](../data-model.md#kolekce) i celého [katalogu](../data-model.md#katalog).
 
 #### Model
 
@@ -325,11 +325,11 @@ Rozhraní <Term>systémové API</Term> obsahuje jen základní dotazy a mutace.
 
 evitaDB má vlastní [dotazovací jazyk](/documentation/user/en/query/basics.md) a GraphQL API pro něj poskytuje
 vlastní rozhraní. Původní jazyk evitaDB má obecnou sadu omezení nezávislou na struktuře dat
-[kolekce](/documentation/user/en/use/data-model.md#collection). GraphQL používá stejná omezení, ale přizpůsobuje
-je struktuře konkrétní [kolekce](/documentation/user/en/use/data-model.md#collection) a nabízí jen ta, která v ní
+[kolekce](../data-model.md#kolekce). GraphQL používá stejná omezení, ale přizpůsobuje
+je struktuře konkrétní [kolekce](../data-model.md#kolekce) a nabízí jen ta, která v ní
 lze použít.
 
-Schéma dotazovacího jazyka vzniká dynamicky z [interních schémat kolekcí](/documentation/user/en/use/schema.md#entity).
+Schéma dotazovacího jazyka vzniká dynamicky z [interních schémat kolekcí](../schema.md#entita).
 Obsahuje jen omezení, která lze v daném kontextu použít, a to i uvnitř vnořených omezení. Typy argumentů přitom
 odpovídají typům uložených dat. Při psaní dotazu tedy nemusíte znát celý doménový model. Většina IDE pro GraphQL
 doplňuje dostupná omezení přímo ze schématu GraphQL API.

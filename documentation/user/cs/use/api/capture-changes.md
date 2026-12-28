@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: needed
 preferredLang: java
 translated: 'true'
-commit: '4c7c4716566189b47000b3e3cd46581b58ccbe7f'
+commit: '6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0'
 ---
 Databáze zapisuje všechny změny do logu [Write-Ahead Log (WAL)](https://en.wikipedia.org/wiki/Write-ahead_logging). Tento log zajišťuje integritu a trvanlivost dat a slouží také k zachytávání změn dat (CDC). Jakmile se katalog přepne do transakčního stavu `ACTIVE`, mohou klienti začít odebírat změny schématu i dat katalogu.
 
@@ -127,7 +127,7 @@ WebSocket používá stejné adresy URL jako dotazy a mutace.
 Dotazy a mutace GraphQL posílejte přes HTTP. Endpoint WebSocket přijímá pouze odběry.
 Při navazování spojení WebSocket pošlete hlavičku `Origin` s původem odpovídajícím HTTP(S) adrese serveru.
 
-Každá [instance API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) nabízí vlastní odběry
+Každá [instance API](../connectors/graphql.md#instance-graphql-api) nabízí vlastní odběry
 podle svého zaměření (viz níže). Některé odběry CDC jsou dostupné ve všech instancích.
 
 Každý odběr v naší implementaci GraphQL má dvě verze:
