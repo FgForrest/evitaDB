@@ -27,17 +27,20 @@ package io.evitadb.externalApi.api.catalog.dataApi.builder.constraint;
 import graphql.schema.GraphQLInputObjectType;
 import graphql.schema.GraphQLSchema;
 import graphql.schema.GraphQLTypeUtil;
+import io.evitadb.api.query.OrderConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.descriptor.ConstraintDescriptorProvider;
 import io.evitadb.api.query.filter.TextMatches;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSearchMode;
 import io.evitadb.core.Evita;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.DataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.EntityDataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ManagedEntityTypePointer;
+import io.evitadb.externalApi.api.catalog.dataApi.resolver.constraint.ConstraintResolver;
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.graphql.api.catalog.builder.CatalogGraphQLSchemaBuildingContext;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.CatalogDataApiGraphQLSchemaBuilder;
@@ -62,6 +65,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
@@ -297,6 +301,51 @@ class FulltextSearchablePlacesSchemaTest {
 			assertEquals(List.of(1), session.query(query, EntityReference.class).getRecordData().stream()
 				.map(EntityReference::getPrimaryKey).toList());
 		});
+	}
+
+	/**
+	 * A composed reference with no addressable weights exposes a Boolean switch for default relevance.
+	 *
+	 * @param evita engine with the reference-only catalog
+	 */
+	@Test
+	@UseDataSet(DATA_SET)
+	@DisplayName("Honours both Boolean values of the GraphQL relevance switch")
+	void shouldOmitDisabledGraphQLRelevance(@Nonnull Evita evita) {
+		final CatalogSchemaContract schema = evita.getCatalogInstance(REFERENCE_ONLY).orElseThrow().getSchema();
+		assertRelevanceSwitch(new io.evitadb.externalApi.graphql.api.catalog.dataApi.resolver.constraint
+			.OrderConstraintResolver(
+				schema, new AtomicReference<>(
+					new io.evitadb.externalApi.graphql.api.catalog.dataApi.resolver.constraint
+						.FilterConstraintResolver(schema)
+				)
+			));
+	}
+
+	/**
+	 * A composed reference with no addressable weights exposes a Boolean switch for default relevance.
+	 *
+	 * @param evita engine with the reference-only catalog
+	 */
+	@Test
+	@UseDataSet(DATA_SET)
+	@DisplayName("Honours both Boolean values of the REST relevance switch")
+	void shouldOmitDisabledRestRelevance(@Nonnull Evita evita) {
+		final CatalogSchemaContract schema = evita.getCatalogInstance(REFERENCE_ONLY).orElseThrow().getSchema();
+		assertRelevanceSwitch(new io.evitadb.externalApi.rest.api.catalog.dataApi.resolver.constraint
+			.OrderConstraintResolver(
+				schema, new AtomicReference<>(
+					new io.evitadb.externalApi.rest.api.catalog.dataApi.resolver.constraint
+						.FilterConstraintResolver(schema)
+				)
+			));
+	}
+
+	/** The Boolean input enables the default ordering only when the caller sets it to true. */
+	private static void assertRelevanceSwitch(@Nonnull ConstraintResolver<OrderConstraint> orders) {
+		final EntityDataLocator owner = new EntityDataLocator(new ManagedEntityTypePointer("owner"));
+		assertEquals(relevanceText(), orders.resolve(owner, "relevanceText", true));
+		assertNull(orders.resolve(owner, "relevanceText", false));
 	}
 
 	/**

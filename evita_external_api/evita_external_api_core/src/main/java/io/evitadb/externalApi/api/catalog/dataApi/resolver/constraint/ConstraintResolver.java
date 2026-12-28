@@ -41,6 +41,7 @@ import io.evitadb.api.query.descriptor.ConstraintValueStructure;
 import io.evitadb.api.query.filter.EntityHaving;
 import io.evitadb.api.query.filter.GroupHaving;
 import io.evitadb.api.query.filter.HistogramHaving;
+import io.evitadb.api.query.order.RelevanceText;
 import io.evitadb.api.query.order.Segment;
 import io.evitadb.api.query.order.SegmentLimit;
 import io.evitadb.api.query.require.EntityFetch;
@@ -412,7 +413,10 @@ public abstract class ConstraintResolver<C extends Constraint<?>> {
 				return new ArrayList<>(0);
 			}
 		}
-		if (Boolean.FALSE.equals(value) && ConstraintProcessingUtils.isContainerWithOptionalChildren(creator)) {
+		// With no addressable weights the schema represents relevanceText by a Boolean placeholder.
+		// Its false value must omit the ordering without advertising a Boolean alternative to a list of weights.
+		if (Boolean.FALSE.equals(value) && (descriptor.constraintClass() == RelevanceText.class ||
+			ConstraintProcessingUtils.isContainerWithOptionalChildren(creator))) {
 			// the boolean form of a container that is complete without children: `false` leaves the constraint out,
 			// exactly as it does for a constraint without parameters (`true` resolves to no children further down)
 			return null;
