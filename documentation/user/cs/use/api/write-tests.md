@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '22adbd8855fabad88d8f3819feace232a034a427'
 ---
 <LS to="e">
 Tento článek neobsahuje ukázky v evitaQL.
@@ -111,12 +111,12 @@ Podobně můžete testovat s klientem evitaDB pro Javu přes gRPC API. Při nast
 Příklad se od předchozího liší hlavně tím, že místo přímého volání metod vestavěného serveru evitaDB používá
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>,
 který se stejným vestavěným serverem komunikuje přes gRPC po místní síti pomocí HTTP/2. Server
-otevře volný port a vygeneruje certifikát <Term location="/documentation/user/en/operate/tls.md">certifikační autority</Term>
+otevře volný port a vygeneruje certifikát <Term location="/documentation/user/en/operate/tls.md" name="certificate authority">certifikační autority</Term>
 podepsaný vlastním klíčem. <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
 vytvoří instanci
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>,
 nakonfigurovanou pro komunikaci s tímto gRPC API. Klient si stáhne certifikát
-<Term location="/documentation/user/en/operate/tls.md">certifikační autority</Term> podepsaný vlastním klíčem
+<Term location="/documentation/user/en/operate/tls.md" name="certificate authority">certifikační autority</Term> podepsaný vlastním klíčem
 a obecný klientský certifikát, aby prošel [ověřením mTLS](../../operate/tls.md#mtls-s-výchozími-certifikáty-pro-vývoj).
 Potom komunikuje s *vestavěnou evitaDB* po síti.
 
@@ -133,7 +133,7 @@ webový server GraphQL a zpřístupnit požadované webové API:
 
 Příklad se od předchozího liší hlavně tím, že místo přímého volání metod vestavěného serveru evitaDB používá
 zpřístupněné GraphQL API. Komunikace se stejným vestavěným serverem probíhá přes HTTP po místní síti.
-Server otevře volný port a vygeneruje certifikát <Term location="/documentation/user/en/operate/tls.md">certifikační autority</Term>
+Server otevře volný port a vygeneruje certifikát <Term location="/documentation/user/en/operate/tls.md" name="certificate authority">certifikační autority</Term>
 podepsaný vlastním klíčem. <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
 vytvoří instanci
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/GraphQLTester.java</SourceClass>,
@@ -156,7 +156,7 @@ webový server pro REST a zpřístupnit požadované webové API:
 
 Příklad se od předchozího liší hlavně tím, že místo přímého volání metod vestavěného serveru evitaDB používá
 zpřístupněné REST API. Komunikace se stejným vestavěným serverem probíhá přes HTTP po místní síti.
-Server otevře volný port a vygeneruje certifikát <Term location="/documentation/user/en/operate/tls.md">certifikační autority</Term>
+Server otevře volný port a vygeneruje certifikát <Term location="/documentation/user/en/operate/tls.md" name="certificate authority">certifikační autority</Term>
 podepsaný vlastním klíčem. <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
 vytvoří instanci
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/RestTester.java</SourceClass>,
@@ -173,7 +173,7 @@ přímo metodami z knihovny [REST-assured](https://github.com/rest-assured/rest-
 ### Inicializace sdílených datových objektů
 
 V inicializační metodě s anotací `@DataSet` můžete vytvořit další objekty a přidružit je k pojmenované datové sadě.
-Tyto objekty pak můžete v libovolném testu <Term>automaticky vkládat</Term> spolu s dalšími objekty evitaDB:
+Tyto objekty pak můžete v libovolném testu <Term name="autowiring">automaticky vkládat</Term> spolu s dalšími objekty evitaDB:
 
 <SourceCodeTabs local>
 [Inicializace objektů společnosti](/documentation/user/en/use/api/example/test-company-objects.java)
@@ -184,7 +184,7 @@ Inicializační metoda vrací objekt
 Jde o obal nad [Map](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html), který uchovává
 *název* a *hodnotu* každého sdíleného objektu. Všechny objekty, které metoda vrátí v
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass>,
-lze <Term>automaticky vložit</Term> jako argumenty testovací metody. Framework <Term
+lze <Term name="autowiring">automaticky vložit</Term> jako argumenty testovací metody. Framework <Term
 name="autowiring">vybírá</Term> objekty nejprve podle názvu a odpovídajícího typu, potom podle kompatibility typů.
 Pokud potřebujete předat jen jeden sdílený objekt, můžete ho vrátit z inicializační metody přímo, bez obalu
 <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass>.
@@ -209,7 +209,7 @@ změnit a ovlivnit jiné souběžně běžící testy ani testy, které tutéž 
 
 Datovou sadu můžete přepnout do režimu pro čtení i zápis. V takovém případě ji doporučujeme označit k odstranění
 po skončení testovací metody nebo celé testovací třídy. Všechny relace, které podpora pro testování vytvoří a
-<Term>automaticky vloží</Term> do argumentů testovací metody, umožňují čtení i zápis a mají nastavený
+<Term name="autowiring">automaticky vloží</Term> do argumentů testovací metody, umožňují čtení i zápis a mají nastavený
 [příznak dry-run](write-data.md#relace-pro-suchý-běh-dry-run). Změny v nich tedy neovlivní data mimo danou relaci.
 Tento vzor se nazývá
 [transaction rollback teardown pattern](http://xunitpatterns.com/Transaction%20Rollback%20Teardown.html)
@@ -219,7 +219,7 @@ a už dlouho se používá v
 ## Reference anotací
 
 Ve všech metodách s testovacími anotacemi evitaDB můžete deklarovat následující argumenty. Podpora pro testování
-do nich <Term>automaticky vloží</Term> příslušné objekty:
+do nich <Term name="autowiring">automaticky vloží</Term> příslušné objekty:
 
 <dl>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass></dt>

@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0'
+commit: 'a60032f479b04f0bc211ab317353e9cba0060a78'
 ---
 <LS to="j">
 
@@ -280,7 +280,7 @@ Podrobnosti najdete v [popisu API pro zápis](../use/api/write-data.md#upsert).
 
 </LS>
 
-<LS to="j">
+<LS to="j,c">
 
 ## Smazání libovolné existující entity
 
