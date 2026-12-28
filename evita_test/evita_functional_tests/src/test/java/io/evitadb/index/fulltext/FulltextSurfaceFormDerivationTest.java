@@ -230,6 +230,41 @@ class FulltextSurfaceFormDerivationTest {
 			assertFalse(single.next());
 		}
 
+		/** Decimal field ids sort numerically even when a count changes width between two other owners. */
+		@Test
+		@DisplayName("should keep numeric owner order and collapse a shared key after reload")
+		void shouldKeepNumericOwnerOrderWhenCountsChangeWidth() {
+			final FulltextIndex index = new FulltextIndex();
+			for (int id = 0; id <= 10; id++) {
+				assertEquals(id, registerExactField(index, attribute("field" + id), 25));
+			}
+			final FulltextFieldKey first = attribute("field0");
+			final FulltextFieldKey middle = attribute("field2");
+			final FulltextFieldKey last = attribute("field10");
+			final long phase = exactAnalyzer().fingerprint().wordPhase();
+			final String pair = "coffee\0coffee\0";
+			addWords(index, last, 1, "coffee");
+			addWords(index, last, 2, "coffee");
+			addWords(index, first, 1, "coffee");
+			for (int pk = 1; pk <= 10; pk++) {
+				addWords(index, middle, pk, "coffee");
+			}
+			assertEquals(Map.of(pair + "0:1,2:10,10:2", 13L), surfaceReferenceCounts(index, phase, true));
+
+			final FulltextIndex restored = reload(index, null);
+			removeWords(restored, middle, 10, "coffee");
+			assertEquals(Map.of(pair + "0:1,2:9,10:2", 12L), surfaceReferenceCounts(restored, phase, true));
+			for (int pk = 1; pk <= 9; pk++) {
+				removeWords(restored, middle, pk, "coffee");
+			}
+			assertEquals(Map.of(pair + "0:1,10:2", 3L), surfaceReferenceCounts(restored, phase, true));
+			removeWords(restored, first, 1, "coffee");
+			assertEquals(Map.of(pair + "10", 2L), surfaceReferenceCounts(restored, phase, true));
+			removeWords(restored, last, 1, "coffee");
+			removeWords(restored, last, 2, "coffee");
+			assertTrue(surfaceReferenceCounts(restored, phase).isEmpty());
+		}
+
 		/** Persisted identities must not repeat folded text or contain ambiguous escape sequences. */
 		@Test
 		@DisplayName("should reject malformed or noncanonical persisted components")

@@ -68,7 +68,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * The fulltext index of one partition — one (collection, locale, scope) — holding the term dictionary of every
@@ -1733,64 +1732,93 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	@Nonnull
 	private static String updateSurfaceFields(@Nonnull String key, long total, int fieldId, int delta) {
 		final int start = key.lastIndexOf('\0') + 1;
-		if (key.indexOf(':', start) < 0 && Integer.parseInt(key, start, key.length(), 10) == fieldId) {
-			return key;
-		}
-		final Map<Integer, Long> counts = surfaceCounts(key, total);
-		final long updated = Math.addExact(counts.getOrDefault(fieldId, 0L), delta);
-		Assert.isPremiseValid(updated >= 0, "A removed surface pair must belong to the field!");
-		if (updated == 0) {
-			counts.remove(fieldId);
-		} else {
-			counts.put(fieldId, updated);
-		}
-		final StringBuilder result = new StringBuilder(key.length() + 16).append(key, 0, start);
-		if (counts.size() == 1) {
-			return result.append(counts.keySet().iterator().next()).toString();
-		}
-		for (final Map.Entry<Integer, Long> entry : counts.entrySet()) {
-			if (result.length() > start) {
-				result.append(',');
+		if (key.indexOf(':', start) < 0) {
+			final int owner = Integer.parseInt(key, start, key.length(), 10);
+			if (owner == fieldId) {
+				return key;
 			}
-			result.append(entry.getKey()).append(':').append(entry.getValue());
+			Assert.isPremiseValid(delta > 0, "A removed surface pair must belong to the field!");
+			final StringBuilder result = new StringBuilder(key.length() + 16).append(key, 0, start);
+			if (owner < fieldId) {
+				return result.append(owner).append(':').append(total).append(',')
+					.append(fieldId).append(":1").toString();
+			}
+			return result.append(fieldId).append(":1,").append(owner).append(':').append(total).toString();
+		}
+
+		// Merge one change into the ordered suffix while checking every stored count.
+		final SurfaceFieldCursor fields = new SurfaceFieldCursor(key, start, total);
+		final StringBuilder result = new StringBuilder(key.length() + 16).append(key, 0, start);
+		boolean available = fields.next();
+		while (available && fields.id < fieldId) {
+			result.append(fields.id).append(':').append(fields.count).append(',');
+			available = fields.next();
+		}
+		final boolean present = available && fields.id == fieldId;
+		final long updated = Math.addExact(present ? fields.count : 0L, delta);
+		Assert.isPremiseValid(updated >= 0, "A removed surface pair must belong to the field!");
+		if (updated > 0) {
+			result.append(fieldId).append(':').append(updated).append(',');
+		}
+		if (present) {
+			available = fields.next();
+		}
+		while (available) {
+			result.append(fields.id).append(':').append(fields.count).append(',');
+			available = fields.next();
+		}
+		result.setLength(result.length() - 1);
+		// Removing the penultimate owner restores the compact single-field representation.
+		if (updated == 0 && result.indexOf(",", start) < 0) {
+			result.setLength(result.indexOf(":", start));
 		}
 		return result.toString();
 	}
 
-	/**
-	 * Decodes the field counts on writes and reload. Query cursors read just the ids without allocating a map.
-	 * @param key encoded surface key
-	 * @param total positive tree payload
-	 * @return counts ordered by field generation
-	 */
-	@Nonnull
-	private static Map<Integer, Long> surfaceCounts(@Nonnull String key, long total) {
-		final Map<Integer, Long> counts = new TreeMap<>();
-		int start = key.lastIndexOf('\0') + 1;
-		if (key.indexOf(':', start) < 0) {
-			counts.put(Integer.parseInt(key, start, key.length(), 10), total);
-			return counts;
+	/** Validates the ordered field counts of a shared spelling as writes and reloads consume them. */
+	private static final class SurfaceFieldCursor {
+		private final String key;
+		private int start;
+		private long remaining;
+		private int id = -1;
+		private long count;
+
+		/**
+		 * @param key encoded shared surface key
+		 * @param start first character of the field list
+		 * @param total positive reference count stored in the tree
+		 */
+		private SurfaceFieldCursor(@Nonnull String key, int start, long total) {
+			this.key = key;
+			this.start = start;
+			this.remaining = total;
 		}
-		int previous = -1;
-		long remaining = total;
-		while (start < key.length()) {
-			final int comma = key.indexOf(',', start);
-			final int end = comma < 0 ? key.length() : comma;
-			final int colon = key.indexOf(':', start);
-			Assert.isPremiseValid(colon > start && colon < end && comma != key.length() - 1,
+
+		/**
+		 * @return true when the current id and count are available, false after the last validated pair
+		 */
+		private boolean next() {
+			if (this.start >= this.key.length()) {
+				return false;
+			}
+			final int comma = this.key.indexOf(',', this.start);
+			final int end = comma < 0 ? this.key.length() : comma;
+			final int colon = this.key.indexOf(':', this.start);
+			Assert.isPremiseValid(colon > this.start && colon < end && comma != this.key.length() - 1,
 				"Each shared spelling must list its field ids and counts!");
-			final int id = Integer.parseInt(key, start, colon, 10);
-			final long count = Long.parseLong(key, colon + 1, end, 10);
-			Assert.isPremiseValid(id > previous && count > 0 && count <= remaining,
+			final int nextId = Integer.parseInt(this.key, this.start, colon, 10);
+			this.count = Long.parseLong(this.key, colon + 1, end, 10);
+			Assert.isPremiseValid(nextId > this.id && this.count > 0 && this.count <= this.remaining,
 				"Invalid field count for a surface pair!");
-			counts.put(id, count);
-			previous = id;
-			remaining -= count;
-			start = end + 1;
+			this.remaining -= this.count;
+			if (comma < 0) {
+				Assert.isPremiseValid(this.id >= 0 && this.remaining == 0,
+					"The shared surface field counts must sum to the stored total!");
+			}
+			this.id = nextId;
+			this.start = end + 1;
+			return true;
 		}
-		Assert.isPremiseValid(counts.size() > 1 && remaining == 0,
-			"The shared surface field counts must sum to the stored total!");
-		return counts;
 	}
 
 	/**
@@ -1812,8 +1840,9 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 				validateSurfaceOwner(Integer.parseInt(key, start, key.length(), 10), fields, phases, phase);
 				return;
 			}
-			for (final int id : surfaceCounts(key, total).keySet()) {
-				validateSurfaceOwner(id, fields, phases, phase);
+			final SurfaceFieldCursor cursor = new SurfaceFieldCursor(key, start, total);
+			while (cursor.next()) {
+				validateSurfaceOwner(cursor.id, fields, phases, phase);
 			}
 		} catch (NumberFormatException ex) {
 			throw new GenericEvitaInternalError("Invalid field list in a persisted surface key.", ex);

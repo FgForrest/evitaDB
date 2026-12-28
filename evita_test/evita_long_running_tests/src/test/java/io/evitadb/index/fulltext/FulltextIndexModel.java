@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.Map;
 import java.util.Random;
+import java.util.StringJoiner;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
@@ -238,8 +239,9 @@ public final class FulltextIndexModel {
 	public String expectedContent() {
 		final StringBuilder content = new StringBuilder(8_192);
 		int termCount = 0;
-		final Map<String, Long> surfaceCounts = new TreeMap<>();
-		for (final ModelField field : this.fields) {
+		final Map<String, TreeMap<Integer, Long>> ownersByPair = new TreeMap<>();
+		for (int fieldId = 0; fieldId < this.fields.size(); fieldId++) {
+			final ModelField field = this.fields.get(fieldId);
 			content.append(field.key).append('@').append(field.pivot).append(field.retired ? " retired\n" : "\n");
 			final TreeMap<String, TreeMap<Integer, Integer>> postings = new TreeMap<>();
 			final TreeSet<Integer> indexed = new TreeSet<>();
@@ -251,7 +253,7 @@ public final class FulltextIndexModel {
 				}
 				indexed.add(entry.getKey());
 				for (final String pair : value.surfacePairs()) {
-					surfaceCounts.merge(pair, 1L, Long::sum);
+					ownersByPair.computeIfAbsent(pair, ignored -> new TreeMap<>()).merge(fieldId, 1L, Long::sum);
 				}
 				for (final ModelElement element : value.analyzedElements()) {
 					for (final Map.Entry<String, Integer> term : element.termFrequencies().entrySet()) {
@@ -278,6 +280,17 @@ public final class FulltextIndexModel {
 		for (final FulltextFieldKey key : this.keys) {
 			content.append(key).append(" -> ").append(activeFieldId(key)).append('\n');
 		}
+		// Retired fields keep their references even after another generation takes over the same key.
+		final Map<String, Long> surfaceCounts = new TreeMap<>();
+		ownersByPair.forEach((pair, owners) -> {
+			final StringJoiner suffix = new StringJoiner(",");
+			long total = 0;
+			for (final Map.Entry<Integer, Long> owner : owners.entrySet()) {
+				total += owner.getValue();
+				suffix.add(owners.size() == 1 ? owner.getKey().toString() : owner.getKey() + ":" + owner.getValue());
+			}
+			surfaceCounts.put(pair + '\0' + suffix, total);
+		});
 		return content.append("surface ").append(surfaceCounts).append("\nterms ").append(termCount).toString();
 	}
 
@@ -348,7 +361,7 @@ public final class FulltextIndexModel {
 			content.append(key).append(" -> ").append(index.getFieldId(key)).append('\n');
 		}
 		final Map<String, Long> surfaces = index.getFieldCount() == 0 ? Map.of()
-			: surfaceReferenceCounts(index, index.getWordPhaseId(0));
+			: surfaceReferenceCounts(index, index.getWordPhaseId(0), true);
 		return content.append("surface ").append(surfaces).append("\nterms ").append(termCount(index)).toString();
 	}
 

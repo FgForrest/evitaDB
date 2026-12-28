@@ -62,6 +62,7 @@ import java.util.TreeMap;
 
 import static io.evitadb.index.IndexHeapSizeAssertions.readField;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Shared real schema analysis for low-level fulltext index fixtures. */
@@ -270,8 +271,16 @@ public final class FulltextIndexTestSupport {
 	 * count. The production cursor exposes no counter, so the counts are read from the surface dictionary by name.
 	 */
 	@Nonnull
-	@SuppressWarnings("unchecked")
 	public static Map<String, Long> surfaceReferenceCounts(@Nonnull FulltextIndex index, long wordPhase) {
+		return surfaceReferenceCounts(index, wordPhase, false);
+	}
+
+	/** Optionally appends the stored field generation suffix to each pair, separated by a NUL. */
+	@Nonnull
+	@SuppressWarnings("unchecked")
+	public static Map<String, Long> surfaceReferenceCounts(
+		@Nonnull FulltextIndex index, long wordPhase, boolean includeOwners
+	) {
 		final Map<String, Long> result = new TreeMap<>();
 		final Integer phase = index.getWordPhaseIds().get(wordPhase);
 		if (phase == null) {
@@ -286,7 +295,9 @@ public final class FulltextIndexTestSupport {
 			final FulltextIndex.SurfaceFormCursor decoded = index.requiredSurfaceFormCursor(wordPhase, "", false);
 			while (cursor.next() && cursor.value().startsWith(prefix)) {
 				assertTrue(decoded.next());
-				result.put(folded(decoded) + '\0' + stem(decoded), cursor.longRecordId());
+				final String pair = folded(decoded) + '\0' + stem(decoded);
+				final String suffix = includeOwners ? cursor.value().substring(cursor.value().lastIndexOf('\0')) : "";
+				assertNull(result.put(pair + suffix, cursor.longRecordId()), "Duplicate surface entry");
 			}
 			return result;
 		} catch (ReflectiveOperationException ex) {
