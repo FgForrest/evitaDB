@@ -51,6 +51,10 @@
 			"path" : "/use/connectors/rest.md"
 		  },
 		  {
+			"title": "WebSocket protocol",
+			"path" : "/use/connectors/websocket-protocol.md"
+		  },
+		  {
 			"title": "gRPC",
 			"path" : "/use/connectors/grpc.md"
 		  },
