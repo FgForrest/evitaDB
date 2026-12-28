@@ -42,7 +42,7 @@ implementation 'io.evitadb:evita_java_driver:2026.3.0'
 </CodeTabs>
 
 <Note type="info">
-The driver is compiled for Java 17 and runs on Java 17 or newer. The evitaDB server requires Java 21,
+The driver is compiled for Java 17 and runs on Java 17 or newer. The evitaDB server requires Java 25,
 but the client application does not have to run on the server's Java version.
 </Note>
 
