@@ -63,7 +63,7 @@ that forms a tree, product is enabled to have prices:
 
 ## Define a new catalog with a schema
 
-Now you can use the [system API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) via the URL
+Now you can use the [system API](../use/connectors/graphql.md#graphql-api-instances) via the URL
 `https://your-server:5555/gql/system` to create a new empty catalog:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java" langSpecificTabOnly local>
@@ -72,7 +72,7 @@ Now you can use the [system API](/documentation/user/en/use/connectors/graphql.m
 </SourceCodeTabs>
 
 and fill it with new predefined schemas for multiple collections: `Brand`, `Category` and `Product` by
-modifying its schema via the [catalog schema API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) at URL
+modifying its schema via the [catalog schema API](../use/connectors/graphql.md#graphql-api-instances) at URL
 `https://your-server:5555/gql/evita/schema`. Each collection
 contains some attributes (either localized or non-localized), category is marked as a hierarchical entity that forms
 a tree, product is enabled to have prices:
@@ -88,7 +88,7 @@ a tree, product is enabled to have prices:
 
 ## Define a new catalog with a schema
 
-Now you can use the [system API](/documentation/user/en/use/connectors/rest.md#rest-api-instances) via the URL
+Now you can use the [system API](../use/connectors/rest.md#rest-api-instances) via the URL
 `https://your-server:5555/rest/system/catalogs` to create a new empty catalog:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java" langSpecificTabOnly local>
@@ -97,7 +97,7 @@ Now you can use the [system API](/documentation/user/en/use/connectors/rest.md#r
 </SourceCodeTabs>
 
 and fill it with new predefined schemas for multiple collections: `Brand`, `Category` and `Product` by
-modifying its schema via the [catalog schema API](/documentation/user/en/use/connectors/rest.md#rest-api-instances) at URL
+modifying its schema via the [catalog schema API](../use/connectors/rest.md#rest-api-instances) at URL
 `https://your-server:5555/rest/evita/schema`. Each collection
 contains some attributes (either localized or non-localized), category is marked as a hierarchical entity that forms
 a tree, product is enabled to have prices:
@@ -139,7 +139,7 @@ Let's see how you can retrieve the entity you just created in another read-only 
 ## Open session to catalog and insert your first entity
 
 Once the catalog is created and the schema is known, you can insert a first entity to the catalog via the
-[catalog data API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) at the
+[catalog data API](../use/connectors/graphql.md#graphql-api-instances) at the
 `https://your-server:5555/gql/evita` URL:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/define-catalog-with-schema.java" langSpecificTabOnly local>
@@ -167,7 +167,7 @@ as mentioned above.
 ## Open session to catalog and insert your first entity
 
 Once the catalog is created and the schema is known, you can insert a first entity to the catalog via the
-[catalog data API](/documentation/user/en/use/connectors/rest.md#rest-api-instances) at the URL
+[catalog data API](../use/connectors/rest.md#rest-api-instances) at the URL
 `https://your-server:5555/rest/evita/brand`:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/define-catalog-with-schema.java" langSpecificTabOnly local>
