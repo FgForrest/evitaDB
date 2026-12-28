@@ -109,45 +109,31 @@ Category ||--o{ Category : "parent of"
 For recursive queries, the SQL world uses [common table expressions (CTE)](https://www.postgresql.org/docs/current/queries-with.html) with the `WITH RECURSIVE` clause, which allows recursive traversal. The query to list products might look like this:
 
 ```sql
+-- PostgreSQL 14+: build a depth-first sort key, ordering siblings by name and then ID.
 WITH RECURSIVE category_tree AS (
-    -- Base case: Get all top-level categories (where parentCategoryId is NULL)
-    SELECT
-        id,
-        parentCategoryId,
-        name,
-        1 AS depth
-    FROM
-        Category
-    WHERE
-        parentCategoryId IS NULL
+    SELECT id, name
+    FROM Category
+    WHERE parentCategoryId IS NULL
     UNION ALL
-    -- Recursive case: Get child categories and increment depth
-    SELECT
-        c.id,
-        c.parentCategoryId,
-        c.name,
-        ct.depth + 1 AS depth
-    FROM
-        Category c
-            JOIN category_tree ct ON c.parentCategoryId = ct.id
+    SELECT c.id, c.name
+    FROM Category c
+    JOIN category_tree ct ON c.parentCategoryId = ct.id
+) SEARCH DEPTH FIRST BY name, id SET traversal_path,
+-- Pick the first category in traversal order where the product has a position.
+first_category AS (
+    SELECT DISTINCT ON (pc.productId)
+        pc.productId, ct.id, ct.name, ct.traversal_path, pc."order"
+    FROM ProductCategory pc
+    JOIN category_tree ct ON ct.id = pc.categoryId
+    WHERE pc."order" IS NOT NULL
+    ORDER BY pc.productId, ct.traversal_path
 )
-SELECT DISTINCT
-    p.id AS product_id,
-    p.name AS product_name,
-    c.id AS category_id,
-    c.name AS category_name,
-    ct.depth,
-    pc.order
-FROM
-    category_tree ct
--- Join the categories with the products through ProductCategory table
-        JOIN ProductCategory pc ON pc.categoryId = ct.id
-        JOIN Product p ON p.id = pc.productId
--- Sort categories by name and products by order
-ORDER BY
-    ct.depth,      -- Order by depth (for depth-first traversal)
-    ct.name ASC,   -- Order categories by name
-    pc.order;      -- Order products by 'order' in ProductCategory
+SELECT p.id AS product_id, p.name AS product_name,
+       fc.id AS category_id, fc.name AS category_name, fc."order"
+FROM Product p
+-- Keep products without a position at the end of the list.
+LEFT JOIN first_category fc ON fc.productId = p.id
+ORDER BY fc.traversal_path NULLS LAST, fc."order", p.id;
 ```
 
 Even this query is very complicated to understand in relational database formulation. In NoSQL databases, however, we fare even worse – in the vast majority, recursive searching is not possible, so we have no choice but to solve it in the application logic.
