@@ -2276,6 +2276,8 @@ fuzzy `contains` is decided. What is still open:
 
 ## Supporting material
 
+- [Follow-up experiments](fulltext-follow-up.md) report longer JMH comparisons of write costs, term selection,
+  reference scoring and front-coded string updates, with the individual measurements for review.
 - [Surface form measurements](surface-form-measurements.md) compares two changes to index writes and records
   the cost of ranking unfinished queries and following references.
 - [Query-side measurements](query-side-measurements.md) preserves the anonymized click replays and timed
