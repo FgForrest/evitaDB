@@ -1849,6 +1849,44 @@ class FrontCodedStringColumnTest {
 			);
 		}
 
+		/** A stale conservative flag only slows lookup, so inspect both gates alongside decoded keys. */
+		@Test
+		@DisplayName("should track supplementary and lone surrogate keys independently across leaf moves")
+		void shouldClassifyOnlyLiveKeysAfterLeafMoves() throws ReflectiveOperationException {
+			final Field bmpSafe = FrontCodedStringColumn.class.getDeclaredField("bmpSafe");
+			final Field surrogate = FrontCodedStringColumn.class.getDeclaredField("hasEncodedSurrogate");
+			bmpSafe.setAccessible(true);
+			surrogate.setAccessible(true);
+			final ValueColumn<String> left = new FrontCodedStringColumn<>(BLOCK_SIZE, true);
+			final ValueColumn<String> right = new FrontCodedStringColumn<>(BLOCK_SIZE, true);
+			left.bulkLoad(new String[]{"", "a\uD7FF", "a\uD800"}, 3);
+			left.insertKeyAt(3, "a\uD800\uDC00");
+			left.insertKeyAt(4, "a\uE000");
+			assertFalse(bmpSafe.getBoolean(left));
+			assertTrue(surrogate.getBoolean(left));
+			assertEquals("a\uD800", left.keyAt(2));
+			assertEquals(4, left.findKeyPosition("a\uE000", 0, 5, null).position());
+
+			// Split after the lone surrogate, then move it to the front of the right sibling.
+			left.copyRangeTo(3, right, 0, 2);
+			left.fillEmpty(3, 5);
+			assertTrue(bmpSafe.getBoolean(left));
+			assertFalse(surrogate.getBoolean(right));
+			right.copyRangeTo(0, right, 1, 2);
+			left.copyRangeTo(2, right, 0, 1);
+			left.removeKeyAt(2);
+			assertFalse(surrogate.getBoolean(left));
+			assertEquals("a\uD800", right.keyAt(0));
+			assertFalse(bmpSafe.getBoolean(right));
+
+			right.removeKeyAt(1);
+			assertTrue(bmpSafe.getBoolean(right));
+			assertEquals("a\uD800", right.keyAt(0));
+			right.removeKeyAt(0);
+			assertFalse(surrogate.getBoolean(right));
+			assertEquals("a\uE000", right.keyAt(0));
+		}
+
 		@Test
 		@DisplayName("the surrogate flag is carried into a duplicated column and cleared when the key leaves")
 		void shouldMaintainTheSurrogateFlagAcrossDuplicationAndRemoval() {
