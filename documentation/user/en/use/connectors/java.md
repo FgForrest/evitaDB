@@ -52,7 +52,9 @@ a pool of gRPC connections to handle parallel communication with the server.
 
 <Note type="info">
 The client instance is created regardless of whether the server is available. In order to verify that the server can be
-reached you need to call some method on it. The usual scenario would be [opening a new session](../../get-started/create-first-database.md?lang=java#open-session-to-catalog-and-insert-your-first-entity) to existing <Term location="/documentation/user/en/index.md">catalog</Term>.
+reached you need to call some method on it. The usual scenario would be
+[opening a new session](../../get-started/create-first-database.md?lang=java#open-session-to-catalog-and-insert-your-first-entity)
+to an existing [catalog](../data-model.md#catalog).
 </Note>
 
 <Note type="warning">
