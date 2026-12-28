@@ -126,8 +126,8 @@ import static io.evitadb.index.fulltext.SearchableTextExtractor.toExpressionStri
  * **A field keeps the text expression it was built with.** Removing an associated data value re-extracts its text to
  * find the postings to drop, so it must extract exactly as the add did. The field records the expression it was
  * registered with ({@link FulltextIndex#getTextExpression(int)}), and every add and remove extracts with that one, even
- * after the schema declares another. A changed expression applies to a field built anew: after a withdrawal retired
- * it, or once #409 rebuilds it.
+ * after the schema declares another. A changed expression applies to a field built anew: after withdrawal, a change
+ * of analyzer fingerprint or length pivot, or once #409 rebuilds it.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -250,7 +250,9 @@ public interface FulltextIndexMutator {
 			executor.reportSearchableFieldTouched(fieldKey, scope);
 		}
 		final String entityType = executor.getEntityType();
-		final Expression textExpression = resolveTextExpression(globalIndex, locale, fieldKey, associatedDataSchema);
+		final Expression recorded = resolveTextExpression(globalIndex, locale, fieldKey, associatedDataSchema);
+		final Expression textExpression = upserted == null ? recorded :
+			incomingTextExpression(executor, globalIndex, locale, fieldKey, associatedDataSchema, recorded);
 		// the value the client writes is extracted strictly - a value that does not fit the expression fails the
 		// write - and before anything is removed, so a refused write leaves the index exactly as it was. Only while
 		// the field extracts with the expression the schema declares, though: a field still built with an older one
@@ -268,7 +270,7 @@ public interface FulltextIndexMutator {
 				executor, globalIndex, locale, fieldKey,
 				executor.getPrimaryKeyToIndex(IndexType.ENTITY_INDEX, Target.EXISTING),
 				SearchableTextExtractor.extract(
-					existing, textExpression, entityType, associatedDataName, ExtractionMode.LENIENT
+					existing, recorded, entityType, associatedDataName, ExtractionMode.LENIENT
 				)
 			);
 		}
@@ -325,7 +327,7 @@ public interface FulltextIndexMutator {
 		removeUndeclaredAssociatedData(executor, globalIndex);
 		reconcileEntityReferences(executor, globalIndex, entity, false);
 		forEachSearchableValue(
-			executor.getEntitySchema(), globalIndex, entity,
+			executor, globalIndex, entity, false,
 			(fieldKey, locale, values, textExpression) -> {
 				executor.reportSearchableFieldTouched(fieldKey, scope);
 				removeValue(executor, globalIndex, locale, fieldKey, primaryKey, values);
@@ -350,7 +352,7 @@ public interface FulltextIndexMutator {
 		final Scope scope = globalIndex.getIndexKey().scope();
 		reconcileEntityReferences(executor, globalIndex, entity, true);
 		forEachSearchableValue(
-			executor.getEntitySchema(), globalIndex, entity,
+			executor, globalIndex, entity, true,
 			(fieldKey, locale, values, textExpression) -> {
 				executor.reportSearchableFieldTouched(fieldKey, scope);
 				addValue(executor, globalIndex, locale, fieldKey, primaryKey, values, textExpression);
@@ -748,21 +750,55 @@ public interface FulltextIndexMutator {
 	}
 
 	/**
+	 * Selects the expression used when adding a value. An analyzer or pivot change starts a fresh generation
+	 * with the declared expression. Detect that before validating the client's value or removing any postings.
+	 *
+	 * @param executor the executor of the entity mutation
+	 * @param globalIndex the destination scope index
+	 * @param locale the value locale
+	 * @param fieldKey the associated data field
+	 * @param schema the current associated data schema
+	 * @param recorded the expression resolved for the existing postings
+	 * @return the expression for the incoming value, or null for direct extraction
+	 */
+	@Nullable
+	private static Expression incomingTextExpression(
+		@Nonnull EntityIndexLocalMutationExecutor executor, @Nonnull GlobalEntityIndex globalIndex,
+		@Nonnull Locale locale, @Nonnull FulltextFieldKey fieldKey, @Nonnull AssociatedDataSchemaContract schema,
+		@Nullable Expression recorded
+	) {
+		if (recorded == schema.getTextExpression()) {
+			return recorded;
+		}
+		// resolveTextExpression returns a different instance only for a registered field.
+		final FulltextIndex index = Objects.requireNonNull(globalIndex.getFulltextIndex(locale));
+		final FulltextFieldDefinition definition =
+			FulltextFieldDefinition.resolve(executor.getEntitySchema(), fieldKey);
+		final CompiledFulltextAnalyzer analyzer = compiledAnalyzerOf(executor, definition, locale);
+		final int fieldId = index.getFieldId(fieldKey);
+		return index.isFieldCurrent(fieldId, analyzer.fingerprint().index(), definition.lengthPivot()) ?
+			recorded : schema.getTextExpression();
+	}
+
+	/**
 	 * Visits every searchable value `entity` holds in the scope of `globalIndex`: each localized entity attribute, the
 	 * union of each localized reference attribute over the references of its name, and the text of each localized
 	 * associated data item. A field that is not searchable in the scope is retired instead of visited.
 	 *
-	 * @param entitySchema the schema of the entity
+	 * @param executor     the executor of the entity mutation
 	 * @param globalIndex  the global index of the scope
 	 * @param entity       the entity
+	 * @param entering     whether the owner enters this scope
 	 * @param consumer     receives the field, the locale and the distinct values of the field
 	 */
 	private static void forEachSearchableValue(
-		@Nonnull EntitySchema entitySchema,
+		@Nonnull EntityIndexLocalMutationExecutor executor,
 		@Nonnull GlobalEntityIndex globalIndex,
 		@Nonnull Entity entity,
+		boolean entering,
 		@Nonnull SearchableValueConsumer consumer
 	) {
+		final EntitySchema entitySchema = executor.getEntitySchema();
 		final Scope scope = globalIndex.getIndexKey().scope();
 		for (final AttributeValue attributeValue : entity.getAttributeValues()) {
 			final Locale locale = attributeValue.key().locale();
@@ -834,9 +870,12 @@ public interface FulltextIndexMutator {
 				.getAssociatedData(associatedDataName)
 				.orElse(null);
 			if (associatedDataSchema != null && associatedDataSchema.isSearchableInScope(scope)) {
-				final Expression textExpression = resolveTextExpression(
+				final Expression recorded = resolveTextExpression(
 					globalIndex, locale, fieldKey, associatedDataSchema
 				);
+				final Expression textExpression = entering ?
+					incomingTextExpression(executor, globalIndex, locale, fieldKey, associatedDataSchema, recorded) :
+					recorded;
 				consumer.accept(
 					fieldKey, locale,
 					// no client sent this value - the engine moves it, so nothing it holds may fail the move

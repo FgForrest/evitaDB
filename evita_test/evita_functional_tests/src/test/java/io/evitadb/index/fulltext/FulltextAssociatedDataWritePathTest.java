@@ -682,6 +682,63 @@ class FulltextAssociatedDataWritePathTest implements EvitaTestSupport {
 			assertNotIndexed(Scope.LIVE, Locale.ENGLISH, associatedData(BODY), 1);
 		}
 
+		/** A new pivot creates a generation whose incoming values must use the current expression. */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("The first upsert or restore after a pivot change selects the new title expression")
+		void shouldUseDeclaredExpressionForNewGeneration(boolean restore) {
+			changeArticleGeneration(restore);
+			if (restore) {
+				write(session -> session.restoreEntity(PRODUCT, 1));
+			} else {
+				write(session -> session.getEntity(PRODUCT, 1, entityFetchAllContent()).orElseThrow()
+					.openForWrite().setAssociatedData(ARTICLE, Locale.ENGLISH, article("second title", "second block"))
+					.upsertVia(session));
+			}
+
+			final String title = restore ? "first title" : "second title";
+			assertIndexed(Scope.LIVE, Locale.ENGLISH, associatedData(ARTICLE), 1, title);
+			restart();
+			assertIndexed(Scope.LIVE, Locale.ENGLISH, associatedData(ARTICLE), 1, title);
+			final FulltextIndex index = requireFulltextIndex(Scope.LIVE, Locale.ENGLISH);
+			assertEquals("$value.title", index.getTextExpression(index.getFieldId(associatedData(ARTICLE))));
+		}
+
+		/** Invalid client input fails before a stale generation is replaced. */
+		@Test
+		@DisplayName("A new generation validates its declared title expression on the first write")
+		void shouldRejectInvalidTitleBeforeReplacingGeneration() {
+			changeArticleGeneration(false);
+			final ComplexDataObject invalid = new ComplexDataObject(map("title", new DataItemValue(42L)));
+			assertThrows(EvitaInvalidUsageException.class, () -> write(session ->
+				session.createNewEntity(PRODUCT, 3).setAssociatedData(ARTICLE, Locale.ENGLISH, invalid)
+					.upsertVia(session)));
+			assertIndexed(Scope.LIVE, Locale.ENGLISH, associatedData(ARTICLE), 1, "first block");
+
+			write(session -> session.deleteEntity(PRODUCT, 1));
+			write(session -> session.createNewEntity(PRODUCT, 3)
+				.setAssociatedData(ARTICLE, Locale.ENGLISH, article("third title", "third block")).upsertVia(session));
+			assertIndexed(Scope.LIVE, Locale.ENGLISH, associatedData(ARTICLE), 3, "third title");
+		}
+
+		/** Leave at least one product in the original generation even when archiving the first. */
+		private void changeArticleGeneration(boolean archive) {
+			write(session -> {
+				for (int id = 1; id <= 2; id++) {
+					session.createNewEntity(PRODUCT, id)
+						.setAssociatedData(ARTICLE, Locale.ENGLISH, article("first title", "first block"))
+						.upsertVia(session);
+				}
+			});
+			if (archive) {
+				write(session -> session.archiveEntity(PRODUCT, 1));
+			}
+			write(session -> session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
+				.withAssociatedData(ARTICLE, ComplexDataObject.class, data ->
+					data.searchable(ExpressionFactory.parse("$value.title")).lengthPivot(100))
+				.updateVia(session));
+		}
+
 		@Test
 		@DisplayName("a changed text expression leaves the field extracting the way it was built until it is rebuilt")
 		void shouldKeepExtractingWithTheRecordedExpression() {
