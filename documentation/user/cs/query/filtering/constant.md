@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '3081ea7579f746b7c43c2945d09c3e547bb3ca82'
 ---
 ## Primární klíč entity v množině
 
@@ -86,7 +86,7 @@ scope(
 </dl>
 
 Omezení `scope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/EntityScope.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/Queries/Filtering/Scope.cs</SourceClass></LS>) určuje, ve kterém rozsahu dotaz
+<LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/EntityScope.cs</SourceClass></LS>) určuje, ve kterém rozsahu dotaz
 hledá. K dispozici jsou dva rozsahy:
 
 - `LIVE` – výchozí rozsah, dotaz hledá v živých datech

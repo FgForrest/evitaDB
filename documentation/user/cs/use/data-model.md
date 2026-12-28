@@ -6,7 +6,7 @@ author: Ing. Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '3081ea7579f746b7c43c2945d09c3e547bb3ca82'
 ---
 <UsedTerms>
     <h4>Použité pojmy v tomto dokumentu</h4>
@@ -380,7 +380,7 @@ Schéma reference popisuje rozhraní
 
 Reflektovaná reference má stejné rozhraní jako ostatní reference. Její schéma popisuje
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReflectedReferenceSchemaContract.java</SourceClass></LS>
-<LS to="c">(klient pro C# ho zatím nepodporuje, viz [hlášení č. 8](https://github.com/FgForrest/evitaDB-C-Sharp-client/issues/8))</LS>.
+<LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/IReflectedReferenceSchema.cs</SourceClass></LS>.
 
 </Note>
 
