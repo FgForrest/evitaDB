@@ -470,12 +470,42 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Writes only an actual policy transition; empty metadata has no singleton on disk.
+	 * Before normalization metadata existed every declared global was an adopter with NFD-only keys.
+	 * Restore ownership before index loading so these keys also pin future catalog policy changes.
 	 *
-	 * @param policy the policy just adopted; the empty policy removes the stored part instead of writing it
+	 * @param schema entity schema stored with the original keys
+	 * @return legacy policy with no additional analysis steps
+	 */
+	@Nonnull
+	private static AttributeNormalizationPolicy legacyPolicy(@Nonnull EntitySchema schema) {
+		final Set<String> globals = CollectionUtils.createHashSet(schema.getAttributes().size());
+		schema.getAttributes().forEach((name, attribute) -> {
+			if (attribute instanceof GlobalAttributeSchemaContract) {
+				globals.add(name);
+			}
+		});
+		return globals.isEmpty() ? AttributeNormalizationPolicy.EMPTY :
+			new AttributeNormalizationPolicy(Map.of(), Map.of(), globals);
+	}
+
+	/**
+	 * Checks whether an absent policy would imply global ownership on the next load.
+	 *
+	 * @param schema collection declaration to check
+	 * @return true when the schema declares any catalog attribute
+	 */
+	private static boolean declaresGlobalAttribute(@Nonnull EntitySchema schema) {
+		return schema.getAttributes().values().stream().anyMatch(GlobalAttributeSchemaContract.class::isInstance);
+	}
+
+	/**
+	 * An explicit empty policy distinguishes retained local NFD keys under a global declaration from a
+	 * legacy collection whose global ownership must be inferred on load.
+	 *
+	 * @param policy collection policy to publish with the schema
 	 */
 	private void persistNormalizationPolicy(@Nonnull AttributeNormalizationPolicy policy) {
-		if (AttributeNormalizationPolicy.EMPTY.equals(policy)) {
+		if (AttributeNormalizationPolicy.EMPTY.equals(policy) && !declaresGlobalAttribute(getInternalSchema())) {
 			this.dataStoreBuffer.removeByPrimaryKey(
 				this.catalog.getVersion(), 1, AttributeNormalizationStoragePart.class);
 		} else {
@@ -651,9 +681,6 @@ public final class EntityCollection implements
 				this::getIndexByPrimaryKeyIfExists,
 				this::getInternalSchema
 			);
-			this.normalizationPolicy = new TransactionalReference<>(ofNullable(
-				storagePartPersistenceService.getStoragePart(catalogVersion, 1, AttributeNormalizationStoragePart.class))
-				.map(AttributeNormalizationStoragePart::policy).orElse(AttributeNormalizationPolicy.EMPTY));
 			// initialize schema - still in constructor
 			this.initialSchema = ofNullable(storagePartPersistenceService.getStoragePart(catalogVersion, 1, EntitySchemaStoragePart.class))
 				.map(EntitySchemaStoragePart::entitySchema)
@@ -666,6 +693,10 @@ public final class EntityCollection implements
 						throw new SchemaNotFoundException(catalogName, entityHeader.entityType());
 					}
 				});
+			this.normalizationPolicy = new TransactionalReference<>(ofNullable(
+				storagePartPersistenceService.getStoragePart(
+					catalogVersion, 1, AttributeNormalizationStoragePart.class))
+				.map(AttributeNormalizationStoragePart::policy).orElseGet(() -> legacyPolicy(this.initialSchema)));
 			// the schema is only now known, and this is the call that opens the observation window of every capability
 			// it declares at catalog load rather than at whenever a query first happens to name one
 			this.usageRegistry.alignWith(this.initialSchema);
@@ -3644,6 +3675,11 @@ public final class EntityCollection implements
 			);
 			// only after the exchange is known to have won the race - a losing exchange changed nothing to align against
 			adoptNormalizationPolicy(reconciled);
+			// A local NFD identity may keep its empty policy when a global declaration replaces it.
+			if (AttributeNormalizationPolicy.EMPTY.equals(originalPolicy) && originalPolicy.equals(reconciled) &&
+				declaresGlobalAttribute(updatedSchema) && !declaresGlobalAttribute(originalSchema)) {
+				persistNormalizationPolicy(reconciled);
+			}
 			this.usageRegistry.alignWith(updatedSchema);
 			discardUnmaintainedReducedIndexMemberships(updatedSchema);
 			this.catalog.entitySchemaUpdated(updatedSchema);

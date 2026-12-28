@@ -57,6 +57,7 @@ import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -99,6 +100,43 @@ class BuiltWithNormalizationFunctionalTest implements EvitaTestSupport {
 			this.evita.close();
 		}
 		cleanupTestPaths(this.paths);
+	}
+
+	/** A filterable global has no catalog-wide unique tree to reveal the legacy collection's populated keys. */
+	@Test
+	@DisplayName("Retains a legacy adopter's global equality policy across schema changes and restart")
+	void shouldPinGlobalEqualityWhenLegacyCollectionHasKeys() throws Exception {
+		this.paths = createTestPaths("LegacyGlobalNormalization");
+		this.evita = new Evita(configuration(this.paths));
+		createLegacyFixture(1);
+		this.evita.close();
+		this.evita = new Evita(configuration(this.paths));
+		this.evita.waitUntilFullyInitialized();
+		this.evita.updateCatalog("legacyPolicy", session -> {
+			session.updateCatalogSchema(new SetAttributeSchemaNormalizedMutation("sharedCode", lowercase()));
+		});
+		this.evita.updateCatalog("legacyPolicy", session -> {
+			session.defineEntitySchema("NewAdopter").withoutGeneratedPrimaryKey()
+				.withGlobalAttribute("sharedCode").updateVia(session);
+			session.createNewEntity("NewAdopter", 1).setAttribute("sharedCode", "ABC").upsertVia(session);
+		});
+		assertSharedEquality();
+		this.evita.close();
+		this.evita = new Evita(configuration(this.paths));
+		this.evita.waitUntilFullyInitialized();
+		assertSharedEquality();
+	}
+
+	/** Both collections must still use the original case-sensitive keys. */
+	private void assertSharedEquality() {
+		this.evita.queryCatalog("legacyPolicy", session -> {
+			for (final String type : List.of("Legacy", "NewAdopter")) {
+				assertEquals(1, session.queryListOfEntityReferences(query(collection(type),
+					filterBy(attributeEquals("sharedCode", "ABC")))).size(), type);
+				assertTrue(session.queryListOfEntityReferences(query(collection(type),
+					filterBy(attributeEquals("sharedCode", "abc")))).isEmpty(), type);
+			}
+		});
 	}
 
 	@ParameterizedTest(name = "{0} values")
@@ -357,13 +395,15 @@ class BuiltWithNormalizationFunctionalTest implements EvitaTestSupport {
 	 */
 	private void createLegacyFixture(int count) throws Exception {
 		this.evita.defineCatalog("legacyPolicy")
+			.withAttribute("sharedCode", String.class, a -> a.filterable().nullable())
 			.withAttribute("global", String.class, a -> a.uniqueGlobally().nullable()).updateViaNewSession(this.evita);
 		this.evita.updateCatalog("legacyPolicy", session -> {
 			session.defineEntitySchema("Legacy").withoutGeneratedPrimaryKey().withGlobalAttribute("global")
+				.withGlobalAttribute("sharedCode")
 				.withAttribute("code", String.class, a -> a.unique().sortable()).updateVia(session);
 			for (int id = 1; id <= count; id++) {
 				session.createNewEntity("Legacy", id).setAttribute("code", "ÍTITLE" + id)
-					.setAttribute("global", "ÍGLOBAL" + id).upsertVia(session);
+					.setAttribute("global", "ÍGLOBAL" + id).setAttribute("sharedCode", "ABC").upsertVia(session);
 			}
 		});
 		final Catalog legacy = (Catalog) this.evita.getCatalogInstanceOrThrowException("legacyPolicy");
