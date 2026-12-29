@@ -203,6 +203,20 @@ class TransactionalBitmapTest {
 	class TransactionalCommitTest {
 
 		@Test
+		@DisplayName("should optimize a fresh merge at commit even without a preceding flush")
+		void shouldOptimizeAtCommitWithoutPersistence() {
+			assertStateAfterCommit(
+				new TransactionalBitmap(1, 2, 3),
+				original -> original.add(4),
+				(original, committed) -> {
+					assertTrue(RoaringBitmapBackedBitmap.getRoaringBitmap(committed).hasRunCompression());
+					assertArrayEquals(new int[]{1, 2, 3, 4}, committed.getArray());
+					assertArrayEquals(new int[]{1, 2, 3}, original.getArray());
+				}
+			);
+		}
+
+		@Test
 		@DisplayName("should add items on first, last, and middle positions")
 		void shouldCorrectlyAddItemsOnFirstLastAndMiddlePositionsAndCommit() {
 			final TransactionalBitmap bitmap = new TransactionalBitmap(1, 5, 10);
