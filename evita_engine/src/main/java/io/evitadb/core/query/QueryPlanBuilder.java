@@ -114,11 +114,18 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 * this plan or by a built one, never by both, and what a plan of a nested query counted already is not counted
 	 * again (see {@link QueryPlanningContext#drainRequestedCapabilitiesToCount()}).
 	 *
+	 * Like {@link #build()}, it marks the end of planning in the query's {@link FinishedEvent}; the execution duration
+	 * of a query answered by this plan would otherwise be measured from the epoch.
+	 *
 	 * @param queryContext planning context of the query, holding the capabilities its check accumulated
 	 * @return the plan producing no entity
 	 */
 	@Nonnull
 	public static QueryPlan empty(@Nonnull QueryPlanningContext queryContext) {
+		if (!queryContext.isVerificationSibling() && !queryContext.isVerificationExecutionActive()) {
+			// planning ends here as well - without this mark the finished event measures the execution from the epoch
+			ofNullable(queryContext.getQueryFinishedEvent()).ifPresent(FinishedEvent::startExecuting);
+		}
 		final List<SchemaCapabilityUsage> requestedCapabilities = queryContext.drainRequestedCapabilitiesToCount();
 		if (!requestedCapabilities.isEmpty()) {
 			final long now = System.currentTimeMillis();
