@@ -6,7 +6,7 @@
  *             |  __/\ V /| | || (_| | |_| | |_) |
  *              \___| \_/ |_|\__\__,_|____/|____/
  *
- *   Copyright (c) 2025
+ *   Copyright (c) 2025-2026
  *
  *   Licensed under the Business Source License, Version 1.1 (the "License");
  *   you may not use this file except in compliance with the License.
@@ -35,6 +35,7 @@ import java.time.OffsetDateTime;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 
 /**
@@ -67,6 +68,18 @@ import java.util.function.BiConsumer;
  * The {@link #terminationSequence} callback is invoked just before marking a stage as complete, based on the
  * {@link #terminationStage} setting. This allows session cleanup logic to execute at the appropriate commit milestone
  * (e.g., close session resources after WAL persistence but before indexing).
+ *
+ * The callback runs exactly once, for the first outcome reported to its stage. The record remembers that by itself
+ * and does not derive it from the state of the stages, because the stages do not belong to it alone: they are
+ * handed out as they are, and `orTimeout`, `complete` or `cancel` called by a client on the received future completes
+ * the stage of this record. A client that stops waiting says nothing about the commit, which goes on, so the session
+ * still has to be terminated once its outcome is known. The client keeps the result it gave to the stage, the other
+ * stages complete as usual. Handing out copies instead would not do: they are completed by a listener of the stage
+ * one after another, so a client whose listener blocks would hold up the others.
+ *
+ * An outcome that arrives from another thread while the callback runs does not wait for it. Its call returns, and the
+ * stage, with the rest of that call, is completed after the callback has finished and its own outcome has been passed
+ * to the stage. So the record never completes the stage, and runs its listeners, before the callback has finished.
  *
  * **Asynchronous Completion**
  *
@@ -132,9 +145,22 @@ public class CommitProgressRecord implements CommitProgress {
 	 * - First parameter: commit versions (null on exception)
 	 * - Second parameter: exception (null on success)
 	 *
+	 * **Invocation**: The record calls it exactly once, see {@link #completeAfterTermination}.
+	 *
 	 * **Exception Handling**: This callback must not throw exceptions; any errors should be logged internally.
 	 */
 	public final BiConsumer<CommitVersions, Throwable> terminationSequence;
+
+	/**
+	 * Set by the thread that is about to run {@link #terminationSequence}, never cleared.
+	 */
+	private final AtomicBoolean terminationStarted = new AtomicBoolean();
+
+	/**
+	 * Completes once {@link #terminationSequence} has returned and the outcome it received was passed to its stage.
+	 * Never handed out, so nobody but this record can complete it.
+	 */
+	private final CompletableFuture<Void> terminationFinished = new CompletableFuture<>();
 
 	/**
 	 * Future that completes when optimistic lock conflict resolution finishes.
@@ -251,6 +277,42 @@ public class CommitProgressRecord implements CommitProgress {
 	}
 
 	/**
+	 * Runs the completion of a stage, preceded by the termination callback when the callback is bound to that stage
+	 * and has not been called yet.
+	 *
+	 * The completion runs even if the callback was called before. It has no effect on a stage that is already complete,
+	 * but a failure must still reach a stage whose successful completion waits for an executor.
+	 *
+	 * When another thread is running the callback, the completion is postponed until that thread is done with the
+	 * stage. Waiting here instead could end in a deadlock, because the callback may need a lock that the calling
+	 * thread holds.
+	 *
+	 * @param stage          the stage being completed
+	 * @param commitVersions the versions passed to the callback (null on exception paths)
+	 * @param throwable      the exception passed to the callback (null on success paths)
+	 * @param completion     completes the stage, and the following ones when the same call completes them as well
+	 */
+	private void completeAfterTermination(
+		@Nonnull CommitBehavior stage,
+		@Nullable CommitVersions commitVersions,
+		@Nullable Throwable throwable,
+		@Nonnull Runnable completion
+	) {
+		if (this.terminationStage != stage) {
+			completion.run();
+		} else if (this.terminationStarted.compareAndSet(false, true)) {
+			invokeTerminationSequence(commitVersions, throwable);
+			try {
+				completion.run();
+			} finally {
+				this.terminationFinished.complete(null);
+			}
+		} else {
+			this.terminationFinished.thenRun(completion);
+		}
+	}
+
+	/**
 	 * Creates a new `CommitProgressRecord` with no termination callback.
 	 *
 	 * Equivalent to `new CommitProgressRecord(Functions.noOpBiConsumer())`. Used when no session cleanup logic
@@ -318,6 +380,18 @@ public class CommitProgressRecord implements CommitProgress {
 	}
 
 	/**
+	 * Tells whether the {@link #terminationSequence} callback has been called, or is being called just now.
+	 *
+	 * Whoever tracks the commit needs it next to {@link #isDone()}: a client can complete all the stages itself, and
+	 * the record is done then, but nobody has terminated the session yet.
+	 *
+	 * @return true once the outcome of the {@link #terminationStage} has been reported to this record
+	 */
+	public boolean isTerminationStarted() {
+		return this.terminationStarted.get();
+	}
+
+	/**
 	 * Fails all incomplete stages with the specified exception, propagating failure through the pipeline.
 	 *
 	 * This method implements the guarantee that when any stage fails, all later stages fail immediately with the same
@@ -335,32 +409,24 @@ public class CommitProgressRecord implements CommitProgress {
 	 * @param exception the exception to fail all incomplete stages with
 	 */
 	public void completeExceptionally(@Nonnull Throwable exception) {
-		if (!this.onConflictResolved.isDone()) {
-			if (this.terminationStage == CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION) {
-				invokeTerminationSequence(null, exception);
-			}
+		completeAfterTermination(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, null, exception, () -> {
 			this.onConflictResolved.completeExceptionally(exception);
-		}
-		if (!this.onWalAppended.isDone()) {
-			if (this.terminationStage == CommitBehavior.WAIT_FOR_WAL_PERSISTENCE) {
-				invokeTerminationSequence(null, exception);
-			}
-			this.onWalAppended.completeExceptionally(exception);
-		}
-		if (!this.onChangesVisible.isDone()) {
-			if (this.terminationStage == CommitBehavior.WAIT_FOR_CHANGES_VISIBLE) {
-				invokeTerminationSequence(null, exception);
-			}
-			this.onChangesVisible.completeExceptionally(exception);
-		}
+			completeAfterTermination(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, null, exception, () -> {
+				this.onWalAppended.completeExceptionally(exception);
+				completeAfterTermination(
+					CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, null, exception,
+					() -> this.onChangesVisible.completeExceptionally(exception)
+				);
+			});
+		});
 	}
 
 	/**
 	 * Completes the stage corresponding to the specified commit behavior synchronously.
 	 *
 	 * This method marks the specified stage as complete with the provided versions. If the stage is already complete,
-	 * this call has no effect (idempotent). Invokes {@link #terminationSequence} callback when completing the
-	 * configured {@link #terminationStage}.
+	 * it keeps its result (idempotent). Invokes {@link #terminationSequence} callback before completing the
+	 * configured {@link #terminationStage}, unless the callback has been called already.
 	 *
 	 * **Synchronous Completion**: This variant completes the future immediately on the calling thread. Client callbacks
 	 * registered via `thenAccept()` etc. will execute on this thread, potentially blocking the transaction pipeline.
@@ -376,36 +442,10 @@ public class CommitProgressRecord implements CommitProgress {
 	 *                       {@link CommitBehavior#WAIT_FOR_WAL_PERSISTENCE}, or
 	 *                       {@link CommitBehavior#WAIT_FOR_CHANGES_VISIBLE})
 	 * @param commitVersions the versions to complete the stage with
-	 * @throws IllegalArgumentException if an unsupported commit behavior is provided (should never happen)
 	 */
 	public void complete(@Nonnull CommitBehavior commitBehavior, @Nonnull CommitVersions commitVersions) {
-		switch (commitBehavior) {
-			case WAIT_FOR_CONFLICT_RESOLUTION -> {
-				if (!this.onConflictResolved.isDone()) {
-					if (this.terminationStage == CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION) {
-						invokeTerminationSequence(commitVersions, null);
-					}
-					this.onConflictResolved.complete(commitVersions);
-				}
-			}
-			case WAIT_FOR_WAL_PERSISTENCE -> {
-				if (!this.onWalAppended.isDone()) {
-					if (this.terminationStage == CommitBehavior.WAIT_FOR_WAL_PERSISTENCE) {
-						invokeTerminationSequence(commitVersions, null);
-					}
-					this.onWalAppended.complete(commitVersions);
-				}
-			}
-			case WAIT_FOR_CHANGES_VISIBLE -> {
-				if (!this.onChangesVisible.isDone()) {
-					if (this.terminationStage == CommitBehavior.WAIT_FOR_CHANGES_VISIBLE) {
-						invokeTerminationSequence(commitVersions, null);
-					}
-					this.onChangesVisible.complete(commitVersions);
-				}
-			}
-			default -> throw new IllegalArgumentException("Unsupported commit behavior: " + commitBehavior);
-		}
+		final CompletableFuture<CommitVersions> stage = getStage(commitBehavior);
+		completeAfterTermination(commitBehavior, commitVersions, null, () -> stage.complete(commitVersions));
 	}
 
 	/**
@@ -434,37 +474,13 @@ public class CommitProgressRecord implements CommitProgress {
 	 *                       {@link CommitBehavior#WAIT_FOR_CHANGES_VISIBLE})
 	 * @param commitVersions the versions to complete the stage with
 	 * @param executor       the executor to run completion asynchronously (usually a dedicated callback executor)
-	 * @throws IllegalArgumentException if an unsupported commit behavior is provided (should never happen)
 	 */
 	public void complete(
 		@Nonnull CommitBehavior commitBehavior, @Nonnull CommitVersions commitVersions, @Nonnull Executor executor) {
-		switch (commitBehavior) {
-			case WAIT_FOR_CONFLICT_RESOLUTION -> {
-				if (!this.onConflictResolved.isDone()) {
-					if (this.terminationStage == CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION) {
-						invokeTerminationSequence(commitVersions, null);
-					}
-					enqueueCompletion(this.onConflictResolved, commitVersions, executor);
-				}
-			}
-			case WAIT_FOR_WAL_PERSISTENCE -> {
-				if (!this.onWalAppended.isDone()) {
-					if (this.terminationStage == CommitBehavior.WAIT_FOR_WAL_PERSISTENCE) {
-						invokeTerminationSequence(commitVersions, null);
-					}
-					enqueueCompletion(this.onWalAppended, commitVersions, executor);
-				}
-			}
-			case WAIT_FOR_CHANGES_VISIBLE -> {
-				if (!this.onChangesVisible.isDone()) {
-					if (this.terminationStage == CommitBehavior.WAIT_FOR_CHANGES_VISIBLE) {
-						invokeTerminationSequence(commitVersions, null);
-					}
-					enqueueCompletion(this.onChangesVisible, commitVersions, executor);
-				}
-			}
-			default -> throw new IllegalArgumentException("Unsupported commit behavior: " + commitBehavior);
-		}
+		final CompletableFuture<CommitVersions> stage = getStage(commitBehavior);
+		completeAfterTermination(
+			commitBehavior, commitVersions, null, () -> enqueueCompletion(stage, commitVersions, executor)
+		);
 	}
 
 	/**
@@ -480,30 +496,39 @@ public class CommitProgressRecord implements CommitProgress {
 	 * 2. `onWalAppended`
 	 * 3. `onChangesVisible`
 	 *
-	 * **Idempotency**: Already-completed stages are skipped.
+	 * **Idempotency**: Already-completed stages keep their result.
 	 *
-	 * **Termination Callback**: Invoked when completing the stage configured in {@link #terminationStage}.
+	 * **Termination Callback**: Invoked before completing the stage configured in {@link #terminationStage}, unless it
+	 * has been called already.
 	 *
 	 * @param commitVersions the versions to complete all stages with
 	 */
 	public void complete(@Nonnull CommitVersions commitVersions) {
-		if (!this.onConflictResolved.isDone()) {
-			if (this.terminationStage == CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION) {
-				invokeTerminationSequence(commitVersions, null);
-			}
+		completeAfterTermination(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, commitVersions, null, () -> {
 			this.onConflictResolved.complete(commitVersions);
-		}
-		if (!this.onWalAppended.isDone()) {
-			if (this.terminationStage == CommitBehavior.WAIT_FOR_WAL_PERSISTENCE) {
-				invokeTerminationSequence(commitVersions, null);
-			}
-			this.onWalAppended.complete(commitVersions);
-		}
-		if (!this.onChangesVisible.isDone()) {
-			if (this.terminationStage == CommitBehavior.WAIT_FOR_CHANGES_VISIBLE) {
-				invokeTerminationSequence(commitVersions, null);
-			}
-			this.onChangesVisible.complete(commitVersions);
-		}
+			completeAfterTermination(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, commitVersions, null, () -> {
+				this.onWalAppended.complete(commitVersions);
+				completeAfterTermination(
+					CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, commitVersions, null,
+					() -> this.onChangesVisible.complete(commitVersions)
+				);
+			});
+		});
+	}
+
+	/**
+	 * Returns the future this record completes for the stage. Unlike {@link #on(CommitBehavior)} it does not go through
+	 * the getters, which a subclass may override.
+	 *
+	 * @param commitBehavior the stage to look up
+	 * @return the future of the stage
+	 */
+	@Nonnull
+	private CompletableFuture<CommitVersions> getStage(@Nonnull CommitBehavior commitBehavior) {
+		return switch (commitBehavior) {
+			case WAIT_FOR_CONFLICT_RESOLUTION -> this.onConflictResolved;
+			case WAIT_FOR_WAL_PERSISTENCE -> this.onWalAppended;
+			case WAIT_FOR_CHANGES_VISIBLE -> this.onChangesVisible;
+		};
 	}
 }

@@ -3,6 +3,7 @@ title: Implementing Change Data Capture
 perex: |
   Change Data Capture (CDC) is a pattern for detecting and streaming inserts, updates, and deletes from a source database in near real-time.
   It enables low-latency data replication, event-driven workflows, and keeps services in sync without heavy batch jobs. If you're wondering how CDC is implemented in evitaDB and how we ensure its reliability, read on.
+category: deep-dive
 date: '1.11.2025'
 author: 'Jan Novotný, Lukáš Hornych'
 motive: assets/images/20-change-data-capture.png
@@ -101,7 +102,7 @@ Backpressure handling is implemented using WebSocket flow control mechanisms, so
 
 ### REST implementation
 
-Our REST API is implemented similarly to the GraphQL API. However, the OpenAPI specification doesn't directly specify any standard for real-time update APIs, nor is it possible to document one within the base OpenAPI specification. Therefore, we've decided to create a [custom WebSocket specification](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md) based on the [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol. Although the base OpenAPI specification doesn't allow us to directly document the custom protocol, for now we've included the CDC types in the OpenAPI specification so that there's at least some foundation for client developers (e.g., mutation objects, CDC event objects, etc.).
+Our REST API is implemented similarly to the GraphQL API. However, the OpenAPI specification doesn't directly specify any standard for real-time update APIs, nor is it possible to document one within the base OpenAPI specification. Therefore, we've decided to create a [custom WebSocket specification](/documentation/user/en/use/connectors/websocket-protocol.md) based on the [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol. Although the base OpenAPI specification doesn't allow us to directly document the custom protocol, for now we've included the CDC types in the OpenAPI specification so that there's at least some foundation for client developers (e.g., mutation objects, CDC event objects, etc.).
 
 Under the hood, the WebSocket stream from a client is translated to the Java Flow API stream to receive events from the engine. When the client opens a WebSocket stream with a subscription, it requests a new publisher with a CDC stream from the evitaDB engine, which sends all future events back through the WebSocket stream to the client.
 

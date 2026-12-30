@@ -70,7 +70,6 @@ import io.evitadb.index.facet.FacetGroupIndex;
 import io.evitadb.index.facet.FacetIdIndex;
 import io.evitadb.index.facet.FacetReferenceIndex;
 import io.evitadb.index.membership.ReducedIndexMembership;
-import io.evitadb.index.mutation.local.EntityIndexLocalMutationExecutor.RepresentativeReferenceKeys;
 import io.evitadb.index.mutation.local.dataAccess.ExistingAttributeValueSupplier;
 import io.evitadb.index.mutation.local.dataAccess.ExistingDataSupplierFactory;
 import io.evitadb.index.mutation.local.dataAccess.ExistingPriceSupplier;
@@ -156,7 +155,7 @@ import static io.evitadb.utils.Assert.isPremiseValid;
  *
  * **Facet management** — `addFacetToIndex`, `removeFacetInIndex`, `setFacetGroupInIndex`,
  * `removeFacetGroupInIndex`: add, remove or reassign facet membership for a single reference, guarded by
- * the `isFaceted` and `shouldIndexFacetToTargetIndex` predicates.
+ * the facet schema and target index configuration.
  *
  * **Attribute / compound operations** — `attributeUpdate`, `insertInitialSuiteOfSortableAttributeCompounds`,
  * `removeEntireSuiteOfSortableAttributeCompounds`: propagate attribute mutations and sortable compound
@@ -245,15 +244,15 @@ public interface ReferenceIndexMutator {
 	) {
 		forEachReferenceIndex(
 			indexType, executor, referenceIndexConsumer, referencePredicate, referencePresenceExpected, path,
-			writeKind, null
+			writeKind, null, null
 		);
 	}
 
 	/**
 	 * The iteration of {@link #forEachReferenceIndex(ReferenceIndexType, EntityIndexLocalMutationExecutor,
-	 * ReferenceIndexConsumer, Predicate, boolean, IterationPath, PartitionWriteKind)}, which may also hand the rows
-	 * of the former indexing of a reference, released to a write taking content out of them, to a consumer of their
-	 * own - see {@link #iterateReducedEntityPath}.
+	 * ReferenceIndexConsumer, Predicate, boolean, IterationPath, PartitionWriteKind)}.
+	 * A consumer can also receive rows released by the former indexing of a reference when a write takes
+	 * content out of them. See {@link #iterateReducedEntityPath}.
 	 *
 	 * @param indexType                 minimum {@link ReferenceIndexType} level required for a reference to qualify
 	 * @param executor                  the mutation executor providing entity state and index access
@@ -264,10 +263,11 @@ public interface ReferenceIndexMutator {
 	 * @param path                      which path(s) to traverse — see {@link IterationPath}
 	 * @param writeKind                 whether the consumer may put content into the partitions of the entity path
 	 *                                  or only takes content out of them - see {@link PartitionWriteKind}
+	 * @param duplicateTarget           target whose duplicate rows use their selected partition, or `null`
 	 * @param releasedRowConsumer       receives every released row of the former indexing the entity path meets,
 	 *                                  `null` to pass them over
 	 */
-	private static void forEachReferenceIndex(
+	static void forEachReferenceIndex(
 		@Nonnull ReferenceIndexType indexType,
 		@Nonnull EntityIndexLocalMutationExecutor executor,
 		@Nonnull ReferenceIndexConsumer referenceIndexConsumer,
@@ -275,23 +275,26 @@ public interface ReferenceIndexMutator {
 		boolean referencePresenceExpected,
 		@Nonnull IterationPath path,
 		@Nonnull PartitionWriteKind writeKind,
+		@Nullable ReferenceKey duplicateTarget,
 		@Nullable Consumer<VirtualReferencePartition> releasedRowConsumer
 	) {
 		switch (path) {
 			case REDUCED_ENTITY -> iterateReducedEntityPath(
 				indexType, executor, referenceIndexConsumer, referencePredicate, referencePresenceExpected, writeKind,
-				releasedRowConsumer
+				duplicateTarget, releasedRowConsumer
 			);
 			case GROUP -> iterateGroupPath(
-				indexType, executor, referenceIndexConsumer, referencePredicate, referencePresenceExpected
+				indexType, executor, referenceIndexConsumer, referencePredicate, referencePresenceExpected,
+				duplicateTarget
 			);
 			case BOTH -> {
 				iterateReducedEntityPath(
 					indexType, executor, referenceIndexConsumer, referencePredicate, referencePresenceExpected,
-					writeKind, releasedRowConsumer
+					writeKind, duplicateTarget, releasedRowConsumer
 				);
 				iterateGroupPath(
-					indexType, executor, referenceIndexConsumer, referencePredicate, referencePresenceExpected
+					indexType, executor, referenceIndexConsumer, referencePredicate, referencePresenceExpected,
+					duplicateTarget
 				);
 			}
 		}
@@ -389,7 +392,7 @@ public interface ReferenceIndexMutator {
 				}
 			};
 		forEachReferenceIndex(
-			indexType, executor, dedupConsumer, referencePredicate, referencePresenceExpected, path, writeKind,
+			indexType, executor, dedupConsumer, referencePredicate, referencePresenceExpected, path, writeKind, null,
 			releasedRowConsumer
 		);
 	}
@@ -402,6 +405,8 @@ public interface ReferenceIndexMutator {
 	 * indexed for partitioning, is decided by its acquisition (see {@link PartitionWriteKind}): a consumer that may put
 	 * content into it is refused there, and one that only takes content out of it passes the row over - the row never
 	 * held anything the fan-out writes - unless a consumer of the released rows is given, which then receives it.
+	 *
+	 * @param duplicateTarget target whose duplicate rows use their selected partition, or `null`
 	 */
 	private static void iterateReducedEntityPath(
 		@Nonnull ReferenceIndexType indexType,
@@ -410,6 +415,7 @@ public interface ReferenceIndexMutator {
 		@Nonnull Predicate<ReferenceContract> referencePredicate,
 		boolean referencePresenceExpected,
 		@Nonnull PartitionWriteKind writeKind,
+		@Nullable ReferenceKey duplicateTarget,
 		@Nullable Consumer<VirtualReferencePartition> releasedRowConsumer
 	) {
 		final Scope scope = executor.getScope();
@@ -426,12 +432,11 @@ public interface ReferenceIndexMutator {
 					referencePredicate.test(reference)
 			) {
 				final ReferenceKey referenceKey = reference.getReferenceKey();
-				final RepresentativeReferenceKeys bothKeys = executor.getRepresentativeReferenceKeys(
-					referenceKey, referencePresenceExpected
+				final RepresentativeReferenceKey partitionKey = executor.getFanOutRepresentativeKey(
+					referenceKey, referencePresenceExpected, duplicateTarget
 				);
-
 				final ReferencePartition partition = executor.getOrCreatePartitionForInsert(
-					scope, referenceKey.isKnownInternalPrimaryKey() ? bothKeys.stored() : bothKeys.current(),
+					scope, partitionKey,
 					"iterateReducedEntityPath", writeKind
 				);
 				// the fan-out consumers write through the generic index API, which only a materialized partition
@@ -462,7 +467,8 @@ public interface ReferenceIndexMutator {
 		@Nonnull EntityIndexLocalMutationExecutor executor,
 		@Nonnull ReferenceIndexConsumer referenceIndexConsumer,
 		@Nonnull Predicate<ReferenceContract> referencePredicate,
-		boolean referencePresenceExpected
+		boolean referencePresenceExpected,
+		@Nullable ReferenceKey duplicateTarget
 	) {
 		final Scope scope = executor.getScope();
 		final ReferencesStoragePart referencesStorageContainer = executor.getReferencesStoragePart();
@@ -483,14 +489,11 @@ public interface ReferenceIndexMutator {
 				if (groupRef.isPresent()) {
 					final int groupPK = groupRef.get().getPrimaryKey();
 					final ReferenceKey referenceKey = reference.getReferenceKey();
-					final RepresentativeReferenceKeys bothKeys = executor.getRepresentativeReferenceKeys(
-						referenceKey, referencePresenceExpected
-					);
-
 					// the entity RRK supplies the reference name and representative values of the group index key;
 					// getOrCreateReferencedGroupEntityIndex replaces its referenced entity PK with the group PK
-					final RepresentativeReferenceKey entityRRK = referenceKey.isKnownInternalPrimaryKey() ?
-						bothKeys.stored() : bothKeys.current();
+					final RepresentativeReferenceKey entityRRK = executor.getFanOutRepresentativeKey(
+						referenceKey, referencePresenceExpected, duplicateTarget
+					);
 
 					final ReducedGroupEntityIndex groupIndex = getOrCreateReferencedGroupEntityIndex(
 						executor, entityRRK, groupPK, scope
@@ -934,9 +937,8 @@ public interface ReferenceIndexMutator {
 	}
 
 	/**
-	 * Performs the global-only indexing operation for a reference insertion.
-	 * This adds the facet to the global entity index and must be called exactly once
-	 * per reference insert, regardless of how many indexed components are configured.
+	 * Updates the global facet memberships for a reference insertion.
+	 * Call this once per row, regardless of how many indexed components are configured.
 	 *
 	 * @param entityPrimaryKey   the primary key of the entity being indexed
 	 * @param referenceSchema    the schema of the reference being inserted
@@ -1373,9 +1375,8 @@ public interface ReferenceIndexMutator {
 	}
 
 	/**
-	 * Performs the global-only operation for a reference removal.
-	 * This removes the facet from the global entity index and must be called exactly once
-	 * per reference removal, regardless of how many indexed components are configured.
+	 * Updates the global facet memberships for a reference removal.
+	 * Call this once per row, regardless of how many indexed components are configured.
 	 *
 	 * @param entityPrimaryKey   the primary key of the entity being removed
 	 * @param referenceSchema    the schema of the reference being removed
@@ -1740,7 +1741,32 @@ public interface ReferenceIndexMutator {
 	}
 
 	/**
-	 * Adds a facet entry for the given entity to `index`, but only when both of the following conditions hold:
+	 * Resolves the faceted reference schema for a target index.
+	 *
+	 * @param index target index
+	 * @param referenceSchema schema to reuse if its name matches the reference supplying the facet or the index
+	 * @param referenceKey identifies the reference supplying the facet
+	 * @param scope scope of the target index
+	 * @param executor provides schema access
+	 * @return the faceted schema, or null if the index keeps no facets or the reference is not faceted in the scope
+	 */
+	@Nullable
+	private static ReferenceSchemaContract getFacetedSchema(
+		@Nonnull EntityIndex index,
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		@Nonnull ReferenceKey referenceKey,
+		@Nonnull Scope scope,
+		@Nonnull EntityIndexLocalMutationExecutor executor
+	) {
+		if (!shouldIndexFacetToTargetIndex(index, referenceSchema, scope, executor)) {
+			return null;
+		}
+		final ReferenceSchemaContract facetSchema = getReferenceSchemaFor(referenceKey, referenceSchema, executor);
+		return facetSchema.isFacetedInScope(scope) ? facetSchema : null;
+	}
+
+	/**
+	 * Updates facet memberships for an incoming row when both of the following conditions hold:
 	 *
 	 * 1. The target index should receive facet data for this reference (governed by
 	 * {@link ReferenceIndexType#FOR_FILTERING_AND_PARTITIONING} for reduced indexes; always `true` for the
@@ -1763,10 +1789,13 @@ public interface ReferenceIndexMutator {
 		@Nonnull EntityIndexLocalMutationExecutor executor
 	) {
 		final Scope scope = index.getIndexKey().scope();
-		if (
-			shouldIndexFacetToTargetIndex(index, referenceSchema, scope, executor) &&
-				isFaceted(referenceKey, referenceSchema, scope, executor)
-		) {
+		final ReferenceSchemaContract facetSchema =
+			getFacetedSchema(index, referenceSchema, referenceKey, scope, executor);
+		if (facetSchema != null) {
+			if (facetSchema.getCardinality().allowsDuplicates()) {
+				upsertDuplicateFacetGroup(index, referenceSchema, referenceKey, groupId, entityPrimaryKey, executor);
+				return;
+			}
 			// evaluate facet expression if one exists — skip facet add when expression returns false
 			final FacetExpressionTrigger trigger = executor.getTriggerFor(referenceKey.referenceName(), scope);
 			final boolean shouldBeIndexed = trigger == null || trigger.evaluate(
@@ -1781,8 +1810,8 @@ public interface ReferenceIndexMutator {
 	}
 
 	/**
-	 * Atomically replaces the group assignment of an existing facet entry in `index`. The current group (read from
-	 * the persisted {@link ReferencesStoragePart}) is first removed and then re-added with the new `groupId`.
+	 * For a reference without duplicates, atomically replaces an existing facet entry's group in `index`.
+	 * The entry is removed from its stored group and re-added with the new `groupId`.
 	 *
 	 * This method is a no-op when the reference schema does not mark the reference as faceted in the index's scope,
 	 * or when the target index is an {@link AbstractReducedEntityIndex} for a different reference schema that is not
@@ -1792,6 +1821,8 @@ public interface ReferenceIndexMutator {
 	 * direct processing (e.g. via {@link #referenceInsertPerComponent}). In that case, the storage-derived
 	 * old group is stale and the facet does not exist in the old group bucket. The method handles this
 	 * gracefully by checking facet presence before removal.
+	 *
+	 * For a reference that allows duplicates, it preserves groups supported by live siblings.
 	 *
 	 * @param entityPrimaryKey the primary key of the entity owning the reference
 	 * @param index            the target entity index (global or reduced)
@@ -1809,10 +1840,13 @@ public interface ReferenceIndexMutator {
 		@Nonnull EntityIndexLocalMutationExecutor executor
 	) {
 		final Scope scope = index.getIndexKey().scope();
-		if (
-			shouldIndexFacetToTargetIndex(index, referenceSchema, scope, executor) &&
-				isFaceted(referenceKey, referenceSchema, scope, executor)
-		) {
+		final ReferenceSchemaContract facetSchema =
+			getFacetedSchema(index, referenceSchema, referenceKey, scope, executor);
+		if (facetSchema != null) {
+			if (facetSchema.getCardinality().allowsDuplicates()) {
+				upsertDuplicateFacetGroup(index, referenceSchema, referenceKey, groupId, entityPrimaryKey, executor);
+				return;
+			}
 			// evaluate facet expression if one exists — apply decision matrix for group change
 			final FacetExpressionTrigger trigger = executor.getTriggerFor(referenceKey.referenceName(), scope);
 			if (trigger != null) {
@@ -1828,6 +1862,134 @@ public interface ReferenceIndexMutator {
 				applyFacetDecisionMatrix(
 					index, referenceSchema, referenceKey, groupId, entityPrimaryKey, true
 				);
+			}
+		}
+	}
+
+	/**
+	 * Adds the edited row's group if its condition holds, keeps groups supported by other live rows,
+	 * and removes unsupported groups.
+	 *
+	 * @param index target index
+	 * @param indexSchema schema used to write the facet
+	 * @param referenceKey key of the edited row
+	 * @param groupId edited row's group, or null for an ungrouped row
+	 * @param owner primary key of the owner
+	 * @param executor provides stored rows and facet triggers
+	 */
+	private static void upsertDuplicateFacetGroup(
+		@Nonnull EntityIndex index,
+		@Nonnull ReferenceSchemaContract indexSchema,
+		@Nonnull ReferenceKey referenceKey,
+		@Nullable Integer groupId,
+		int owner,
+		@Nonnull EntityIndexLocalMutationExecutor executor
+	) {
+		final Scope scope = index.getIndexKey().scope();
+		final FacetExpressionTrigger trigger = executor.getTriggerFor(referenceKey.referenceName(), scope);
+		final ReferenceContract storedRow = executor.getReferencesStoragePart()
+			.findReferenceIncludingDropped(referenceKey);
+		final Set<Integer> groups = collectFacetGroups(executor, referenceKey, row -> row != storedRow);
+		// With a trigger, keep sibling groups already present. The deferred pass removes groups without
+		// a qualifying row.
+		final Set<Integer> incoming = trigger == null || trigger.evaluate(
+			owner, storedRow == null ? referenceKey : storedRow.getReferenceKey(),
+			executor.getContainerAccessor(), executor.getSchemaResolver(), scope
+		) ? Collections.singleton(groupId) : Set.of();
+		groups.addAll(incoming);
+		reconcileFacetGroups(index, indexSchema, referenceKey, owner, groups, trigger == null ? groups : incoming);
+	}
+
+	/**
+	 * Removes facet groups unsupported by the rows that survive this withdrawal.
+	 *
+	 * @param index target index
+	 * @param referenceSchema schema used to write the facet
+	 * @param referenceKey exact key of the row being withdrawn
+	 * @param entityPrimaryKey primary key of the owner
+	 * @param executor provides stored rows and defers conditional evaluation
+	 * @param scope scope of the target index
+	 */
+	private static void removeDuplicateFacetGroups(
+		@Nonnull EntityIndex index,
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		@Nonnull ReferenceKey referenceKey,
+		int entityPrimaryKey,
+		@Nonnull EntityIndexLocalMutationExecutor executor,
+		@Nonnull Scope scope
+	) {
+		final ReferenceContract removedRow = executor.getReferencesStoragePart()
+			.findReferenceOrThrowException(referenceKey);
+		final Set<Integer> groups = collectFacetGroups(executor, referenceKey, row -> row != removedRow);
+		reconcileFacetGroups(index, referenceSchema, referenceKey, entityPrimaryKey, groups, Set.of());
+		if (!groups.isEmpty() && index instanceof GlobalEntityIndex globalIndex &&
+			!executor.getContainerAccessor().isEntityRemovedEntirely() &&
+			executor.getTriggerFor(referenceKey.referenceName(), scope) != null) {
+			executor.deferFacetExpressionReEvaluation(globalIndex, entityPrimaryKey, referenceKey);
+		}
+	}
+
+	/**
+	 * Collects the groups supplied by selected live rows of one target.
+	 *
+	 * @param executor source of the stored rows
+	 * @param target facet target to scan
+	 * @param include selects which live rows supply groups
+	 * @return the supported groups, including null for an ungrouped row
+	 */
+	@Nonnull
+	private static Set<Integer> collectFacetGroups(
+		@Nonnull EntityIndexLocalMutationExecutor executor,
+		@Nonnull ReferenceKey target,
+		@Nonnull Predicate<ReferenceContract> include
+	) {
+		final ReferencesStoragePart storage = executor.getReferencesStoragePart();
+		final ReferenceContract[] rows = storage.getReferences();
+		final Set<Integer> groups = new HashSet<>();
+		final int start = storage.findReferenceGroupStart(target.referenceName(), target.primaryKey());
+		for (int i = start; i < rows.length; i++) {
+			final ReferenceContract row = rows[i];
+			if (!target.equalsInGeneral(row.getReferenceKey())) {
+				break;
+			}
+			if (row.exists() && include.test(row)) {
+				groups.add(
+					row.getGroup().filter(Droppable::exists).map(GroupEntityReference::getPrimaryKey).orElse(null)
+				);
+			}
+		}
+		return groups;
+	}
+
+	/**
+	 * Removes unsupported memberships and adds memberships in the supplied groups.
+	 *
+	 * @param index global or reduced index receiving the update
+	 * @param indexSchema schema of the index's reference
+	 * @param key target whose memberships are updated
+	 * @param owner primary key of the affected entity
+	 * @param groups groups to retain, including null for an ungrouped row
+	 * @param groupsToAdd groups whose memberships may be added
+	 */
+	private static void reconcileFacetGroups(
+		@Nonnull EntityIndex index,
+		@Nonnull ReferenceSchemaContract indexSchema,
+		@Nonnull ReferenceKey key,
+		int owner,
+		@Nonnull Set<Integer> groups,
+		@Nonnull Set<Integer> groupsToAdd
+	) {
+		final FacetReferenceIndex facets = index.getFacetingEntities().get(key.referenceName());
+		if (facets != null) {
+			for (final Integer group : facets.getGroupsOfFacet(key.primaryKey())) {
+				if (!groups.contains(group) && isFacetPresentInGroup(index, key, group, owner)) {
+					index.removeFacet(indexSchema, key, group, owner);
+				}
+			}
+		}
+		for (final Integer group : groupsToAdd) {
+			if (!isFacetPresentInGroup(index, key, group, owner)) {
+				index.addFacet(indexSchema, key, group, owner);
 			}
 		}
 	}
@@ -1887,37 +2049,12 @@ public interface ReferenceIndexMutator {
 	}
 
 	/**
-	 * Re-evaluates facet expressions for all references of the owning entity on **both** the
-	 * {@link EntityIndex global index} and all applicable {@link ReducedEntityIndex} instances. Used from
-	 * all deferred facet re-evaluation call sites to keep both index levels consistent.
+	 * Re-evaluates facet expressions affected by a change that can add memberships.
 	 *
-	 * The method performs a single pass over stored references. For each reference whose trigger matches
-	 * the relevance predicate, it:
-	 *
-	 * 1. evaluates the expression
-	 * 2. applies the was/now decision matrix to the global index
-	 * 3. applies the same decision matrix to **every** reduced index the owning entity is a member of
-	 *
-	 * Step 3 deliberately fans out across the owner's *other* references rather than only the reduced
-	 * indexes of the reference being re-evaluated. A reduced index built for a
-	 * {@link ReferenceIndexType#FOR_FILTERING_AND_PARTITIONING} reference holds the facets of **all** of the
-	 * owner's faceted references, not just its own - that is the invariant established by
-	 * {@link #indexAllFacets} when the entity first enters the index. A conditionally faceted reference
-	 * (`facetedPartially`) is never written at insert time, because a cross-entity expression cannot see a
-	 * reference that has not been persisted yet, so this deferred pass is the *only* writer for it. Fanning
-	 * out only to the mutated reference's own reduced indexes therefore left the facet missing from every
-	 * sibling partition - a product already sitting in a category never received the parameter-value facet
-	 * that category's reduced index is queried through.
-	 *
-	 * A partition the owner belongs to through a reference that was indexed for filtering only when the owner
-	 * entered it, and is indexed for partitioning now, may still be the registry row of that former indexing. Such a
-	 * row holds no facet: a facet the expression keeps out of the partitions passes it over, a facet the expression
-	 * puts into them is refused with {@link ReferencePartitionReindexRequiredException}.
-	 *
-	 * @param globalIndex               the global entity index (must be a global-scoped index)
-	 * @param executor                  the mutation executor; provides references storage and schema access
-	 * @param entityPrimaryKey          the primary key of the entity owning the references
-	 * @param triggerRelevancePredicate predicate that returns `true` when a trigger depends on the changed data
+	 * @param globalIndex global index of the owner's scope
+	 * @param executor provides reference storage and schema access
+	 * @param entityPrimaryKey primary key of the owner
+	 * @param triggerRelevancePredicate selects triggers that depend on the changed data
 	 */
 	static void reEvaluateFacetExpressionsInAllIndexes(
 		@Nonnull EntityIndex globalIndex,
@@ -1925,9 +2062,46 @@ public interface ReferenceIndexMutator {
 		int entityPrimaryKey,
 		@Nonnull Predicate<FacetExpressionTrigger> triggerRelevancePredicate
 	) {
+		reEvaluateFacetExpressionsInAllIndexes(
+			globalIndex, executor, entityPrimaryKey, triggerRelevancePredicate, false
+		);
+	}
+
+	/**
+	 * Re-evaluates facet expressions for all references of the owning entity on **both** the
+	 * {@link EntityIndex global index} and all applicable {@link ReducedEntityIndex} instances. Used from
+	 * all deferred facet re-evaluation call sites to keep both index levels consistent.
+	 *
+	 * For a relevant trigger, evaluates the stored rows and updates the global index before the owner's reduced
+	 * indexes for each target it processes. Duplicate rows to the same target contribute their qualifying groups
+	 * together.
+	 * A reduced index configured for partitioning holds all the owner's facets, as populated by
+	 * {@link #indexAllFacets}. An incoming conditional facet whose expression needs its stored row is
+	 * skipped during insertion. The deferred pass is the only writer on that path, so it must reach
+	 * the reduced indexes of the owner's other references as well.
+	 *
+	 * A partition the owner belongs to through a reference that was indexed for filtering only when the owner
+	 * entered it may still be a registry row after the reference is configured for partitioning. The pass skips that
+	 * row for withdrawals or when no facet qualifies. Otherwise it throws
+	 * {@link ReferencePartitionReindexRequiredException}.
+	 *
+	 * @param globalIndex               the global entity index (must be a global-scoped index)
+	 * @param executor                  the mutation executor; provides references storage and schema access
+	 * @param entityPrimaryKey          the primary key of the entity owning the references
+	 * @param triggerRelevancePredicate predicate that returns `true` when a trigger depends on the changed data
+	 * @param withdrawing               whether a row withdrawal queued this pass, so registry rows are skipped
+	 */
+	static void reEvaluateFacetExpressionsInAllIndexes(
+		@Nonnull EntityIndex globalIndex,
+		@Nonnull EntityIndexLocalMutationExecutor executor,
+		int entityPrimaryKey,
+		@Nonnull Predicate<FacetExpressionTrigger> triggerRelevancePredicate,
+		boolean withdrawing
+	) {
 		final Scope scope = globalIndex.getIndexKey().scope();
 		final ReferencesStoragePart referencesStoragePart = executor.getReferencesStoragePart();
 
+		ReferenceKey lastDuplicateTarget = null;
 		ReferenceSchemaContract cachedSchema = null;
 		FacetExpressionTrigger cachedTrigger = null;
 		boolean cachedTriggerResolved = false;
@@ -1957,22 +2131,38 @@ public interface ReferenceIndexMutator {
 			if (cachedTrigger == null || !triggerRelevancePredicate.test(cachedTrigger)) {
 				continue;
 			}
-			final boolean nowFaceted = cachedTrigger.evaluate(
-				entityPrimaryKey, referenceKey, executor.getContainerAccessor(), executor.getSchemaResolver(),
-				scope
-			);
-			final Integer groupId = reference.getGroup()
-				.filter(Droppable::exists)
-				.map(GroupEntityReference::getPrimaryKey)
-				.orElse(null);
+			final Set<Integer> groups;
+			final boolean nowFaceted;
+			final Integer groupId;
+			if (cachedSchema.getCardinality().allowsDuplicates()) {
+				if (referenceKey.equalsInGeneral(lastDuplicateTarget)) {
+					continue;
+				}
+				lastDuplicateTarget = referenceKey;
+				final FacetExpressionTrigger trigger = cachedTrigger;
+				groups = collectFacetGroups(executor, referenceKey, sibling -> trigger.evaluate(
+					entityPrimaryKey, sibling.getReferenceKey(), executor.getContainerAccessor(),
+					executor.getSchemaResolver(), scope
+				));
+				nowFaceted = !groups.isEmpty();
+				groupId = null;
+				reconcileFacetGroups(globalIndex, cachedSchema, referenceKey, entityPrimaryKey, groups, groups);
+			} else {
+				groups = null;
+				nowFaceted = cachedTrigger.evaluate(
+					entityPrimaryKey, referenceKey, executor.getContainerAccessor(), executor.getSchemaResolver(),
+					scope
+				);
+				groupId = reference.getGroup()
+					.filter(Droppable::exists)
+					.map(GroupEntityReference::getPrimaryKey)
+					.orElse(null);
+				applyFacetDecisionMatrix(
+					globalIndex, cachedSchema, referenceKey, groupId, entityPrimaryKey, nowFaceted
+				);
+			}
 
-			// apply to global index
-			applyFacetDecisionMatrix(
-				globalIndex, cachedSchema, referenceKey, groupId, entityPrimaryKey, nowFaceted
-			);
-
-			// apply to every reduced index the owner is a member of - see the class-level note above on
-			// why this is not restricted to the mutated reference's own partitions
+			// Include every partition to pick up conditional facets skipped at insertion, as described above.
 			if (ownerReducedIndexes == null) {
 				// memoized on the executor for the whole deferred phase - every action queued for this
 				// entity resolves the same set, and re-walking the references per action is quadratic
@@ -1983,13 +2173,21 @@ public interface ReferenceIndexMutator {
 			for (int i = 0; i < ownerReducedIndexes.size(); i++) {
 				final OwnerReducedIndex ownerIndex = ownerReducedIndexes.get(i);
 				switch (ownerIndex.index()) {
-					case EntityIndex index -> applyFacetDecisionMatrix(
-						index, ownerIndex.indexSchema(), referenceKey, groupId, entityPrimaryKey, nowFaceted
-					);
+					case EntityIndex index -> {
+						if (groups == null) {
+							applyFacetDecisionMatrix(
+								index, ownerIndex.indexSchema(), referenceKey, groupId, entityPrimaryKey, nowFaceted
+							);
+						} else {
+							reconcileFacetGroups(
+								index, ownerIndex.indexSchema(), referenceKey, entityPrimaryKey, groups, groups
+							);
+						}
+					}
 					// a row of the former indexing holds no facet - a facet leaving it or staying out of it leaves it
 					// as it is, a facet entering it has no place there
 					case VirtualReferencePartition row -> {
-						if (nowFaceted) {
+						if (nowFaceted && !withdrawing) {
 							throw new ReferencePartitionReindexRequiredException(
 								executor.getEntityType(), row.getRepresentativeReferenceKey().referenceName(),
 								row.getIndexKey().scope()
@@ -2293,12 +2491,18 @@ public interface ReferenceIndexMutator {
 	}
 
 	/**
-	 * Removes the facet entry for the given entity from `index`. The existing group assignment is read from the
-	 * persisted {@link ReferencesStoragePart} so the removal can use the correct (current) group primary key.
+	 * For a reference without duplicates, removes the facet entry for the given entity from `index`. It reads the
+	 * group from {@link ReferencesStoragePart} so the removal uses the current group primary key.
 	 *
 	 * This method is a no-op when the reference schema does not mark the reference as faceted in the index's scope,
 	 * or when the target index is an {@link AbstractReducedEntityIndex} for a different reference schema that is not
 	 * configured for {@link ReferenceIndexType#FOR_FILTERING_AND_PARTITIONING}.
+	 *
+	 * Cross-reference propagation can encounter a stale stored group if direct processing moved the facet.
+	 * {@link #removeFacetInIndexInternal} checks membership in that group before removing it.
+	 *
+	 * For a reference that allows duplicates, it only removes groups with no live sibling.
+	 * If the owner and a sibling remain, the global removal defers conditional re-evaluation until after the write.
 	 *
 	 * @param index              the target entity index (global or reduced)
 	 * @param referenceSchema    the schema of the reference; used to check faceting and schema name resolution
@@ -2314,10 +2518,13 @@ public interface ReferenceIndexMutator {
 		@Nonnull EntityIndexLocalMutationExecutor executor
 	) {
 		final Scope scope = index.getIndexKey().scope();
-		if (
-			shouldIndexFacetToTargetIndex(index, referenceSchema, scope, executor) &&
-				isFaceted(referenceKey, referenceSchema, scope, executor)
-		) {
+		final ReferenceSchemaContract facetSchema =
+			getFacetedSchema(index, referenceSchema, referenceKey, scope, executor);
+		if (facetSchema != null) {
+			if (facetSchema.getCardinality().allowsDuplicates()) {
+				removeDuplicateFacetGroups(index, referenceSchema, referenceKey, entityPrimaryKey, executor, scope);
+				return;
+			}
 			// when expression is defined, only remove if the entity was actually faceted
 			// (expression may have evaluated to false at insert time, so no facet was ever added)
 			final FacetExpressionTrigger trigger = executor.getTriggerFor(referenceKey.referenceName(), scope);
@@ -2340,12 +2547,11 @@ public interface ReferenceIndexMutator {
 	}
 
 	/**
-	 * Atomically clears the group assignment of an existing facet entry in `index`. The current group is read from
-	 * the persisted {@link ReferencesStoragePart}, the entry is removed under that group, and then re-added with
-	 * a `null` group (ungrouped).
+	 * For a reference without duplicates, atomically clears the group assignment of an existing facet entry in `index`.
+	 * The entry is removed from its stored group and re-added with a `null` group (ungrouped).
 	 *
-	 * This method validates via {@link Assert#isPremiseValid} that a non-null group is actually present on the
-	 * stored reference — it is a programming error to call this when no group is assigned.
+	 * For an unconditional facet without duplicates, {@link Assert#isPremiseValid} checks that the stored
+	 * reference has a non-null group. A missing group is a programming error.
 	 *
 	 * This method is a no-op when the reference schema does not mark the reference as faceted in the index's scope,
 	 * or when the target index is an {@link AbstractReducedEntityIndex} for a reference not configured for
@@ -2356,12 +2562,14 @@ public interface ReferenceIndexMutator {
 	 * group is stale and the facet does not exist in the old group bucket. The method handles this
 	 * gracefully by checking facet presence before removal via {@link #isFacetPresentInGroup}.
 	 *
+	 * For a reference that allows duplicates, it preserves groups supported by live siblings.
+	 *
 	 * @param entityPrimaryKey the primary key of the entity owning the reference
 	 * @param index            the target entity index (global or reduced)
 	 * @param referenceSchema  the schema of the reference; used to check faceting
 	 * @param referenceKey     identifies the specific referenced entity
 	 * @param executor         the mutation executor; used for reading the existing reference and schema access
-	 * @throws GenericEvitaInternalError if the stored reference has no non-dropped group assigned
+	 * @throws GenericEvitaInternalError if an unconditional facet without duplicates has no active stored group
 	 */
 	static void removeFacetGroupInIndex(
 		int entityPrimaryKey,
@@ -2371,10 +2579,13 @@ public interface ReferenceIndexMutator {
 		@Nonnull EntityIndexLocalMutationExecutor executor
 	) {
 		final Scope scope = index.getIndexKey().scope();
-		if (
-			shouldIndexFacetToTargetIndex(index, referenceSchema, scope, executor) &&
-				isFaceted(referenceKey, referenceSchema, scope, executor)
-		) {
+		final ReferenceSchemaContract facetSchema =
+			getFacetedSchema(index, referenceSchema, referenceKey, scope, executor);
+		if (facetSchema != null) {
+			if (facetSchema.getCardinality().allowsDuplicates()) {
+				upsertDuplicateFacetGroup(index, referenceSchema, referenceKey, null, entityPrimaryKey, executor);
+				return;
+			}
 			// evaluate facet expression if one exists — apply decision matrix for group removal
 			final FacetExpressionTrigger trigger = executor.getTriggerFor(referenceKey.referenceName(), scope);
 			if (trigger != null) {
@@ -2849,30 +3060,6 @@ public interface ReferenceIndexMutator {
 		} else {
 			return true;
 		}
-	}
-
-	/**
-	 * Returns `true` if the reference identified by `referenceKey` is configured as faceted in the given scope.
-	 *
-	 * The `referenceSchema` parameter is an optimization hint: if its name matches the reference key's reference name,
-	 * it is used directly; otherwise the correct schema is retrieved from the entity schema via the executor.
-	 *
-	 * @param referenceKey    identifies the specific reference to evaluate
-	 * @param referenceSchema the schema for the reference being mutated (used as a schema look-up hint)
-	 * @param scope           the scope in which the faceted status is evaluated
-	 * @param executor        the mutation executor used to retrieve the correct schema when the hint does not match
-	 * @return `true` if the reference is configured as faceted (`isFacetedInScope`) in the given scope
-	 */
-	private static boolean isFaceted(
-		@Nonnull ReferenceKey referenceKey,
-		@Nonnull ReferenceSchemaContract referenceSchema,
-		@Nonnull Scope scope,
-		@Nonnull EntityIndexLocalMutationExecutor executor
-	) {
-		final ReferenceSchemaContract referenceSchemaToUse = getReferenceSchemaFor(
-			referenceKey, referenceSchema, executor
-		);
-		return referenceSchemaToUse.isFacetedInScope(scope);
 	}
 
 	/**
@@ -3575,9 +3762,7 @@ public interface ReferenceIndexMutator {
 	}
 
 	/**
-	 * Removes all previously indexed data for the owning entity from the given reduced entity index. Called when an
-	 * entity's primary key is removed from the reduced index for the last time — i.e. the last reference to this
-	 * particular referenced entity has been deleted from the owning entity.
+	 * Removes data for a reference leaving a reduced index, including shared entity data if the owner leaves too.
 	 *
 	 * This is the symmetric counterpart of {@link #indexAllExistingData} and follows the same ordering in reverse:
 	 * facets, locales, prices, entity-level and reference-level attributes, and sortable attribute compounds.
@@ -3589,6 +3774,7 @@ public interface ReferenceIndexMutator {
 	 * @param referenceKey                the actual reference key identifying the referenced entity (used instead of the
 	 *                                    index discriminator, which may contain the group PK for group-level indexes)
 	 * @param entityPrimaryKey            the primary key of the owning entity being de-indexed from the reduced index
+	 * @param entityFullyRemovedFromTargetIndex whether the owner leaves this index with the reference
 	 * @param existingDataSupplierFactory factory supplying the entity's current attributes, prices and references
 	 */
 	private static void removeAllExistingData(
@@ -3603,10 +3789,11 @@ public interface ReferenceIndexMutator {
 	) {
 		final String entityType = entitySchema.getName();
 
-		// per-reference fanout: facets are removed using the (referenceKey, entityPrimaryKey) tuple
-		// and `removeAllFacets` already filters via `wasFaceted` so duplicate calls from sibling
-		// references resolving to the same group reduced index are idempotent
-		removeAllFacets(executor, referenceSchema, targetIndex, entityPrimaryKey);
+		// For duplicate-capable references, keep the owner's facets while another row keeps it in this index.
+		if (entityFullyRemovedFromTargetIndex || !referenceSchema.getCardinality().allowsDuplicates()) {
+			// removeAllFacets skips absent memberships, so repeated removals from the same index are safe.
+			removeAllFacets(executor, referenceSchema, targetIndex, entityPrimaryKey);
+		}
 
 		// per-reference fanout: reference attributes and reference-attribute sortable compounds are
 		// keyed by this reference's primary key — each reference owns its own keys, so every
@@ -3742,7 +3929,7 @@ public interface ReferenceIndexMutator {
 	}
 
 	/**
-	 * Removes a facet associated with a given entity in the provided index.
+	 * Removes the facet membership in the stored row's group if present.
 	 *
 	 * During cross-reference propagation, the facet may have already been moved to a different group by
 	 * direct processing (e.g. via {@link #referenceInsertPerComponent}). In that case, the storage-derived
@@ -3754,7 +3941,7 @@ public interface ReferenceIndexMutator {
 	 * @param entityPrimaryKey   the primary key of the entity whose facet is to be removed
 	 * @param existingReference  the existing reference containing the facet key and optional group information
 	 */
-	private static void removeFacetInIndexInternal(
+	static void removeFacetInIndexInternal(
 		@Nonnull EntityIndex index,
 		@Nonnull ReferenceSchemaContract referenceSchema,
 		int entityPrimaryKey,

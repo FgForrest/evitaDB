@@ -1,11 +1,12 @@
 ---
 title: Představujeme evitaLab Desktop
 perex: Náš webový GUI klient evitaLab se ukázal jako nenahraditelný nástroj při práci s evitaDB. Jedinou zásadní věcí, která nám při každodenním používání chyběla, byl snadný způsob připojení k různým serverům evitaDB. Proto jsme od samého začátku chtěli desktopovou verzi, která by se mohla z jednoho místa připojit k jakémukoli serveru evitaDB.
+category: evitalab
 date: '06.05.2025'
 author: Lukáš Hornych
 motive: ../en/assets/images/18-introducing-evitalab-desktop.png
 proofreading: done
-commit: '26d4ca24dc3f1b92de8af4fb8bb779f7ccd5ef32'
+commit: '5d364c31e78116ab2c31b2767329016e6aff8045'
 ---
 A nyní s potěšením oznamujeme [evitaLab Desktop](https://github.com/FgForrest/evitalab-desktop). Můžete si jej
 [stáhnout](https://github.com/FgForrest/evitalab-desktop/?tab=readme-ov-file#download) pro všechny hlavní platformy

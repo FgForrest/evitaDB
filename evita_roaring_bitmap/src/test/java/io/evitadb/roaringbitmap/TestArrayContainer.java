@@ -1196,4 +1196,14 @@ public class TestArrayContainer {
 	private static int lower16Bits(final int x) {
 		return ((char) x) & 0xFFFF;
 	}
+
+	@Test
+	@DisplayName("a small array completing an oversized one yields the full run container")
+	public void orFullToRunContainerWithSmallArray() {
+		ArrayContainer almostFull = new ArrayContainer(0, (1 << 16) - 1);
+		ArrayContainer lastValue = new ArrayContainer((1 << 16) - 1, 1 << 16);
+		Container result = almostFull.or(lastValue);
+		assertEquals(1 << 16, result.getCardinality());
+		assertTrue(result instanceof RunContainer);
+	}
 }

@@ -461,7 +461,20 @@ class EvitaDataFetcherExceptionHandlerTest implements EvitaTestSupport {
 
 		final Logger logger = (Logger) LoggerFactory.getLogger(EvitaDataFetcherExceptionHandler.class);
 		final Level previousLevel = logger.getLevel();
-		final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		final Thread executionThread = Thread.currentThread();
+		final ListAppender<ILoggingEvent> appender = new ListAppender<>() {
+			/**
+			 * Captures logs from this execution: the fetcher throws or returns an already failed future.
+			 *
+			 * @param event the event emitted by the shared GraphQL handler logger
+			 */
+			@Override
+			protected void append(@Nonnull ILoggingEvent event) {
+				if (Thread.currentThread() == executionThread) {
+					super.append(event);
+				}
+			}
+		};
 		final GraphQLError error;
 		appender.start();
 		logger.setLevel(Level.DEBUG);

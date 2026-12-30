@@ -3,6 +3,7 @@ title: Validating examples in documentation using JUnit 5 and JShell
 perex: |
   The documentation on evitaDB site is getting bigger and bigger. The more examples we add, the more we're afraid they
   will become obsolete or broken. How do we tame this beast of hundreds of examples?
+category: tooling
 date: '21.5.2023'
 author: 'Jan Novotný'
 motive: assets/images/06-document-examples-testing.png
@@ -31,7 +32,7 @@ So let's dive in.
 
 <Note type="info">
 The complete working code is available in our repository in class 
-<SourceClass>evita_functional_tests/src/test/java/io/evitadb/documentation/UserDocumentationTest.java</SourceClass>.
+<SourceClass>evita_test/evita_documentation_tests/src/test/java/io/evitadb/documentation/UserDocumentationTest.java</SourceClass>.
 </Note>
 
 <Note type="question">
@@ -134,7 +135,7 @@ source code examples much faster and easier.
 
 Next, we initialize the classpath for the JShell instance by copying the full classpath of the JVM that the JUnit test 
 suite runs in, and finally we initialize all the imports that our Java examples need using this file:
-<SourceClass>evita_test/evita_functional_tests/src/test/resources/META-INF/documentation/imports.java</SourceClass>. 
+<SourceClass>evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/imports.java</SourceClass>.
 For initializing imports, we use the same logic as for executing the source code itself.
 
 ### Source code preparation and execution

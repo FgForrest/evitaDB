@@ -23,6 +23,7 @@
 
 package io.evitadb.externalApi.rest.io.webSocket;
 
+import ch.qos.logback.classic.Level;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.evitadb.api.configuration.ChangeDataCaptureOptions;
@@ -61,6 +62,7 @@ import org.reactivestreams.Publisher;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -328,9 +330,13 @@ class RestWebSocketHandlerTest extends AbstractTransportWsHandlerTest {
 				assertFalse(message.contains("io.evitadb."), message);
 				assertFalse(message.contains("java."), message);
 				assertFalse(message.contains("UNKNOWN"), message);
-				assertTrue(events.warningsAndErrors().isEmpty(), () -> events.warningsAndErrors().toString());
-				assertEquals(1, events.failures().size());
-				assertInstanceOf(RestInvalidArgumentException.class, events.failures().getFirst());
+				// other test classes use the same logger at the same time, so only the failure of this request counts
+				final List<Throwable> failures = events.failures().stream()
+					.filter(it -> it instanceof RestInvalidArgumentException failure &&
+						message.equals(failure.getPublicMessage()))
+					.toList();
+				assertEquals(1, failures.size(), () -> "Expected the failure once, got " + events.failures());
+				assertEquals(List.of(Level.DEBUG), events.levelsFor(failures.getFirst()));
 			}
 		}
 	}

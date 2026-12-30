@@ -31,6 +31,7 @@ import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.observability.trace.RepresentsMutation;
 import io.evitadb.api.observability.trace.RepresentsQuery;
 import io.evitadb.api.observability.trace.Traced;
+import io.evitadb.api.proxy.EditorWriteOutcome;
 import io.evitadb.api.proxy.ProxyFactory;
 import io.evitadb.api.proxy.SealedEntityProxy;
 import io.evitadb.api.proxy.SealedEntityProxy.Propagation;
@@ -122,6 +123,7 @@ import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
@@ -220,6 +222,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * Object that tracks commit progress of the transaction.
 	 */
 	@Nonnull private final CommitProgressRecord commitProgress;
+
+	/**
+	 * Shared by all editors in a write transaction. Warm-up writes cannot roll back.
+	 */
+	@Nullable private final EditorWriteOutcome editorWriteOutcome;
 	/**
 	 * This future is created when closing sequence is initiated and is completed when the {@link #closedFuture} is
 	 * finally created.
@@ -242,6 +249,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * termination callback runs - see {@link #isActive()}.
 	 */
 	private volatile CompletionStage<CommitVersions> closedFuture;
+	/** Thread closing this session's returned streams through the close sequence. */
+	@Nullable private volatile Thread streamCloseOwner;
 	/**
 	 * What the logic `Evita#updateCatalogAsync` ran in this session of a warming-up catalog threw, once it has. From
 	 * then on every completion of the warm-up close ends {@link #commitProgress} with it rather than with the outcome
@@ -270,11 +279,14 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 */
 	private int nestLevel;
 	/**
-	 * Contains a number of streams that were returned by the {@link #getMutationsHistory(ChangeCatalogCaptureRequest)},
-	 * {@link #getRecordings(TrafficRecordingCaptureRequest)}, {@link #getRecordingsReversed(TrafficRecordingCaptureRequest)}
-	 * to check whether they have been closed at the end of the session.
+	 * Streams returned by {@link #getMutationsHistoryForward(ChangeCatalogCaptureRequest)},
+	 * {@link #getMutationsHistoryReversed(ChangeCatalogCaptureRequest)},
+	 * {@link #getRecordings(TrafficRecordingCaptureRequest)} and
+	 * {@link #getRecordingsReversed(TrafficRecordingCaptureRequest)} that are still open.
+	 * {@link #closeInternal(CommitBehavior)} closes them, {@link #goLiveAndCloseWithProgress(IntConsumer)} does not.
+	 * Read-only sessions permit parallel reads, and yet another thread can close the session.
 	 */
-	private Set<WeakReference<Stream<?>>> returnedStreams;
+	private final Set<WeakReference<Stream<?>>> returnedStreams = ConcurrentHashMap.newKeySet();
 
 	/**
 	 * Method creates implicit filtering constraint that contains price filtering constraints for price in case
@@ -396,7 +408,14 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		this.terminationCallback = terminationCallback;
 		this.commitProgress = new CommitProgressRecord(
 			(commitVersions, throwable) -> executeTerminationSteps(throwable, catalog)
-		);
+		) {
+			@Override
+			public void completeExceptionally(@Nonnull Throwable exception) {
+				// the client may react to the failure at once, so the editors must know about it first
+				discardEditorWrites();
+				super.completeExceptionally(exception);
+			}
+		};
 		this.catalogConsumerControl = catalogConsumerControl;
 		// when the transaction is controlled by an external client (e.g. the gRPC driver), pin the base nesting level
 		// to 1 so that every individual operation runs as a nested call — a recoverable per-operation failure is then
@@ -406,7 +425,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			this.nestLevel = 1;
 		}
 		if (catalog.supportsTransaction() && sessionTraits.isReadWrite()) {
+			this.editorWriteOutcome = new EditorWriteOutcome();
 			this.transactionAccessor.set(createAndInitTransaction());
+		} else {
+			this.editorWriteOutcome = null;
 		}
 		catalog.getTrafficRecordingEngine()
 			.createSession(this.id, catalog.getVersion(), this.created);
@@ -542,6 +564,19 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				quiescedRegistry.ifPresent(SessionRegistry::resumeOperations);
 				throw ex;
 			}
+		}
+	}
+
+	/**
+	 * Closes the session and waits for its commit milestone. Only a call made on the thread that is currently closing
+	 * the returned streams - that is, from a returned stream's close handler run by the session's own close - returns
+	 * at once, so the outer close can finish closing the streams and settle the progress. A call from any other
+	 * thread, including a handler run elsewhere, waits as usual.
+	 */
+	@Override
+	public void close() {
+		if (this.streamCloseOwner != Thread.currentThread()) {
+			EvitaInternalSessionContract.super.close();
 		}
 	}
 
@@ -894,12 +929,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		return executeInTransactionIfPossible(
 			session ->
 				unwrapCompletionException(
-					() -> {
-						final CatalogContract catalog = this.evita.getCatalogInstanceOrThrowException(
-							this.getCatalogName()
-						);
-						return updateSchemaInternal(catalog, session.getId(), schemaMutation).version();
-					}
+					() -> updateSchemaInternal(session.getId(), schemaMutation).version()
 				)
 		);
 	}
@@ -916,12 +946,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		return executeInTransactionIfPossible(
 			session ->
 				unwrapCompletionException(
-					() -> {
-						final CatalogContract catalog = this.evita.getCatalogInstanceOrThrowException(
-							this.getCatalogName()
-						);
-						return updateSchemaInternal(catalog, session.getId(), schemaMutation);
-					}
+					() -> updateSchemaInternal(session.getId(), schemaMutation)
 				)
 		);
 	}
@@ -943,11 +968,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			session ->
 				unwrapCompletionException(
 					() -> {
-						final CatalogContract catalog = this.evita.getCatalogInstanceOrThrowException(
-							this.getCatalogName()
-						);
-						updateSchemaInternal(catalog, session.getId(), schemaMutation);
-						return catalog.getEntitySchema(schemaMutation.getName())
+						updateSchemaInternal(session.getId(), schemaMutation);
+						return this.catalog.getEntitySchema(schemaMutation.getName())
 							.orElseThrow(() -> new CollectionNotFoundException(schemaMutation.getName()));
 					}
 				)
@@ -963,7 +985,6 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			session -> {
 				if (this.catalog.getCollectionForEntity(entityType).isPresent()) {
 					updateSchemaInternal(
-						this.catalog,
 						session.getId(),
 						new RemoveEntitySchemaMutation(entityType)
 					);
@@ -994,7 +1015,6 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			session -> {
 				if (this.catalog.getCollectionForEntity(entityType).isPresent()) {
 					updateSchemaInternal(
-						this.catalog,
 						session.getId(),
 						new ModifyEntitySchemaNameMutation(entityType, newName, false)
 					);
@@ -1015,7 +1035,6 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			session -> {
 				if (this.catalog.getCollectionForEntity(entityTypeToBeReplacedWith).isPresent()) {
 					updateSchemaInternal(
-						this.catalog,
 						session.getId(),
 						new ModifyEntitySchemaNameMutation(
 							entityTypeToBeReplacedWith,
@@ -1097,7 +1116,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			return sealedEntityProxy.getEntityBuilderWithCallback(Propagation.SHALLOW)
 				.map(entityBuilderWithCallback -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());
-					entityBuilderWithCallback.entityUpserted(entityReference);
+					entityBuilderWithCallback.entityUpserted(entityReference, this.editorWriteOutcome);
 					return entityReference;
 				})
 				.orElseGet(() -> {
@@ -1137,6 +1156,15 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		}
 	}
 
+	/**
+	 * Tells the custom contract editors stored by this session that their changes are lost.
+	 */
+	private void discardEditorWrites() {
+		if (this.editorWriteOutcome != null) {
+			this.editorWriteOutcome.discard();
+		}
+	}
+
 	@Interruptible
 	@Traced
 	@RepresentsMutation
@@ -1149,13 +1177,12 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 					sealedEntityReferenceProxy.getReferencedEntityBuildersWithCallback(Propagation.DEEP)
 						.map(entityBuilderWithCallback -> {
 							final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());
-							entityBuilderWithCallback.entityUpserted(entityReference);
+							entityBuilderWithCallback.entityUpserted(entityReference, this.editorWriteOutcome);
 							return entityReference;
 						}),
-					// and then the reference itself
-					sealedEntityReferenceProxy
-						.getReferenceBuilderIfPresent()
-						.stream()
+					// The group upsert can initialize the reference builder and set the group on it.
+					Stream.of(sealedEntityReferenceProxy)
+						.flatMap(proxy -> proxy.getReferenceBuilderForUpsert().stream())
 						.map(it -> {
 								final EntityClassifier entityClassifier = sealedEntityReferenceProxy.getEntityClassifier();
 								final EntityUpsertMutation entityUpsertMutation = new EntityUpsertMutation(
@@ -1165,7 +1192,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 									it.buildChangeSet().collect(Collectors.toList())
 								);
 								final EntityReferenceContract entityReference = this.upsertEntity(entityUpsertMutation);
-								sealedEntityReferenceProxy.notifyBuilderUpserted(entityReference);
+								sealedEntityReferenceProxy.notifyBuilderUpserted(
+									entityReference, this.editorWriteOutcome
+								);
 								return entityReference;
 							}
 						)
@@ -1175,12 +1204,13 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			return Stream.concat(
 					// we need first to store the referenced entities (deep wise)
 					sealedEntityProxy.getReferencedEntityBuildersWithCallback(Propagation.DEEP),
-					// then the entity itself
-					sealedEntityProxy.getEntityBuilderWithCallback(Propagation.DEEP).stream()
+					// Collect the owner after the descendants link themselves, so group changes reach its mutation.
+					Stream.of(sealedEntityProxy)
+						.flatMap(proxy -> proxy.getEntityBuilderWithCallback(Propagation.DEEP).stream())
 				)
 				.map(entityBuilderWithCallback -> {
 					final EntityReferenceContract entityReference = upsertEntity(entityBuilderWithCallback.builder());
-					entityBuilderWithCallback.entityUpserted(entityReference);
+					entityBuilderWithCallback.entityUpserted(entityReference, this.editorWriteOutcome);
 					return entityReference;
 				})
 				.toList();
@@ -1264,9 +1294,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	public boolean deleteEntity(@Nonnull String entityType, int primaryKey) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
-			// and return result
-			return collection.deleteEntity(this, primaryKey);
+			// there is nothing to delete without a collection, so it must not be created either
+			return this.catalog.getCollectionForEntity(entityType)
+				.map(collection -> collection.deleteEntity(this, primaryKey))
+				.orElse(false);
 		});
 	}
 
@@ -1387,8 +1418,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	public boolean archiveEntity(@Nonnull String entityType, int primaryKey) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
-			return collection.archiveEntity(this, primaryKey);
+			// there is nothing to archive without a collection, so it must not be created either
+			return this.catalog.getCollectionForEntity(entityType)
+				.map(collection -> collection.archiveEntity(this, primaryKey))
+				.orElse(false);
 		});
 	}
 
@@ -1433,8 +1466,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	public boolean restoreEntity(@Nonnull String entityType, int primaryKey) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
-			return collection.restoreEntity(this, primaryKey);
+			// there is nothing to restore without a collection, so it must not be created either
+			return this.catalog.getCollectionForEntity(entityType)
+				.map(collection -> collection.restoreEntity(this, primaryKey))
+				.orElse(false);
 		});
 	}
 
@@ -1515,6 +1550,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	@Nonnull
 	@Override
 	public Stream<ChangeCatalogCapture> getMutationsHistoryForward(@Nonnull ChangeCatalogCaptureRequest criteria) {
+		assertActive();
 		// only the identity is checked - a forward `sinceVersion` past the newest version is documented to yield
 		// an empty stream, unlike a subscription, which refuses it
 		assertSameCatalogIncarnation(criteria);
@@ -1541,6 +1577,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	@Nonnull
 	@Override
 	public Stream<ChangeCatalogCapture> getMutationsHistoryReversed(@Nonnull ChangeCatalogCaptureRequest criteria) {
+		assertActive();
 		assertSameCatalogIncarnation(criteria);
 		final MutationPredicate mutationPredicate =
 			MutationPredicateFactory.createReversedChangeCatalogCapturePredicate(criteria, this.catalog.getCatalogId());
@@ -1968,27 +2005,13 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	private CommitProgress closeInternal(@Nonnull CommitBehavior commitBehavior) {
 		if (this.closedFuture == null && this.closingSequenceFuture.get() == null) {
 			if (this.closingSequenceFuture.compareAndSet(null, new CompletableFuture<>())) {
-				// forcefully close all opened stateful streams
-				if (this.returnedStreams != null) {
-					// take a snapshot because closing a stream unregisters it
-					for (final WeakReference<Stream<?>> weakReference : new ArrayList<>(this.returnedStreams)) {
-						final Stream<?> stream = weakReference.get();
-						if (stream != null) {
-							try {
-								stream.close();
-							} catch (Throwable ex) {
-								// Like CommitProgressRecord#invokeTerminationSequence, log the failure and continue.
-								log.error(
-									"Failed to close a returned stream for session {} in catalog {}.",
-									this.id, this.catalog.getName(), ex
-								);
-							}
-						}
-					}
-				}
+				closeReturnedStreams();
 				// flush changes if we're not in transactional mode
 				final Transaction transaction = this.transactionAccessor.get();
 				this.commitProgress.setTerminationStage(commitBehavior);
+				if (isDryRun()) {
+					discardEditorWrites();
+				}
 
 				if (this.catalog.getCatalogState() == CatalogState.WARMING_UP) {
 					if (transaction != null) {
@@ -2236,6 +2259,32 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
+	 * Closes every returned stream still held by the caller, logging individual failures.
+	 */
+	private void closeReturnedStreams() {
+		this.streamCloseOwner = Thread.currentThread();
+		try {
+			// Closing a stream unregisters it, which iteration over the concurrent set tolerates.
+			for (final WeakReference<Stream<?>> weakReference : this.returnedStreams) {
+				final Stream<?> stream = weakReference.get();
+				if (stream != null) {
+					try {
+						stream.close();
+					} catch (Throwable ex) {
+						// Like CommitProgressRecord#invokeTerminationSequence, log the failure and continue.
+						log.error(
+							"Failed to close a returned stream for session {} in catalog {}.",
+							this.id, this.catalog.getName(), ex
+						);
+					}
+				}
+			}
+		} finally {
+			this.streamCloseOwner = null;
+		}
+	}
+
+	/**
 	 * Claims termination once per session. The first attempt runs the callback and owns all cleanup even if a step
 	 * throws. The first failure propagates and every later one is only logged. A failure passed in by the caller counts
 	 * as the first and stays the caller's to report: it may be an instance shared by all callers, so it is never thrown
@@ -2323,15 +2372,20 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 *
 	 * @param stream the stream to be registered and tracked; must not be null
 	 * @return the same stream passed as input with an added close behavior; never null
+	 * @throws InstanceTerminatedException when the session started closing in the meantime, the stream is closed then
 	 */
 	@Nonnull
 	private <T> Stream<T> registerStreamAndReturnCloseableStream(@Nonnull Stream<T> stream) {
-		if (this.returnedStreams == null) {
-			this.returnedStreams = new HashSet<>(32);
-		}
 		final WeakReference<Stream<?>> theStream = new WeakReference<>(stream);
+		// the handler has to be attached first, a stream already closed by the closing session refuses it
+		final Stream<T> registeredStream = stream.onClose(() -> this.returnedStreams.remove(theStream));
 		this.returnedStreams.add(theStream);
-		return stream.onClose(() -> this.returnedStreams.remove(theStream));
+		if (this.closingSequenceFuture.get() != null) {
+			// the closing thread may have gone through the set before this stream was added
+			registeredStream.close();
+			throw new InstanceTerminatedException("session");
+		}
+		return registeredStream;
 	}
 
 	/**
@@ -2376,28 +2430,27 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Updates the schema of a catalog internally by applying the provided schema mutations.
+	 * Updates the schema of the catalog version this session works with by applying the provided schema mutations.
+	 * Looking the catalog up by its name would return a newer version once another session has committed.
 	 * If a transaction is available, the updates are performed directly. Otherwise, the mutations
 	 * are applied and completed asynchronously.
 	 *
-	 * @param catalog The catalog whose schema is to be updated.
 	 * @param sessionId The unique identifier of the session in which this operation is performed.
 	 * @param schemaMutation The array of schema mutations to be applied to the catalog schema.
 	 * @return The updated sealed catalog schema.
 	 */
 	@Nonnull
 	private SealedCatalogSchema updateSchemaInternal(
-		@Nonnull CatalogContract catalog,
 		@Nonnull UUID sessionId,
 		@Nonnull LocalCatalogSchemaMutation... schemaMutation
 	) {
 		if (Transaction.isTransactionAvailable()) {
-			return catalog.updateSchema(this.evita, sessionId, schemaMutation);
+			return this.catalog.updateSchema(this.evita, sessionId, schemaMutation);
 		} else {
 			unwrapCompletionException(
 				() -> this.evita.applyMutation(
 						new ModifyCatalogSchemaMutation(
-							catalog.getName(),
+							this.catalog.getName(),
 							sessionId,
 							schemaMutation
 						)
@@ -2406,7 +2459,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 					.toCompletableFuture()
 					.join()
 			);
-			return catalog.getSchema();
+			return this.catalog.getSchema();
 		}
 	}
 
@@ -2497,7 +2550,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
+			final EntityCollectionContract collection = this.catalog.getCollectionForEntity(entityType).orElse(null);
+			if (collection == null) {
+				// there is nothing to delete, so the collection must not be created either
+				return empty();
+			}
 			// and return result
 			final Optional<SealedEntity> affectedEntity = collection.deleteEntity(
 				this, new EvitaRequest(
@@ -2533,7 +2590,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
+			final EntityCollectionContract collection = this.catalog.getCollectionForEntity(entityType).orElse(null);
+			if (collection == null) {
+				// there is nothing to delete, so the collection must not be created either
+				return new DeletedHierarchy<>(0, ArrayUtils.EMPTY_INT_ARRAY, null);
+			}
 			isTrue(
 				collection.getSchema().isWithHierarchy(),
 				"Entity type " + entityType + " doesn't represent a hierarchical entity!"
@@ -2580,7 +2641,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
+			final EntityCollectionContract collection = this.catalog.getCollectionForEntity(entityType).orElse(null);
+			if (collection == null) {
+				// there is nothing to archive, so the collection must not be created either
+				return empty();
+			}
 			final Optional<SealedEntity> affectedEntity = collection.archiveEntity(
 				this, new EvitaRequest(
 					Query.query(
@@ -2615,7 +2680,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	) {
 		assertActive();
 		return executeInTransactionIfPossible(session -> {
-			final EntityCollectionContract collection = this.catalog.getOrCreateCollectionForEntity(session, entityType);
+			final EntityCollectionContract collection = this.catalog.getCollectionForEntity(entityType).orElse(null);
+			if (collection == null) {
+				// there is nothing to restore, so the collection must not be created either
+				return empty();
+			}
 			final Optional<SealedEntity> affectedEntity = collection.restoreEntity(
 				this, new EvitaRequest(
 					Query.query(

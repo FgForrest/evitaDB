@@ -442,8 +442,7 @@ class ExportS3ServiceHelpersTest {
 	}
 
 	/**
-	 * Runs a scenario with a five-second S3 request and socket read timeout, ample for loopback requests the scenario
-	 * does not hold.
+	 * Runs a scenario in which the test chooses when each periodic task runs.
 	 *
 	 * @param workDirectory the temporary directory used by file management
 	 * @param inlineMetadata whether list pages include MinIO user metadata
@@ -453,29 +452,13 @@ class ExportS3ServiceHelpersTest {
 	private static void runReconciliationScenario(
 		@Nonnull Path workDirectory, boolean inlineMetadata, @Nonnull ReconciliationScenario scenario
 	) throws Exception {
-		runReconciliationScenario(workDirectory, inlineMetadata, SECONDS.toMillis(5), scenario);
-	}
-
-	/**
-	 * Runs a scenario in which the test chooses when each periodic task runs.
-	 *
-	 * @param workDirectory the temporary directory used by file management
-	 * @param inlineMetadata whether list pages include MinIO user metadata
-	 * @param timeoutMillis the S3 request and socket read timeout
-	 * @param scenario the steps that drive the service and endpoint
-	 * @throws Exception if the endpoint or scenario fails
-	 */
-	private static void runReconciliationScenario(
-		@Nonnull Path workDirectory, boolean inlineMetadata, long timeoutMillis,
-		@Nonnull ReconciliationScenario scenario
-	) throws Exception {
 		try (
 			final ReconciliationFixture s3 = new ReconciliationFixture(inlineMetadata);
 			final Scheduler scheduler = new Scheduler(s3.plans);
 			final FileManagementService fileManagementService = new FileManagementService(
 				StorageOptions.builder().workDirectory(workDirectory).build()
 			);
-			final ExportS3Service service = s3.openService(scheduler, fileManagementService, timeoutMillis)
+			final ExportS3Service service = s3.openService(scheduler, fileManagementService)
 		) {
 			s3.assertServiceTasksPlanned();
 			scenario.run(service, s3);
@@ -527,6 +510,11 @@ class ExportS3ServiceHelpersTest {
 		private static final String BUCKET_PATH = "/" + BUCKET;
 		/** ETag sent with the fixture's successful PUT response. */
 		private static final String PUT_ETAG = "uploaded";
+		/**
+		 * Request and socket read timeout of the service. No scenario waits for it to expire, so it only has to outlast
+		 * a response held by a test and a stall of a busy machine.
+		 */
+		private static final long REQUEST_TIMEOUT_MILLIS = SECONDS.toMillis(60);
 		/** Reconciliation is the second task the constructor plans, after purge. */
 		private static final int RECONCILIATION_PLAN = 1;
 		/** Planned tasks are run explicitly by the scenario. */
@@ -586,12 +574,11 @@ class ExportS3ServiceHelpersTest {
 		 *
 		 * @param scheduler the scheduler backed by this fixture's plan recorder
 		 * @param fileManagement the staging directory manager for local uploads
-		 * @param timeoutMillis the request timeout, including time the test may hold a response
 		 * @return the service whose lifetime the caller manages
 		 */
 		@Nonnull
 		private ExportS3Service openService(
-			@Nonnull Scheduler scheduler, @Nonnull FileManagementService fileManagement, long timeoutMillis
+			@Nonnull Scheduler scheduler, @Nonnull FileManagementService fileManagement
 		) {
 			return new ExportS3Service(
 				S3ExportOptions.builder()
@@ -600,7 +587,7 @@ class ExportS3ServiceHelpersTest {
 					.secretKey("example-secret-key")
 					.bucket(BUCKET)
 					.region("us-east-1")
-					.requestTimeoutInMillis(timeoutMillis)
+					.requestTimeoutInMillis(REQUEST_TIMEOUT_MILLIS)
 					.build(),
 				scheduler, fileManagement
 			);
@@ -1014,7 +1001,7 @@ class ExportS3ServiceHelpersTest {
 					StorageOptions.builder().workDirectory(workDirectory).build()
 				)
 			) {
-				try (final ExportS3Service service = s3.openService(scheduler, fileManagement, SECONDS.toMillis(5))) {
+				try (final ExportS3Service service = s3.openService(scheduler, fileManagement)) {
 					s3.assertServiceTasksPlanned();
 					s3.reconcile();
 					service.awaitInitialization();
@@ -1583,7 +1570,7 @@ class ExportS3ServiceHelpersTest {
 		) throws Exception {
 			final OffsetDateTime now = OffsetDateTime.now();
 			final ListedExport marker = new ListedExport(UUID.randomUUID(), now.minusMinutes(1));
-			runReconciliationScenario(workDirectory, inlineMetadata, SECONDS.toMillis(15), (service, s3) -> {
+			runReconciliationScenario(workDirectory, inlineMetadata, (service, s3) -> {
 				s3.reconcile();
 				final ExportFileHandle handle = service.storeFile("local.txt", null, "text/plain", null);
 				final ListedExport stale = new ListedExport(
@@ -1636,7 +1623,7 @@ class ExportS3ServiceHelpersTest {
 			@TempDir @Nonnull Path workDirectory
 		) throws Exception {
 			final OffsetDateTime now = OffsetDateTime.now();
-			runReconciliationScenario(workDirectory, true, SECONDS.toMillis(15), (service, s3) -> {
+			runReconciliationScenario(workDirectory, true, (service, s3) -> {
 				s3.reconcile();
 				final ExportFileHandle handle = service.storeFile("local.txt", null, "text/plain", null);
 				final ListedExport inFlight = new ListedExport(
@@ -1732,7 +1719,7 @@ class ExportS3ServiceHelpersTest {
 			final OffsetDateTime now = OffsetDateTime.now();
 			final ListedExport removed = new ListedExport(UUID.randomUUID(), now.minusHours(1));
 			final ListedExport added = new ListedExport(UUID.randomUUID(), now);
-			runReconciliationScenario(workDirectory, inlineMetadata, SECONDS.toMillis(15), (service, s3) -> {
+			runReconciliationScenario(workDirectory, inlineMetadata, (service, s3) -> {
 				s3.setBucket(removed);
 				s3.reconcile();
 				final CountDownLatch deleteRequested = new CountDownLatch(1);
@@ -1766,7 +1753,7 @@ class ExportS3ServiceHelpersTest {
 		void shouldKeepExportDeletedWhenUploadCompletesLate(@TempDir @Nonnull Path workDirectory) throws Exception {
 			final OffsetDateTime now = OffsetDateTime.now();
 			final ListedExport marker = new ListedExport(UUID.randomUUID(), now);
-			runReconciliationScenario(workDirectory, false, SECONDS.toMillis(15), (service, s3) -> {
+			runReconciliationScenario(workDirectory, false, (service, s3) -> {
 				s3.reconcile();
 				final ExportFileHandle handle = service.storeFile("local.txt", null, "text/plain", null);
 				final ListedExport inFlight = new ListedExport(
@@ -1822,7 +1809,7 @@ class ExportS3ServiceHelpersTest {
 					StorageOptions.builder().workDirectory(workDirectory).build()
 				)
 			) {
-				try (final ExportS3Service service = s3.openService(scheduler, fileManagement, SECONDS.toMillis(15))) {
+				try (final ExportS3Service service = s3.openService(scheduler, fileManagement)) {
 					s3.assertServiceTasksPlanned();
 					s3.setBucket(expired);
 					s3.reconcile();
@@ -1891,7 +1878,7 @@ class ExportS3ServiceHelpersTest {
 					StorageOptions.builder().workDirectory(workDirectory).build()
 				)
 			) {
-				try (final ExportS3Service service = s3.openService(scheduler, fileManagement, SECONDS.toMillis(15))) {
+				try (final ExportS3Service service = s3.openService(scheduler, fileManagement)) {
 					s3.assertServiceTasksPlanned();
 					s3.setBucket(expired);
 					s3.reconcile();

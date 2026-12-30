@@ -9,7 +9,6 @@ import java.util.Arrays;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pins the protocol a lazily-built container speaks, which the kernel rewiring of the dense container
@@ -104,29 +103,31 @@ public class LazyCardinalityProtocolTest {
 	}
 
 	@Test
-	@DisplayName("a work-shy buffer wider than one container has never been usable")
-	void shouldNotSupportAWorkShyBufferWiderThanOneContainer() {
-		// `and(long[], ...)` validates only the lower bound and its `@param` says "at least 1024 longs", but a
-		// wider buffer is wrapped by a BitmapContainer without being copied, and every operator that meets it
-		// indexes the other operand over the receiver's whole word count. The first one to do so is the lazy
-		// branch of `iand`, which is upstream code none of the kernel work touched - so the width was never
-		// supported, and the in-place union and symmetric difference losing their `Math.min` clamp took away a
-		// defence that nothing could reach. The frame is asserted, not just the throwable, because that is the
-		// whole point: the failure is older than the kernels
+	@DisplayName("a work-shy AND through a wider buffer computes the same intersection")
+	void shouldIntersectWhenTheWorkShyBufferIsWiderThanOneContainer() {
+		// a wider buffer holds the shared keys only; the containers are intersected in a workspace of exactly
+		// 1,024 words, so the spare word (dirty here on purpose) is never read as values
 		final PersistentRoaringBitmap[] inputs = buildInputs();
+		final long[] buffer = new long[1025];
+		buffer[1024] = -1L;
 
-		final IndexOutOfBoundsException failure = assertThrows(
-			IndexOutOfBoundsException.class,
-			() -> FastAggregation.and(new long[1025], inputs)
-		);
+		final PersistentRoaringBitmap result = FastAggregation.and(buffer, inputs);
 
-		assertTrue(
-			Arrays.stream(failure.getStackTrace())
-				.anyMatch(frame -> BitmapContainer.class.getName().equals(frame.getClassName())
-					&& "iand".equals(frame.getMethodName())),
-			() -> "expected the pre-existing lazy intersection to be what rejects the width, got "
-				+ Arrays.toString(failure.getStackTrace())
+		assertEquals(expectedResult(), result);
+		assertInstanceOf(
+			ArrayContainer.class,
+			result.highLowContainer.getContainerAtIndex(0),
+			"the lazy protocol must survive the separate workspace as well"
 		);
+	}
+
+	@Test
+	@DisplayName("a work-shy AND refuses a buffer shorter than one container")
+	void shouldRefuseAWorkShyBufferShorterThanOneContainer() {
+		final PersistentRoaringBitmap[] inputs = buildInputs();
+		assertThrows(IllegalArgumentException.class, () -> FastAggregation.workShyAnd(new long[1023], inputs));
+		assertThrows(
+			IllegalArgumentException.class, () -> FastAggregation.workAndMemoryShyAnd(new long[1023], inputs));
 	}
 
 	@Test

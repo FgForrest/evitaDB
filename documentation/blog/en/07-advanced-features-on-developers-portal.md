@@ -1,6 +1,7 @@
 ---
 title: Discover the Advanced Features on our Developers Portal
 perex: In my [previous blog post](https://evitadb.io/blog/05-building-documentation-portal), I explained why I chose Next.js and MDX to process Markdown files documenting the core features and functionalities of evitaDB and its advantages. In this article, we will take a closer look at some of the components we use to enhance developers' and users' experience.
+category: tooling
 date: '1.6.2023'
 author: 'Miro Alt'
 motive: assets/images/07-advanced-features-on-developers-portal.jpg

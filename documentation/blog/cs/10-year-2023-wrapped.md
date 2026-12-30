@@ -1,11 +1,12 @@
 ---
 title: Rok 2023 - shrnutí
 perex: Letos se toho hodně událo – a spousta věcí se chystá na příští rok. Pro ty, kteří chtějí sledovat vývoj projektu, jsme připravili souhrn nejdůležitějších událostí roku 2023 a krátký přehled plánů na příští rok.
+category: company
 date: '31.12.2023'
 author: Jan Novotný
 motive: ../en/assets/images/10-year-2023-wrapped.png
 proofreading: done
-commit: '8626cdb39d8a4bb86768e6ed42b3b272fc71bee4'
+commit: '5d364c31e78116ab2c31b2767329016e6aff8045'
 ---
 V roce 2023 se evitaDB posunula z výzkumného projektu na databázi připravenou pro produkční nasazení. Stále nás čeká spousta práce, ale jsme velmi hrdí na to, čeho jsme zatím dosáhli. Podporujeme 5 různých jazyků (Java, C#, GraphQL, REST, gRPC a evitaQL), všechny jazyky a klienti dosáhli plné funkční parity s Java klientem a jsou řádně zdokumentovány a pokryty sadou integračních testů.
 

@@ -1,11 +1,12 @@
 ---
 title: Zjednodušení datových modelů pomocí nativní podpory soft-delete v evitaDB
 perex: Nativní podpora soft-delete v evitaDB zjednodušuje datové modely aplikací, zvyšuje výkon a snižuje složitost tím, že spravuje archivované entity přímo v databázi.
+category: deep-dive
 date: '23.09.2024'
-author: Ing. Jan Novotný
+author: Jan Novotný
 motive: ../en/assets/images/15-soft-delete.png
 proofreading: done
-commit: '98e09c273f7f55c11bd66d04422c9e46d7fe7e67'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 V neustále se vyvíjejícím prostředí e-commerce je potřeba udržovat přístup k zastaralým nebo ukončeným produktům důležitější než kdy dříve. Tyto produkty často slouží jako cenný zdroj technických informací, pro SEO optimalizaci a jako historická data navázaná na objednávky nebo zákaznickou historii. Tradičně však správa takto archivovaných entit přináší další složitost do datového modelu aplikace. Díky nativní podpoře soft mazání v evitaDB však nyní můžeme tento proces zjednodušit, snížit složitost a zlepšit celkový výkon systému.
 
@@ -22,7 +23,7 @@ Pro řešení těchto problémů evitaDB zavádí nativní podporu soft mazání
 
 Vývojáři však mohou definovat vlastní indexační pravidla pro archivované entity, což jim umožňuje optimalizovat spotřebu paměti podle konkrétních potřeb aplikace a zároveň zachovat možnost vyhledávání archivovaných entit podle vybraných atributů nebo vztahů.
 
-Při získávání entit mohou vývojáři použít filtrační omezení [`scope(LIVE, ARCHIVED)`](https://evitadb.io/documentation/query/filtering/behavioral#scope) k určení, zda chtějí do dotazů zahrnout živé entity, archivované entity nebo obojí. Tato flexibilita umožňuje přesnou kontrolu nad získávanými daty bez zvyšování složitosti aplikačního kódu. Filtrování zajišťuje databáze interně, což zaručuje konzistenci a snižuje riziko chyb.
+Při získávání entit mohou vývojáři použít filtrační omezení [`scope(LIVE, ARCHIVED)`](https://evitadb.io/documentation/query/filtering/constant#scope) k určení, zda chtějí do dotazů zahrnout živé entity, archivované entity nebo obojí. Tato flexibilita umožňuje přesnou kontrolu nad získávanými daty bez zvyšování složitosti aplikačního kódu. Filtrování zajišťuje databáze interně, což zaručuje konzistenci a snižuje riziko chyb.
 
 ## Správa unikátních omezení napříč scope
 Jednou z výzev při správě archivovaných entit je správa unikátních omezení. V evitaDB jsou unikátní omezení vynucována v rámci stejného scope. Entita ve scope `ARCHIVED` však může sdílet unikátní hodnotu s entitou ve scope `LIVE` a naopak. Tato vlastnost umožňuje vývojářům znovu použít identifikátory, jako jsou kódy produktů nebo URL, pro nové entity bez konfliktu s archivovanými. Zjednodušuje to správu dat a zajišťuje, že aplikace může nadále používat smysluplné a konzistentní identifikátory.

@@ -107,11 +107,11 @@ final class RunBatchIterator implements ContainerBatchIterator {
 	public void advanceIfNeeded(final char target) {
 		final RunContainer container = Objects.requireNonNull(
 			this.runs, "RunBatchIterator: container released or never wrapped");
-		do {
+		while (this.run < container.numberOfRuns()) {
 			final int runStart = container.getValue(this.run);
 			final int runLength = container.getLength(this.run);
-			if (runStart > target) {
-				this.cursor = 0;
+			if (runStart + this.cursor >= target) {
+				// already at or past the target: never move back
 				break;
 			}
 			final int offset = target - runStart;
@@ -121,7 +121,7 @@ final class RunBatchIterator implements ContainerBatchIterator {
 			}
 			++this.run;
 			this.cursor = 0;
-		} while (this.run != container.numberOfRuns());
+		}
 	}
 
 	/**

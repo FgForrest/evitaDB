@@ -6,7 +6,7 @@ perex: |
   usually products or some kind of "inventory". This functionality is closely related to menu traversal and listing
   the items relevant to the currently viewed category.
 date: '5.5.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---
@@ -54,7 +54,7 @@ hierarchyWithin(
     <dt>filterConstraint:any!</dt>
     <dd>
         a single mandatory filter constraint that identifies **one or more** hierarchy nodes that act as hierarchy roots;
-        multiple constraints must be enclosed in [AND](../logical.md#and) / [OR](../logical.md#or) containers
+        multiple constraints must be enclosed in [AND](logical.md#and) / [OR](logical.md#or) containers
     </dd>
     <dt>filterConstraint:(directRelation|having|excluding|excludingRoot)*</dt>
     <dd>
@@ -175,7 +175,7 @@ hierarchyWithin(
     <dt>filterConstraint:any!</dt>
     <dd>
         a single mandatory filter constraint that identifies **one or more** hierarchy nodes that act as hierarchy roots;
-        multiple constraints must be enclosed in [AND](../logical.md#and) / [OR](../logical.md#or) containers
+        multiple constraints must be enclosed in [AND](logical.md#and) / [OR](logical.md#or) containers
     </dd>
     <dt>filterConstraint:(directRelation|having|excluding|excludingRoot)*</dt>
     <dd>

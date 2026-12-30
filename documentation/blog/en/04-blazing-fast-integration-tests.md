@@ -3,8 +3,9 @@ title: Thousands integrations tests under 30 seconds? Yes, you can.
 perex: |
     A fast test suite is a critical aspect that motivates developers to write more tests and run the suite frequently. 
     The ideal test suite should finish in a matter of seconds or low units of minutes.
+category: tooling
 date: '25.3.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 motive: assets/images/04-blazing-fast-integration-tests.png
 proofreading: 'needed'
 ---
@@ -45,7 +46,7 @@ we use the CPUs almost to their full capacity and the I/O doesn't get in the way
 single thread, they take around 90 seconds to execute.
 
 Enabling parallel tests is a matter of a few lines in 
-<SourceClass>evita_functional_tests/src/test/resources/junit-platform.properties</SourceClass>. 
+<SourceClass>evita_test/evita_functional_tests/src/test/resources/junit-platform.properties</SourceClass>.
 The hard part is implementing the tests in a way that allows them to run in parallel.
 
 ## Principles of fast parallel, integration tests
@@ -112,7 +113,7 @@ running in parallel are still using it.
 Several evitaDB instances can be running at the same time during the tests, and some of them need to open some web APIs
 that are being tested. So logically we need to manage the list of network ports used by each of the evitaDB instances, 
 since only one web server can listen to a single port. This logic is handled by the
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/PortManager.java</SourceClass> class, which maintains the 
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/PortManager.java</SourceClass> class, which maintains the
 list of ports used by each of the test datasets and keeps track of released ones when the dataset is destroyed.
 
 ### No globally shared state

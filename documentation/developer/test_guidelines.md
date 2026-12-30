@@ -86,6 +86,10 @@ against an embedded evitaDB instance provisioned by the test-support infrastruct
 
 ## Running tests
 
+Before a push, run the tests with the tags related to your change. CI runs the full suite for every pull request into
+`dev`. The [testing rules](../../.claude/rules/testing.md#what-to-run-before-a-push) name the cases that need a full
+local run.
+
 The default fast loop runs unit + functional tests; the long-running and
 documentation modules skip themselves via their own surefire configuration. With the tag taxonomy the
 `unit` and `unitAndFunctional` profiles are **equivalent** (both names are kept for muscle memory):

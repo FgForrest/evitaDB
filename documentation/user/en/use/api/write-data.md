@@ -4,7 +4,7 @@ perex: |
     This article contains the main principles for authoring data in evitaDB, the description of the data API regarding
     entity upsert and deletion and related recommendations.
 date: '31.10.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---
@@ -77,8 +77,8 @@ sessions in parallel to this particular catalog.
 <LS to="g,r">
 
 Any newly created catalog starts in `WARMUP` state and must be manually switched to *transactional* mode using the
-<LS to="g">[system API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS>
-<LS to="r">[system API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS>
+<LS to="g">[system API](../connectors/graphql.md#graphql-api-instances)</LS>
+<LS to="r">[system API](../connectors/rest.md#rest-api-instances)</LS>
 by executing:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
@@ -115,7 +115,8 @@ are reverted and the rest of the transaction stays valid, so the client may catc
 committing. An entity write may also create a collection automatically or evolve its schema implicitly. If that schema
 change fails, the whole transaction may become rollback-only: when `isRollbackOnly()` returns `true`, closing the
 session rolls back all its changes and throws a `RollbackException` with the failure as its cause, and the client must
-retry the whole transaction in a new session. See
+retry the whole transaction in a new session.
+An editor stored in a transaction that did not commit cannot be stored again. See
 [Atomicity of individual entity mutations](../../deep-dive/transactions.md#atomicity-of-individual-entity-mutations).
 
 ## Model characteristics
@@ -154,7 +155,7 @@ to the entity and then store the entity to the database:
 </SourceCodeTabs>
 
 When you read an existing entity from the catalog, you obtain a read-only
-<LS to="java>"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass></LS><LS to="csharp>"><SourceClass>EvitaDB.Client/Models/Data/ISealedEntity.cs</SourceClass></LS>, which is
+<LS to="java"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/SealedEntity.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/ISealedEntity.cs</SourceClass></LS>, which is
 basically a contract interface with a few methods allowing you to convert it to the builder instance that can be used
 for updating the data:
 
@@ -174,11 +175,11 @@ In the <LS to="g">GraphQL</LS><LS to="r">REST</LS> API,
 the immutability is implicit by design. You may be able to modify the returned entity objects in your client
 application, but these changes cannot be propagated to the evitaDB server, so it is recommended to make your client model
 immutable as well (see the Java API for inspiration). The only way to modify the data is to use the
-<LS to="g">[catalog data API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS>
-<LS to="r">[catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS>
+<LS to="g">[catalog data API](../connectors/graphql.md#graphql-api-instances)</LS>
+<LS to="r">[catalog API](../connectors/rest.md#rest-api-instances)</LS>
 and manually send evitaDB mutations with individual changes using one of the
 <LS to="g">`updateCollectionName` GraphQL mutations specific to</LS>
-<LS to="r">REST endpoints for modifying data of</LS> your selected [entity collection](/documentation/user/en/use/data-model.md#collection).
+<LS to="r">REST endpoints for modifying data of</LS> your selected [entity collection](../data-model.md#collection).
 
 </LS>
 
@@ -233,7 +234,7 @@ three components into account:
 If you need a thorough comparison that compares all model data, you must use the <LS to="j">`differsFrom`</LS><LS to="c">`DiffersFrom`</LS> method defined in the
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/ContentComparator.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IContentComparator.cs</SourceClass></LS>
 interface and implemented by the
-<LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityContract.java</SourceClass></LS><LS to="c"><SourceClass><SourceClass>EvitaDB.Client/Models/Data/IEntity.cs</SourceClass></SourceClass></LS>.
+<LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IEntity.cs</SourceClass></LS>.
 
 </Note>
 
@@ -302,6 +303,7 @@ a transaction are always isolated from other transactions and become visible onl
 committed, i.e. the request to the <LS to="g">GraphQL</LS><LS to="r">REST</LS>
 API has been processed and was successful. If a <LS to="g">GraphQL</LS><LS to="r">REST</LS>
 API request results in any kind of error, the transaction is automatically rolled back.
+<LS to="g">This rolls back every mutation in the request, including mutations that succeeded before the error.</LS>
 
 </LS>
 
@@ -561,19 +563,19 @@ will create a library with e.g. entity builders that will generate the collectio
 
 <LS to="g">
 
-You can create a new entity or update an existing one using the [catalog data API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)
+You can create a new entity or update an existing one using the [catalog data API](../connectors/graphql.md#graphql-api-instances)
 at the `https://your-server:5555/gql/evita` URL. This API contains `upsertCollectionName` GraphQL mutations for each
-[entity collection](/documentation/user/en/use/data-model.md#collection) that are customized to collections'
-[schemas](/documentation/user/en/use/schema.md#entity). These mutations take a collection of evitaDB mutations which define
+[entity collection](../data-model.md#collection) that are customized to collections'
+[schemas](../schema.md#entity). These mutations take a collection of evitaDB mutations which define
 the changes to be applied to an entity. In one go, you can then retrieve the entity with the changes applied by defining
 return data.
 
 </LS>
 <LS to="r">
 
-You can create a new entity or update an existing one using the [catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)
+You can create a new entity or update an existing one using the [catalog API](../connectors/rest.md#rest-api-instances)
 at a collection endpoint, for example `https://your-server:5555/test/evita/product` with `PUT` HTTP method.
-These endpoints are customized to collections' [schemas](/documentation/user/en/use/schema.md#entity). These endpoints take a
+These endpoints are customized to collections' [schemas](../schema.md#entity). These endpoints take a
 collection of evitaDB mutations which define the changes to be applied to an entity. In one go, you can then retrieve the
 entity with the changes applied by defining requirements.
 
@@ -741,7 +743,7 @@ on write methods. In some cases, you may want to use the following additional an
 <dl>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/CreateWhenMissing.java</SourceClass></dt>
     <dd>
-        This annotation can be used on methods accepting [Consumer](/https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Consumer.html)
+        This annotation can be used on methods accepting [Consumer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/Consumer.html)
          type or methods that return/accept your custom contract. When the method is called, the automatic
          implementation logic will create a new instance of this contract for you to work with. The new instance is
          persisted along with the entity that was responsible for creating it (see details in the following paragraphs).
@@ -789,16 +791,16 @@ in the correct order (`C`, `B`, `A`). If you call the `upsertDeeply` method on e
 the sub-entities in the correct order (`C`, `B`). You can also manually call the `upsert` method on entity `C`, then `B`
 and finally `A`. However, if you persist entity `A` without first persisting entities `B` and `C`, the reference between
 `A` and `B` will be dropped. You can still call `upsertDeeply` on entity `B`, which will keep the reference between `B`
-and `C`.
+and `C`. Deep upserts refuse cycles.
 
 </Note>
 
 ### Primary key
 
 The primary key might be assigned by evitaDB, but can also be set from the outside. To allow setting the primary key, you
-need to declare a method accepting a number data type (usually
-[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)) and annotate it with the `@PrimaryKey`
-or `@PrimaryKeyRef` annotation:
+need to declare a setter accepting `int`, `Integer`, `long` or `Long` and annotate it with `@PrimaryKey` or
+`@PrimaryKeyRef`. Class contracts can also annotate the field. Set the final key before storing the entity or linking it to another editor.
+The method may return `void` or the editor itself:
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/primary-key-read-interface.java" variants="interface|class">
 
@@ -889,18 +891,18 @@ If you set the value to `NULL`, the entity becomes a root entity.
 
 ### References
 
-To set the entity references, you must use either the numeric data type, your own custom interface type,
-<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityReferenceContract.java</SourceClass>
-or <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/ReferenceContract.java</SourceClass>
-data type and annotate it with the <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Reference.java</SourceClass>
+To set entity references, use a numeric primary key, your own custom interface type, or
+<SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityReferenceContract.java</SourceClass>.
+Annotate the setter with the <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Reference.java</SourceClass>
 or <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/ReferenceRef.java</SourceClass>
 annotation or have a corresponding getter (or field) with this annotation in the same class.
 
 If the reference has `ZERO_OR_MORE` or `ONE_OR_MORE` cardinality, you can also wrap it in [Collection](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collection.html)
 (or its specializations [List](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html)
 or [Set](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html)), or pass it as a simple array
-to rewrite all the values at once. If the reference has `ZERO_OR_ONE` cardinality and you pass a `NULL` value,
-the reference is automatically removed.
+to rewrite all the values at once. References to retained keys keep their attributes and groups. An empty array or
+collection clears the references of that name. Fetch the complete reference collection before replacing it on a stored entity.
+If the reference has `ZERO_OR_ONE` cardinality and you pass a `NULL` value, the reference is automatically removed.
 
 <SourceAlternativeTabs requires="documentation/user/en/use/api/example/reference-read-interface.java" variants="interface|class">
 

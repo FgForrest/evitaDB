@@ -2,6 +2,7 @@
 title: Audit log v evitaLab
 perex: |
   V poslední verzi evitaLab je k dispozici nová funkce pro procházení a vyhledávání ve Write-Ahead logu (WAL), co umožňuje detailní průzkum všech změn v databázi. V tomto článku se dozvíte, jak tento nástroj efektivně využívat a k čemu slouží.
+category: evitalab
 date: '2.1.2026'
 author: 'Jan Novotný'
 motive: ../en/assets/images/22-auditing-in-evitalab.png

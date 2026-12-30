@@ -31,14 +31,18 @@ import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
 import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.mutation.conflict.CatalogConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.CollectionNameVariantConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
+import io.evitadb.api.requestResponse.mutation.conflict.EntitySchemaConflictKey;
 import io.evitadb.api.requestResponse.schema.CatalogEvolutionMode;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
 import io.evitadb.store.checksum.ChecksumFactory;
@@ -185,6 +189,27 @@ class DefaultIsolatedWalServiceTest implements EvitaTestSupport {
 
 		assertEquals(1, conflictKeys.size());
 		assertTrue(conflictKeys.contains(new CatalogConflictKey(TEST_CATALOG)));
+	}
+
+	@Test
+	@DisplayName("Entity schema changes keep their explicit conflict keys under the CATALOG policy")
+	void shouldKeepSchemaDependenciesWithoutCatalogFallback() {
+		// The fixture closes the shared write handle in tearDown.
+		final DefaultIsolatedWalService wal = new DefaultIsolatedWalService(
+			TEST_CATALOG, this.transactionId, new ConflictResolution(ConflictPolicy.CATALOG),
+			this.kryo, this.writeHandle
+		);
+		wal.write(1L, new ModifyEntitySchemaMutation(
+			Entities.PRODUCT,
+			new CreateReferenceSchemaMutation(
+				"brand", null, null, null, Entities.BRAND, true, null, false, false, false
+			)
+		));
+		final Set<ConflictKey> keys = wal.getConflictKeys();
+		assertTrue(keys.contains(new CollectionConflictKey(Entities.PRODUCT)));
+		assertTrue(keys.contains(new EntitySchemaConflictKey(Entities.BRAND)));
+		assertTrue(keys.stream().anyMatch(CollectionNameVariantConflictKey.class::isInstance));
+		assertFalse(keys.contains(new CatalogConflictKey(TEST_CATALOG)));
 	}
 
 	@Test

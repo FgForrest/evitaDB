@@ -4,7 +4,7 @@ date: '9.6.2025'
 perex: |
   This chapter covers handling prices with or without tax for B2C and B2B scenarios, and how to set default price list priorities for consistent pricing across your queries.
   
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---
@@ -140,7 +140,7 @@ defaultAccompanyingPriceLists(
     </dd>
 </dl>
 
-The <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/DefaultAccompanyingPriceLists.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/DefaultAccompanyingPrice.cs</SourceClass></LS> requirement
+The <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/DefaultAccompanyingPriceLists.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/DefaultAccompanyingPriceLists.cs</SourceClass></LS> requirement
 sets a query-wide price-list priority for [`accompanyingPriceContent`](fetching.md#accompanying-price-content)
 requirements that omit their own list sequence. Set it at the top level of the query to reuse the same priority in
 nested [`entityFetch`](fetching.md#entity-fetch) requirements.

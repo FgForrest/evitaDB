@@ -4,6 +4,7 @@ perex: |
   I have always used the semantic versioning (SemVer) scheme for my projects.  However, after discussing with my friend
   Lukáš Hornych and conducting further research with the team, we have decided to change the versioning scheme for
   evitaDB. The new scheme will be a Calendar Versioning. If you are interested in following our debate, read on.
+category: company
 date: '14.1.2024'
 author: 'Jan Novotný'
 motive: assets/images/11-versioning-scheme.png

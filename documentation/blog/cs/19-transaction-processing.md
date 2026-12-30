@@ -1,15 +1,16 @@
 ---
 title: Naslouchání tepu při zpracování transakcí
 perex: |
-  Zápis dat v evitaDB je specifický, protože k datům na disku se chová jako k neměnným. Všechny změny jsou připojovány na konec souborů formou přírůstků. Tento přístup má své pozitivní i negativní stránky. Jednou z nevýhod je to, že musí docházet ke kompakci dat, protože soubory se postupně plní zastaralými záznamy, které se provádí v rámci zpracování transakce synchronně, když jsou splněny podmínky pro detekci nadměrného množství zastaralých dat v datovém souboru. Tento fakt se může propisovat do latence při commitu transakce. V tomto článku se podíváme na to, jak můžeme na tento fakt reagovat na straně klienta. 
+  Jak dlouho musí klient čekat na potvrzení transakce? V evitaDB považujeme data zapsaná na disku za neměnná. Každou změnu proto připisujeme na konec datového souboru. Postupně se v něm ale hromadí zastaralé záznamy. Jakmile se jich nahromadí příliš mnoho, může databáze při zpracování transakce synchronně provést kompakci dat. Klient si tak na potvrzení transakce může počkat déle než obvykle. Ukážeme si, kdy si můžeme čekání zkrátit a jak z aplikace sledovat průběh transakce.
+category: deep-dive
 date: '16.05.2025'
 author: 'Jan Novotný'
 motive: ../en/assets/images/19-transaction-processing.png
 proofreading: 'done'
-draft: true
-commit: 34052b9c666c9009d233448f58c2b3589938271f
+commit: 5d364c31e78116ab2c31b2767329016e6aff8045
 ---
-Na začátku si pojďme ukázat nejjednodušší formu transakčního zápisu dat do evitaDB:
+
+Začněme tím nejjednodušším způsobem, jak v evitaDB zapsat data v rámci transakce.
 
 ```java
 final int appleBrandPk = evita.updateCatalog(
@@ -24,7 +25,7 @@ final int appleBrandPk = evita.updateCatalog(
 	);
 ```
 
-Z pohledu klienta vypadá těchto pár řádků jednoduše, ale pod kapotou databázového serveru se děje [spousta věcí](https://evitadb.io/documentation/deep-dive/transactions#lifecycle-of-a-transaction). Když příklad jen o trošku rozšíříme, začneme se objevovat další zajímavé otázky:
+Z pohledu klienta vypadá těch pár řádků jednoduše, ale pod kapotou databázového serveru se děje [spousta věcí](https://evitadb.io/documentation/deep-dive/transactions#lifecycle-of-a-transaction). Na co vlastně klient čeká, když volá metodu `updateCatalog`? Odpověď nám napoví jediný argument navíc.
 
 ```java
 final int appleBrandPk = evita.updateCatalog(
@@ -40,7 +41,7 @@ final int appleBrandPk = evita.updateCatalog(
 );
 ```
 
-Druhý příklad, který je ekvivalentní tomu prvnímu, explicitně stanovuje, že klient chce po ukončení sezení / transakce čekat na propagaci změn do sdíleného stavu databáze, kdy jsou vidět všem klientům. Tedy, že chce synchronně čekat na úplné dokončení transakce. Asynchronní varianta téhož příkladu by vypadala takto:
+Druhý příklad se chová stejně jako první. Tentokrát ale výslovně říkáme, že při uzavírání relace chceme synchronně čekat, až se změny z naší transakce promítnou do sdíleného stavu databáze. Teprve pak je uvidí i ostatní klienti v nově otevřených relacích. Stejnou operaci můžeme provést i asynchronně.
 
 ```java
 final CompletionStage<Integer> appleBrandPk = evita.updateCatalogAsync(
@@ -57,33 +58,33 @@ final CompletionStage<Integer> appleBrandPk = evita.updateCatalogAsync(
 appleBrandPk.thenAccept(pk -> System.out.println("Brand created with pk: " + pk));
 ```
 
-V tomto případě klient nečeká na dokončení transakce, ale okamžitě po ukončení lambdy dostává "příslib" ve formě `CompletionStage`, na který se může napojit a reagovat na úspěšné dokončení transakce a přidělený primární klíč značky Apple zpracovat. Tento přístup se často používá v tzv. reaktivním programování, kdy se snažíme minimalizovat blokování vláken a čekání na dokončení operací.
+V tomto případě klient na dokončení transakce nečeká. Hned po provedení lambda výrazu dostane „příslib“ výsledku v podobě objektu `CompletionStage`. Pomocí `thenAccept` určíme, co se má stát, až transakce úspěšně skončí. V našem příkladu vypíšeme primární klíč, který databáze přidělila značce Apple. S tímto přístupem se často setkáte v reaktivním programování, kde se snažíme co nejméně blokovat vlákna čekáním na dokončení operací.
 
 ## Fáze zpracování transakce
 
-Enumerace <SourceClass>evita_api/src/main/java/io/evitadb/api/TransactionContract.java</SourceClass> naznačuje další možnosti, které klient může zvolit. Pojďme si je v krátkosti představit:
+Musíme vždy čekat, až budou změny viditelné? Výčtový typ `CommitBehavior` v rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/TransactionContract.java</SourceClass> nám dává na výběr ze tří možností.
 
-- **`WAIT_FOR_CONFLICT_RESOLUTION`**: tato fáze je ukončena ve chvíli, kdy může serverová část potvrdit, že naše transakce neobsahuje konfliktní změny s ostatními transakcemi, které běžely paralelně a dokončily se dřív než naše transakce 
-- **`WAIT_FOR_WAL_PERSISTENCE`**: tato fáze je ukončena ve chvíli, kdy server bezpečně uloží všechny změny naší transakce na disk a dokončí operaci [fSync](https://en.wikipedia.org/wiki/Sync_(Unix)), po dokončení této fáze se může klient spolehnout na to, že data se jednou bezpečně dostanou do sdíleného stavu, i když tam ještě stále nejsou
-- **`WAIT_FOR_CHANGES_VISIBLE`**: tato fáze je ukončena ve chvíli, kdy se do sdíleného stavu databáze dostaly všechny změny naší transakce a jsou viditelné pro ostatní klienty, kteří se připojí k databázi
+- **`WAIT_FOR_CONFLICT_RESOLUTION`** – Čekáme, až server potvrdí, že naše změny nejsou v konfliktu se změnami ze souběžných transakcí, které skončily dříve než ta naše.
+- **`WAIT_FOR_WAL_PERSISTENCE`** – Čekáme, až server zapíše všechny změny z naší transakce do transakčního protokolu (WAL) na disku a dokončí operaci [fsync](https://en.wikipedia.org/wiki/Sync_(Unix)). V tu chvíli jsou změny bezpečně uložené, i když ještě nemusejí být viditelné pro ostatní klienty.
+- **`WAIT_FOR_CHANGES_VISIBLE`** – Čekáme, až se všechny změny z naší transakce promítnou do sdíleného stavu databáze a budou viditelné v nově otevřených relacích.
 
-Jak jsme již naznačili v úvodu tohoto článku, nejsložitější fází v celém zpracování transakce je fáze zapracování našich změn do sdíleného stavu databáze. Zároveň na konci této fáze může dojít k tzv. [kompakci dat](https://evitadb.io/documentation/deep-dive/storage-model#cleaning-up-the-clutter), který vyžaduje nemálo iops a tím pádem může způsobit viditelnou latenci při zápisu dat do sdíleného stavu.
+Nejnáročnější částí zpracování transakce je právě zapracování změn do sdíleného stavu databáze. Na konci této fáze může navíc dojít ke [kompakci dat](https://evitadb.io/documentation/deep-dive/storage-model#cleaning-up-the-clutter), o které jsme se zmínili v úvodu. Ta vyžaduje velké množství diskových operací, a může tak citelně prodloužit čekání na dokončení zápisu.
 
-Většina klientů nepotřebuje své změny vidět ihned potom, co dokončí transakci - obvykle stačí, když dostane ujištění, že všechny změny jsou akceptovány a zapsány do trvalého úložitě a již se nikde "neztratí" a tudíž není třeba operace v rámci transakci opakovat, či jiným způsobem reagovat na selhání zápisu. Těmto klientům stačí tedy čekat na fázi `WAIT_FOR_WAL_PERSISTENCE` a tím si i zkrátit čekání na ukončení transakce z jejich pohledu.
+Většina klientů ale nepotřebuje své změny vidět okamžitě. Obvykle jim stačí vědět, že databáze změny přijala a bezpečně uložila, takže zápis nebudou muset opakovat. Volbou `WAIT_FOR_WAL_PERSISTENCE` si proto mohou čekání na potvrzení transakce zkrátit.
 
-## Potíže s timeoutem v gRPC protokolu
+## Co když vyprší časový limit volání gRPC?
 
-Pokud používáme klient/server architekturu evitaDB (tj. neprovozujeme evitaDB jako součást naší Java aplikace), komunikuje klient se serverem pomocí [protokolu gRPC](https://grpc.io/docs/). Tento protokol je postaven na HTTP/2 a umožňuje efektivní komunikaci mezi klientem a serverem. Jednou z vlastností gRPC je možnost nastavit timeout pro jednotlivé volání. Pokud server neodpoví do stanoveného časového limitu, klient obdrží chybu.
+Pokud evitaDB provozujeme jako samostatný server, klient s ním komunikuje pomocí [protokolu gRPC](https://grpc.io/docs/). Ten staví na HTTP/2 a umožňuje nastavit časový limit pro každé volání zvlášť. Když server v daném čase neodpoví, klient obdrží chybu.
 
-Operace pro ukončení sezení / transakce je v gRPC implementována jako unární volání, což znamená, že klient odešle požadavek a čeká na odpověď. Pokud server neodpoví do stanoveného časového limitu, klient obdrží chybu. Pokud klient čeká na propagaci změn do sdíleného stavu a timeout je nastaven přísně, může se stát, že se této fáze nedočká a obdrží chybu. V tu chvíli si však nemůže být klient jistý, zda byla transakce úspěšně zpracována nebo ne. Transakce mohla být serverem úspěšně přijata, potvrzena a zapsána do WAL, jen se ještě nestihla propsat do sdíleného stavu. Klient se tedy může rozhodnout transakci opakovat, jenže změny mezitím již mohou aplikovat a propsat do sdíleného stavu, takže je celé opakování zbytečné.
+Při uzavírání relace a potvrzování transakce používáme v gRPC unární volání. Klient odešle jeden požadavek a čeká na jednu odpověď. Co když ale čeká na zviditelnění změn a nastaví příliš krátký časový limit? Po jeho vypršení neví, jak transakce dopadla. Server ji už mohl přijmout a zapsat do WAL, jen se změny ještě nestihly promítnout do sdíleného stavu. Než se klient rozhodne transakci zopakovat, mohou být změny dávno viditelné. Zápis by tak zopakoval zbytečně.
 
 <Note type="info">
 
-Samozřejmě ve hře je stále situace, kdy vypadne spojení mezi klientem a serverem ještě před tím, než je klientovi potvrzena fáze `WAIT_FOR_WAL_PERSISTENCE`. V tu chvíli reaguje gRPC klient i server typicky vyhozením výjimky, která na straně serveru ukončí zpracování transakce a na straně klienta vyhodí výjimku a v takovém případě je transakci nutné opakovat. Pokud již došlo k dokončení fáze `WAIT_FOR_WAL_PERSISTENCE`, tak již k zastavení transakce na serveru nedojde a server transakci zpracovává dál. Zároveň i klient ví, že transakce se dostala ve zpracování dostatečně daleko, aby ji nemusel opakovat.
+Spojení může vypadnout i dřív, než klient obdrží potvrzení o dokončení fáze `WAIT_FOR_WAL_PERSISTENCE`. Pokud výpadek přeruší zpracování transakce ještě před jejím zápisem do WAL, je nutné transakci zopakovat. Jakmile ale server zápis do WAL úspěšně dokončí, pokračuje ve zpracování i po ztrátě spojení. Pokud už klient potvrzení dostal, ví, že zápis opakovat nemusí.
 
 </Note>
 
-Z toho důvodu existuje třetí varianta volání, která umožňuje dokonalou kontrolu nad zpracováním transakce:
+Jak se tedy klient může dozvědět, kam až server se zpracováním transakce pokročil? Ukážeme si to na dalším příkladu volání `updateCatalogAsync`.
 
 ```java
 final CommitProgress commitProgress = evita.updateCatalogAsync(
@@ -115,9 +116,9 @@ commitProgress.onChangesVisible()
     );
 ```
 
-Výstupem tohoto volání je objekt <SourceClass>evita_api/src/main/java/io/evitadb/api/CommitProgress.java</SourceClass>, který obsahuje přísliby (`CompletionStage`) pro každou fázi zpracování transakce. Klient tím tedy získává plnou kontrolu nad tím, v jaké fázi se zpracování dat na straně serveru nachází. V implementaci protokolu gRPC je tato metoda implementována jako [streaming](https://grpc.io/docs/what-is-grpc/core-concepts/#server-streaming-rpc), ke kterému se může klient chovat odlišně a pomocí heartbeat zpráv udržovat spojení se serverem i po delší dobu. Pokud používáte Java rozhraní klienta, jsou toto implementační detaily, které nemusíte typicky řešit.
+Toto volání vrátí objekt <SourceClass>evita_api/src/main/java/io/evitadb/api/CommitProgress.java</SourceClass> se samostatným příslibem (`CompletionStage`) pro každou fázi zpracování transakce. Klient tak může na dokončení každé fáze reagovat zvlášť. V gRPC k tomu využíváme [streamování odpovědí ze serveru](https://grpc.io/docs/what-is-grpc/core-concepts/#server-streaming-rpc). Server může průběžně informovat klienta o postupu zpracování a pravidelnými zprávami (tzv. heartbeat) udržovat spojení i při delším čekání. Pokud používáte klienta pro Javu, o tyto podrobnosti se obvykle nemusíte starat.
 
-Výše uvedený příklad nám do konzole vypíše tyto zprávy:
+Po spuštění příkladu uvidíme v konzoli následující zprávy.
 
 ```
 Tx accepted, changes will be visible in version: 2.
@@ -127,7 +128,7 @@ Tx changes visible to all now.
 
 ## Závěr
 
-O něco komplikovanější variantu můžete vidět i v našem [tutoriálu](https://github.com/FgForrest/evitaDB-tutorial/blob/01.07-listening-to-transaction-processing/src/main/java/io/evitadb/tutorial/Main.java). Jednou z dalších výhod přístupu evitaDB je to, že po akceptaci transakce, dostáváte ihned informaci o tom, v jaké verzi se změny objeví v sdíleném stavu (v podobě `catalogVersion`). Na základě této informace je možné na straně klienta vyvozovat jasné závěry. Například při otevření session pro čtení dat, můžete z této session vyčíst verzi katalogu a porovnat ji s verzí, kterou jste dostali při akceptaci transakce.
+O něco složitější příklad najdete v našem [tutoriálu](https://github.com/FgForrest/evitaDB-tutorial/blob/01.07-listening-to-transaction-processing/src/main/java/io/evitadb/tutorial/Main.java). Jednou z dalších výhod přístupu evitaDB je to, že po akceptaci transakce, dostáváte ihned informaci o tom, v jaké verzi se změny objeví v sdíleném stavu (v podobě `catalogVersion`). Všimli jste si první zprávy v konzoli? Hned po přijetí transakce, tedy už v první fázi, nám evitaDB sdělí, ve které verzi katalogu (`catalogVersion`) se změny projeví. Jak toho můžeme využít? Když otevřeme relaci pro čtení, můžeme zjistit, s jakou verzí katalogu pracuje, a porovnat ji s verzí, kterou nám server oznámil při přijetí transakce.
 
 ```java
 final long currentCatalogVersion = evita.queryCatalog(
@@ -136,6 +137,6 @@ final long currentCatalogVersion = evita.queryCatalog(
 );
 ```
 
-Pokud je verze katalogu stejná, víte, že změny ještě nejsou viditelné a můžete se rozhodnout, zda chcete čekat na jejich zviditelnění nebo pokračovat v práci s daty, která jsou aktuálně dostupná.
+Pokud je verze katalogu v relaci nižší než verze oznámená při přijetí transakce, naše změny v této relaci ještě neuvidíme. Můžeme se rozhodnout, zda budeme pracovat s dostupnými daty, nebo počkáme, až se změny projeví, a otevřeme novou relaci.
 
-V řadě situací je tato transparentnost ze strany databáze užitečná - nicméně pro běžné používání databáze není detailní znalost toho, co se děje na serveru, nutná. Většině klientů stačí pravděpodobně používat synchronní varianty zápisu dat a neřešit detaily zpracování transakce. Je však dobré vědět, že v případě potřeby je možné se do těchto detailů ponořit a mít plnou kontrolu nad tím, co se na serveru děje.
+V řadě situací se nám takový přehled o průběhu transakce hodí. Při běžné práci s databází si ale většinou vystačíme se synchronním zápisem a nemusíme se zabývat tím, co se na serveru děje. Až to budeme potřebovat, můžeme v aplikaci sledovat jednotlivé fáze transakce a na každou zvlášť reagovat.

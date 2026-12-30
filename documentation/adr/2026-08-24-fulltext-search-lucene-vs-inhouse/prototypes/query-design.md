@@ -283,7 +283,7 @@ It can do arithmetic, comparison, logic, ten mathematical functions (`abs`, `cei
 `log`, `max`, `min`, `pow`, `random`, `round`, `sqrt`), navigation over objects by dot and by
 bracket, the collection methods `size`/`any`/`all`/`none`, the spread operator and an extensive
 null-safe set (`?.`, `?[`, `??`, `*?`). The complete description is in
-`documentation/user/en/query/expression-language.md`. The entry point is
+`documentation/user/en/use/expression-language.md`. The entry point is
 `ExpressionFactory.parse(String)`
 (`evita_query/src/main/java/io/evitadb/api/query/expression/ExpressionFactory.java:62`).
 

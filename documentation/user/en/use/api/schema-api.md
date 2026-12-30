@@ -1,10 +1,10 @@
 ---
 title: Schema API
 perex: |
-    Currently, you can define the schema using the Java, C#, REST, and GraphQL APIs. All three approaches are covered in
+    Currently, you can define the schema using the Java, C#, REST, and GraphQL APIs. All of these approaches are covered in
     this chapter.
 date: '17.1.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---
@@ -54,7 +54,7 @@ The model is expected to be annotated with following annotations:
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Attribute.java</SourceClass></dt>
     <dd>
-        Annotation can be placed on field / getter method / record component and marks an entity [attribute](../../use/schema.md#attribute).
+        Annotation can be placed on field / getter method / record component and marks an entity [attribute](../../use/schema.md#attributes).
         Default values in case of interfaces can be provided using default method implementation (see the example
         below).
     </dd>
@@ -127,7 +127,7 @@ The model is expected to be annotated with following annotations:
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Expression.java</SourceClass></dt>
     <dd>
-        <p>Annotation representing an [EvitaEL expression](../../query/expression-language.md) value. Used within
+        <p>Annotation representing an [EvitaEL expression](../expression-language.md) value. Used within
         other annotations — `@Reference` / `@ScopeReferenceSettings` — to define computed values or boolean conditions.</p>
         <p>For example, `@Expression("$reference.referencedEntity.attributes['status'] == 'ACTIVE'")` defines a condition
         for [conditional facet indexing](../../use/schema.md#conditional-indexing-with-expressions), and
@@ -202,7 +202,7 @@ the schema definition.
 </Note>
 
 You can define a new catalog schema or update an existing one using the
-[catalog schema API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)
+[catalog schema API](../connectors/graphql.md#graphql-api-instances)
 at the `https://your-server:5555/gql/evita/schema` URL:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
@@ -241,7 +241,7 @@ the schema definition.
 </Note>
 
 You can define a new catalog schema or update an existing one using the
-[catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)
+[catalog API](../connectors/rest.md#rest-api-instances)
 at the `https://your-server:5555/rest/evita/schema` URL:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>

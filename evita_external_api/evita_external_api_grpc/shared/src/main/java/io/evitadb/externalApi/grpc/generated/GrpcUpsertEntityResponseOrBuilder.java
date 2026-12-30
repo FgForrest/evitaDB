@@ -115,5 +115,28 @@ public interface GrpcUpsertEntityResponseOrBuilder extends
    */
   io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithAssignedPrimaryKeysOrBuilder getEntityReferenceWithAssignedPrimaryKeysOrBuilder();
 
+  /**
+   * <pre>
+   * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+   * fetched schemas in this session may be stale. Other sessions see the change after the commit.
+   * Absent if the upsert left the schema unchanged or the server predates this field.
+   * </pre>
+   *
+   * <code>optional int32 catalogSchemaVersion = 4;</code>
+   * @return Whether the catalogSchemaVersion field is set.
+   */
+  boolean hasCatalogSchemaVersion();
+  /**
+   * <pre>
+   * New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+   * fetched schemas in this session may be stale. Other sessions see the change after the commit.
+   * Absent if the upsert left the schema unchanged or the server predates this field.
+   * </pre>
+   *
+   * <code>optional int32 catalogSchemaVersion = 4;</code>
+   * @return The catalogSchemaVersion.
+   */
+  int getCatalogSchemaVersion();
+
   io.evitadb.externalApi.grpc.generated.GrpcUpsertEntityResponse.ResponseCase getResponseCase();
 }

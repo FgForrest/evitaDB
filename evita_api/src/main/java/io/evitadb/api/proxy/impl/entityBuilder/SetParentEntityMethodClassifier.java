@@ -34,6 +34,7 @@ import io.evitadb.api.requestResponse.data.annotation.Entity;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.ParentEntity;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
+import io.evitadb.api.requestResponse.data.structure.ExistingEntityBuilder;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.NumberUtils;
@@ -54,12 +55,39 @@ import java.util.OptionalInt;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
+import static io.evitadb.api.proxy.impl.entityBuilder.EntityBuilderAdvice.editorMutation;
+
 /**
  * Identifies methods that are used to set entity parent into an entity and provides their implementation.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2023
  */
 public class SetParentEntityMethodClassifier extends DirectMethodClassification<Object, SealedEntityProxyState> {
+	/**
+	 * Removes the parent together with a parent that was created by this editor and has not been stored yet.
+	 *
+	 * @param entityBuilder the builder of the child
+	 * @param theState the state of the editor that owns the pending parent
+	 */
+	private static void removeParent(@Nonnull EntityBuilder entityBuilder, @Nonnull SealedEntityProxyState theState) {
+		entityBuilder.removeParent();
+		theState.discardPendingParent(null);
+	}
+
+	/**
+	 * Sets the parent in place of a parent that was created by this editor and has not been stored yet.
+	 *
+	 * @param entityBuilder the builder of the child
+	 * @param theState the state of the editor that owns the pending parent
+	 * @param parentId the primary key of the parent
+	 */
+	private static void setParent(
+		@Nonnull EntityBuilder entityBuilder, @Nonnull SealedEntityProxyState theState, int parentId
+	) {
+		entityBuilder.setParent(parentId);
+		theState.discardPendingParent(parentId);
+	}
+
 	/**
 	 * We may reuse singleton instance since advice is stateless.
 	 */
@@ -121,87 +149,29 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 	}
 
 	/**
-	 * Returns method implementation that sets the parent entity and return no result.
-	 *
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setParentEntityWithVoidResult(
-		) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setParentEntity(args, theState);
-			return null;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the parent entity and return the reference to the proxy to allow
-	 * chaining (builder pattern).
-	 *
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setParentEntityWithBuilderResult(
-		) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setParentEntity(args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Sets the parent entity and register the reference to the proxy state.
-	 *
-	 * @param args       the arguments passed to the method
-	 * @param theState   the proxy state
+	 * @param parent new parent, null to clear it
+	 * @param expectedType required type for a generic classifier, null for a validated contract
+	 * @param theState current editor state
 	 */
 	private static void setParentEntity(
-		@Nonnull Object[] args,
-		@Nonnull SealedEntityProxyState theState
+		@Nullable EntityClassifier parent, @Nullable String expectedType, @Nonnull SealedEntityProxyState theState
 	) {
 		final EntityBuilder entityBuilder = theState.entityBuilder();
-		final EntityClassifier parent = (EntityClassifier) args[0];
 		if (parent == null) {
-			entityBuilder.removeParent();
+			removeParent(entityBuilder, theState);
 		} else {
+			Assert.isTrue(
+				expectedType == null || expectedType.equals(parent.getType()),
+				() -> new EntityClassInvalidException(
+					theState.getProxyClass(),
+					"Entity class type `" + theState.getProxyClass() + "` parent must represent same entity type, " +
+						" but the parameter object refers to `" + parent.getType() + "` entity type!"
+				)
+			);
 			final int pk = parent.getPrimaryKeyOrThrowException();
-			entityBuilder.setParent(pk);
+			setParent(entityBuilder, theState, pk);
 			theState.registerReferencedParentObject(pk, parent);
 		}
-	}
-
-	/**
-	 * Returns method implementation that sets the parent entity and return the reference to the proxy to allow
-	 * chaining (builder pattern).
-	 *
-	 * @param expectedType the type of the wrapped parent object
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> createParentEntityWithEntityBuilderResult(
-		@Nonnull Class<?> expectedType
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			createParentEntity(expectedType, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the parent entity and return the reference to the proxy to allow
-	 * chaining (builder pattern).
-	 *
-	 * @param expectedType the type of the wrapped parent object
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> createParentEntityWithVoidResult(
-		@Nonnull Class<?> expectedType
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			createParentEntity(expectedType, args, theState);
-			return null;
-		};
 	}
 
 	/**
@@ -216,54 +186,15 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 		@Nonnull Object[] args,
 		@Nonnull SealedEntityProxyState theState
 	) {
-		final EntityBuilder entityBuilder = theState.entityBuilder();
 		//noinspection unchecked
 		final Serializable referencedEntityInstance = theState.getOrCreateParentEntityProxyWithCallback(
 			theState.getEntitySchema(),
 			(Class<? extends Serializable>) expectedType,
-			entityReference -> entityBuilder.setParent(entityReference.getPrimaryKey())
+			entityReference -> theState.entityBuilder().setParent(entityReference.getPrimaryKeyOrThrowException())
 		);
 		//noinspection unchecked
 		final Consumer<Serializable> consumer = (Consumer<Serializable>) args[0];
 		consumer.accept(referencedEntityInstance);
-	}
-
-	/**
-	 * Returns method implementation that sets the parent entity and return the reference to the proxy to allow
-	 * chaining (builder pattern).
-	 *
-	 * @param expectedType the type of the wrapped parent object
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> createParentEntityByIdWithEntityBuilderResult(
-		@Nonnull Class<?> expectedType,
-		int parentIdLocation,
-		int consumerLocation
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			createParentEntityById(expectedType, parentIdLocation, consumerLocation, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the parent entity and return the reference to the proxy to allow
-	 * chaining (builder pattern).
-	 *
-	 * @param expectedType the type of the wrapped parent object
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> createParentEntityByIdWithVoidResult(
-		@Nonnull Class<?> expectedType,
-		int parentIdLocation,
-		int consumerLocation
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			createParentEntityById(expectedType, parentIdLocation, consumerLocation, args, theState);
-			return null;
-		};
 	}
 
 	/**
@@ -283,30 +214,37 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 		@Nonnull SealedEntityProxyState theState
 	) {
 		final EntityBuilder entityBuilder = theState.entityBuilder();
-		final int parentId = Objects.requireNonNull(EvitaDataTypes.toTargetType((Serializable) args[parentIdLocation], int.class));
-		//noinspection unchecked
-		final Serializable referencedEntityInstance = theState.getOrCreateParentEntityProxy(
-			theState.getEntitySchema(), (Class<? extends Serializable>) expectedType, parentId
+		final int parentId = Objects.requireNonNull(
+			EvitaDataTypes.toTargetType((Serializable) args[parentIdLocation], int.class)
 		);
-		entityBuilder.setParent(parentId);
+		//noinspection unchecked
+		final Class<? extends Serializable> contract = (Class<? extends Serializable>) expectedType;
+		final Optional<? extends Serializable> cachedParent =
+			theState.getParentEntityProxyIfPresent(contract, parentId);
+		final Serializable referencedEntityInstance;
+		if (cachedParent.isPresent() && entityBuilder.parentAvailable() &&
+			entityBuilder.getParentEntity()
+				.filter(parent -> parent.getPrimaryKeyOrThrowException() == parentId)
+				.isPresent()
+		) {
+			referencedEntityInstance = cachedParent.get();
+		} else {
+			final EntityContract parent = entityBuilder instanceof ExistingEntityBuilder existing ?
+				existing.getParentForEdit(parentId).orElse(null) : null;
+			if (parent != null) {
+				referencedEntityInstance = theState.getOrCreateParentEntityProxy(contract, parent);
+			} else {
+				referencedEntityInstance = theState.getOrCreateParentEntityProxy(
+					theState.getEntitySchema(), contract, parentId
+				);
+				entityBuilder.setParent(parentId);
+			}
+		}
+		theState.discardPendingParent(parentId);
+		SealedEntityProxyState.lockPrimaryKey(referencedEntityInstance);
 		//noinspection unchecked
 		final Consumer<Serializable> consumer = (Consumer<Serializable>) args[consumerLocation];
 		consumer.accept(referencedEntityInstance);
-	}
-
-	/**
-	 * Returns method implementation that removes the parent entity and return the reference to the proxy to allow
-	 * chaining (builder pattern).
-	 *
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeParentEntityWithEntityBuilderResult() {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final EntityBuilder entityBuilder = theState.entityBuilder();
-			entityBuilder.removeParent();
-			return proxy;
-		};
 	}
 
 	/**
@@ -322,6 +260,7 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
 			final EntityBuilder entityBuilder = theState.entityBuilder();
 			final Optional<EntityClassifierWithParent> parentEntity = entityBuilder.getParentEntity();
+			theState.discardPendingParent(null);
 			if (parentEntity.isPresent()) {
 				entityBuilder.removeParent();
 				return EvitaDataTypes.toTargetType(parentEntity.get().getPrimaryKey(), returnType);
@@ -341,26 +280,13 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 		return (proxy, theMethod, args, theState, invokeSuper) -> {
 			final EntityBuilder entityBuilder = theState.entityBuilder();
 			final Optional<EntityClassifierWithParent> parentEntity = entityBuilder.getParentEntity();
+			theState.discardPendingParent(null);
 			if (parentEntity.isPresent()) {
 				entityBuilder.removeParent();
 				return true;
 			} else {
 				return false;
 			}
-		};
-	}
-
-	/**
-	 * Returns method implementation that removes the parent entity and return no result.
-	 *
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeParentEntityWithVoidResult() {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final EntityBuilder entityBuilder = theState.entityBuilder();
-			entityBuilder.removeParent();
-			return null;
 		};
 	}
 
@@ -378,12 +304,11 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 			final EntityBuilder entityBuilder = theState.entityBuilder();
 			final Optional<EntityClassifierWithParent> parentEntity = entityBuilder.getParentEntity();
 			if (parentEntity.isPresent()) {
-				entityBuilder.removeParent();
 				final Optional<Object> referencedEntityObject = theState.getParentEntityProxyIfPresent(
 					expectedType,
 					parentEntity.get().getPrimaryKeyOrThrowException()
 				);
-				return referencedEntityObject
+				final Object result = referencedEntityObject
 					.orElseGet(() -> {
 						if (parentEntity.get() instanceof EntityContract entityContract) {
 							return theState.createReferencedEntityProxy(expectedType, entityContract);
@@ -391,117 +316,12 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 							throw ContextMissingException.hierarchyEntityContextMissing();
 						}
 					});
+				removeParent(entityBuilder, theState);
+				return result;
 			} else {
+				theState.discardPendingParent(null);
 				return null;
 			}
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the parent entity classifier and return no result.
-	 *
-	 * @param entityType the parent entity type
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setParentClassifierWithVoidResult(
-		@Nonnull String entityType
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final EntityBuilder entityBuilder = theState.entityBuilder();
-			final EntityClassifier parent = (EntityClassifier) args[0];
-			if (parent == null) {
-				entityBuilder.removeParent();
-			} else {
-				Assert.isTrue(
-					entityType.equals(parent.getType()),
-					() -> new EntityClassInvalidException(
-						theState.getProxyClass(),
-						"Entity class type `" + theState.getProxyClass() + "` parent must represent same entity type, " +
-							" but the parameter object refers to `" + parent.getType() + "` entity type!"
-					)
-				);
-				final int pk = parent.getPrimaryKeyOrThrowException();
-				entityBuilder.setParent(pk);
-				theState.registerReferencedParentObject(pk, parent);
-			}
-			return null;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the parent entity and return the reference to the proxy to allow
-	 * chaining (builder pattern).
-	 *
-	 * @param entityType the parent entity type
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setParentClassifierWithBuilderResult(
-		@Nonnull String entityType
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final EntityBuilder entityBuilder = theState.entityBuilder();
-			final EntityClassifier parent = (EntityClassifier) args[0];
-			if (parent == null) {
-				entityBuilder.removeParent();
-			} else {
-				Assert.isTrue(
-					entityType.equals(parent.getType()),
-					() -> new EntityClassInvalidException(
-						theState.getProxyClass(),
-						"Entity class type `" + theState.getProxyClass() + "` parent must represent same entity type, " +
-							" but the parameter object refers to `" + parent.getType() + "` entity type!"
-					)
-				);
-				final int pk = parent.getPrimaryKeyOrThrowException();
-				entityBuilder.setParent(pk);
-				theState.registerReferencedParentObject(pk, parent);
-			}
-			return proxy;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the parent entity id and return no result.
-	 *
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setParentIdWithVoidResult() {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final EntityBuilder entityBuilder = theState.entityBuilder();
-			final Serializable parent = (Serializable) args[0];
-			if (parent == null) {
-				entityBuilder.removeParent();
-			} else {
-				entityBuilder.setParent(
-					Objects.requireNonNull(EvitaDataTypes.toTargetType(parent, int.class))
-				);
-			}
-			return null;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the parent entity id and return the reference to the proxy to allow
-	 * chaining (builder pattern).
-	 *
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setParentIdWithBuilderResult() {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			final EntityBuilder entityBuilder = theState.entityBuilder();
-			final Serializable parent = (Serializable) args[0];
-			if (parent == null) {
-				entityBuilder.removeParent();
-			} else {
-				entityBuilder.setParent(
-					Objects.requireNonNull(EvitaDataTypes.toTargetType(parent, int.class))
-				);
-			}
-			return proxy;
 		};
 	}
 
@@ -559,65 +379,51 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 
 				@SuppressWarnings("rawtypes") final Class returnType = method.getReturnType();
 				final int parameterCount = method.getParameterCount();
+				final boolean fluent = returnType == proxyState.getProxyClass();
 				if (parameterCount == 0 && method.isAnnotationPresent(RemoveWhenExists.class)) {
-					if (returnType.equals(proxyState.getProxyClass())) {
-						return removeParentEntityWithEntityBuilderResult();
-					} else if (Boolean.class.isAssignableFrom(returnType) || boolean.class.isAssignableFrom(returnType)) {
-						return removeParentEntityWithBooleanResult();
-					} else if (NumberUtils.isIntConvertibleNumber(returnType)) {
-						return removeParentEntityWithParentIdResult(returnType);
-					} else if (void.class.isAssignableFrom(returnType)) {
-						return removeParentEntityWithVoidResult();
-					} else {
-						return removeParentEntityWithParentEntityResult(returnType);
+					if (fluent || returnType == void.class) {
+						return editorMutation(fluent, (args, state) -> removeParent(state.entityBuilder(), state));
 					}
+					if (returnType == Boolean.class || returnType == boolean.class) {
+						return removeParentEntityWithBooleanResult();
+					}
+					return NumberUtils.isIntConvertibleNumber(returnType) ?
+						removeParentEntityWithParentIdResult(returnType) :
+						removeParentEntityWithParentEntityResult(returnType);
 				}
 
-				final ParsedArguments parsedArguments = getParsedArguments(method, proxyState, parameterCount, reflectionLookup);
-
-				if (parameterCount == 1 && parsedArguments.parentIdIndex().isPresent() && parsedArguments.entityRecognizedIn().isEmpty()) {
-					if (returnType.equals(proxyState.getProxyClass())) {
-						return setParentIdWithBuilderResult();
-					} else {
-						return setParentIdWithVoidResult();
-					}
-				} else if (parameterCount == 1 && EntityClassifier.class.isAssignableFrom(parsedArguments.parameterType()) && parsedArguments.entityRecognizedIn().isEmpty()) {
-					if (returnType.equals(proxyState.getProxyClass())) {
-						return setParentClassifierWithBuilderResult(parsedArguments.entityType());
-					} else {
-						return setParentClassifierWithVoidResult(parsedArguments.entityType());
-					}
-				} else if (parameterCount == 1 && parsedArguments.entityRecognizedIn().map(EntityRecognizedIn.PARAMETER::equals).orElse(false)) {
-					if (returnType.equals(proxyState.getProxyClass())) {
-						return setParentEntityWithBuilderResult();
-					} else {
-						return setParentEntityWithVoidResult();
-					}
-				} else if (parameterCount == 1 && parsedArguments.entityRecognizedIn().map(EntityRecognizedIn.CONSUMER::equals).orElse(false)) {
-					if (parsedArguments.consumerType().isPresent()) {
-						final Class<?> expectedType = parsedArguments.consumerType().get();
-						if (returnType.equals(proxyState.getProxyClass())) {
-							return createParentEntityWithEntityBuilderResult(expectedType);
+				final ParsedArguments parsed = getParsedArguments(method, proxyState, parameterCount, reflectionLookup);
+				final EntityRecognizedIn recognized = parsed.entityRecognizedIn().orElse(null);
+				if (parameterCount == 1 && recognized == null && parsed.parentIdIndex().isPresent()) {
+					return editorMutation(fluent, (args, state) -> {
+						final EntityBuilder builder = state.entityBuilder();
+						final Serializable id = (Serializable) args[0];
+						if (id == null) {
+							removeParent(builder, state);
 						} else {
-							return createParentEntityWithVoidResult(expectedType);
+							final Integer key = EvitaDataTypes.toTargetType(id, int.class);
+							setParent(builder, state, Objects.requireNonNull(key));
 						}
+					});
+				}
+				if (parameterCount == 1 && (recognized == EntityRecognizedIn.PARAMETER ||
+					(recognized == null && EntityClassifier.class.isAssignableFrom(parsed.parameterType())))) {
+					final String expectedType = recognized == null ? parsed.entityType() : null;
+					return editorMutation(fluent, (args, state) ->
+						setParentEntity((EntityClassifier) args[0], expectedType, state)
+					);
+				}
+				if (recognized == EntityRecognizedIn.CONSUMER && parsed.consumerType().isPresent()) {
+					final Class<?> type = parsed.consumerType().get();
+					if (parameterCount == 1) {
+						return editorMutation(fluent, (args, state) -> createParentEntity(type, args, state));
 					}
-				} else if (parameterCount == 2 && parsedArguments.entityRecognizedIn().map(EntityRecognizedIn.CONSUMER::equals).orElse(false) && parsedArguments.parentIdIndex().isPresent()) {
-					if (parsedArguments.consumerType().isPresent()) {
-						final Class<?> expectedType = parsedArguments.consumerType().get();
-						if (returnType.equals(proxyState.getProxyClass())) {
-							//noinspection OptionalGetWithoutIsPresent
-							return createParentEntityByIdWithEntityBuilderResult(
-								expectedType,
-								parsedArguments.parentIdIndex().getAsInt(), parsedArguments.consumerIndex().getAsInt()
-							);
-						} else {
-							//noinspection OptionalGetWithoutIsPresent
-							return createParentEntityByIdWithVoidResult(
-								expectedType,
-								parsedArguments.parentIdIndex().getAsInt(), parsedArguments.consumerIndex().getAsInt()
-							);
-						}
+					if (parameterCount == 2 && parsed.parentIdIndex().isPresent()) {
+						final int id = parsed.parentIdIndex().getAsInt();
+						final int consumer = parsed.consumerIndex().orElseThrow();
+						return editorMutation(fluent, (args, state) ->
+							createParentEntityById(type, id, consumer, args, state)
+						);
 					}
 				}
 				return null;

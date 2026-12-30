@@ -5,7 +5,7 @@ perex: |
     document in some NoSQL databases). Understanding the entity structure is crucial for working with
     evitaDB.
 date: '11.5.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---
@@ -111,7 +111,7 @@ the same type is stored in a separate index. Within the entity type the entity i
 
 Primary key must be <LS to="e,j,r,g">[int](https://docs.oracle.com/javase/tutorial/java/nutsandbolts/datatypes.html)</LS>
 <LS to="c">[int](https://learn.microsoft.com/en-us/dotnet/api/system.int32)</LS> positive
-number (max. 2<sup>63</sup>-1). It can be used for fast lookup of entity(s). Primary key must be unique
+number (max. 2<sup>31</sup>-1). It can be used for fast lookup of entity(s). Primary key must be unique
 within the same [entity type](#entity-type).
 
 It can be left `NULL` if it is to be generated automatically by the database. The primary key allows evitaDB to decide
@@ -395,7 +395,7 @@ Reference schema is described by:
 
 Reflected reference is represented by the same interface as any other reference; its schema is described by:
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReflectedReferenceSchemaContract.java</SourceClass></LS>
-<LS to="c">(not yet supported in C# driver - see [issue 8](https://github.com/FgForrest/evitaDB-C-Sharp-client/issues/8))</LS>.
+<LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/IReflectedReferenceSchema.cs</SourceClass></LS>.
 
 </Note>
 

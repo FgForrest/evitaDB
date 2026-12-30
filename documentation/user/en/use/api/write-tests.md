@@ -5,7 +5,7 @@ perex: |
     you with a support to write fast tests with evitaDB with ease. Your integration tests shouldn't take minutes
     but seconds.
 date: '17.1.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---
@@ -226,7 +226,7 @@ or reusing the same dataset later.
 
 You can switch the dataset to read-write mode, but it's recommended to be aware of this fact and mark the dataset to be
 destroyed after finishing the test method or the whole test class. All evita session objects that are created and
-<Term>autowired</Term> in the arguments of the test method are created as read-write sessions with
+<Term name="autowiring">autowired</Term> in the arguments of the test method are created as read-write sessions with
 [dry-run flag enabled](write-data.md#dry-run-session). This means that they will never affect the data in the dataset
 outside the scope of that particular session. This pattern is called the
 [transaction rollback teardown pattern](http://xunitpatterns.com/Transaction%20Rollback%20Teardown.html),
@@ -236,7 +236,7 @@ and it has been used successfully for a long time in the
 ## Annotations reference
 
 All methods annotated with the evitaDB test annotations can declare the following arguments, which will be
-<Term>autowired</Term> by our test support:
+<Term name="autowiring">autowired</Term> by our test support:
 
 <dl>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass></dt>
@@ -246,7 +246,7 @@ All methods annotated with the evitaDB test annotations can declare the followin
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass></dt>
     <dd>
         A reference to an open evitaDB read-write session. The session is marked as
-        [dry-run](write-data.md#dry-run-session) if it's used in a test method annotated with `@UseDataSet' annotation.
+        [dry-run](write-data.md#dry-run-session) if it's used in a test method annotated with the `@UseDataSet` annotation.
         Sessions <Term name="autowiring">autowired</Term> to init or teardown methods are purely read-write.
     </dd>
     <dt><SourceClass>evita_server/src/main/java/io/evitadb/server/EvitaServer.java</SourceClass></dt>

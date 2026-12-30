@@ -6,7 +6,7 @@ perex: |
   the distinction between the metric system and imperial units. That's why evitaDB offers first-class support for
   localization in its data structures and query language.
 date: '27.5.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---
@@ -136,7 +136,7 @@ the *name* is. The names listed in the response reflect the English locale that 
 If you use `entityLocaleEquals` in your filter, all returned localized data (both
 [attributes](../../use/data-model.md#localized-attributes) and [associated data](../../use/data-model.md#localized-associated-data))
 will respect the filtered locale. If you need data for locales other than the one used in the filter constraint,
-you can use the require constraint [`data-in-locale`](../requirements/fetching.md#data-in-locales).
+you can use the require constraint [`dataInLocales`](../requirements/fetching.md#data-in-locales).
 
 </Note>
 

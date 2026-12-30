@@ -43,8 +43,14 @@ import java.util.List;
  */
 public class RestEntityUpsertMutationFactory extends EntityUpsertMutationFactory<JsonNode> {
 
+	/** Converts associated data input into a JSON tree while retaining its original scalar types. */
+	@Nonnull private static final ObjectMapper ASSOCIATED_DATA_MAPPER = new ObjectMapper();
+
 	public RestEntityUpsertMutationFactory(@Nonnull ObjectMapper objectMapper, @Nonnull EntitySchemaContract entitySchema) {
-		super(entitySchema, objectMapper, new RestMutationObjectMapper(objectMapper), RestMutationResolvingExceptionFactory.INSTANCE);
+		super(
+			entitySchema, ASSOCIATED_DATA_MAPPER, new RestMutationObjectMapper(objectMapper),
+			RestMutationResolvingExceptionFactory.INSTANCE
+		);
 	}
 
 	@Nonnull

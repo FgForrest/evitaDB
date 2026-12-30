@@ -42,6 +42,7 @@ import io.evitadb.api.requestResponse.data.annotation.ReferencedEntity;
 import io.evitadb.api.requestResponse.data.annotation.ReferencedEntityGroup;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.data.structure.ExistingReferenceBuilder;
 import io.evitadb.api.requestResponse.data.structure.ReferenceDecorator;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
@@ -214,19 +215,20 @@ public class GetReferencedEntityMethodClassifier extends DirectMethodClassificat
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> singleEntityResult(
 		@Nonnull String referenceName,
 		@Nonnull Class<?> itemType,
-		@Nonnull BiFunction<String, ReferenceDecorator, Optional<SealedEntity>> entityExtractor,
+		@Nonnull BiFunction<String, ReferenceContract, Optional<SealedEntity>> entityExtractor,
 		@Nonnull ResultWrapper resultWrapper,
 		@Nonnull ReferencedObjectType referencedObjectType
 	) {
 		return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
 			final ReferenceContract reference = theState.getReference();
 			Assert.isTrue(
-				reference instanceof ReferenceDecorator,
+				reference instanceof ReferenceDecorator ||
+					reference instanceof ExistingReferenceBuilder builder &&
+						builder.getBaseReference() instanceof ReferenceDecorator,
 				() -> ContextMissingException.referencedEntityContextMissing(theState.getType(), referenceName)
 			);
-			final ReferenceDecorator referenceDecorator = (ReferenceDecorator) reference;
 			return resultWrapper.wrap(
-				() -> entityExtractor.apply(theState.getType(), referenceDecorator)
+				() -> entityExtractor.apply(theState.getType(), reference)
 					.map(it -> theState.getOrCreateReferencedEntityProxy(referenceName, itemType, it,
 					                                                     referencedObjectType
 					))

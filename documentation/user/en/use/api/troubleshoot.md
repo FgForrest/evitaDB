@@ -5,7 +5,7 @@ perex: |
     knowledge and techniques for diagnosing the problems when they occur. Expect this article to be expanded as we get 
     smarter about the stuff that has already happened.
 date: '17.1.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---

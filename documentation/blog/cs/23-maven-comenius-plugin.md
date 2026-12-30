@@ -2,6 +2,7 @@
 title: Automatizované překlady dokumentace do světových jazyků
 perex: |
   Připravujeme novou verzi našeho webu, jehož podstatná součást je uživatelská a vývojářská dokumentace. Není v našich silách udržovat dokumentaci aktuální ve více než jednom jazyce, a proto jsme zvolili angličtinu, ale ambice poskytovat dokumentaci v rodném jazyce vývojářů nás neopustila a v tomto článku nabízíme pohled na mechanismus, jak toho chceme dosáhnout.
+category: tooling
 date: '3.1.2026'
 author: 'Jan Novotný'
 motive: ../en/assets/images/23-maven-comenius-plugin.png

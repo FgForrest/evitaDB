@@ -50,6 +50,8 @@ import java.util.Set;
  * catalog-wide containment is handled as a dedicated special case: an incoming catalog key spans the
  * whole catalog ({@link #spansCatalog}), and a committed catalog key contains every incoming key.
  *
+ * A {@link ReferenceCardinalityConflictKey} is outside the containment hierarchy and matches by equality alone.
+ *
  * Instances are immutable and cheap to query; build one per incoming transaction via {@link #of(Set)}.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
@@ -96,6 +98,9 @@ public final class IncomingConflictScope {
 			if (incomingKey instanceof CatalogConflictKey) {
 				spansCatalog = true;
 			}
+			if (incomingKey instanceof ReferenceCardinalityConflictKey) {
+				continue;
+			}
 			for (ConflictKey node = incomingKey; node != null; node = node.parentConflictKey()) {
 				coveredAncestors.add(node);
 			}
@@ -111,14 +116,16 @@ public final class IncomingConflictScope {
 	 * @return true when the two transactions' write scopes overlap
 	 */
 	public boolean conflictsWithAbsolute(@Nonnull ConflictKey committedKey) {
+		if (committedKey instanceof ReferenceCardinalityConflictKey) {
+			return this.exact.contains(committedKey);
+		}
 		// incoming wrote catalog-wide → it contains every finer committed key
 		if (this.spansCatalog) {
 			return true;
 		}
-		// committed wrote catalog-wide → it contains every incoming key (guard against the empty
-		// incoming set, which cannot overlap with anything)
+		// Catalog-wide writes overlap any incoming key in the policy hierarchy.
 		if (committedKey instanceof CatalogConflictKey) {
-			return !this.exact.isEmpty();
+			return !this.coveredAncestors.isEmpty();
 		}
 		// committed contains incoming: the committed key is an ancestor-or-self of some incoming key
 		if (this.coveredAncestors.contains(committedKey)) {

@@ -1,18 +1,18 @@
 ---
 title: Vykreslit odkazovanou značku
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 translated: 'true'
-commit: '8e239567a3b73b840d3738ce797b5fa26dcd4585'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
-**Práce na článku probíhají**
+**Článek připravujeme**
 
-Tento článek bude obsahovat ukázkové řešení pro výpis produktů v rámci značky.
+V článku ukážeme, jak vypsat produkty dané značky.
 
 ## Výpis produktů
 
-Tato kapitola bude obsahovat příklad výpisu produktů pro značku včetně generování nabídky fasetového vyhledávání.
+V této kapitole ukážeme, jak vypsat produkty dané značky a sestavit nabídku fasetového vyhledávání.
 
 ## Výpis kategorií
 
-Tato kapitola bude obsahovat příklad výpisu kategorií, které obsahují produkty související se značkou.
+V této kapitole ukážeme, jak vypsat kategorie, do kterých patří produkty dané značky.

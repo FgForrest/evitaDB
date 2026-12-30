@@ -452,6 +452,8 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 	/**
 	 * Executes a given entity mutation within the context of the specified entity schema,
 	 * optionally checking consistency and generating implicit mutations.
+	 * Implicit mirrored writes have no separate WAL record. The root mutation supplies cardinality conflict
+	 * keys for explicit reference inserts and for limited reflections that can be populated on entity creation.
 	 *
 	 * @param <T>                       the type of the requested result
 	 * @param session                   the active session for query evaluation during index mutation
@@ -540,7 +542,7 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 			addToWAL = false;
 			// while implicit mutations are trapped in memory and stored on next flush
 			changeCollector.setTrapChanges(true);
-			// no record is created for implicit mutations
+			// The root mutation supplies any cardinality conflict keys for the mirrored write.
 			record = null;
 		}
 
@@ -568,7 +570,9 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 				localMutations = computeLocalMutationsForEntityRemoval(result.entity());
 				entityRemoval = true;
 			} else if (entityMutation instanceof EntityUpsertMutation) {
-				localMutations = entityMutation.getLocalMutations();
+				// the local mutations execute in the order ReferenceReplacementOrder chooses, while the submitted
+				// entityMutation keeps its order for the WAL, conflict keys, traffic recording and change capture
+				localMutations = ReferenceReplacementOrder.order(entitySchema, entityMutation.getLocalMutations());
 				entityRemoval = false;
 			} else {
 				throw new GenericEvitaInternalError(
@@ -778,8 +782,11 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 					"An implicit mutation targeting its own entity must be an upsert."
 				);
 				final List<? extends LocalMutation<?, ?>> selfMutations = externalMutation.getLocalMutations();
-				final List<? extends LocalMutation<?, ?>> selfBatch =
-					omitAppliedSelfReferenceChanges(selfMutations, localBatch);
+				// the self batch executes in replacement order, while the recursive pop below still receives the
+				// submitted selfMutations
+				final List<? extends LocalMutation<?, ?>> selfBatch = ReferenceReplacementOrder.order(
+					changeCollector.getEntitySchema(), omitAppliedSelfReferenceChanges(selfMutations, localBatch)
+				);
 				capturePreMutationConditionState(session, entityIndexUpdater, selfBatch, false);
 				entityIndexUpdater.prepareFurtherBatch(selfBatch);
 				applyBatch(orderedExecutors, selfBatch);

@@ -5,7 +5,7 @@ perex: |
   of a SQL-like language, which is more consistent with how it works internally and, most importantly, much more open
   to transformations.
 date: '11.5.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---
@@ -517,7 +517,7 @@ the output.
 <LS to="g">
 - [`list` queries](requirements/paging.md#pagination-of-list-queries)
 - [`query` queries - `recordPage`](requirements/paging.md#page-recordpage)
-- [`query` queries - `recordStrip`](requirements/paging.md#page-recordstrip)
+- [`query` queries - `recordStrip`](requirements/paging.md#strip-recordstrip)
 - [gap](requirements/paging.md#gap)
 - [spacing](requirements/paging.md#spacing)
 </LS>

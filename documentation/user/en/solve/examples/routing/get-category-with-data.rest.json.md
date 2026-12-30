@@ -17,7 +17,7 @@
       "code" : "wireless-headphones",
       "level" : 3,
       "order" : -1,
-      "published" : "2026-11-30T15:16:50.138+01:00",
+      "published" : "2026-12-14T16:02:59.403+01:00",
       "status" : "ACTIVE",
       "visibility" : "VISIBLE"
     },

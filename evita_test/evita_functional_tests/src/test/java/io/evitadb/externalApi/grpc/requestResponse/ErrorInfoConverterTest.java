@@ -33,10 +33,12 @@ import com.google.rpc.ErrorInfo;
 import io.evitadb.api.exception.ChangeCaptureResumePositionInvalidException;
 import io.evitadb.api.exception.ChangeCaptureResumePositionInvalidException.Reason;
 import io.evitadb.api.exception.InterruptedSessionCallException;
+import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.grpc.services.interceptors.GlobalExceptionHandlerInterceptor;
+import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.Status.Code;
 import io.grpc.StatusRuntimeException;
@@ -237,6 +239,25 @@ class ErrorInfoConverterTest {
 	@DisplayName("Round trip through the server's error mapping")
 	class RoundTrip {
 
+		/**
+		 * The rollback type is carried separately from its public message.
+		 *
+		 * @throws Exception if the error detail cannot be unpacked
+		 */
+		@Test
+		@DisplayName("A rollback detail carries its type and the status supplies its message")
+		void shouldUseStatusMessageWhenRollbackDetailCarriesType() throws Exception {
+			final RollbackException expected = new RollbackException("Rollback reason\nwith a second line");
+			final StatusRuntimeException status = sentByServer(expected);
+			final ErrorInfo detail = StatusProto.fromThrowable(status).getDetails(0).unpack(ErrorInfo.class);
+			assertEquals(Map.of(ErrorInfoConverter.EXCEPTION_CLASS, RollbackException.class.getName()),
+				detail.getMetadataMap());
+			final RollbackException rebuilt = assertInstanceOf(
+				RollbackException.class, ErrorInfoConverter.toTypedException(status)
+			);
+			assertEquals(expected.getPublicMessage(), rebuilt.getPublicMessage());
+		}
+
 		@Test
 		@DisplayName("should rebuild a refused resume position with every field and the same message")
 		void shouldRebuildRefusedResumePositionWithAllFields() {
@@ -318,6 +339,20 @@ class ErrorInfoConverterTest {
 	@Nested
 	@DisplayName("Statuses left to the existing handling")
 	class LeftAlone {
+
+		/**
+		 * A rich status whose protobuf cannot be parsed is absent for typed decoding.
+		 */
+		@Test
+		@DisplayName("An unreadable rich status leaves the original failure to the caller")
+		void shouldIgnoreRichStatusWhenBytesCannotBeDecoded() {
+			final Metadata trailers = new Metadata();
+			trailers.put(
+				Metadata.Key.of("grpc-status-details-bin", Metadata.BINARY_BYTE_MARSHALLER),
+				new byte[]{8}
+			);
+			assertNull(ErrorInfoConverter.toTypedException(Status.INVALID_ARGUMENT.asRuntimeException(trailers)));
+		}
 
 		@Test
 		@DisplayName("should not describe nor rebuild any other client error")

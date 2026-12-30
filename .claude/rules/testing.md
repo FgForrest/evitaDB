@@ -64,6 +64,32 @@ The test suite is split across four sibling modules under `evita_test/`:
 
 `evita_performance_tests` lives outside the default reactor (loaded via the `full` Maven profile) and is explicitly excluded from the tag taxonomy.
 
+## What to run before a push
+
+Run the tests that belong to the change and leave the full suite to CI. For a pull request into `dev`, the `build` job
+of the `PR Review` workflow runs the complete functional suite, with the release fixtures and the tests that need
+Docker. A local full run takes longer, and several at once overload the machine.
+
+1. **Run the changed test classes and the tests of the changed production classes.** Use them while you work.
+2. **Before the push, run every test with the related tags.** Take the tags of the changed code and of the code that
+   calls it. An entity builder, for example, needs `reference | proxy`, because entity proxies are built on it:
+   ```bash
+   mvn -pl evita_test/evita_functional_tests -am test -P unitAndFunctional -Dgroups="reference | proxy"
+   ```
+   A broad tag such as `reference` selects thousands of tests. When the change touches one layer, narrow it down with a
+   layer tag, for example `(reference & contract) | proxy`.
+3. **Read the CI result.** The pull request is ready when the `build` job is green. Until then, say that the full suite
+   has not run. When a test outside the chosen tags fails, fix it and add its tag to the next local run.
+
+Run the full suite locally when CI does not cover the change or the tags cannot describe it:
+
+- **A pull request into another branch than `dev`**, such as a backport to `release_YYYY-M`. The release and master
+  workflows build with `-Dmaven.test.skip=true`, so nothing else runs the tests.
+- A change of shared test support, of the Surefire configuration or of the build itself.
+- A CI failure that depends on the whole suite, such as the order of tests, ports or load.
+
+The long-running and documentation suites keep their own rules below.
+
 ## Running tests
 
 - **Parallel runs on one machine** — pass different `-Devita.test.portBase=7000` values to Maven for each run.

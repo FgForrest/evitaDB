@@ -19,6 +19,10 @@ import java.io.Serializable;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Iterator;
+import java.util.Spliterator;
+import java.util.Spliterators;
+import java.util.stream.IntStream;
+import java.util.stream.StreamSupport;
 
 import static io.evitadb.roaringbitmap.RoaringBitmapWriter.writer;
 import static io.evitadb.roaringbitmap.Util.lowbitsAsInteger;
@@ -74,10 +78,10 @@ import static io.evitadb.roaringbitmap.Util.lowbitsAsInteger;
  * In the transactional MVCC commit path — clone at commit, read-only for the rest of the version's
  * life — no structural write ever happens, so the clone never pays the O(containers) array copy.
  *
- * Thread-safety: non-owners only set {@link #lent}, an idempotent write that reallocates nothing;
+ * Thread-safety: borrowers set {@link #lent}, an idempotent write that reallocates nothing;
  * concurrent operand use is allowed. Every operation that used a bitmap as an operand must
  * happen-before its next mutation, and results must be safely published between threads.
- * Array-level {@code frozen} marking in {@link #clone()} remains an idempotent single-field write.
+ * Array-level `frozen` marking by {@link #clone()} (including a disjoint difference) is also idempotent.
  * Concurrent mutation is not supported.
  *
  * Credits: derived from the RoaringBitmap project
@@ -360,7 +364,8 @@ public class PersistentRoaringBitmap
 	 * is thread-safe as long as the provided bitmaps remain unchanged.
 	 *
 	 * Containers of `x1` that have no counterpart in `x2` are carried into the result by structural
-	 * sharing (copy-on-write): the result aliases them and sets `x1.lent`. Chunks
+	 * sharing (copy-on-write). When the key ranges are disjoint, the result also shares the
+	 * backing arrays via {@link #clone()}. Otherwise it shares individual containers. Chunks
 	 * present in both inputs are recomputed and owned. See the class-level copy-on-write note.
 	 *
 	 * @param x1 first bitmap
@@ -370,9 +375,12 @@ public class PersistentRoaringBitmap
 	@Nonnull
 	public static PersistentRoaringBitmap andNot(
 		@Nonnull final PersistentRoaringBitmap x1, @Nonnull final PersistentRoaringBitmap x2) {
+		final int length1 = x1.highLowContainer.size(), length2 = x2.highLowContainer.size();
+		if (length2 == 0 || (length1 > 0 && disjointKeyRanges(x1.highLowContainer, x2.highLowContainer))) {
+			return x1.clone();
+		}
 		final RoaringArray answer = new RoaringArray();
 		int pos1 = 0, pos2 = 0;
-		final int length1 = x1.highLowContainer.size(), length2 = x2.highLowContainer.size();
 		// only chunks of x1 can reach the result, so it never holds more than length1 entries; a
 		// shared[] longer than the container array is legal, so this is sized once and never grown
 		final boolean[] resultShared = new boolean[length1];
@@ -608,26 +616,29 @@ public class PersistentRoaringBitmap
 	 * thread-safe as long as the provided bitmaps remain unchanged.
 	 *
 	 * Chunks present in only one input are carried into the result by structural sharing
-	 * (copy-on-write): the result aliases those containers and sets the source's `lent` flag. Chunks
-	 * present in both inputs are merged into freshly owned containers. See the class-level
-	 * copy-on-write note.
+	 * (copy-on-write). For matching keys a single run covering the other container can also
+	 * be shared. All other matching pairs produce privately owned containers.
 	 *
 	 * If you have more than 2 bitmaps, consider using the FastAggregation class.
 	 *
 	 * @param x1 first bitmap
 	 * @param x2 other bitmap
-	 * @return result of the operation, sharing non-overlapping containers with the inputs
+	 * @return result sharing unchanged containers with the inputs
 	 * @see FastAggregation#or(PersistentRoaringBitmap...)
 	 * @see FastAggregation#horizontal_or(PersistentRoaringBitmap...)
 	 */
 	@Nonnull
 	public static PersistentRoaringBitmap or(
 		@Nonnull final PersistentRoaringBitmap x1, @Nonnull final PersistentRoaringBitmap x2) {
+		final RoaringArray left = x1.highLowContainer;
+		final RoaringArray right = x2.highLowContainer;
+		final int length1 = left.size(), length2 = right.size();
+		if (shouldConcatenate(left, right)) {
+			return left.keys[0] < right.keys[0] ? concatenate(x1, x2) : concatenate(x2, x1);
+		}
 		final RoaringArray answer = new RoaringArray();
 		int pos1 = 0, pos2 = 0;
-		final int length1 = x1.highLowContainer.size(), length2 = x2.highLowContainer.size();
-		// the union holds one entry per distinct chunk key, so never more than length1 + length2; a
-		// shared[] longer than the container array is legal, so this is sized once and never grown
+		// At most one entry per distinct key. The unused flag tail stays false.
 		final boolean[] resultShared = new boolean[length1 + length2];
 		// operands: conservative, idempotent marking - see markAllShared for why it is not per-slot
 		markAllShared(x1);
@@ -635,48 +646,52 @@ public class PersistentRoaringBitmap
 
 		main:
 		if (pos1 < length1 && pos2 < length2) {
-			char s1 = x1.highLowContainer.getKeyAtIndex(pos1);
-			char s2 = x2.highLowContainer.getKeyAtIndex(pos2);
+			char s1 = left.getKeyAtIndex(pos1);
+			char s2 = right.getKeyAtIndex(pos2);
 
 			while (true) {
 				if (s1 == s2) {
-					// recombined from both operands, so privately owned - deliberately left unflagged
-					answer.append(
-						s1,
-						x1.highLowContainer
-							.getContainerAtIndex(pos1)
-							.or(x2.highLowContainer.getContainerAtIndex(pos2))
-					);
+					final Container a = left.values[pos1];
+					final Container b = right.values[pos2];
+					if (covers(a, b)) {
+						answer.append(s1, a);
+						flagLentLast(answer, resultShared);
+					} else if (covers(b, a)) {
+						answer.append(s1, b);
+						flagLentLast(answer, resultShared);
+					} else {
+						answer.append(s1, a.or(b));
+					}
 					pos1++;
 					pos2++;
 					if ((pos1 == length1) || (pos2 == length2)) {
 						break main;
 					}
-					s1 = x1.highLowContainer.getKeyAtIndex(pos1);
-					s2 = x2.highLowContainer.getKeyAtIndex(pos2);
+					s1 = left.getKeyAtIndex(pos1);
+					s2 = right.getKeyAtIndex(pos2);
 				} else if (s1 < s2) {
-					answer.append(s1, x1.highLowContainer.getContainerAtIndex(pos1));
+					answer.append(s1, left.getContainerAtIndex(pos1));
 					flagLentLast(answer, resultShared);
 					pos1++;
 					if (pos1 == length1) {
 						break main;
 					}
-					s1 = x1.highLowContainer.getKeyAtIndex(pos1);
+					s1 = left.getKeyAtIndex(pos1);
 				} else {
-					answer.append(s2, x2.highLowContainer.getContainerAtIndex(pos2));
+					answer.append(s2, right.getContainerAtIndex(pos2));
 					flagLentLast(answer, resultShared);
 					pos2++;
 					if (pos2 == length2) {
 						break main;
 					}
-					s2 = x2.highLowContainer.getKeyAtIndex(pos2);
+					s2 = right.getKeyAtIndex(pos2);
 				}
 			}
 		}
 		if (pos1 == length1) {
-			appendLentRange(answer, resultShared, x2.highLowContainer, pos2, length2);
+			appendLentRange(answer, resultShared, right, pos2, length2);
 		} else if (pos2 == length2) {
-			appendLentRange(answer, resultShared, x1.highLowContainer, pos1, length1);
+			appendLentRange(answer, resultShared, left, pos1, length1);
 		}
 
 		return new PersistentRoaringBitmap(answer, resultShared);
@@ -865,11 +880,15 @@ public class PersistentRoaringBitmap
 	@Nonnull
 	public static PersistentRoaringBitmap xor(
 		@Nonnull final PersistentRoaringBitmap x1, @Nonnull final PersistentRoaringBitmap x2) {
+		final RoaringArray left = x1.highLowContainer;
+		final RoaringArray right = x2.highLowContainer;
+		final int length1 = left.size(), length2 = right.size();
+		if (shouldConcatenate(left, right)) {
+			return left.keys[0] < right.keys[0] ? concatenate(x1, x2) : concatenate(x2, x1);
+		}
 		final RoaringArray answer = new RoaringArray();
 		int pos1 = 0, pos2 = 0;
-		final int length1 = x1.highLowContainer.size(), length2 = x2.highLowContainer.size();
-		// the result holds at most one entry per distinct chunk key across both operands; a shared[]
-		// longer than the container array is legal, so this is sized once up front and never grown
+		// At most one entry per distinct key. The unused flag tail stays false.
 		final boolean[] resultShared = new boolean[length1 + length2];
 		// operands: conservative, idempotent marking - see markAllShared for why it is not per-slot
 		markAllShared(x1);
@@ -877,15 +896,12 @@ public class PersistentRoaringBitmap
 
 		main:
 		if (pos1 < length1 && pos2 < length2) {
-			char s1 = x1.highLowContainer.getKeyAtIndex(pos1);
-			char s2 = x2.highLowContainer.getKeyAtIndex(pos2);
+			char s1 = left.getKeyAtIndex(pos1);
+			char s2 = right.getKeyAtIndex(pos2);
 
 			while (true) {
 				if (s1 == s2) {
-					final Container c =
-						x1.highLowContainer
-							.getContainerAtIndex(pos1)
-							.xor(x2.highLowContainer.getContainerAtIndex(pos2));
+					final Container c = left.getContainerAtIndex(pos1).xor(right.getContainerAtIndex(pos2));
 					if (!c.isEmpty()) {
 						// recombined from both operands, so privately owned - deliberately left unflagged
 						answer.append(s1, c);
@@ -895,31 +911,31 @@ public class PersistentRoaringBitmap
 					if ((pos1 == length1) || (pos2 == length2)) {
 						break main;
 					}
-					s1 = x1.highLowContainer.getKeyAtIndex(pos1);
-					s2 = x2.highLowContainer.getKeyAtIndex(pos2);
+					s1 = left.getKeyAtIndex(pos1);
+					s2 = right.getKeyAtIndex(pos2);
 				} else if (s1 < s2) {
-					answer.append(s1, x1.highLowContainer.getContainerAtIndex(pos1));
+					answer.append(s1, left.getContainerAtIndex(pos1));
 					flagLentLast(answer, resultShared);
 					pos1++;
 					if (pos1 == length1) {
 						break main;
 					}
-					s1 = x1.highLowContainer.getKeyAtIndex(pos1);
+					s1 = left.getKeyAtIndex(pos1);
 				} else {
-					answer.append(s2, x2.highLowContainer.getContainerAtIndex(pos2));
+					answer.append(s2, right.getContainerAtIndex(pos2));
 					flagLentLast(answer, resultShared);
 					pos2++;
 					if (pos2 == length2) {
 						break main;
 					}
-					s2 = x2.highLowContainer.getKeyAtIndex(pos2);
+					s2 = right.getKeyAtIndex(pos2);
 				}
 			}
 		}
 		if (pos1 == length1) {
-			appendLentRange(answer, resultShared, x2.highLowContainer, pos2, length2);
+			appendLentRange(answer, resultShared, right, pos2, length2);
 		} else if (pos2 == length2) {
-			appendLentRange(answer, resultShared, x1.highLowContainer, pos1, length1);
+			appendLentRange(answer, resultShared, left, pos1, length1);
 		}
 
 		return new PersistentRoaringBitmap(answer, resultShared);
@@ -1411,6 +1427,65 @@ public class PersistentRoaringBitmap
 	}
 
 	/**
+	 * @param left first nonempty key array
+	 * @param right second nonempty key array
+	 * @return whether every key of one operand precedes every key of the other in unsigned order
+	 */
+	private static boolean disjointKeyRanges(@Nonnull final RoaringArray left, @Nonnull final RoaringArray right) {
+		return left.keys[left.size - 1] < right.keys[0] || right.keys[right.size - 1] < left.keys[0];
+	}
+
+	/**
+	 * Small unions and symmetric differences fit in the initial array. For those the merge loop
+	 * beats four bulk copies. See `RoaringPersistentMergeBenchmark` for the crossover measurement.
+	 *
+	 * @param left first input
+	 * @param right second input
+	 * @return whether the two key ranges can be joined directly and justify a bulk copy
+	 */
+	private static boolean shouldConcatenate(@Nonnull final RoaringArray left, @Nonnull final RoaringArray right) {
+		return left.size + right.size > RoaringArray.INITIAL_CAPACITY &&
+			left.size > 0 && right.size > 0 && disjointKeyRanges(left, right);
+	}
+
+	/**
+	 * Combines two ordered ranges of keys into an exactly sized result.
+	 *
+	 * @param left bitmap holding the lower keys
+	 * @param right bitmap holding the higher keys
+	 * @return a bitmap sharing all containers with its operands
+	 */
+	@Nonnull
+	private static PersistentRoaringBitmap concatenate(
+		@Nonnull final PersistentRoaringBitmap left, @Nonnull final PersistentRoaringBitmap right
+	) {
+		final RoaringArray a = left.highLowContainer;
+		final RoaringArray b = right.highLowContainer;
+		final int size = a.size + b.size;
+		final char[] keys = new char[size];
+		final Container[] values = new Container[size];
+		System.arraycopy(a.keys, 0, keys, 0, a.size);
+		System.arraycopy(a.values, 0, values, 0, a.size);
+		System.arraycopy(b.keys, 0, keys, a.size, b.size);
+		System.arraycopy(b.values, 0, values, a.size, b.size);
+		markAllShared(left);
+		markAllShared(right);
+		final boolean[] flags = new boolean[size];
+		Arrays.fill(flags, true);
+		return new PersistentRoaringBitmap(new RoaringArray(keys, values, size), flags);
+	}
+
+	/**
+	 * @param outer candidate contiguous range
+	 * @param inner nonempty container with the same key
+	 * @return whether a single run covers every value in the inner container
+	 */
+	private static boolean covers(@Nonnull final Container outer, @Nonnull final Container inner) {
+		return outer instanceof RunContainer && outer.numberOfRuns() == 1 &&
+			outer.first() <= inner.first() && outer.last() >= inner.last();
+	}
+
+	/**
 	 * Appends the chunks `src` holds in `[from, to)` to `answer` by structural sharing and flags the
 	 * result slots they land in as co-owned. An empty range is a no-op. The source side of the
 	 * aliasing is covered by the caller's {@link #markAllShared}.
@@ -1426,6 +1501,11 @@ public class PersistentRoaringBitmap
 		@Nonnull final RoaringArray src, final int from, final int to
 	) {
 		if (to <= from) {
+			return;
+		}
+		if (to == from + 1) {
+			answer.append(src.keys[from], src.values[from]);
+			flagLentLast(answer, resultShared);
 			return;
 		}
 		final int at = answer.size();
@@ -1736,6 +1816,9 @@ public class PersistentRoaringBitmap
 		final char hb = Util.highbits(x);
 		final int i = this.highLowContainer.getIndex(hb);
 		if (i >= 0) {
+			if (isShared(i) && this.highLowContainer.values[i].contains(Util.lowbits(x))) {
+				return;
+			}
 			copyIfShared(i);
 			this.highLowContainer.setContainerAtIndex(
 				i, this.highLowContainer.getContainerAtIndex(i).add(Util.lowbits(x)));
@@ -1772,6 +1855,9 @@ public class PersistentRoaringBitmap
 			final int i = this.highLowContainer.getIndex((char) hb);
 
 			if (i >= 0) {
+				if (isShared(i) && this.highLowContainer.values[i].contains(containerStart, containerLast + 1)) {
+					continue;
+				}
 				copyIfShared(i);
 				final Container c =
 					this.highLowContainer.getContainerAtIndex(i).iadd(containerStart, containerLast + 1);
@@ -1795,6 +1881,9 @@ public class PersistentRoaringBitmap
 		final char hb = Util.highbits(x);
 		final int i = this.highLowContainer.getIndex(hb);
 		if (i < 0) {
+			return;
+		}
+		if (isShared(i) && !this.highLowContainer.values[i].contains(Util.lowbits(x))) {
 			return;
 		}
 		copyIfShared(i);
@@ -2084,28 +2173,27 @@ public class PersistentRoaringBitmap
 		final char hb = Util.highbits(x);
 		final int i = this.highLowContainer.getIndex(hb);
 		if (i >= 0) {
-			copyIfShared(i);
-			final Container c = this.highLowContainer.getContainerAtIndex(i);
-			if (c instanceof RunContainer) {
-				if (!c.contains(Util.lowbits(x))) {
-					this.highLowContainer.setContainerAtIndex(i, c.add(Util.lowbits(x)));
-					return true;
+			final char lb = Util.lowbits(x);
+			final Container current = this.highLowContainer.getContainerAtIndex(i);
+			// A run's cardinality requires scanning its runs. Shared chunks need a membership check anyway.
+			if (isShared(i) || current instanceof RunContainer) {
+				if (current.contains(lb)) {
+					return false;
 				}
-			} else {
-				final int oldCard = c.getCardinality();
-				final Container newCont = c.add(Util.lowbits(x));
-				this.highLowContainer.setContainerAtIndex(i, newCont);
-				if (newCont.getCardinality() > oldCard) {
-					return true;
-				}
+				copyIfShared(i);
+				this.highLowContainer.setContainerAtIndex(i, this.highLowContainer.getContainerAtIndex(i).add(lb));
+				return true;
 			}
+			final int oldCard = current.getCardinality();
+			final Container result = current.add(lb);
+			this.highLowContainer.setContainerAtIndex(i, result);
+			return result.getCardinality() > oldCard;
 		} else {
 			final ArrayContainer newac = new ArrayContainer();
 			this.highLowContainer.insertNewKeyValueAt(-i - 1, hb, newac.add(Util.lowbits(x)));
 			sharedInsertAt(-i - 1);
 			return true;
 		}
-		return false;
 	}
 
 	/**
@@ -2122,26 +2210,22 @@ public class PersistentRoaringBitmap
 		if (i < 0) {
 			return false;
 		}
-		copyIfShared(i);
-		Container container = this.highLowContainer.getContainerAtIndex(i);
-		final boolean containerNotEmpty;
-		if (container instanceof RunContainer) {
-			if (container.contains(lb)) {
-				container = container.remove(lb);
-				containerNotEmpty = !container.isEmpty();
-			} else {
+		final Container current = this.highLowContainer.getContainerAtIndex(i);
+		final Container container;
+		if (isShared(i) || current instanceof RunContainer) {
+			if (!current.contains(lb)) {
 				return false;
 			}
+			copyIfShared(i);
+			container = this.highLowContainer.getContainerAtIndex(i).remove(lb);
 		} else {
-			final int oldCard = container.getCardinality();
-			container = container.remove(lb);
-			final int newCard = container.getCardinality();
-			if (newCard == oldCard) {
+			final int oldCard = current.getCardinality();
+			container = current.remove(lb);
+			if (container.getCardinality() == oldCard) {
 				return false;
 			}
-			containerNotEmpty = newCard > 0;
 		}
-		if (containerNotEmpty) {
+		if (!container.isEmpty()) {
 			this.highLowContainer.setContainerAtIndex(i, container);
 		} else {
 			this.highLowContainer.removeAtIndex(i);
@@ -2543,6 +2627,39 @@ public class PersistentRoaringBitmap
 				+ "th value when the cardinality is "
 				+ this.getCardinality()
 				+ ".");
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * The sign is the high bit of the first and last container keys, so those keys decide `SORTED` without
+	 * reading a container.
+	 */
+	@Nonnull
+	@Override
+	public IntStream stream() {
+		int characteristics = Spliterator.ORDERED | Spliterator.DISTINCT | Spliterator.SIZED;
+		if (highKeysShareSign()) {
+			characteristics |= Spliterator.SORTED;
+		}
+		final Spliterator.OfInt spliterator =
+			Spliterators.spliterator(
+				new ImmutableBitmapDataProvider.RoaringOfInt(getIntIterator()), getLongCardinality(), characteristics);
+		return StreamSupport.intStream(spliterator, false);
+	}
+
+	/**
+	 * Tells whether unsigned ascending order is also signed ascending order: the bitmap is empty, or its
+	 * first and last keys have the same high bit. Keys at or above `0x8000` hold negative ints.
+	 */
+	private boolean highKeysShareSign() {
+		final int size = this.highLowContainer.size();
+		if (size == 0) {
+			return true;
+		}
+		final char firstKey = this.highLowContainer.getKeyAtIndex(0);
+		final char lastKey = this.highLowContainer.getKeyAtIndex(size - 1);
+		return (firstKey < 0x8000) == (lastKey < 0x8000);
 	}
 
 	/**
@@ -3221,15 +3338,10 @@ public class PersistentRoaringBitmap
 	}
 
 	/**
-	 * Compute the hashCode() of this bitmap.
+	 * Compute the hash code of this bitmap.
 	 *
-	 * For performance reasons, this method deliberately violates the
-	 * Java contract regarding hashCode/equals in the following manner:
-	 * If the two bitmaps are equal *and* they have the same
-	 * hasRunCompression() result, then they have the same hashCode().
-	 *
-	 * Thus, for the Java contract to be satisfied, you should either
-	 * call runOptimize() on all your bitmaps, or on none of your bitmaps.
+	 * Equal bitmaps have the same hash code, whether or not their runs are compressed. The value may
+	 * change from one release to the next.
 	 *
 	 * @return the hash code
 	 */
@@ -3392,7 +3504,7 @@ public class PersistentRoaringBitmap
 			return;
 		}
 		int pos1 = 0, pos2 = 0;
-		int length1 = this.highLowContainer.size();
+		final int length1 = this.highLowContainer.size();
 		final int length2 = x2.highLowContainer.size();
 		main:
 		if (pos1 < length1 && pos2 < length2) {
@@ -3416,7 +3528,8 @@ public class PersistentRoaringBitmap
 					s1 = this.highLowContainer.getKeyAtIndex(pos1);
 					s2 = x2.highLowContainer.getKeyAtIndex(pos2);
 				} else if (s1 < s2) {
-					pos1++;
+					// gallop: a source arriving in ascending parts would otherwise scan every receiver key
+					pos1 = this.highLowContainer.advanceUntil(s2, pos1);
 					if (pos1 == length1) {
 						break main;
 					}
@@ -3458,6 +3571,19 @@ public class PersistentRoaringBitmap
 			if (i < 0) {
 				return;
 			}
+			if (isShared(i)) {
+				final Container current = this.highLowContainer.values[i];
+				if (!current.intersects(lbStart, lbLast + 1)) {
+					return;
+				}
+				// A shorter range cannot empty a dense chunk. Avoid scanning its endpoints in that case.
+				if (lbLast + 1 - lbStart >= current.getCardinality() &&
+					lbStart <= current.first() && lbLast >= current.last()) {
+					this.highLowContainer.removeAtIndex(i);
+					sharedRemoveAt(i);
+					return;
+				}
+			}
 			copyIfShared(i);
 			final Container c = this.highLowContainer.getContainerAtIndex(i).iremove(lbStart, lbLast + 1);
 			if (!c.isEmpty()) {
@@ -3468,34 +3594,28 @@ public class PersistentRoaringBitmap
 			}
 			return;
 		}
+		// Only a partially surviving boundary needs a write. Skip untouched boundaries and include
+		// fully covered ones in the single shift of the slot arrays and their ownership flags.
 		int ifirst = this.highLowContainer.getIndex((char) hbStart);
 		int ilast = this.highLowContainer.getIndex((char) hbLast);
-		if (ifirst >= 0) {
-			if (lbStart != 0) {
-				copyIfShared(ifirst);
-				final Container c =
-					this.highLowContainer
-						.getContainerAtIndex(ifirst)
-						.iremove(lbStart, Util.maxLowBitAsInteger() + 1);
-				if (!c.isEmpty()) {
-					this.highLowContainer.setContainerAtIndex(ifirst, c);
-					ifirst++;
-				}
-			}
-		} else {
+		if (ifirst < 0) {
 			ifirst = -ifirst - 1;
+		} else if (lbStart != 0 && lbStart > this.highLowContainer.values[ifirst].first()) {
+			if (lbStart <= this.highLowContainer.values[ifirst].last()) {
+				copyIfShared(ifirst);
+				final Container c = this.highLowContainer.values[ifirst].iremove(lbStart, 1 << 16);
+				this.highLowContainer.setContainerAtIndex(ifirst, c);
+			}
+			ifirst++;
 		}
 		if (ilast >= 0) {
-			if (lbLast != Util.maxLowBitAsInteger()) {
-				copyIfShared(ilast);
-				final Container c = this.highLowContainer.getContainerAtIndex(ilast).iremove(0, lbLast + 1);
-				if (!c.isEmpty()) {
-					this.highLowContainer.setContainerAtIndex(ilast, c);
-				} else {
-					ilast++;
-				}
-			} else {
+			final Container last = this.highLowContainer.values[ilast];
+			if (lbLast == Util.maxLowBitAsInteger() || lbLast >= last.last()) {
 				ilast++;
+			} else if (lbLast >= last.first()) {
+				copyIfShared(ilast);
+				final Container c = this.highLowContainer.values[ilast].iremove(0, lbLast + 1);
+				this.highLowContainer.setContainerAtIndex(ilast, c);
 			}
 		} else {
 			ilast = -ilast - 1;
@@ -3568,8 +3688,9 @@ public class PersistentRoaringBitmap
 			if (c instanceof RunContainer) {
 				answer = true;
 			}
-			this.highLowContainer.setContainerAtIndex(i, c);
+			// Even a same-reference store would force a clone to copy both frozen backing arrays.
 			if (c != previous) {
+				this.highLowContainer.setContainerAtIndex(i, c);
 				// re-encoding allocated a container for this bitmap alone, so the slot's co-ownership
 				// record belonged to the container just dropped from it
 				clearSharedAt(i);
@@ -3730,7 +3851,7 @@ public class PersistentRoaringBitmap
 			return;
 		}
 		int pos1 = 0, pos2 = 0;
-		int length1 = this.highLowContainer.size();
+		final int length1 = this.highLowContainer.size();
 		final int length2 = x2.highLowContainer.size();
 
 		main:
@@ -3761,7 +3882,8 @@ public class PersistentRoaringBitmap
 					s1 = this.highLowContainer.getKeyAtIndex(pos1);
 					s2 = x2.highLowContainer.getKeyAtIndex(pos2);
 				} else if (s1 < s2) {
-					pos1++;
+					// gallop: a source arriving in ascending parts would otherwise scan every receiver key
+					pos1 = this.highLowContainer.advanceUntil(s2, pos1);
 					if (pos1 == length1) {
 						break main;
 					}
@@ -3795,7 +3917,7 @@ public class PersistentRoaringBitmap
 			return;
 		}
 		int pos1 = 0, pos2 = 0;
-		int length1 = this.highLowContainer.size();
+		final int length1 = this.highLowContainer.size();
 		final int length2 = x2.highLowContainer.size();
 		main:
 		if (pos1 < length1 && pos2 < length2) {
@@ -3819,20 +3941,17 @@ public class PersistentRoaringBitmap
 					s1 = this.highLowContainer.getKeyAtIndex(pos1);
 					s2 = x2.highLowContainer.getKeyAtIndex(pos2);
 				} else if (s1 < s2) {
-					pos1++;
+					// gallop: a source arriving in ascending parts would otherwise scan every receiver key
+					pos1 = this.highLowContainer.advanceUntil(s2, pos1);
 					if (pos1 == length1) {
 						break main;
 					}
 					s1 = this.highLowContainer.getKeyAtIndex(pos1);
 				} else {
-					borrowAndInsert(pos1, s2, x2, pos2);
-					pos1++;
-					length1++;
-					pos2++;
-					if (pos2 == length2) {
-						break main;
-					}
-					s2 = x2.highLowContainer.getKeyAtIndex(pos2);
+					// source-only chunk: bulk-merge the remaining suffix in one pass (inserting per
+					// key here would be quadratic when the operands' keys are interleaved)
+					mergeBulk(x2, pos1, pos1, pos2, MERGE_LAZY_OR_KEEP_TYPE);
+					return;
 				}
 			}
 		}
@@ -3909,7 +4028,7 @@ public class PersistentRoaringBitmap
 			return;
 		}
 		int pos1 = 0, pos2 = 0;
-		int length1 = this.highLowContainer.size();
+		final int length1 = this.highLowContainer.size();
 		final int length2 = x2.highLowContainer.size();
 		main:
 		if (pos1 < length1 && pos2 < length2) {
@@ -3938,7 +4057,8 @@ public class PersistentRoaringBitmap
 					s1 = this.highLowContainer.getKeyAtIndex(pos1);
 					s2 = x2.highLowContainer.getKeyAtIndex(pos2);
 				} else if (s1 < s2) {
-					pos1++;
+					// gallop: a source arriving in ascending parts would otherwise scan every receiver key
+					pos1 = this.highLowContainer.advanceUntil(s2, pos1);
 					if (pos1 == length1) {
 						break main;
 					}
@@ -4136,24 +4256,6 @@ public class PersistentRoaringBitmap
 	}
 
 	/**
-	 * Borrows a container from x2 at pos2 by structural sharing, inserts it into this bitmap
-	 * at pos1, flags the receiver slot and sets the source's {@link #lent} field.
-	 *
-	 * @param pos1    insertion index in this bitmap
-	 * @param s2      the key to insert
-	 * @param x2      the source bitmap
-	 * @param pos2    the container index in x2
-	 */
-	private void borrowAndInsert(
-		final int pos1, final char s2, @Nonnull final PersistentRoaringBitmap x2, final int pos2
-	) {
-		final Container c = x2.highLowContainer.getContainerAtIndex(pos2);
-		x2.lent = true;
-		this.highLowContainer.insertNewKeyValueAt(pos1, s2, c);
-		sharedInsertAt(pos1, true);
-	}
-
-	/**
 	 * Appends all remaining containers from x2 (from pos2 to length2) to this bitmap using
 	 * structural sharing. Called after the main merge loop when this bitmap's keys are exhausted.
 	 *
@@ -4187,6 +4289,11 @@ public class PersistentRoaringBitmap
 	 * container, whatever the two cardinalities are. The wide-fold spelling of {@link #MERGE_LAZY_OR}.
 	 */
 	private static final int MERGE_LAZY_OR_PROMOTE = 3;
+	/**
+	 * Op selector for {@link #mergeBulk}: in-place lazy union that keeps the receiver container's own
+	 * encoding, as {@link #lazyor} does.
+	 */
+	private static final int MERGE_LAZY_OR_KEEP_TYPE = 4;
 
 	/**
 	 * Finishes an in-place union / xor / lazy-union (selected by `op`) once the receiver's structure
@@ -4201,17 +4308,16 @@ public class PersistentRoaringBitmap
 	 * `dst < left` at the entry point to drop the container it just emptied.
 	 *
 	 * Copy-on-write is preserved rather than upstream's clone-everything approach: a source-only chunk
-	 * is borrowed by structural sharing, flagging the receiver slot and setting {@code x2.lent}
-	 * (mirroring {@link #borrowAndInsert}); a receiver-only chunk keeps its existing ownership flag; an
-	 * overlapping chunk whose receiver container is shared is cloned before the in-place op, so its
-	 * result is always owned. `x2` is not mutated apart from its {@link #lent} field.
+	 * is borrowed by structural sharing, flagging the receiver slot and setting {@code x2.lent};
+	 * a receiver-only chunk keeps its existing ownership flag; an overlapping chunk whose receiver
+	 * container is shared is cloned before the in-place op, so its result is always owned. `x2` is not mutated apart from its {@link #lent} field.
 	 *
 	 * @param x2    the source bitmap being merged into this one
 	 * @param dst   number of already-final leading entries copied over verbatim
 	 * @param left  first not-yet-merged entry index in this receiver
 	 * @param right first not-yet-merged entry index in `x2`
 	 * @param op    one of {@link #MERGE_OR}, {@link #MERGE_XOR}, {@link #MERGE_LAZY_OR},
-	 *              {@link #MERGE_LAZY_OR_PROMOTE}
+	 *              {@link #MERGE_LAZY_OR_PROMOTE}, {@link #MERGE_LAZY_OR_KEEP_TYPE}
 	 */
 	private void mergeBulk(
 		@Nonnull final PersistentRoaringBitmap x2, final int dst, final int left, final int right,
@@ -4288,6 +4394,8 @@ public class PersistentRoaringBitmap
 					// suffix of the very same fold, and a chunk must not be promoted here just because the
 					// receiver ran out of keys first
 					c = lazyUnionInto(base, sharedBase, values2[j], op == MERGE_LAZY_OR);
+				} else if (op == MERGE_LAZY_OR_KEEP_TYPE) {
+					c = (sharedBase ? base.clone() : base).lazyIOR(values2[j]);
 				} else {
 					c = (sharedBase ? base.clone() : base).ior(values2[j]);
 				}

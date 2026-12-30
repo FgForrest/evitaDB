@@ -167,10 +167,9 @@ public interface GrpcFacetStatisticsOrBuilder extends
 
   /**
    * <pre>
-   * Selection has sense - TRUE if there is at least one entity still present in the result if
-   * the query is altered by adding this facet to filtering query. In case of OR relation between
-   * facets it's also true only if there is at least one entity present in the result when all other
-   * facets in the same group are removed and only this facet is requested.
+   * False if adding the facet leaves no matches. Otherwise, true if the match count changes
+   * or at least one entity matches with this facet selected alone in each of its groups,
+   * keeping all other filters in place.
    * </pre>
    *
    * <code>bool hasSense = 7;</code>

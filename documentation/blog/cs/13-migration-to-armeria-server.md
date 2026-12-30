@@ -1,11 +1,12 @@
 ---
 title: Migrace na server Armeria
 perex: evitaDB zahájila svou cestu se serverem Undertow od JBossu. Byl vybrán kvůli své výkonnosti a snadnému použití. Kvůli gRPC API jsme však stále museli provozovat samostatný server Netty na pozadí. To nebylo zdaleka ideální a doufali jsme, že s Undertow 3.0, který sliboval přechod na Netty, bychom mohli sjednotit všechna API pod jeden server. Bohužel vývoj Undertow 3.0 již roky nepokročil a museli jsme hledat alternativy.
+category: deep-dive
 date: '10.8.2024'
 author: Jan Novotný
 motive: ../en/assets/images/13-armeria-motive.png
 proofreading: done
-commit: d0382e98ee755f2407077f89a61afc82fe283156
+commit: 5d364c31e78116ab2c31b2767329016e6aff8045
 ---
 [Armeria server](https://armeria.dev/) je Java framework pro mikroslužby postavený na Netty, vyvíjený členy Netty týmu v Jižní Koreji a Japonsku. Komplexní Netty server API obaluje do mnohem jednoduššího rozhraní a zároveň řeší některé poměrně složité problémy, o kterých si povíme v tomto článku. Framework Armeria cílí na podobnou oblast jako frameworky [Quarkus](https://quarkus.io/) nebo [Micronaut](https://micronaut.io/), ale stále jej lze jednoduše použít jako nízkoúrovňový asynchronní server bez jakékoliv „anotační magie“, což jsme potřebovali.
 

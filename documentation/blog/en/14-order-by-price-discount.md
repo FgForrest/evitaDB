@@ -5,8 +5,9 @@ perex: |
   allows you to sort your product listings based on the discount amount, helping you highlight the best deals to your
   customers. In this post, we'll explore how to use this feature effectively, with real-world examples, practical query
   snippets, and insights into different pricing strategies, including handling products with variants and product sets.
+category: deep-dive
 date: '23.09.2024'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 motive: assets/images/14-price-discount-ordering.png
 proofreading: 'done'
 ---

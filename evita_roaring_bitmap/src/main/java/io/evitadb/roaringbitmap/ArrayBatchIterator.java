@@ -81,13 +81,13 @@ final class ArrayBatchIterator implements ContainerBatchIterator {
 	}
 
 	/**
-	 * Binary-searches the sorted content to reposition the cursor on the first value `>=` `target`.
+	 * Binary-searches the values not yet emitted for the first one `>=` `target`; never moves back.
 	 */
 	@Override
 	public void advanceIfNeeded(final char target) {
 		final ArrayContainer container = Objects.requireNonNull(
 			this.array, "ArrayBatchIterator: container released or never wrapped");
-		final int position = unsignedBinarySearch(container.content, 0, container.getCardinality(), target);
+		final int position = unsignedBinarySearch(container.content, this.index, container.getCardinality(), target);
 		this.index = position < 0 ? (-position - 1) : position;
 	}
 

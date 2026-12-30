@@ -4,7 +4,7 @@ perex: |
   The gRPC API was designed to provide a very powerful and unified way to control the evitaDB database from different
   programming languages, using the existing evitaDB Java API.
 date: '26.7.2023'
-author: 'Ing. Tomáš Pozler'
+author: 'Tomáš Pozler'
 preferredLang: 'java'
 ---
 

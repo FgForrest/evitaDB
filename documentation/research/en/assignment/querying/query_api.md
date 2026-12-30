@@ -105,7 +105,7 @@ final EvitaResponse<SealedEntity> entities = evita.queryCatalog(
 The query is automatically cleaned and unnecessary constraints are purged before being processed by the evitaDB engine.
 
 There are several handy visitors (more will be added) that allow you to work with the query. They are placed in the package
-<SourceClass>[visitor](https://github.com/FgForrest/evitaDB-research/blob/master/evita_query/src/main/java/io/evitadb/api/query/visitor/)</SourceClass>, and some have quick methods in the
+<SourceClass>[visitor](https://github.com/FgForrest/evitaDB-research/tree/master/evita_query/src/main/java/io/evitadb/api/query/visitor)</SourceClass>, and some have quick methods in the
 <SourceClass>[QueryUtils.java](https://github.com/FgForrest/evitaDB-research/blob/master/evita_query/src/main/java/io/evitadb/api/query/QueryUtils.java)</SourceClass> class.
 
 The query can be "pretty-printed" by using the `prettyPrint` method on the <SourceClass>[Query.java](https://github.com/FgForrest/evitaDB-research/blob/master/evita_query/src/main/java/io/evitadb/api/query/Query.java)</SourceClass> class.

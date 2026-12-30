@@ -3,8 +3,9 @@ title: Streamlining Data Models with Native Soft-Delete Support in evitaDB
 perex: |
   Native soft-delete support in evitaDB simplifies application data models, enhances performance, and reduces complexity
   by handling archived entities directly within the database. 
+category: deep-dive
 date: '23.09.2024'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 motive: assets/images/15-soft-delete.png
 proofreading: 'done'
 ---
