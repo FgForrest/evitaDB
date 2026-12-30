@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+	<modelVersion>4.0.0</modelVersion>
+	<groupId>io.evitadb.tools</groupId>
+	<artifactId>showcase</artifactId>
+	<version>1.0</version>
+	<properties>
+		<evita.version>2026.3.0</evita.version>
+	</properties>
+	<dependencies>
+		<dependency>
+			<groupId>io.evitadb</groupId>
+			<artifactId>evita_db</artifactId>
+			<version>${evita.version}</version>
+			<type>pom</type>
+		</dependency>
+		<dependency>
+			<groupId>io.evitadb</groupId>
+			<artifactId>evita_export_fs</artifactId>
+			<version>${evita.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.slf4j</groupId>
+			<artifactId>slf4j-simple</artifactId>
+			<version>2.0.20</version>
+		</dependency>
+	</dependencies>
+</project>

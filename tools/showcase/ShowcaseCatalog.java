@@ -1,0 +1,295 @@
+/*
+ *
+ *                         _ _        ____  ____
+ *               _____   _(_) |_ __ _|  _ \| __ )
+ *              / _ \ \ / / | __/ _` | | | |  _ \
+ *             |  __/\ V /| | || (_| | |_| | |_) |
+ *              \___| \_/ |_|\__\__,_|____/|____/
+ *
+ *   Copyright (c) 2026
+ *
+ *   Licensed under the Business Source License, Version 1.1 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *   https://github.com/FgForrest/evitaDB/blob/master/LICENSE
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ */
+
+import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.configuration.EvitaConfiguration;
+import io.evitadb.api.query.require.HistogramBehavior;
+import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
+import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
+import io.evitadb.api.requestResponse.EvitaResponse;
+import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.extraResult.Hierarchy;
+import io.evitadb.api.requestResponse.extraResult.PriceHistogram;
+import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.core.Evita;
+import io.evitadb.dataType.DateTimeRange;
+
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.OffsetDateTime;
+import java.util.Currency;
+import java.util.List;
+
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.*;
+
+/** Creates the interactive website fixtures in a fresh working directory and checks persisted query results. */
+public final class ShowcaseCatalog {
+	private static final String CATALOG = "showcase";
+	private static final Currency EUR = Currency.getInstance("EUR");
+	private static final DateTimeRange JUNE = DateTimeRange.between(
+		OffsetDateTime.parse("2026-06-01T00:00:00+02:00"), OffsetDateTime.parse("2026-06-30T23:59:59+02:00")
+	);
+	private static final int[] DISTRIBUTION = {
+		20, 25, 30, 34, 39, 43, 48, 52, 55, 59, 61, 64, 69, 71, 74, 77, 80, 84, 87, 90, 92, 96, 99, 102,
+		105, 109, 113, 118, 122, 128, 132, 139, 145, 153, 163, 177, 190, 199, 215, 249, 279, 319, 415, 540,
+		690, 850, 1290, 2000
+	};
+
+	/**
+	 * Publishes a new catalog and reopens its storage before verification.
+	 * @param args unused
+	 */
+	public static void main(@Nonnull String[] args) {
+		if (Files.exists(Path.of("data"))) {
+			throw new IllegalStateException("Use a fresh directory for showcase storage.");
+		}
+		final EvitaConfiguration config = EvitaConfiguration.builder().build();
+		try (final Evita evita = new Evita(config)) {
+			evita.loadCatalogsAndWaitUntilFullyInitialized();
+			evita.defineCatalog(CATALOG)
+				.withEntitySchema("Category", schema -> schema.withoutGeneratedPrimaryKey().withHierarchy()
+					.withAttribute("name", String.class, attr -> attr.filterable())
+					.withAttribute("status", String.class, attr -> attr.filterable()))
+				.withEntitySchema("Product", schema -> schema.withoutGeneratedPrimaryKey().withPriceInCurrency(EUR)
+					.withAttribute("name", String.class, attr -> attr.filterable())
+					.withAttribute("scenario", String.class, attr -> attr.filterable())
+					.withAttribute("countries", String[].class, attr -> attr.filterable().nullable())
+					.withReferenceToEntity("categories", "Category", Cardinality.ZERO_OR_MORE, ref -> ref.indexed()))
+				.updateAndFetchViaNewSession(evita);
+			evita.updateCatalog(CATALOG, ShowcaseCatalog::populate);
+			evita.updateCatalog(CATALOG, EvitaSessionContract::goLiveAndClose);
+		}
+		try (final Evita evita = new Evita(config)) {
+			evita.loadCatalogsAndWaitUntilFullyInitialized();
+			evita.queryCatalog(CATALOG, session -> {
+				verify(session);
+				return true;
+			});
+		}
+		System.out.println("Verified showcase: 59 products, 14 categories, 24 prices, 4 menus, 2 histograms.");
+	}
+
+	/**
+	 * Inserts products with stable IDs for the website controls.
+	 * @param session catalog writer
+	 */
+	private static void populate(@Nonnull EvitaSessionContract session) {
+		final EntityBuilder shoe = product(session, 1, "Trail shoes", "prices");
+		offers(shoe, null, 120, 84, 95);
+		session.upsertEntity(shoe);
+		final EntityBuilder kit = product(session, 2, "Running kit", "prices")
+			.setPriceInnerRecordHandling(PriceInnerRecordHandling.SUM);
+		offers(kit, 1, 120, 84, 95);
+		offers(kit, 2, 14, 10, null);
+		offers(kit, 3, 28, null, 19);
+		session.upsertEntity(kit);
+		final EntityBuilder sizes = product(session, 3, "Trail shoes by size", "prices")
+			.setPriceInnerRecordHandling(PriceInnerRecordHandling.LOWEST_PRICE);
+		offers(sizes, 40, 118, 86, null);
+		offers(sizes, 41, 120, 84, 95);
+		offers(sizes, 42, 124, 87, 89);
+		session.upsertEntity(sizes);
+		for (int i = 0; i < DISTRIBUTION.length; i++) {
+			final EntityBuilder item = product(session, 100 + i, "Sample " + (i + 1), "histogram");
+			offers(item, null, DISTRIBUTION[i], null, null);
+			session.upsertEntity(item);
+		}
+		branch(session, 10, "Electronics", "ACTIVE", "Orbit Lite", "Pulse XL", "Frame X", "Tempo Air");
+		branch(session, 20, "Black Friday", "PRIVATE", "Orbit Pro", "Pulse Mini", "Frame S", "Tempo 2");
+	}
+
+	/**
+	 * @param session catalog writer
+	 * @param id stable product key
+	 * @param name display name
+	 * @param scenario website example
+	 * @return product with shared attributes
+	 */
+	@Nonnull
+	private static EntityBuilder product(
+		@Nonnull EvitaSessionContract session, int id, @Nonnull String name, @Nonnull String scenario
+	) {
+		return session.createNewEntity("Product", id).setAttribute("name", name).setAttribute("scenario", scenario);
+	}
+
+	/**
+	 * @param item product receiving the offers
+	 * @param inner component or size ID
+	 * @param standard retail price
+	 * @param trade optional wholesale price
+	 * @param sale optional June price
+	 */
+	private static void offers(
+		@Nonnull EntityBuilder item, @Nullable Integer inner, int standard,
+		@Nullable Integer trade, @Nullable Integer sale
+	) {
+		final int id = inner == null ? 1 : inner;
+		final String[] lists = {"standard", "trade", "sale"};
+		final Integer[] amounts = {standard, trade, sale};
+		for (int i = 0; i < amounts.length; i++) {
+			if (amounts[i] != null) {
+				final BigDecimal amount = BigDecimal.valueOf(amounts[i]);
+				item.setPrice(id, lists[i], EUR, inner, amount, BigDecimal.ZERO, amount, i == 2 ? JUNE : null, true);
+			}
+		}
+	}
+
+	/**
+	 * Only the root carries the visibility flag. Removing the camera leaves three empty levels.
+	 * @param session catalog writer
+	 * @param root first ID of this branch
+	 * @param title root label
+	 * @param status root visibility
+	 * @param items headphones, speaker, camera and watch
+	 */
+	private static void branch(
+		@Nonnull EvitaSessionContract session, int root, @Nonnull String title, @Nonnull String status,
+		@Nonnull String... items
+	) {
+		final String[] names = {title, "Audio", "Photography", "Cameras", "Mirrorless", "Wearables", "Smartwatches"};
+		final int[] parents = {-1, 0, 0, 2, 3, 0, 5};
+		for (int i = 0; i < names.length; i++) {
+			final EntityBuilder category = session.createNewEntity("Category", root + i)
+				.setAttribute("name", names[i]).setAttribute("status", i == 0 ? status : "ACTIVE");
+			if (i > 0) {
+				category.setParent(root + parents[i]);
+			}
+			session.upsertEntity(category);
+		}
+		final int[] leaves = {1, 1, 4, 6};
+		for (int i = 0; i < items.length; i++) {
+			session.upsertEntity(product(session, root + i, items[i], "menu")
+				.setAttribute("countries", i == 2 ? new String[]{"CZ"} : new String[]{"CZ", "DE"})
+				.setReference("categories", "Category", Cardinality.ZERO_OR_MORE, root + leaves[i]));
+		}
+	}
+
+	/**
+	 * @param session reader on the reopened catalog
+	 */
+	private static void verify(@Nonnull EvitaSessionContract session) {
+		check("products", 59, session.getEntityCollectionSize("Product"));
+		check("categories", 14, session.getEntityCollectionSize("Category"));
+		for (final int month : new int[]{6, 7}) {
+			prices(session, month, new String[]{"sale", "standard"}, month == 6 ?
+				new int[]{95, 128, 89} : new int[]{120, 162, 118});
+			prices(session, month, new String[]{"standard", "sale"}, new int[]{120, 162, 118});
+			prices(session, month, new String[]{"sale", "trade", "standard"}, month == 6 ?
+				new int[]{95, 124, 86} : new int[]{84, 122, 84});
+			prices(session, month, new String[]{"trade", "standard", "sale"}, new int[]{84, 122, 84});
+		}
+		verifyMenus(session);
+		verifyHistograms(session);
+	}
+
+	/**
+	 * Check that a hidden ancestor suppresses its active children and empty branches disappear.
+	 * @param session catalog reader
+	 */
+	private static void verifyMenus(@Nonnull EvitaSessionContract session) {
+		for (final String country : new String[]{"CZ", "DE"}) {
+			for (final boolean admin : new boolean[]{true, false}) {
+				final EvitaResponse<SealedEntity> menu = session.querySealedEntity(query(
+					collection("Product"),
+					filterBy(
+						attributeEquals("countries", country),
+						admin ? hierarchyWithinRoot("categories") :
+							hierarchyWithinRoot("categories", excluding(attributeEquals("status", "PRIVATE")))
+					),
+					require(hierarchyOfReference("categories", fromRoot("menu")))
+				));
+				final String label = country + " admin=" + admin;
+				final boolean domestic = "CZ".equals(country);
+				check(label, (domestic ? 4 : 3) * (admin ? 2 : 1), menu.getTotalRecordCount());
+				final List<Hierarchy.LevelInfo> roots = menu.getExtraResult(Hierarchy.class)
+					.getReferenceHierarchy("categories", "menu");
+				check(label + " roots", admin ? 2 : 1, roots.size());
+				for (final Hierarchy.LevelInfo root : roots) {
+					final int id = root.entity().getPrimaryKey();
+					final List<Integer> nodes = root.collectAll(node -> true)
+						.map(node -> node.entity().getPrimaryKey() - id).sorted().toList();
+					final List<Integer> expected = domestic ? List.of(0, 1, 2, 3, 4, 5, 6) : List.of(0, 1, 5, 6);
+					if ((!admin && id != 10) || !nodes.equals(expected)) {
+						throw new IllegalStateException(label + " unexpected branch " + root);
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * The price slider narrows results while the histogram retains the entire distribution.
+	 * @param session catalog reader
+	 */
+	private static void verifyHistograms(@Nonnull EvitaSessionContract session) {
+		final HistogramBehavior[] modes = {HistogramBehavior.STANDARD, HistogramBehavior.EQUALIZED};
+		for (final HistogramBehavior behavior : modes) {
+			final EvitaResponse<SealedEntity> result = session.querySealedEntity(query(
+				collection("Product"),
+				filterBy(attributeEquals("scenario", "histogram"), priceInCurrency(EUR), priceInPriceLists("standard"),
+					userFilter(priceBetween(BigDecimal.ZERO, BigDecimal.valueOf(200)))),
+				require(priceHistogram(12, behavior))
+			));
+			check("up to EUR 200", 38, result.getTotalRecordCount());
+			final PriceHistogram histogram = result.getExtraResult(PriceHistogram.class);
+			check(behavior.name(), 48, histogram.getOverallCount());
+		}
+	}
+
+	/**
+	 * @param session catalog reader
+	 * @param month June or July
+	 * @param lists price lists in priority order
+	 * @param expected shoe, kit and lowest size prices
+	 */
+	private static void prices(
+		@Nonnull EvitaSessionContract session, int month, @Nonnull String[] lists, @Nonnull int[] expected
+	) {
+		for (int i = 0; i < expected.length; i++) {
+			final int actual = session.querySealedEntity(query(
+				collection("Product"),
+				filterBy(
+					entityPrimaryKeyInSet(i + 1), priceInCurrency(EUR), priceInPriceLists(lists),
+					priceValidIn(OffsetDateTime.parse("2026-0" + month + "-12T12:00:00+02:00"))
+				),
+				require(entityFetch(priceContentRespectingFilter()))
+			)).getRecordData().getFirst().getPriceForSale().orElseThrow().priceWithTax().intValueExact();
+			check("product " + (i + 1) + " month " + month + " " + String.join(",", lists), expected[i], actual);
+		}
+	}
+
+	/**
+	 * @param label query being checked
+	 * @param expected fixture value
+	 * @param actual persisted query result
+	 */
+	private static void check(@Nonnull String label, int expected, int actual) {
+		if (expected != actual) {
+			throw new IllegalStateException(label + " expected " + expected + ", got " + actual);
+		}
+	}
+}
