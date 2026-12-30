@@ -5,7 +5,7 @@ date: '26.10.2023'
 author: Jan Novotný
 preferredLang: java
 translated: 'true'
-commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
+commit: '2ec0484977df0d44af56fb797ae7cbaee47f4f89'
 ---
 <LS to="e,c,g,r">
 Tato kapitola se věnuje ovladači evitaDB pro Javu. Podrobnosti o jeho implementaci zobrazíte volbou Javy v pravém horním rohu.
@@ -38,7 +38,7 @@ implementation 'io.evitadb:evita_java_driver:2026.3.0'
 </CodeTabs>
 
 <Note type="info">
-Ovladač je zkompilovaný pro Javu 17 a běží na Javě 17 nebo novější. Server evitaDB vyžaduje Javu 21,
+Ovladač je zkompilovaný pro Javu 17 a běží na Javě 17 nebo novější. Server evitaDB vyžaduje Javu 25,
 ale klientská aplikace nemusí běžet na stejné verzi Javy jako server.
 </Note>
 

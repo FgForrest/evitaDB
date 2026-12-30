@@ -22,7 +22,7 @@ module evita.common {
 	requires org.slf4j;
 	requires jsr305;
 	requires com.fasterxml.jackson.databind;
-	requires zero.allocation.hashing;
+	requires com.dynatrace.hash4j;
 	requires static lombok;
 	requires static okhttp3;
 	// `VMLayout` reads the effective UseCompressedOops / UseCompressedClassPointers / ObjectAlignmentInBytes flags

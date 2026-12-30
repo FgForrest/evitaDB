@@ -31,6 +31,7 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.EntityTypeClassifierResolver;
 import io.evitadb.test.Entities;
+import io.evitadb.utils.JolHeapSize;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -848,9 +849,8 @@ class GlobalUniqueIndexTest {
 		@Test
 		@DisplayName("the keys are held as compactly as Long keys")
 		void shouldHoldTemporalKeysAsCompactlyAsLongKeys() {
-			// a temporal key rides in the same single-`long` leaf column a `Long` key does, so two indexes holding the
-			// same number of values must occupy exactly the same heap; a boxed column would charge every
-			// OffsetDateTime with its own object graph
+			// Both leaf columns store primitive longs. At 300 keys there is one boxed separator, an Instant
+			// in the temporal index and a Long in the numeric index.
 			final GlobalUniqueIndex temporal = new GlobalUniqueIndex(
 				Scope.LIVE, new AttributeKey("validFrom"), OffsetDateTime.class
 			, 0);
@@ -860,7 +860,9 @@ class GlobalUniqueIndexTest {
 				longs.registerUniqueKey((long) i, Entities.PRODUCT, null, i + 1, PRODUCT_AND_CATEGORY);
 			}
 
-			assertEquals(longs.getHeapSizeInBytes(), temporal.getHeapSizeInBytes());
+			final long separatorSizeDifference = JolHeapSize.shallowSize(NOON.toInstant())
+				- JolHeapSize.shallowSize(Long.valueOf(NOON.toInstant().toEpochMilli()));
+			assertEquals(longs.getHeapSizeInBytes() + separatorSizeDifference, temporal.getHeapSizeInBytes());
 		}
 
 		@Test

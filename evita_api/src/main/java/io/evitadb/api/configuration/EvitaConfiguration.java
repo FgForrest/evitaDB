@@ -28,8 +28,8 @@ import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.ClassifierUtils;
 import io.evitadb.utils.NetworkUtils;
+import io.evitadb.utils.Xxh3;
 import lombok.ToString;
-import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import java.io.IOException;
@@ -90,17 +90,14 @@ public record EvitaConfiguration(
 	) {
 		try {
 			if (DEFAULT_SERVER_NAME.equals(name)) {
-				final LongHashFunction hashFct = LongHashFunction.xx3();
 				// We use hash of hostname and storage directory to generate unique server name
 				final Path baseDirectoryPath = storage.storageDirectory().normalize();
 				createStorageDirectory(baseDirectoryPath);
 				final BasicFileAttributes attrs = Files.readAttributes(baseDirectoryPath, BasicFileAttributes.class);
-				final long keyServerHash = hashFct.hashLongs(
-					new long[]{
-						hashFct.hashChars(NetworkUtils.getLocalHostName()),
-						hashFct.hashChars(baseDirectoryPath.toAbsolutePath().toString()),
-						attrs.creationTime().toMillis()
-					}
+				final long keyServerHash = Xxh3.hashLongs(
+					Xxh3.hashChars(NetworkUtils.getLocalHostName()),
+					Xxh3.hashChars(baseDirectoryPath.toAbsolutePath().toString()),
+					attrs.creationTime().toMillis()
 				);
 				this.name = DEFAULT_SERVER_NAME + "-" + Long.toHexString(keyServerHash);
 			} else {

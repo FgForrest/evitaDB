@@ -25,10 +25,10 @@ package io.evitadb.externalApi.api.catalog.dataApi.builder.constraint;
 
 import io.evitadb.api.query.descriptor.ConstraintType;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.DataLocator;
+import io.evitadb.utils.Xxh3;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.ToString;
-import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 
@@ -60,12 +60,11 @@ public class ContainerKey extends CacheableElementKey {
 	@Override
 	@Nonnull
 	public String toHash() {
-		final LongHashFunction hashFunction = LongHashFunction.xx3();
-		final long keyHash = hashFunction.hashLongs(new long[] {
-			hashContainerType(hashFunction),
-			hashDataLocator(hashFunction),
-			hashAllowedConstraintPredicate(hashFunction, this.allowedConstraintPredicate)
-		});
+		final long keyHash = Xxh3.hashLongs(
+			hashContainerType(),
+			hashDataLocator(),
+			hashAllowedConstraintPredicate(this.allowedConstraintPredicate)
+		);
 		return Long.toHexString(keyHash);
 	}
 }

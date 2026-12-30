@@ -26,8 +26,8 @@ package io.evitadb.externalApi.graphql.api.catalog.dataApi.builder.entity.refere
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.externalApi.api.catalog.dataApi.model.entity.reference.EntityReferenceDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.entity.reference.ReferenceDefinitionDescriptor;
+import io.evitadb.utils.Xxh3;
 import lombok.EqualsAndHashCode;
-import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -76,10 +76,9 @@ public class ReferenceDefinitionKey {
 	}
 
 	public long toHash() {
-		final LongHashFunction hashFunction = LongHashFunction.xx3();
-		return hashFunction.hashLongs(new long[] {
-			hashFunction.hashChars(this.templateEntityType),
-			hashFunction.hashChars(this.templateReferenceName),
-		});
+		return Xxh3.hashLongs(
+			Xxh3.hashChars(this.templateEntityType),
+			Xxh3.hashChars(this.templateReferenceName)
+		);
 	}
 }

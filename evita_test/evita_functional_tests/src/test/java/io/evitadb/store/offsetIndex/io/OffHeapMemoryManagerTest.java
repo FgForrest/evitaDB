@@ -25,12 +25,11 @@ package io.evitadb.store.offsetIndex.io;
 
 import io.evitadb.store.checksum.ChecksumFactory;
 import io.evitadb.test.TestConstants;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.lang.management.BufferPoolMXBean;
-import java.lang.management.ManagementFactory;
 import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -46,9 +45,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Tag;
-import org.junit.jupiter.api.parallel.Isolated;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -67,24 +66,21 @@ import static io.evitadb.test.TestTags.MANAGEMENT;
  *
  * These tests exercise low-level off-heap memory management to ensure safety and correctness.
  *
- * The class runs isolated: the tests that check the memory block is freed read the JVM's direct buffer pool, and
- * a transaction buffer another test allocates in the same moment would hide the freed block.
- *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2023
  */
 @DisplayName("CatalogOffHeapMemoryManager off-heap regions and stream semantics")
 @Tag(STORAGE)
 @Tag(MANAGEMENT)
-@Isolated
 class OffHeapMemoryManagerTest {
-	/**
-	 * Size of the memory block in the tests that observe the block being freed. It is large enough that a drop of half
-	 * of it in the JVM's direct memory cannot come from the small buffers background work allocates meanwhile.
-	 */
-	private static final int LARGE_BLOCK_SIZE = 32 * 1024 * 1024;
 	private final CatalogOffHeapMemoryManager memoryManager = new CatalogOffHeapMemoryManager(
 		TestConstants.TEST_CATALOG, 1024, 16, ChecksumFactory.NO_OP
 	);
+
+	/** Release the shared fixture even when a test fails. */
+	@AfterEach
+	void closeManager() {
+		this.memoryManager.close();
+	}
 
 	/**
 	 * Verifies that a region output stream can be acquired, written to, and read back
@@ -212,24 +208,24 @@ class OffHeapMemoryManagerTest {
 	}
 
 	/**
-	 * Verifies that closing a manager whose regions were all released frees its memory block at once, which the JVM's
-	 * direct buffer pool shows without any garbage collection.
+	 * Verifies that closing a manager whose regions were all released frees its memory block at once.
 	 */
 	@Test
 	@DisplayName("should free the memory block when closed with every region released")
 	void shouldFreeMemoryBlockWhenClosedWithEveryRegionReleased() throws IOException {
 		final CatalogOffHeapMemoryManager memoryManager = new CatalogOffHeapMemoryManager(
-			TestConstants.TEST_CATALOG, LARGE_BLOCK_SIZE, 16, ChecksumFactory.NO_OP
+			TestConstants.TEST_CATALOG, 1024, 16, ChecksumFactory.NO_OP
 		);
 		try (final OffHeapMemoryOutputStream outputStream = memoryManager.acquireRegionOutputStream().orElseThrow()) {
 			outputStream.write(1);
 		}
 
-		final long directMemoryBeforeClose = getDirectMemoryUsed();
+		final ByteBuffer slice = memoryManager.memoryBlock.get().slice();
+		assertDoesNotThrow(() -> slice.get(0));
 		memoryManager.close();
 
 		assertNull(memoryManager.memoryBlock.get());
-		assertFreed(directMemoryBeforeClose);
+		assertThrows(IllegalStateException.class, () -> slice.get(0));
 	}
 
 	/**
@@ -240,7 +236,7 @@ class OffHeapMemoryManagerTest {
 	@DisplayName("should keep a region in use readable after close and free the block when it is released")
 	void shouldFreeMemoryBlockWhenLastRegionInUseIsReleasedAfterClose() throws IOException {
 		final CatalogOffHeapMemoryManager memoryManager = new CatalogOffHeapMemoryManager(
-			TestConstants.TEST_CATALOG, LARGE_BLOCK_SIZE, 16, ChecksumFactory.NO_OP
+			TestConstants.TEST_CATALOG, 1024, 16, ChecksumFactory.NO_OP
 		);
 		final OffHeapMemoryOutputStream outputStream = memoryManager.acquireRegionOutputStream().orElseThrow();
 		outputStream.write("Hello world!".getBytes());
@@ -251,12 +247,13 @@ class OffHeapMemoryManagerTest {
 		assertEquals("Hello world!", new String(outputStream.getInputStream().readAllBytes()));
 		assertTrue(memoryManager.acquireRegionOutputStream().isEmpty());
 
-		final long directMemoryBeforeRelease = getDirectMemoryUsed();
+		final ByteBuffer slice = memoryManager.memoryBlock.get().slice();
+		assertDoesNotThrow(() -> slice.get(0));
 		outputStream.close();
 
 		assertNull(memoryManager.memoryBlock.get());
 		assertEquals(16, memoryManager.getFreeRegions());
-		assertFreed(directMemoryBeforeRelease);
+		assertThrows(IllegalStateException.class, () -> slice.get(0));
 	}
 
 	/**
@@ -470,33 +467,4 @@ class OffHeapMemoryManagerTest {
 		assertNull(memoryManager.memoryBlock.get());
 		assertEquals(64, memoryManager.getFreeRegions());
 	}
-
-	/**
-	 * Asserts that the JVM's direct memory dropped by at least half of {@link #LARGE_BLOCK_SIZE} since the given
-	 * reading.
-	 *
-	 * @param directMemoryBefore the direct memory used before the block was expected to be freed
-	 */
-	private static void assertFreed(long directMemoryBefore) {
-		final long freed = directMemoryBefore - getDirectMemoryUsed();
-		assertTrue(
-			freed >= LARGE_BLOCK_SIZE / 2,
-			"The memory block should have been freed at once, but direct memory dropped by " + freed + " bytes only."
-		);
-	}
-
-	/**
-	 * Returns the direct memory the JVM's direct buffer pool reports as used.
-	 *
-	 * @return the direct memory used in bytes
-	 */
-	private static long getDirectMemoryUsed() {
-		for (BufferPoolMXBean bufferPool : ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class)) {
-			if ("direct".equals(bufferPool.getName())) {
-				return bufferPool.getMemoryUsed();
-			}
-		}
-		throw new IllegalStateException("The JVM reports no direct buffer pool.");
-	}
-
 }

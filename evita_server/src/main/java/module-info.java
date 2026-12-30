@@ -50,7 +50,6 @@ module evita.server {
 	requires com.fasterxml.jackson.module.paramnames;
 	requires org.slf4j;
 	requires ch.qos.logback.core;
-	requires jdk.unsupported;
 
 	requires evita.api;
 	requires evita.common;

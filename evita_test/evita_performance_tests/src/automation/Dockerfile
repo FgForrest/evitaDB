@@ -2,15 +2,14 @@
 ## build context in directory: evita_performance_tests
 ##
 
-FROM ubuntu:jammy
+FROM index.docker.io/azul/zulu-openjdk:27-latest
 
 ARG DEBIAN_FRONTEND=noninteractive
 ENV TZ=Europe/Prague
 
 USER root
 
-RUN apt-get update && apt-get install -y \ 
-    openjdk-21-jdk-headless \
+RUN apt-get update && apt-get install -y \
     curl \
     wget \
     gh \

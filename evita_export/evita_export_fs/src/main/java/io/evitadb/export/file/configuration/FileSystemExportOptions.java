@@ -23,6 +23,8 @@
 
 package io.evitadb.export.file.configuration;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.evitadb.api.configuration.ExportOptions;
 import io.evitadb.utils.UUIDUtil;
 import lombok.ToString;
@@ -82,6 +84,31 @@ public class FileSystemExportOptions extends ExportOptions {
 	public FileSystemExportOptions() {
 		super();
 		this.directory = DEFAULT_EXPORT_DIRECTORY;
+	}
+
+	/**
+	 * Bind configuration through the constructor and preserve defaults for omitted values.
+	 *
+	 * @param enabled                  indicates whether this export implementation is enabled
+	 * @param sizeLimitBytes           maximum overall size of the export storage
+	 * @param historyExpirationSeconds maximal age of exported file in seconds
+	 * @param directory                directory on local disk where Evita files are exported
+	 * @return configured export options
+	 */
+	@JsonCreator
+	@Nonnull
+	private static FileSystemExportOptions fromConfiguration(
+		@JsonProperty("enabled") @Nullable Boolean enabled,
+		@JsonProperty("sizeLimitBytes") @Nullable Long sizeLimitBytes,
+		@JsonProperty("historyExpirationSeconds") @Nullable Long historyExpirationSeconds,
+		@JsonProperty("directory") @Nullable Path directory
+	) {
+		return new FileSystemExportOptions(
+			enabled,
+			sizeLimitBytes == null ? DEFAULT_SIZE_LIMIT_BYTES : sizeLimitBytes,
+			historyExpirationSeconds == null ? DEFAULT_HISTORY_EXPIRATION_SECONDS : historyExpirationSeconds,
+			directory
+		);
 	}
 
 	/**

@@ -8,7 +8,7 @@ author: 'Jan Novotný'
 proofreading: 'done'
 ---
 
-The Docker image is based on the Azul Zulu OpenJDK 21 image (see <SourceClass>docker/Dockerfile</SourceClass>)
+The Docker image is based on the Azul Zulu OpenJDK 27 image (see <SourceClass>docker/Dockerfile</SourceClass>)
 and is published to [Docker Hub](https://hub.docker.com/repository/docker/evitadb/evitadb/general).
 
 ### Install Docker
@@ -246,10 +246,9 @@ You can take advantage of all the following variables:
         <Tr>
             <Td>**`EVITA_JAVA_OPTS`**</Td>
             <Td>Java commandline arguments
-            (list of basic arguments [can be found here](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html#overview-of-java-options)),
-            default: none (empty string). The `--add-opens` flags evitaDB needs are already part of the image
-            entrypoint. If you start `evita-server.jar` on your own, pass the same flags as `docker/entrypoint.sh`,
-            otherwise upserts of references with a schema expression fail on JDK 21.</Td>
+            (list of basic arguments [can be found here](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html#overview-of-java-options)),
+            empty by default. When starting `evita-server.jar` yourself, use the same JVM options as
+            `docker/entrypoint.sh`. They allow schema expressions to create proxies and Netty to load native libraries.</Td>
         </Tr>
         <Tr>
             <Td>**`EVITA_ARGS`**</Td>
@@ -266,6 +265,13 @@ You can take advantage of all the following variables:
         </Tr>
     </Tbody>
 </Table>
+
+### Native memory for transactions
+
+Reserve room in the container memory limit for the transaction buffers in addition to the Java heap.
+The engine and each catalog allocate up to `transaction.transactionMemoryBufferLimitSizeBytes` on first use.
+These buffers use native memory outside the JVM's direct buffer pool. The `-XX:MaxDirectMemorySize` limit
+does not cover them.
 
 ### SIMD bitmap kernels
 

@@ -54,7 +54,10 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin'
-          java-version: '21'
+          # setup-java makes the last installation the Maven JDK.
+          java-version: |
+            27
+            25
           cache: 'maven'
 
       - name: Print runner memory info   # ground truth for surefire -Xmx sizing; GitHub's documented runner
@@ -73,7 +76,10 @@ jobs:
         # well past -Xmx and get the whole job OS-killed; see the surefire-plugin comment in pom.xml,
         # which also carries the fork heap (surefire.maxHeapSize) those caps are sized against.
         run: |
-          mvn -T 1C -B package -P unitAndFunctional,full jacoco:report-aggregate -V --fail-at-end -Dmaven.test.skip=false -Dsurefire.useUnlimitedThreads=false -Dsurefire.threadCount=4 -DroaringBitmap.skipTests=${{ steps.roaring-filter.outputs.changed == 'true' && 'false' || 'true' }} --file pom.xml
+          mvn -T 1C -B package -P unitAndFunctional,full jacoco:report-aggregate -V --fail-at-end \
+            -Djvm="${JAVA_HOME_27_X64:?}/bin/java" -Dmaven.test.skip=false \
+            -Dsurefire.useUnlimitedThreads=false -Dsurefire.threadCount=4 \
+            -DroaringBitmap.skipTests=${{ steps.roaring-filter.outputs.changed == 'true' && 'false' || 'true' }}
           jacoco/jacoco-summary.sh jacoco/target/site/jacoco-aggregate/jacoco.csv
 
       - name: Upload test results
@@ -120,7 +126,7 @@ jobs:
             !recipes/evita_java_driver_all_in_one/target/*-javadoc.jar
           retention-days: 3
 
-  driver-jdk17:                    # the Java driver must keep running on JDK 17 while the server needs 21
+  driver-jdk17:                    # the Java driver must keep running on JDK 17 while the server needs 25
     runs-on: ubuntu-latest         # (README "Prerequisites"); javac's `release 17` guards the sources and the
     needs: build                   # enforcer guards dependency bytecode, this is the one check on a real 17 JVM
     permissions:
@@ -130,7 +136,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify the Java driver on JDK 17 against a JDK 21 server
+      - name: Verify the Java driver on JDK 17 against a JDK 27 server
         uses: ./.github/actions/verify-driver-on-jdk17
 
   review:

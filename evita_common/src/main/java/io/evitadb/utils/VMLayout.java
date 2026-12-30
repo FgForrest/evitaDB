@@ -32,9 +32,10 @@ import java.lang.management.ManagementFactory;
  * Describes the object layout of the running HotSpot VM, so heap estimates can be arithmetic on the *actual* layout
  * instead of the one that happened to be true when a constant was typed.
  *
- * **Three independent axes, not one flag.** The common shorthand "compressed oops on/off" is wrong: pointer
- * compression and class-pointer compression are separate switches, and they genuinely disagree in ordinary
- * deployments. Measured on OpenJDK 21:
+ * Reference width, header shape and allocation alignment vary independently. Compact headers combine the mark and
+ * class information in eight bytes. HotSpot 27 and later always use compressed class pointers, including with
+ * classic headers. On earlier HotSpot versions, classic headers can use compressed or wide class pointers.
+ * The following examples were measured with classic headers on OpenJDK 21:
  *
  * | `-Xmx`  | `UseCompressedOops` | `UseCompressedClassPointers` | resulting header |
  * |---------|---------------------|------------------------------|------------------|
@@ -49,8 +50,8 @@ import java.lang.management.ManagementFactory;
  * {@link java.lang.management.RuntimeMXBean#getInputArguments()} cannot see it - it reports only what the user typed.
  * {@link HotSpotDiagnosticMXBean} reads the effective value and is the only supported way to obtain it.
  *
- * **When detection fails the layout falls back to {@link #UNCOMPRESSED}, deliberately.** That is the larger of the two
- * on every axis (8-byte references, 16-byte header), so an unknown VM over-reports rather than under-reports. An
+ * **When detection fails the layout falls back to {@link #UNCOMPRESSED}.** Its eight-byte references and
+ * classic wide headers favor a cautious estimate. An
  * estimate that reads low tells an operator a structure is fine when it is the one eating the heap; one that reads
  * high costs at most some unnecessary caution.
  *
@@ -70,8 +71,7 @@ public final class VMLayout {
 	 */
 	public static final String LAYOUT_PROPERTY = "evitadb.memory.layout";
 	/**
-	 * The layout of a VM using compressed references and compressed class pointers - the default below ~32 GB of heap,
-	 * and by far the most common one in production.
+	 * The classic layout with compressed references, compressed class pointers and eight-byte allocation alignment.
 	 */
 	public static final VMLayout COMPRESSED = new VMLayout(4, 12, 16, 8);
 	/**
@@ -103,9 +103,8 @@ public final class VMLayout {
 	/**
 	 * Returns the layout of the running VM, detected once on first use.
 	 *
-	 * Production code that has no particular layout in mind should use this. **Tests must not** - they should pass one
-	 * of the explicit layouts ({@link #COMPRESSED}, {@link #UNCOMPRESSED}, {@link #of}) so their assertions do not
-	 * depend on the heap size of whichever fork happens to run them.
+	 * Use an explicit layout for tests of the sizing arithmetic and the current layout for tests comparing
+	 * estimates against measurements of live objects.
 	 *
 	 * @return the detected (or overridden) layout of this VM
 	 */
@@ -118,8 +117,8 @@ public final class VMLayout {
 	 * Builds an arbitrary layout, for tests and for modelling a VM other than the one running.
 	 *
 	 * @param referenceSize    width of an object reference in bytes (4 when references are compressed, else 8)
-	 * @param objectHeaderSize header of a non-array object in bytes (mark word plus the klass word)
-	 * @param arrayHeaderSize  header of an array in bytes (object header plus the 4-byte length, padded)
+	 * @param objectHeaderSize header of a non-array object in bytes
+	 * @param arrayHeaderSize  first element offset for arrays with element widths up to four bytes
 	 * @param objectAlignment  allocation granularity in bytes, `-XX:ObjectAlignmentInBytes`
 	 * @return the described layout
 	 */
@@ -146,14 +145,14 @@ public final class VMLayout {
 	}
 
 	/**
-	 * @return header of a non-array object in bytes - 12 when `UseCompressedClassPointers` is in effect, 16 otherwise
+	 * @return header of a non-array object in bytes (8 for compact, 12 for classic compressed, 16 for classic wide)
 	 */
 	public int objectHeaderSize() {
 		return this.objectHeaderSize;
 	}
 
 	/**
-	 * @return header of an array in bytes, the object header plus the 4-byte length field, padded to the alignment
+	 * @return first element offset for arrays with element widths up to four bytes
 	 */
 	public int arrayHeaderSize() {
 		return this.arrayHeaderSize;
@@ -199,7 +198,10 @@ public final class VMLayout {
 	 * @return the array's heap footprint in bytes, excluding anything its elements point at
 	 */
 	public long sizeOfArray(int length, int elementSize) {
-		return align((long) this.arrayHeaderSize + (long) length * elementSize);
+		// HotSpot aligns eight-byte elements before adding the payload, independently of allocation alignment.
+		final long elementOffset = elementSize == Long.BYTES ?
+			(this.arrayHeaderSize + Long.BYTES - 1L) & -Long.BYTES : this.arrayHeaderSize;
+		return align(elementOffset + (long) length * elementSize);
 	}
 
 	/**
@@ -246,6 +248,8 @@ public final class VMLayout {
 	/**
 	 * Resolves the layout once: an explicit {@link #LAYOUT_PROPERTY} wins, otherwise the VM is interrogated, and any
 	 * failure falls back to {@link #UNCOMPRESSED} for the reason given in the class javadoc.
+	 *
+	 * @return the configured, detected or fallback layout
 	 */
 	@Nonnull
 	private static VMLayout resolve() {
@@ -267,10 +271,9 @@ public final class VMLayout {
 	/**
 	 * Interrogates the running VM through {@link HotSpotDiagnosticMXBean}.
 	 *
-	 * `Throwable` is caught rather than a narrower type on purpose: the bean is absent on a non-HotSpot VM
-	 * (`IllegalArgumentException` / `null`) and its very class is absent from a `jlink` image built without
-	 * `jdk.management` (`NoClassDefFoundError`, an `Error`). Neither is a condition worth failing a database
-	 * start-up over - both mean "layout unknown", which the fallback already answers safely.
+	 * The diagnostic bean can be unavailable on another VM or in a runtime image without `jdk.management`.
+	 *
+	 * @return the detected layout or the conservative fallback
 	 */
 	@Nonnull
 	private static VMLayout detect() {
@@ -279,22 +282,27 @@ public final class VMLayout {
 			if (bean == null) {
 				return UNCOMPRESSED;
 			}
-			final boolean compressedOops = readFlag(bean, "UseCompressedOops");
-			final boolean compressedKlass = readFlag(bean, "UseCompressedClassPointers");
+			final int feature = Runtime.version().feature();
+			final int referenceSize = readFlag(bean, "UseCompressedOops") ? 4 : 8;
+			final boolean compactHeaders = readFlag(bean, "UseCompactObjectHeaders");
+			// HotSpot 27 removed the switch and always compresses class pointers.
+			final boolean compressedKlass = feature >= 27 || readFlag(bean, "UseCompressedClassPointers");
 			final int alignment = readAlignment(bean);
-			// the two axes are independent - a 40 GB heap has 8-byte references and a still-compressed klass word
-			final int referenceSize = compressedOops ? 4 : 8;
-			final int objectHeaderSize = compressedKlass ? 12 : 16;
-			// the length field is 4 bytes on top of the header, then the whole thing is padded to the alignment
-			final int arrayHeaderSize = (int) (((objectHeaderSize + 4L) + alignment - 1) & -(long) alignment);
+			final int objectHeaderSize = compactHeaders ? 8 : compressedKlass ? 12 : 16;
+			// HotSpot 23 stopped padding a wide array header to a machine word for narrow elements.
+			final int arrayHeaderSize = feature < 23 && !compressedKlass ? 24 : objectHeaderSize + Integer.BYTES;
 			return new VMLayout(referenceSize, objectHeaderSize, arrayHeaderSize, alignment);
-		} catch (Throwable ex) {
+		} catch (RuntimeException | LinkageError ex) {
 			return UNCOMPRESSED;
 		}
 	}
 
 	/**
-	 * Reads a boolean VM flag, treating an absent flag as `false` - i.e. as the larger, uncompressed layout.
+	 * Reads a boolean VM flag, treating an absent flag as false.
+	 *
+	 * @param bean the diagnostic bean
+	 * @param flag the VM option name
+	 * @return whether the flag is enabled
 	 */
 	private static boolean readFlag(@Nonnull HotSpotDiagnosticMXBean bean, @Nonnull String flag) {
 		try {
@@ -305,7 +313,10 @@ public final class VMLayout {
 	}
 
 	/**
-	 * Reads `-XX:ObjectAlignmentInBytes`, defaulting to the universal 8 when the flag is unavailable.
+	 * Reads `-XX:ObjectAlignmentInBytes`, defaulting to eight bytes when the flag is unavailable.
+	 *
+	 * @param bean the diagnostic bean
+	 * @return allocation alignment in bytes
 	 */
 	private static int readAlignment(@Nonnull HotSpotDiagnosticMXBean bean) {
 		try {

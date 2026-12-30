@@ -5,7 +5,7 @@ evitaDB is an in-memory NoSQL database used as a secondary search and lookup ind
 
 ## Build and verification
 
-- Run Maven on OpenJDK 21. Check `mvn -version` and follow the [toolchain setup](README.md#how-to-build-evitadb).
+- Run Maven on OpenJDK 25. Check `mvn -version` and follow the [toolchain setup](README.md#how-to-build-evitadb).
   The full build is `mvn clean install`.
 - The fast suite is `mvn -P unitAndFunctional -pl evita_test/evita_functional_tests test`. Add `-Dtest=ClassName`
   for a targeted run. Check the Surefire reports for the expected test count. The

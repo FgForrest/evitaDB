@@ -23,40 +23,134 @@
 
 package io.evitadb.externalApi.grpc.certificate;
 
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.X509ExtendedTrustManager;
 import javax.net.ssl.X509TrustManager;
+import java.net.Socket;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 
 /**
- * This class is used to delegate the trust manager to the main trust manager and the fallback trust manager. Its goal
- * is to bypass the certificate validation if the main trust manager fails. It should be used to add non-trusted root
- * CA certificates to the trust manager.
+ * Checks a certificate chain against two trust managers in order. The fallback runs only when the first manager
+ * rejects the chain. For TLS handshakes, each manager receives the original socket or engine so it can enforce
+ * endpoint identification and other connection-specific constraints.
  */
-public class TrustManagerDelegate implements X509TrustManager {
+public class TrustManagerDelegate extends X509ExtendedTrustManager {
 	private final X509TrustManager mainTrustManager;
 	private final X509TrustManager fallbackTrustManager;
-	public TrustManagerDelegate(X509TrustManager mainTrustManager, X509TrustManager fallbackTrustManager) {
+
+	/**
+	 * Combines two sources of trust. Managers that only implement X509TrustManager can participate in checks
+	 * without connection context. A TLS handshake requires a manager able to validate with that context.
+	 *
+	 * @param mainTrustManager first trust manager to validate the chain
+	 * @param fallbackTrustManager trust manager to try after a certificate rejection
+	 */
+	public TrustManagerDelegate(
+		@Nonnull X509TrustManager mainTrustManager,
+		@Nonnull X509TrustManager fallbackTrustManager
+	) {
 		this.mainTrustManager = mainTrustManager;
 		this.fallbackTrustManager = fallbackTrustManager;
 	}
+
 	@Override
-	public void checkClientTrusted(final X509Certificate[] x509Certificates, final String authType) throws CertificateException {
+	public void checkClientTrusted(
+		@Nonnull X509Certificate[] chain,
+		@Nonnull String authType
+	) throws CertificateException {
 		try {
-			this.mainTrustManager.checkClientTrusted(x509Certificates, authType);
-		} catch(CertificateException ignored) {
-			this.fallbackTrustManager.checkClientTrusted(x509Certificates, authType);
+			this.mainTrustManager.checkClientTrusted(chain, authType);
+		} catch (CertificateException ignored) {
+			this.fallbackTrustManager.checkClientTrusted(chain, authType);
 		}
 	}
+
 	@Override
-	public void checkServerTrusted(final X509Certificate[] x509Certificates, final String authType) throws CertificateException {
+	public void checkClientTrusted(
+		@Nonnull X509Certificate[] chain,
+		@Nonnull String authType,
+		@Nullable Socket socket
+	) throws CertificateException {
 		try {
-			this.mainTrustManager.checkServerTrusted(x509Certificates, authType);
-		} catch(CertificateException ignored) {
-			this.fallbackTrustManager.checkServerTrusted(x509Certificates, authType);
+			requireExtended(this.mainTrustManager).checkClientTrusted(chain, authType, socket);
+		} catch (CertificateException ignored) {
+			requireExtended(this.fallbackTrustManager).checkClientTrusted(chain, authType, socket);
 		}
 	}
+
+	@Override
+	public void checkClientTrusted(
+		@Nonnull X509Certificate[] chain,
+		@Nonnull String authType,
+		@Nullable SSLEngine engine
+	) throws CertificateException {
+		try {
+			requireExtended(this.mainTrustManager).checkClientTrusted(chain, authType, engine);
+		} catch (CertificateException ignored) {
+			requireExtended(this.fallbackTrustManager).checkClientTrusted(chain, authType, engine);
+		}
+	}
+
+	@Override
+	public void checkServerTrusted(
+		@Nonnull X509Certificate[] chain,
+		@Nonnull String authType
+	) throws CertificateException {
+		try {
+			this.mainTrustManager.checkServerTrusted(chain, authType);
+		} catch (CertificateException ignored) {
+			this.fallbackTrustManager.checkServerTrusted(chain, authType);
+		}
+	}
+
+	@Override
+	public void checkServerTrusted(
+		@Nonnull X509Certificate[] chain,
+		@Nonnull String authType,
+		@Nullable Socket socket
+	) throws CertificateException {
+		try {
+			requireExtended(this.mainTrustManager).checkServerTrusted(chain, authType, socket);
+		} catch (CertificateException ignored) {
+			requireExtended(this.fallbackTrustManager).checkServerTrusted(chain, authType, socket);
+		}
+	}
+
+	@Override
+	public void checkServerTrusted(
+		@Nonnull X509Certificate[] chain,
+		@Nonnull String authType,
+		@Nullable SSLEngine engine
+	) throws CertificateException {
+		try {
+			requireExtended(this.mainTrustManager).checkServerTrusted(chain, authType, engine);
+		} catch (CertificateException ignored) {
+			requireExtended(this.fallbackTrustManager).checkServerTrusted(chain, authType, engine);
+		}
+	}
+
+	@Nonnull
 	@Override
 	public X509Certificate[] getAcceptedIssuers() {
 		return this.fallbackTrustManager.getAcceptedIssuers();
+	}
+
+	/**
+	 * Refuses a context-free check where the caller supplied a socket or engine for endpoint verification.
+	 *
+	 * @param manager the trust manager selected for this validation attempt
+	 * @return the manager able to perform a check with the connection context
+	 * @throws CertificateException if the manager cannot verify with the connection context
+	 */
+	@Nonnull
+	private static X509ExtendedTrustManager requireExtended(@Nonnull X509TrustManager manager)
+		throws CertificateException {
+		if (manager instanceof final X509ExtendedTrustManager extended) {
+			return extended;
+		}
+		throw new CertificateException("The trust manager does not support connection-aware certificate validation.");
 	}
 }

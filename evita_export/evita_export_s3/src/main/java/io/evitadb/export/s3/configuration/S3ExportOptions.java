@@ -23,6 +23,8 @@
 
 package io.evitadb.export.s3.configuration;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.evitadb.api.configuration.ExportOptions;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.Assert;
@@ -113,6 +115,46 @@ public class S3ExportOptions extends ExportOptions {
 		this.secretKey = null;
 		this.region = null;
 		this.requestTimeoutInMillis = DEFAULT_REQUEST_TIMEOUT_IN_MILLIS;
+	}
+
+	/**
+	 * Bind configuration through the constructor and preserve defaults for omitted values.
+	 *
+	 * @param enabled                  indicates whether this export implementation is enabled
+	 * @param sizeLimitBytes           maximum overall size of the export storage
+	 * @param historyExpirationSeconds maximal age of exported file in seconds
+	 * @param endpoint                 S3-compatible endpoint URL
+	 * @param bucket                   name of the S3 bucket
+	 * @param accessKey                access key for authentication
+	 * @param secretKey                secret key for authentication
+	 * @param region                   optional region for the S3 bucket
+	 * @param requestTimeoutInMillis   S3 request timeout in milliseconds
+	 * @return configured export options
+	 */
+	@JsonCreator
+	@Nonnull
+	private static S3ExportOptions fromConfiguration(
+		@JsonProperty("enabled") @Nullable Boolean enabled,
+		@JsonProperty("sizeLimitBytes") @Nullable Long sizeLimitBytes,
+		@JsonProperty("historyExpirationSeconds") @Nullable Long historyExpirationSeconds,
+		@JsonProperty("endpoint") @Nullable String endpoint,
+		@JsonProperty("bucket") @Nullable String bucket,
+		@JsonProperty("accessKey") @Nullable String accessKey,
+		@JsonProperty("secretKey") @Nullable String secretKey,
+		@JsonProperty("region") @Nullable String region,
+		@JsonProperty("requestTimeoutInMillis") @Nullable Long requestTimeoutInMillis
+	) {
+		return new S3ExportOptions(
+			enabled,
+			sizeLimitBytes == null ? DEFAULT_SIZE_LIMIT_BYTES : sizeLimitBytes,
+			historyExpirationSeconds == null ? DEFAULT_HISTORY_EXPIRATION_SECONDS : historyExpirationSeconds,
+			endpoint,
+			bucket,
+			accessKey,
+			secretKey,
+			region,
+			requestTimeoutInMillis == null ? DEFAULT_REQUEST_TIMEOUT_IN_MILLIS : requestTimeoutInMillis
+		);
 	}
 
 	/**

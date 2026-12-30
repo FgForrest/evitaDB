@@ -5,9 +5,9 @@ date: '17.1.2023'
 author: Jan Novotný
 proofreading: done
 translated: 'true'
-commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
+commit: '2ec0484977df0d44af56fb797ae7cbaee47f4f89'
 ---
-Docker image pro evitaDB vychází z image Azul Zulu OpenJDK 21 (viz <SourceClass>docker/Dockerfile</SourceClass>)
+Docker image pro evitaDB vychází z image Azul Zulu OpenJDK 27 (viz <SourceClass>docker/Dockerfile</SourceClass>)
 a najdete ho na [Docker Hubu](https://hub.docker.com/repository/docker/evitadb/evitadb/general).
 
 ### Instalace Dockeru
@@ -245,10 +245,10 @@ K dispozici jsou tyto proměnné prostředí:
         <Tr>
             <Td>**`EVITA_JAVA_OPTS`**</Td>
             <Td>Argumenty příkazové řádky Javy (viz
-            [seznam základních argumentů](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html#overview-of-java-options)).
-            Výchozí hodnota je prázdný řetězec. Příznaky `--add-opens`, které evitaDB potřebuje, už předává
-            spouštěcí skript image. Pokud spouštíte `evita-server.jar` sami, předejte stejné příznaky jako
-            `docker/entrypoint.sh`. Jinak na JDK 21 selže vkládání nebo aktualizace referencí s výrazem ve schématu.</Td>
+            [seznam základních argumentů](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html#overview-of-java-options)).
+            Výchozí hodnota je prázdný řetězec. Pokud spouštíte `evita-server.jar` sami, předejte JVM stejné
+            přepínače jako `docker/entrypoint.sh`. Umožňují vytvářet proxy objekty pro výrazy ve schématu
+            a načítat nativní knihovny Netty.</Td>
         </Tr>
         <Tr>
             <Td>**`EVITA_ARGS`**</Td>
@@ -265,6 +265,13 @@ K dispozici jsou tyto proměnné prostředí:
         </Tr>
     </Tbody>
 </Table>
+
+### Nativní paměť pro transakce
+
+Do paměťového limitu kontejneru započítejte kromě haldy Javy také transakční buffery.
+Jádro databáze i každý katalog si při prvním použití vyhradí až `transaction.transactionMemoryBufferLimitSizeBytes`.
+Tyto buffery využívají nativní paměť mimo fond přímých bufferů JVM. Limit `-XX:MaxDirectMemorySize`
+se na ně nevztahuje.
 
 ### SIMD jádra pro bitmapové operace
 

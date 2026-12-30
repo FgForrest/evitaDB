@@ -24,11 +24,14 @@
 #
 
 # Proves the Java driver runs on the oldest JDK it supports. Starts an evitaDB server from
-# `evita-server.jar` on the JDK the server requires (21), then compiles and runs
+# `evita-server.jar` on the server runtime JDK (27), then compiles and runs
 # tools/driver-smoke/DriverSmoke.java against the shaded all-in-one driver jar on another JDK
 # (17 by default) - a client with nothing but the driver on its classpath and no build tooling.
 # The smoke creates a catalog, defines a schema, upserts entities, goes live, reads them back and
 # drops the catalog; each step prints a SMOKE line, so a failure shows how far it got.
+#
+# First, a separate JVM runs the packaged error monitor and reopens an embedded catalog with Unsafe
+# memory access denied. Armeria still needs its shaded JCTools for HTTP, so only that process uses deny.
 #
 # The server listens on the default port 5555 with the default (generated) certificate, which the
 # driver downloads through the system API - exactly what a fresh client installation does.
@@ -81,6 +84,7 @@ done
 [[ -f "$SMOKE_SOURCE" ]] || { echo "no such file: $SMOKE_SOURCE" >&2; exit 1; }
 [[ -n "$SERVER_JAVA_HOME" ]] || { echo "--server-java-home not given and JAVA_HOME is unset" >&2; exit 1; }
 [[ -x "$CLIENT_JAVA_HOME/bin/javac" ]] || { echo "no javac under $CLIENT_JAVA_HOME" >&2; exit 1; }
+[[ -x "$SERVER_JAVA_HOME/bin/javac" ]] || { echo "no javac under $SERVER_JAVA_HOME" >&2; exit 1; }
 [[ -x "$SERVER_JAVA_HOME/bin/java" ]] || { echo "no java under $SERVER_JAVA_HOME" >&2; exit 1; }
 
 # absolute paths, the server runs from the working directory below
@@ -101,12 +105,26 @@ trap cleanup EXIT
 echo "server JDK: $("$SERVER_JAVA_HOME/bin/java" -version 2>&1 | head -1) [$SERVER_JAVA_HOME]"
 echo "client JDK: $("$CLIENT_JAVA_HOME/bin/java" -version 2>&1 | head -1) [$CLIENT_JAVA_HOME]"
 
+# Start an independent JVM so Kryo has not been initialized by a previous test.
+"$SERVER_JAVA_HOME/bin/javac" -encoding UTF-8 -cp "$SERVER_JAR" -d "$WORK/server-smoke" \
+	"$PROJECT_ROOT/tools/driver-smoke/ServerRuntimeSmoke.java"
+mkdir -p "$WORK/embedded"
+(
+	cd "$WORK/embedded"
+	"$SERVER_JAVA_HOME/bin/java" -Xmx2g --sun-misc-unsafe-memory-access=deny -javaagent:"$SERVER_JAR" \
+		--add-opens java.base/java.lang=ALL-UNNAMED --add-opens java.base/java.lang.invoke=ALL-UNNAMED \
+		--add-opens java.base/java.util=ALL-UNNAMED --add-opens java.base/java.math=ALL-UNNAMED \
+		-cp "$SERVER_JAR:$WORK/server-smoke" io.evitadb.tools.smoke.ServerRuntimeSmoke
+)
+
 # the server keeps its generated certificate relative to the working directory, so run it from a
 # throwaway one; nothing of this run survives the script
 mkdir -p "$WORK/server" "$WORK/classes"
 (
 	cd "$WORK/server" \
-		&& exec "$SERVER_JAVA_HOME/bin/java" -Xmx2g -jar "$SERVER_JAR" "storage.storageDirectory=$WORK/server/data"
+		&& exec "$SERVER_JAVA_HOME/bin/java" -Xmx2g -javaagent:"$SERVER_JAR" \
+			--enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector \
+			--add-opens java.base/java.lang=ALL-UNNAMED -jar "$SERVER_JAR" "storage.storageDirectory=$WORK/server/data"
 ) > "$WORK/server.log" 2>&1 &
 SERVER_PID=$!
 echo "server started (pid $SERVER_PID), log: $WORK/server.log"

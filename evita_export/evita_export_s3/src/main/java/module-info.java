@@ -35,6 +35,7 @@ module evita.export.s3 {
 	provides io.evitadb.spi.export.ExportServiceFactory with io.evitadb.export.s3.ExportS3ServiceFactory;
 
 	requires static lombok;
+	requires com.fasterxml.jackson.annotation;
 
 	requires evita.api;
 	requires evita.engine;

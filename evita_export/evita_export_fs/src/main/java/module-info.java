@@ -35,6 +35,7 @@ module evita.export.fs {
 	provides io.evitadb.spi.export.ExportServiceFactory with io.evitadb.export.file.ExportFileServiceFactory;
 
 	requires static lombok;
+	requires com.fasterxml.jackson.annotation;
 
 	requires evita.api;
 	requires evita.engine;

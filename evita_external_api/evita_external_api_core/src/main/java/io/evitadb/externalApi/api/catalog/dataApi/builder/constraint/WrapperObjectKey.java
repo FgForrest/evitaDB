@@ -28,9 +28,9 @@ import io.evitadb.api.query.descriptor.ConstraintCreator.ChildParameterDescripto
 import io.evitadb.api.query.descriptor.ConstraintCreator.ValueParameterDescriptor;
 import io.evitadb.api.query.descriptor.ConstraintType;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.DataLocator;
+import io.evitadb.utils.Xxh3;
 import lombok.Getter;
 import lombok.ToString;
-import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import java.util.Collections;
@@ -102,16 +102,15 @@ public class WrapperObjectKey extends CacheableElementKey {
 	@Override
 	@Nonnull
 	public String toHash() {
-		final LongHashFunction hashFunction = LongHashFunction.xx3();
 		final long keyHash;
 		if (!this.childParameters.isEmpty() || !this.additionalChildParameters.isEmpty()) {
 			// if there is any child parameter, we cannot create hash simply, because for each instance of wrapper object
 			// with same parameters, different contexts applies, thus resulting in different inner containers
-			keyHash = fullKeyToHash(hashFunction);
+			keyHash = fullKeyToHash();
 		} else {
 			// if there is only flat structure of primitive values, we can simplify hash and reuse the object more,
 			// because primitive value parameters are not dependent on build context
-			keyHash = primitiveKeyToHash(hashFunction);
+			keyHash = primitiveKeyToHash();
 		}
 
 		return Long.toHexString(keyHash);
@@ -141,8 +140,8 @@ public class WrapperObjectKey extends CacheableElementKey {
 	 * Creates hash only from value parameter descriptors.
 	 * This is useful when there are no child parameters and thus no nested structure that is dependent on build context.
 	 */
-	private long primitiveKeyToHash(@Nonnull LongHashFunction hashFunction) {
-		return hashValueParameters(hashFunction);
+	private long primitiveKeyToHash() {
+		return hashValueParameters();
 	}
 
 	/**
@@ -150,53 +149,53 @@ public class WrapperObjectKey extends CacheableElementKey {
 	 * This is needed when there is child parameter and thus potential complex nested structure that is highly dependent
 	 * on build context.
 	 */
-	private long fullKeyToHash(@Nonnull LongHashFunction hashFunction) {
-		return hashFunction.hashLongs(new long[] {
-			hashContainerType(hashFunction),
-			hashDataLocator(hashFunction),
-			hashValueParameters(hashFunction),
-			hashChildParameters(hashFunction),
-			hashAdditionalChildParameters(hashFunction)
+	private long fullKeyToHash() {
+		return Xxh3.hashLongs(new long[] {
+			hashContainerType(),
+			hashDataLocator(),
+			hashValueParameters(),
+			hashChildParameters(),
+			hashAdditionalChildParameters()
 		});
 	}
 
-	private long hashValueParameters(@Nonnull LongHashFunction hashFunction) {
-		return hashFunction.hashLongs(
+	private long hashValueParameters() {
+		return Xxh3.hashLongs(
 			getValueParameters()
 				.stream()
 				.sorted(Comparator.comparing(ValueParameterDescriptor::name))
-				.mapToLong(parameter -> hashFunction.hashLongs(new long[]{
-					hashFunction.hashChars(parameter.name()),
-					hashFunction.hashChars(parameter.type().getSimpleName()),
-					hashFunction.hashBoolean(parameter.required()),
-					hashFunction.hashBoolean(parameter.requiresPlainType())
+				.mapToLong(parameter -> Xxh3.hashLongs(new long[]{
+					Xxh3.hashChars(parameter.name()),
+					Xxh3.hashChars(parameter.type().getSimpleName()),
+					Xxh3.hashBoolean(parameter.required()),
+					Xxh3.hashBoolean(parameter.requiresPlainType())
 				}))
 				.toArray()
 		);
 	}
 
-	private long hashChildParameters(@Nonnull LongHashFunction hashFunction) {
-		return hashFunction.hashLongs(
+	private long hashChildParameters() {
+		return Xxh3.hashLongs(
 			getChildParameters()
 				.entrySet()
 				.stream()
 				.sorted(Comparator.comparing((entry) ->
 					entry.getKey().name()))
 				.mapToLong(entry ->
-					hashAllowedConstraintPredicate(hashFunction, entry.getValue()))
+					hashAllowedConstraintPredicate(entry.getValue()))
 				.toArray()
 		);
 	}
 
-	private long hashAdditionalChildParameters(@Nonnull LongHashFunction hashFunction) {
-		return hashFunction.hashLongs(
+	private long hashAdditionalChildParameters() {
+		return Xxh3.hashLongs(
 			getAdditionalChildParameters()
 				.entrySet()
 				.stream()
 				.sorted(Comparator.comparing(entry ->
 					entry.getKey().name()))
 				.mapToLong(entry ->
-					hashAllowedConstraintPredicate(hashFunction, entry.getValue()))
+					hashAllowedConstraintPredicate(entry.getValue()))
 				.toArray()
 		);
 	}

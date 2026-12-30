@@ -27,7 +27,6 @@ import io.evitadb.dataType.ClassifierType;
 import io.evitadb.exception.InvalidClassifierFormatException;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import java.util.Arrays;
@@ -178,14 +177,13 @@ public class ClassifierUtils {
 	 */
 	@Nonnull
 	private static Keyword normalizeClassifier(@Nonnull String classifier) {
-		final LongHashFunction xx3 = LongHashFunction.xx3();
 		final String[] words = StringUtils.splitStringWithCaseIntoWords(classifier)
 			.stream()
 			.map(word -> word.toLowerCase(Locale.ROOT))
 			.toArray(String[]::new);
-		final long hash = xx3.hashLongs(
+		final long hash = Xxh3.hashLongs(
 			Arrays.stream(words)
-				.mapToLong(xx3::hashChars)
+				.mapToLong(Xxh3::hashChars)
 				.toArray()
 		);
 		return new Keyword(hash, classifier, words);

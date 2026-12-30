@@ -3528,6 +3528,15 @@ class EvitaDataTypesTest {
 		}
 
 		@Test
+		@DisplayName("should estimate size of a DateTimeRange with one endpoint")
+		void shouldEstimateSizeOfOpenDateTimeRange() {
+			final OffsetDateTime from = OffsetDateTime.of(2026, 8, 6, 7, 30, 15, 0, ZoneOffset.UTC);
+			final DateTimeRange range = DateTimeRange.since(from);
+
+			assertEquals(JolHeapSize.ownedSize(range, ZoneOffset.UTC), EvitaDataTypes.estimateSize(range));
+		}
+
+		@Test
 		@DisplayName(
 			"should estimate size of NumberRange"
 			+ " (from-only)"
@@ -3621,15 +3630,8 @@ class EvitaDataTypesTest {
 			"should estimate size of Predecessor"
 		)
 		void shouldEstimateSizeOfPredecessor() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.INT_SIZE,
-				EvitaDataTypes.estimateSize(
-					new Predecessor(42)
-				)
-			);
+			final Predecessor value = new Predecessor(42);
+			assertEquals(JolHeapSize.shallowSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -3638,15 +3640,8 @@ class EvitaDataTypesTest {
 			+ " ReferencedEntityPredecessor"
 		)
 		void shouldEstimateSizeOfRefEntityPredecessor() {
-			assertEquals(
-				MemoryMeasuringConstants
-					.OBJECT_HEADER_SIZE
-					+ MemoryMeasuringConstants
-					.INT_SIZE,
-				EvitaDataTypes.estimateSize(
-					new ReferencedEntityPredecessor(42)
-				)
-			);
+			final ReferencedEntityPredecessor value = new ReferencedEntityPredecessor(42);
+			assertEquals(JolHeapSize.shallowSize(value), EvitaDataTypes.estimateSize(value));
 		}
 
 		@Test
@@ -3688,6 +3683,13 @@ class EvitaDataTypesTest {
 				"Array size should include base"
 					+ " overhead"
 			);
+		}
+
+		@Test
+		@DisplayName("should align 64-bit primitive array elements")
+		void shouldEstimateSizeOfLongArray() {
+			final long[] array = {1, 2, 3};
+			assertEquals(JolHeapSize.shallowSize(array), EvitaDataTypes.estimateSize(array));
 		}
 
 		@Test

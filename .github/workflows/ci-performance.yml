@@ -24,10 +24,10 @@ jobs:
         persist-credentials: false
 
     - name: Setup Java JDK
-      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0  # setup JDK 21 for building
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0  # setup JDK 25 for building
       with:
          distribution: 'temurin'
-         java-version: '21'
+         java-version: '25'
          cache: 'maven'
 
     - name: Install coreutils
@@ -44,18 +44,18 @@ jobs:
 
     - name: Build the Docker performance test image    # now build the Docker image, login to DockerHub and push it, then clean everything
       env:
-        BUILD_ROOT: evita_performance_tests/src/automation
+        BUILD_ROOT: evita_test/evita_performance_tests/src/automation
         CI_REGISTRY: ${{vars.CI_REGISTRY}}
         CI_REGISTRY_IMAGE: ${{vars.CI_REGISTRY_IMAGE}}
         RELEASE_IMAGE: "evitadb:benchmark"
         CI_REGISTRY_USER: ${{vars.CI_REGISTRY_USER}}
         CI_REGISTRY_PASSWORD: ${{secrets.CI_REGISTRY_PASSWORD}}
         PERFORMANCE_GIST_TOKEN: ${{secrets.PERFORMANCE_GIST_TOKEN}}
-        EVITA_JAR_NAME: evita_performance_tests/target/benchmarks.jar
+        EVITA_JAR_NAME: evita_test/evita_performance_tests/target/benchmarks.jar
       run: |
         echo "Evita JAR name: $EVITA_JAR_NAME"
         echo "Build root: $BUILD_ROOT"
-        ls -la evita_performance_tests/target/
+        ls -la evita_test/evita_performance_tests/target/
         mv -v "$EVITA_JAR_NAME" "$BUILD_ROOT/"    
         ls -la $BUILD_ROOT        
         $BUILD_ROOT/build.sh        

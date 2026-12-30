@@ -36,6 +36,7 @@ import io.evitadb.utils.Assert;
 import io.evitadb.utils.MemoryMeasuringConstants;
 import io.evitadb.utils.NumberUtils;
 import io.evitadb.utils.StringUtils;
+import io.evitadb.utils.VMLayout;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -1894,7 +1895,7 @@ public class EvitaDataTypes {
 	 * - LocalDateTime: its own object plus the LocalDate and LocalTime it owns
 	 * - OffsetDateTime: its own object plus its LocalDateTime; the **ZoneOffset is excluded** - it is interned and
 	 *   drags the shared timezone-rules database with it, so it belongs to the JVM rather than to this value
-	 * - DateTimeRange: object header + 2 OffsetDateTime sizes + 2 longs
+	 * - DateTimeRange: two comparable bounds, cached hash and reference slots, plus each distinct present endpoint
 	 * - NumberRange: object header + 2 number sizes + reference + int + 2 longs
 	 * - Locale, Currency, Enum: 0 - flyweights owned by the JVM
 	 * - UUID: object header + 2 longs
@@ -1911,7 +1912,7 @@ public class EvitaDataTypes {
 		} else if (unknownObject.getClass().isArray()) {
 			final Class<?> componentType = unknownObject.getClass().getComponentType();
 			final int length = Array.getLength(unknownObject);
-			long size = MemoryMeasuringConstants.align(ARRAY_BASE_SIZE + (long) length * getElementSize(componentType));
+			long size = VMLayout.current().sizeOfArray(length, getElementSize(componentType));
 			// only a reference array owns anything beyond its slots. Recursing into a PRIMITIVE array would box every
 			// element through `Array.get` and then charge that throw-away wrapper's header - 20 bytes per int on top
 			// of the 4 already counted inline, which over-reported an `int[]` by 6x
@@ -1949,10 +1950,12 @@ public class EvitaDataTypes {
 			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + LOCAL_DATE_SIZE);
 		} else if (unknownObject instanceof LocalTime) {
 			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + LOCAL_TIME_SIZE);
-		} else if (unknownObject instanceof DateTimeRange) {
-			return (int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + 2L * REFERENCE_SIZE + 2L * LONG_SIZE)
-				+ 2 * ((int) MemoryMeasuringConstants.align(OBJECT_HEADER_SIZE + 2L * REFERENCE_SIZE)
-					+ LOCAL_DATE_TIME_SIZE);
+		} else if (unknownObject instanceof final DateTimeRange dateTimeRange) {
+			// Lombok's lazily cached hash code adds an int beside the two comparable bounds and endpoint references.
+			final int shell = (int) VMLayout.current().sizeOfObject(2L * REFERENCE_SIZE + 2L * LONG_SIZE + INT_SIZE);
+			final OffsetDateTime from = dateTimeRange.getPreciseFrom();
+			final OffsetDateTime to = dateTimeRange.getPreciseTo();
+			return shell + estimateSize(from) + (from == to ? 0 : estimateSize(to));
 		} else if (unknownObject instanceof final NumberRange<?> numberRange) {
 			final Number innerDataType;
 			if (numberRange.getPreciseFrom() != null) {
