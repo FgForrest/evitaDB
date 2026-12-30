@@ -51,6 +51,9 @@ applies to Java APIs.
 - Keep `documentation/user/en/` as the source of truth. Use Comenius for new or substantially revised
   Czech translations and preserve reviewed wording with targeted edits in `documentation/user/cs/`.
   Follow the [documentation workflow](.claude/rules/documentation.md) for source tracking and link checks.
+- Preserve `documentation/research/` as the original 2020–2022 research archive. Exclude its text, metadata,
+  author names and titles, benchmarks, links and assets from editorial updates, translation and modernization.
+  Add historical context in the website rendering layer and publish new results separately.
 - In the `author` field of blog posts and user documentation, use full names without academic titles.
   Preserve diacritics and the order of co-authors across English and Czech versions.
 - Give every post under `documentation/blog/`, including drafts, exactly one `category` in its YAML front matter.
