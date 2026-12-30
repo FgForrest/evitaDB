@@ -2,11 +2,11 @@
 title: Ovládání databázového stroje
 perex: Databázový stroj evitaDB lze plně ovládat programově prostřednictvím jeho Control API. Toto API umožňuje vývojářům spravovat katalogy, monitorovat stav databázového stroje a provádět různé administrativní úkoly přímo z jejich aplikací. Naše webová konzole evitaLab využívá toto API pro veškeré své řídicí funkce. Tento dokument poskytuje přehled všech podporovaných operací na úrovni databázového stroje, které máte k dispozici.
 date: '31.10.2025'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: needed
 preferredLang: java
 translated: 'true'
-commit: 6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 <LS to="j">
 API databázového stroje je dostupné z hlavního rozhraní <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaContract.java</SourceClass>. Většina řídicích metod má dvě varianty. Asynchronní vrací <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/progress/Progress.java</SourceClass>, synchronní blokuje volající vlákno. Asynchronní metody mají v názvu příponu `WithProgress`.

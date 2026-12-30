@@ -6,7 +6,7 @@ perex: |
 date: '1.11.2025'
 author: Jan Novotný, Lukáš Hornych
 translated: 'true'
-commit: '5398d835087982371e518141bb5d1caaadc0bfee'
+commit: '4b918981be23eae03c383ff508613eae4df54585'
 ---
 Change Data Capture (CDC) je v podstatě filtrovaný proud logických operací ze zápisového protokolu databáze (Write-Ahead Log, WAL). Když potvrdíte změny v databázi, databáze je nejprve zapíše do WAL a teprve potom je promítne do sdíleného stavu a datových souborů. Po havárii nebo jiném selhání tak může znovu provést všechny transakce, u nichž potvrdila trvalé uložení.
 
@@ -100,7 +100,7 @@ Zpětný tlak zajišťuje řízení toku přes WebSocket. Jakmile klient požád
 
 ### Implementace v REST API
 
-REST API funguje podobně jako GraphQL API. OpenAPI pro rozhraní s aktualizacemi v reálném čase přímo neurčuje žádný standard a takové rozhraní v základní specifikaci nelze ani popsat. Vytvořili jsme proto [vlastní specifikaci pro komunikaci přes WebSocket](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md) založenou na protokolu [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md). Vlastní protokol v základní specifikaci OpenAPI přímo popsat nemůžeme. Pro vývojáře klientů jsme do ní zatím přidali alespoň typy CDC, například objekty mutací a událostí.
+REST API funguje podobně jako GraphQL API. OpenAPI pro rozhraní s aktualizacemi v reálném čase přímo neurčuje žádný standard a takové rozhraní v základní specifikaci nelze ani popsat. Vytvořili jsme proto [vlastní specifikaci pro komunikaci přes WebSocket](/documentation/user/en/use/connectors/websocket-protocol.md) založenou na protokolu [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md). Vlastní protokol v základní specifikaci OpenAPI přímo popsat nemůžeme. Pro vývojáře klientů jsme do ní zatím přidali alespoň typy CDC, například objekty mutací a událostí.
 
 Server propojí stream klienta přes WebSocket se streamem Java Flow API, ze kterého čte události databáze. Když klient otevře odběr přes WebSocket, vyžádá si nový publisher se streamem CDC z evitaDB. Všechny následné události se pak klientovi posílají přes WebSocket.
 

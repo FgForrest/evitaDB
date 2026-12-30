@@ -5,7 +5,7 @@ perex: |
   In e-commerce projects, the hierarchy structure is represented by a category tree and the items that refer to it are
   usually products or some kind of "inventory".
 date: '5.5.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

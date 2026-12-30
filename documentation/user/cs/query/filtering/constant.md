@@ -2,11 +2,11 @@
 title: Konstantní filtrování
 perex: Pokud potřebujete získat entity podle jejich primárních klíčů nebo ověřit, že entity s konkrétními primárními klíči existují v databázi, je konstantní filtrační omezení tím pravým místem. Filtrování entit podle jejich primárních klíčů je nejrychlejší způsob, jak získat přístup k entitám v evitaDB.
 date: '26.5.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '3081ea7579f746b7c43c2945d09c3e547bb3ca82'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Primární klíč entity v množině
 

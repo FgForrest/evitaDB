@@ -2,9 +2,9 @@
 title: Hromadné vs. inkrementální indexování
 perex: 'evitaDB je navržena jako rychlá, transakční databáze optimalizovaná pro čtení, která odlehčuje práci primárnímu datovému úložišti, jímž bývá obvykle nějaká relační databáze. Očekává se proto, že bude fungovat ve dvou odlišných fázích: počáteční indexace velké datové sady a následná údržba indexu po celou dobu její životnosti. Tyto dvě fáze mají odlišné požadavky, a proto jsou řešeny zvláštním způsobem.'
 date: '24.8.2025'
-author: Ing. Jan Novotný
+author: Jan Novotný
 translated: 'true'
-commit: '696dfab673529394c2516e29dd8c9ad5d249e2cc'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Hromadné indexování (fáze WARM-UP)
 

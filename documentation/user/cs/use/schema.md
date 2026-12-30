@@ -2,11 +2,11 @@
 title: Schéma
 perex: Schéma je logické znázornění katalogu, které určuje typy entit, jež mohou být uloženy, a vztahy mezi nimi. Umožňuje udržovat konzistenci vašich dat a je velmi užitečné pro automatické generování webových API nad tímto schématem.
 date: '11.5.2026'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '3081ea7579f746b7c43c2945d09c3e547bb3ca82'
+commit: 'ce8cdf64327f340e1c902ba64a135f8b1c86dc8c'
 ---
 evitaDB si interně udržuje schéma každé [kolekce entit](data-model.md#kolekce) i každého [katalogu](data-model.md#katalog).
 Podporuje také [volnější režim](#evoluce), ve kterém schéma vytváří automaticky podle dat vkládaných do databáze.
@@ -927,7 +927,7 @@ skupinu do příslušného typu indexu.
 
 </Note>
 
-Při definici histogramu zadáte **výraz pro hodnotu**. Jde o [výraz v EvitaEL](../query/expression-language.md),
+Při definici histogramu zadáte **výraz pro hodnotu**. Jde o [výraz v EvitaEL](expression-language.md),
 který určuje hodnotu atributu pro zařazení každé instance reference do bucketu histogramu. Například
 `$reference.referencedEntity.attributes['basicUnitValue']` načte atribut `basicUnitValue` z referencované entity.
 Pro jednu referenci můžete v každém rozsahu definovat více **pojmenovaných indexů histogramů**. Název histogramu
@@ -981,7 +981,7 @@ do indexu histogramů. Pokud reference používá fasety i histogramy, můžete 
 mezi oba typy indexů. Například parametry pro zaškrtávací políčka přidáte do indexu faset a parametry pro
 posuvníky do indexu histogramů. Obě podmínky patří do jedné definice reference.
 
-Oba výrazy používají jazyk [EvitaEL](../query/expression-language.md) a evitaDB je **vyhodnocuje při indexování**,
+Oba výrazy používají jazyk [EvitaEL](expression-language.md) a evitaDB je **vyhodnocuje při indexování**,
 tedy při vytvoření nebo změně entity. Podle výsledku přidá instanci reference do příslušného indexu nebo ji z něj
 odebere. Při dotazu už indexy obsahují pouze instance, které splnily podmínky. Při výpočtu souhrnu tedy není
 třeba výrazy znovu vyhodnocovat.
@@ -1023,9 +1023,10 @@ Lokalizovaný atribut nebo asociovaná data se čtou pro jedno jazykové nastave
 `$reference.referencedEntity.localizedAttributes['x']['en']`. Výraz může hodnoty porovnávat a používat logické
 i aritmetické operátory, `??`, `?.` a matematické funkce. U seznamů může použít `size()`, `any(...)`,
 `all(...)`, `none(...)` nebo spread. Predikát či mapování přistupuje k prvku přes `$`. Název atributu nebo
-asociovaných dat musí být řetězcový literál. Jazykové nastavení nebo index pole lze vypočítat, výraz pro tento
-výpočet však nesmí číst `$entity` ani `$reference`. Uvnitř predikátu nebo mapování ve spreadu může číst prvek
-`$`, například `$entity.associatedData['rows'].any($[$.size() - 1] > 0)`.
+asociovaných dat musí být řetězcový literál. Výraz pro jazykové nastavení nebo index pole může uvnitř predikátu
+či mapování pracovat s aktuálním prvkem `$`, nesmí však číst `$entity` ani `$reference`. Jazykové nastavení
+zadejte jako řetězec a index jako číslo typu `long` počítané od nuly. Pokud každý řádek obsahuje alespoň jedno číslo,
+výraz `$entity.associatedData['rows'].any($[0] > 0)` ověří, zda některý řádek začíná kladným číslem.
 
 Podmínka histogramu **nesmí** číst:
 

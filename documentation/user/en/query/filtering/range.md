@@ -5,7 +5,7 @@ perex: |
   Range filtering is used to filter entities by the value of their attributes that are of a range type. It allows you to
   reduce the entity set to those entities whose range attribute includes the parameter value. If the parameter value is
   itself a range, only those entities with an overlapping range attribute will be matched.
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

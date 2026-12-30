@@ -5,7 +5,7 @@ perex: |
     the relationships between them. It allows you to maintain the consistency of your data and is very useful
     for automatic generation of the web APIs on top of it.
 date: '11.5.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---
@@ -917,7 +917,7 @@ Both treatments coexist on a single reference definition. The [conditional expre
 
 </Note>
 
-When defining a histogram, you provide a **value expression** — an [EvitaEL expression](../query/expression-language.md) that identifies which attribute value to store as the histogram bucket value for each reference instance. For example, `$reference.referencedEntity.attributes['basicUnitValue']` extracts the `basicUnitValue` attribute from the referenced entity. Each reference can define multiple **named histogram indexes** in each scope — the histogram name identifies the index slot, and different scopes may use different value expressions for the same name.
+When defining a histogram, you provide a **value expression** — an [EvitaEL expression](expression-language.md) that identifies which attribute value to store as the histogram bucket value for each reference instance. For example, `$reference.referencedEntity.attributes['basicUnitValue']` extracts the `basicUnitValue` attribute from the referenced entity. Each reference can define multiple **named histogram indexes** in each scope — the histogram name identifies the index slot, and different scopes may use different value expressions for the same name.
 
 The value expression is a single attribute read in one of four forms — `$reference.attributes['x']`, `$reference.localizedAttributes['x']`, `$reference.referencedEntity.attributes['x']` or `$reference.referencedEntity.localizedAttributes['x']` (`?.` may be used for null-safe navigation) — optionally followed by a numeric default, as in `$reference.attributes['x'] ?? 0`. Anything else — an operator, a function, parentheses around the expression, an index after the attribute, a second attribute or a default that is not a number — is rejected at schema definition time.
 
@@ -941,7 +941,7 @@ The histogram data is maintained in the same reduced entity indexes that hold fa
 
 Both [facet indexing](#reference-facets) and [reference histograms](#reference-histograms) support conditional participation via `facetedPartially` and `bucketedPartially` respectively. The `facetedPartially` expression controls which reference instances are included in the facet index; the `bucketedPartially` expression controls which participate in the histogram index. When a reference carries both facets and histograms, the condition expressions can separate reference instances into different index types — for example, directing checkbox parameters to the facet index and interval parameters to the histogram index, all within a single reference definition.
 
-Both expressions use the same [EvitaEL expression](../query/expression-language.md) language and are **evaluated at indexing time** — that is, when entities are created or updated. The expression result determines whether each individual reference instance is added to or removed from the respective index. The expressions play no role at query time; by then the indexes already contain only the reference instances that passed their conditions, and summary computation runs at full speed.
+Both expressions use the same [EvitaEL expression](expression-language.md) language and are **evaluated at indexing time** — that is, when entities are created or updated. The expression result determines whether each individual reference instance is added to or removed from the respective index. The expressions play no role at query time; by then the indexes already contain only the reference instances that passed their conditions, and summary computation runs at full speed.
 
 **Per-histogram assignment (`assignedWhen`).** `bucketedPartially` is a *reference-level* gate — it decides which reference instances are eligible for bucketed indexing at all. A named histogram may additionally declare an `assignedWhen` selector that is applied **on top of** that gate: among the already-eligible instances, it decides which ones feed *this specific* histogram. The two are AND-combined (`bucketedPartially && assignedWhen`). Because each named histogram carries its own `assignedWhen`, several histograms on one reference can select overlapping or disjoint instance sets — an instance contributes to *every* histogram whose `assignedWhen` evaluates to `true`, plus any histogram that declares no `assignedWhen` at all. Like the other conditional expressions, `assignedWhen` is evaluated at indexing time and uses the same `$entity` / `$reference` data paths described below.
 
@@ -963,7 +963,7 @@ A **histogram condition** (`bucketedPartially` and `assignedWhen`) may read:
 - `$entity.parentEntity.attributes['x']` — attributes of the owner entity's hierarchical parent (the parent is the same entity type — this is a cross-entity path)
 - `$entity.parentEntity != null` — check whether the owner entity has a parent at all
 
-A localized attribute or associated data is read for one locale: `$entity.localizedAttributes['x']['en']`, `$entity.localizedAssociatedData['x']['en']`, or `$reference.referencedEntity.localizedAttributes['x']['en']`. The expression may compute with these values — comparisons, boolean and arithmetic operators, `??`, `?.`, the math functions, and on a list value `size()`, `any(...)`, `all(...)`, `none(...)` or a spread, whose predicate or mapping reads the element as `$`. The name of an attribute or associated data must be a string literal. A locale or an array index may be computed, but may not read `$entity` or `$reference`; inside a predicate or a spread mapping it may read the element `$`, as in `$entity.associatedData['rows'].any($[$.size() - 1] > 0)`.
+A localized attribute or associated data is read for one locale: `$entity.localizedAttributes['x']['en']`, `$entity.localizedAssociatedData['x']['en']`, or `$reference.referencedEntity.localizedAttributes['x']['en']`. The expression may compute with these values — comparisons, boolean and arithmetic operators, `??`, `?.`, the math functions, and on a list value `size()`, `any(...)`, `all(...)`, `none(...)` or a spread, whose predicate or mapping reads the element as `$`. The name of an attribute or associated data must be a string literal. A locale key or an array index may use the current element `$` inside a predicate or spread mapping, but cannot read `$entity` or `$reference`. Use a string for the locale and a zero-based `long` for the index. If every row contains at least one number, `$entity.associatedData['rows'].any($[0] > 0)` tests whether any row starts with a positive number.
 
 A histogram condition **cannot** read:
 

@@ -6,7 +6,7 @@ perex: |
   allowing you to switch between embedded and remote without changing your code. This is particularly useful during
   development or unit testing, when you can use the embedded database and switch to the remote database in production.
 date: '26.10.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 preferredLang: 'java'
 ---
 

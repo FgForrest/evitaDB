@@ -2,11 +2,11 @@
 title: Řazení podle ceny
 date: '2.7.2023'
 perex: Řazení podle prodejní ceny je jedním ze základních požadavků pro e-commerce aplikace. Omezení řazení podle ceny umožňuje třídit výstupní entity podle jejich prodejní ceny vzestupně nebo sestupně.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '0ab841a7baabfd773b73979fa8915b23035fc2bc'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Řazení podle prodejní ceny
 

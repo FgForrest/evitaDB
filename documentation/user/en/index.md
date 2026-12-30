@@ -1,7 +1,7 @@
 ---
 title: Introduction
 date: '11.5.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 ---
 

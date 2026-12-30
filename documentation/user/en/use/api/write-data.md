@@ -4,7 +4,7 @@ perex: |
     This article contains the main principles for authoring data in evitaDB, the description of the data API regarding
     entity upsert and deletion and related recommendations.
 date: '31.10.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---

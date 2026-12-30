@@ -2,11 +2,11 @@
 title: Odstraňování problémů
 perex: Problémy se stávají. A když nastanou, je dobré být připraven. Tato kapitola vám má poskytnout znalosti a techniky pro diagnostiku problémů, když nastanou. Očekávejte, že tento článek bude rozšiřován, jakmile získáme více zkušeností s tím, co se již stalo.
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: ccb0d5d50900bc53b89db18c46df73ddf40e95db
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 **Kapitolu ještě dopracováváme**
 

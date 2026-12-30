@@ -4,7 +4,7 @@ date: '11.5.2026'
 perex: |
   Reference filtering is used to filter entities based on their references to other entities in the catalog or
   attributes specified in those relations.
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

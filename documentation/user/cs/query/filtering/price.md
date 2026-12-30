@@ -2,11 +2,11 @@
 title: Filtrování podle ceny
 date: '11.5.2026'
 perex: 'V oblasti e-commerce uživatelé očekávají, že uvidí ceny přizpůsobené jejich kontextu: místní měnu pro snadné porozumění, přesné prodejní ceny ze správného ceníku a aktuální nabídky, které mohou být platné pouze v určitých obdobích. Splnění těchto očekávání pomocí sofistikovaného filtrování v databázi nejen zlepšuje uživatelský zážitek, ale také zjednodušuje nákupní proces, což zvyšuje spokojenost i prodeje.'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '0ab841a7baabfd773b73979fa8915b23035fc2bc'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 Tato kapitola popisuje omezení, kterými v evitaDB určujete výběr prodejní ceny a filtrujete produkty podle ceny.
 

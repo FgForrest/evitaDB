@@ -2,11 +2,11 @@
 title: Souhrn referencí
 date: '11.5.2026'
 perex: 'Souhrny referencí — historicky nazývané *filtrování podle faset* — jsou základní datovou strukturou, která pohání uživatelská rozhraní pro parametrizované filtrování. Dotaz požaduje, aby evitaDB spolu s nalezenými entitami vrátila také strom všech souvisejících referencí (značka, parametr, skupina, …) s počty výskytů, volitelnými predikcemi dopadu a volitelnými číselnými histogramy. Přepínání těchto referencí v uživatelském rozhraní umožňuje uživatelům v reálném čase a s ohledem na počty výskytů upřesňovat výslednou množinu. Výhody jsou dvojí: zlepšuje uživatelský zážitek díky mnohem cílenějšímu vyhledávání a měřitelně zvyšuje konverzi na e-commerce webech tím, že pomáhá zákazníkům rychleji najít produkty odpovídající jejich kritériím.'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '1f23bdccf66b7d6ddcf0d3ad274be774035312a4'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ![Příklad filtrování podle faset](../../../en/query/requirements/assets/facet-filtering.png "Příklad filtrování podle faset")
 

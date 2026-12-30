@@ -2,11 +2,11 @@
 title: Dotazování na data
 perex: Tento článek obsahuje hlavní principy dotazování na data v evitaDB, popis datového API týkajícího se získávání entit a související doporučení.
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 
 [Dotaz v evitaDB](../../query/basics.md) má podobu stromu vnořených omezení a dělí se na čtyři <LS to="g">_logické_</LS> části.

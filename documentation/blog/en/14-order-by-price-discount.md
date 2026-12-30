@@ -7,7 +7,7 @@ perex: |
   snippets, and insights into different pricing strategies, including handling products with variants and product sets.
 category: deep-dive
 date: '23.09.2024'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 motive: assets/images/14-price-discount-ordering.png
 proofreading: 'done'
 ---

@@ -5,7 +5,7 @@ perex: |
   separately. This technique is used to reduce the amount of data transferred over the network and to reduce the load
   on the server. evitaDB supports several ways to paginate query results, which are described in this section.
 date: '23.7.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---
@@ -485,7 +485,7 @@ gap(
     </dd>
     <dt>argument:expression</dt>
     <dd>
-        a mandatory [expression](../expression-language.md) that must be evaluated to a boolean value, indicating 
+        a mandatory [expression](../../use/expression-language.md) that must be evaluated to a boolean value, indicating
         whether the gap should be applied to the given page or not.
     </dd>
 </dl>

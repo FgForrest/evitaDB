@@ -2,10 +2,10 @@
 title: Zobrazení produktů v kategorii
 perex: Výpis a filtrování produktů přiřazených k hierarchické entitě (obvykle kategorii) patří mezi nejběžnější úkoly v katalogových e-commerce systémech. Zároveň však patří mezi nejnáročnější z hlediska výkonu a použitelnosti. Tento článek přináší sadu osvědčených postupů a příkladů pro implementaci této funkcionality ve vaší aplikaci.
 date: '11.5.2026'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 translated: 'true'
-commit: c86f591d9e8eed4689939f543a989ccfdce87c24
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 Typická stránka s výpisem produktů může vypadat takto:
 

@@ -6,7 +6,7 @@ perex: |
   usability. This article provides a set of best practices and examples for implementing this functionality in your 
   application.
 date: '11.5.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 ---
 

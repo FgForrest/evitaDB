@@ -32,6 +32,10 @@
 		"path" : "/use/data-types.md"
 	  },
 	  {
+		"title": "Expression language (EvitaEL)",
+		"path" : "/use/expression-language.md"
+	  },
+	  {
 		"title": "Schema",
 		"path" : "/use/schema.md"
 	  },
@@ -45,6 +49,10 @@
 		  {
 			"title": "REST",
 			"path" : "/use/connectors/rest.md"
+		  },
+		  {
+			"title": "WebSocket protocol",
+			"path" : "/use/connectors/websocket-protocol.md"
 		  },
 		  {
 			"title": "gRPC",

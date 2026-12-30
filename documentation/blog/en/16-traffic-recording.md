@@ -4,7 +4,7 @@ perex: |
   Imagine you could record all the traffic on your database, analyze it and replay it. How much easier would your life be? It's surely worth some effort to set up proper tooling to make this possible. But, what if I tell you, that all this magic can be done with just turning on a single switch?
 category: deep-dive
 date: '24.01.2025'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 motive: assets/images/16-traffic-recording.png
 proofreading: 'done'
 ---

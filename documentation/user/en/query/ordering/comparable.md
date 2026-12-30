@@ -4,7 +4,7 @@ perex: |
   Natural ordering on comparable data types is the most common type of ordering. It allows you to sort entities by their
   attributes in their natural order (numerical, alphabetical, temporal, etc.).
 date: '25.6.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'needed'
 preferredLang: 'evitaql'
 ---

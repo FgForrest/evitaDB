@@ -4,7 +4,7 @@ perex: |
   Working with "one-to-many" references is very common in data models and presents a variety of problems that are not immediately obvious. If the database itself does not provide enough tools and expressive means to solve them, the application developer is forced to address these issues themselves, which usually leads to a significant increase in workload and performance problems. In version `2025.2`, evitaDB introduces new ways to work with these types of references, helping to address common scenarios in e-commerce applications.
 category: deep-dive
 date: '25.03.2025'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 motive: assets/images/17-one-to-many-references.png
 proofreading: 'done'
 ---

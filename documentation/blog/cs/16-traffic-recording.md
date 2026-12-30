@@ -3,10 +3,10 @@ title: Kouzlo zaznamenávání, analýzy a přehrávání provozu
 perex: Představte si, že byste mohli zaznamenat veškerý provoz na vaší databázi, analyzovat ho a znovu přehrát. O kolik jednodušší by byl váš život? Určitě stojí za to věnovat nějaké úsilí nastavení správných nástrojů, které to umožní. Ale co kdybych vám řekl, že veškeré toto kouzlo lze provést pouhým otočením jediného přepínače?
 category: deep-dive
 date: '24.01.2025'
-author: Ing. Jan Novotný
+author: Jan Novotný
 motive: ../en/assets/images/16-traffic-recording.png
 proofreading: done
-commit: 5d364c31e78116ab2c31b2767329016e6aff8045
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 V nejnovější verzi `2025.1` evitaDB jsme představili novou funkci s názvem `Traffic Recording`. Ve výchozím nastavení je vypnutá, ale můžete ji snadno zapnout nastavením hodnoty `server.trafficRecording.enabled` na `true`. I když to neuděláte, vždy ji můžete ručně spustit v konzoli evitaLab. Tato funkce umožňuje zaznamenávat veškerý provoz, který prochází databází – relace, dotazy, mutace, načítání entit – zkrátka vše.
 

@@ -2,10 +2,10 @@
 title: Směrování
 perex: Směrování v e-commerce katalozích je složitý problém. Hraje klíčovou roli v SEO a uživatelské zkušenosti a URL adresy jsou obvykle odvozeny z názvů entit bez jakýchkoli dalších informací s významnou strukturou. Ať už se nám jako vývojářům líbí nebo ne, obchodní požadavky určují pravidla a my je musíme dodržovat. V tomto článku se podíváme na některé přístupy k řešení problémů se směrováním v e-commerce katalozích.
 date: '4.2.2024'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 translated: 'true'
-commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 U entit dostupných přes URL předpokládáme atribut typu [String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)
 s úplnou absolutní nebo relativní URL. Dobře si rozmyslete, kterou variantu zvolíte. Když do databáze uložíte

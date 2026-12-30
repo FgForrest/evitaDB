@@ -2,11 +2,11 @@
 title: Řazení porovnatelných hodnot
 perex: Přirozené řazení hodnot porovnatelných datových typů je nejběžnějším typem řazení. Umožňuje řadit entity podle jejich atributů v jejich přirozeném pořadí (číselném, abecedním, časovém atd.).
 date: '25.6.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: needed
 preferredLang: evitaql
 translated: 'true'
-commit: '4a78cccf72bdb43fe67aa9c6fb88e62e332b39ee'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Přirozené řazení podle atributu
 

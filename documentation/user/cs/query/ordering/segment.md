@@ -2,11 +2,11 @@
 title: Segmentace
 perex: Segmentace umožňuje řadit různé části výsledků vyhledávání odlišným způsobem. Některé e-shopy ve výchozím zobrazení upřednostňují nové produkty, zatímco jiné mohou doporučit produkty podle preferencí uživatelů (nejlevnější, nejkvalitnější, zlatý střed apod.). Právě zde přichází ke slovu segmentace.
 date: '15.10.2024'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '079b18bec4b323a107e6dd354f2b33de90eacaa7'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 Bez segmentace by klient musel spouštět více dotazů a jejich výsledky sám slučovat. Z každého dalšího dotazu by přitom musel vyloučit výsledky předchozího. Takový postup je neefektivní a snadno se při něm udělá chyba. Se segmentací stačí určit pravidla řazení a maximální velikost jednotlivých segmentů. Zbytek obstará server.
 
