@@ -12,7 +12,8 @@ incorporated. Update it on every sync — see the `roaring-bitmap-sync` skill fo
 | Upstream repo | https://github.com/RoaringBitmap/RoaringBitmap |
 | Upstream default branch | `master` |
 | **Base commit** (fork point our sources derive from) | `952f8ce7aef1510eff07a3f325a5f8093151d993` — release **v1.6.12** (2026-02-26) |
-| **Reviewed through** (last upstream commit inspected) | `73de003a` — #971, `AGENTS.md` (2026-12-22). It is `master`'s tip, two editorial commits past the newest release tag `1.7.2` (`1db22a19`, #969, 2026-12-21), so nothing incorporated here is unreleased. |
+| **Reviewed through** (last `master` commit inspected) | `73de003a` — #971, `AGENTS.md` (2026-12-22), two editorial commits past release `1.7.2` (`1db22a19`, #969, 2026-12-21). |
+| Unmerged changes reviewed separately | [PR #885](https://github.com/RoaringBitmap/RoaringBitmap/pull/885), optimization commits `241c1a44..164e36c1`. See [the port notes](#persistent-bitmap-optimizations-from-pr-885). |
 | Vendored via fork | github.com/novoj/RoaringBitmap @ `f27cd538` (= v1.6.12 + CopyOnWriteRoaringBitmapV2 prototype) |
 
 > The **base commit** is the upstream point our vendored `.java` sources branched from. The
@@ -459,9 +460,9 @@ That bookkeeping used to be a blunt over-approximation on both sides: `markAllSh
 before the next in-place write, so promising on a chunk nobody co-owns means paying for a clone
 (8 KiB for a bitmap chunk) that buys nothing.
 
-**The result side is now tracked per slot.** A chunk present in both operands is recombined into a
-private container (`c1.or(c2)` and friends allocate; they never hand back an operand) and is left
-unflagged; a chunk lent from a single operand is flagged, via `flagLentLast` / `appendLentRange`.
+**The result side is now tracked per slot.** A recomputed chunk is private and left unflagged.
+A borrowed chunk is flagged, including a covering run that the static union can reuse for a matching
+key without calling the container operator (PR #885). The operators themselves still allocate.
 `newAllSharedResult` is gone. The result is reachable only by the caller until it is published, so
 per-slot tracking is unconditionally safe there.
 
@@ -815,3 +816,69 @@ other length (`FastAggregation.containerWorkspace`, one allocation per call, non
 buffer is refused by both methods, where upstream substitutes a per-thread workspace. No evitaDB code passes a buffer.
 Pinned by the three `TestFastAggregation#workShyAnd*` tests and `LazyCardinalityProtocolTest`. Upstream's tests of
 containers over 65 or 1,025 words are not ported.
+
+### Persistent bitmap optimizations from PR #885
+
+The five commits from 2026-12-29 apply to the PR's separate `PersistentRoaringBitmap` wrapper.
+Here the bitmap already owns its containers directly and shares the key and value arrays on clone.
+Keep the `master` review cursor unchanged until the next regular sync. If the PR lands, compare
+the merged code with these adaptations before replaying it.
+
+| Commit | Disposition |
+|---|---|
+| `ce16b81f` | Range containment already checks keys and endpoints. Range addition skips shared chunks already containing the requested low values. |
+| `0573c422` | Adapted the shared run test. `runOptimize()` still reports whether any run exists. Skipping identical stores keeps frozen arrays shared too. |
+| `74cbc404` | Static OR and XOR concatenate ordered ranges. OR can borrow a single covering run. A disjoint difference, including an empty subtrahend, clones the left operand. Point writes use the existing slot lookup to skip redundant copies, including checked writes. |
+| `5582e19d` | Adapted the adjacent-pair replay as `RoaringPersistentReplayBenchmark`. Its `archive` parameter accepts the upstream ZIP files. `RoaringPersistentMergeBenchmark` varies the number and order of keys without external fixtures. |
+| `164e36c1` | Range removal already shifts whole chunks together. Inspect the two boundary slots directly and copy only partially affected shared containers. |
+
+`PersistentSharingOptimizationTest` checks the borrowed identities, subsequent writes and the shifted
+ownership flags. Static AND retains its existing small result builder and returns owned containers.
+The multi-input lazy union in `FastAggregation` is unchanged.
+
+#### Choosing the concatenation threshold
+
+Run `RoaringPersistentMergeBenchmark` in `evita_performance_tests` with `-prof gc`. To isolate the
+decision, compare builds forcing the ordered-range shortcut off and on for nonempty disjoint operands.
+The sweep used OpenJDK 21.0.13.1 on an AMD Ryzen AI 9 HX 370, JMH 1.37, one thread on CPUs 1–3,
+two forks per variant in ABBA order, three warmup and four measurement iterations of 200 ms each.
+Each cell gives the mean ns/op for the merge loop and bulk copy respectively.
+
+| Total input chunks | OR, one appended key | OR, balanced | XOR, reversed | OR, difference and run optimization |
+|---:|---:|---:|---:|---:|
+| 4 | 20.5 / 27.9 | 21.7 / 28.5 | 21.7 / 29.5 | 32.1 / 41.0 |
+| 5 | 36.7 / 30.6 | 30.8 / 30.2 | 32.5 / 32.4 | 53.8 / 45.0 |
+| 6 | 41.5 / 29.1 | 36.1 / 28.7 | 35.9 / 29.6 | 56.8 / 45.7 |
+| 8 | 54.6 / 29.4 | 41.6 / 29.5 | 41.4 / 31.3 | 76.4 / 51.5 |
+| 16 | 104.4 / 30.7 | 76.3 / 29.9 | 79.8 / 30.0 | 150.9 / 71.8 |
+
+Four chunks fit in `RoaringArray.INITIAL_CAPACITY`. Both OR variants allocate 136 bytes there.
+At five, growing the default array costs 232 bytes per union against 152 for direct concatenation.
+That saving decides the near tie for balanced operands. From six through the rest of the sweep
+(7, 8, 10, 12 and 16), all four cases also favored bulk copying on time. Recheck the crossover if
+the default capacity or growth policy changes.
+
+#### Before and after the full change
+
+The `update` benchmark follows the operations in `BitmapChanges.getMergedBitmap()` for three sparse
+values per original chunk, one new highest key and no removals. The count includes the new key.
+An empty subtrahend now allows a shared clone. Skipping identical stores in `runOptimize()` preserves
+those shared arrays, so this case benefits even below the concatenation threshold.
+
+| Chunks | ns/op before | ns/op after | B/op before | B/op after |
+|---:|---:|---:|---:|---:|
+| 2 | 34.7 | 18.5 | 272 | 216 |
+| 5 | 82.6 | 42.4 | 464 | 232 |
+| 32 | 353.1 | 110.1 | 1,312 | 432 |
+| 1,000 | 12,305 | 2,962 | 32,821 | 8,176 |
+
+Baseline `33700d21d8`, same JVM and CPU affinity as above, four warmup and five measurement iterations
+of 300 ms, two forks per build in ABBA order. Module tests ran on separate cores during part of this
+comparison. Treat timings as workload-specific estimates. An insertion into an existing sparse chunk
+still allocates the same amount in the binary union. The adjacent-pair replay saved 14.5% of allocation
+on `dimension_008` and less than 1% on each of `census1881`, `census-income` and `wikileaks-noquotes`.
+
+The 32-chunk `overlapping` control was slightly slower in both comparisons. Repeating without the
+module tests (five warmups and seven measurements of 400 ms, two forks per build in BAAB order)
+gave 88.7 → 92.4 ns/op at 616 B/op. Removing 400 whole chunks took 562 → 570 ns/op at 7,104 B/op.
+The initial 6.7% slowdown on `wikileaks-noquotes` did not repeat (198 → 197 µs per pass).
