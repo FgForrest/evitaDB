@@ -31,7 +31,6 @@ import com.esotericsoftware.kryo.io.KryoDataOutput;
 import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
-import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.index.bitmap.TransactionalBitmap;
 import io.evitadb.store.offsetIndex.exception.KryoSerializationException;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
@@ -47,7 +46,7 @@ public class TransactionalIntegerBitmapSerializer extends Serializer<Transaction
 
 	@Override
 	public void write(Kryo kryo, Output output, TransactionalBitmap bitmap) {
-		final PersistentRoaringBitmap roaringBitmap = RoaringBitmapBackedBitmap.getRoaringBitmap(bitmap);
+		final PersistentRoaringBitmap roaringBitmap = bitmap.getRoaringBitmapForPersistence();
 		try {
 			roaringBitmap.serialize(new KryoDataOutput(output));
 		} catch (IOException e) {
