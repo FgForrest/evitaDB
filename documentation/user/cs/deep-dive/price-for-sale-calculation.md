@@ -2,10 +2,10 @@
 title: Algoritmus výpočtu prodejní ceny
 date: '7.11.2023'
 perex: Zjistěte, jak evitaDB vybírá prodejní ceny podle měny, času vyhodnocení a priorit ceníků. Příklady ukazují, jak databázový stroj používá ceny při vyhledávání běžných produktů, produktů s variantami a balíčků.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: needed
 translated: 'true'
-commit: '0ab841a7baabfd773b73979fa8915b23035fc2bc'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <UsedTerms>
     <h4>Pojmy použité v tomto dokumentu</h4>

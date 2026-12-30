@@ -5,7 +5,7 @@ perex: |
   When you operate a complex database system, you often need to know what is happening under the hood of the database engine,
   so you can optimize your queries and so on. Telemetry is a toolset that helps you to understand how your actions
   are planned and executed.
-author: 'Bc. Lukáš Hornych'
+author: 'Lukáš Hornych'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

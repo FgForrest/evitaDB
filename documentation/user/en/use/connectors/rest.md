@@ -46,7 +46,7 @@ equivalent to the ones specified in evitaDB instead of some generic ones.
 	</dl>
 </UsedTerms>
 
-There isn't a single REST API instance for the whole evitaDB instance. Instead, each evitaDB [catalog](/documentation/user/en/use/data-model.md#catalog)
+There isn't a single REST API instance for the whole evitaDB instance. Instead, each evitaDB [catalog](../data-model.md#catalog)
 has its own REST API on its own URL with data only from that particular catalog.
 In addition, there is one another REST API instance that is reserved for evitaDB administration
 (e.g., creating new catalogs, removing existing catalogs) called <Term>system API</Term>.
@@ -58,7 +58,7 @@ HTTP request to that base URL which then lists all available endpoints.
 
 URLs of these REST API instances with above-mentioned base URLs are then further suffixed with specific resources.
 In case of <Term>system API</Term> those are typically catalogs. In case of <Term>catalog API</Term>
-there are resources for individual [collections](/documentation/user/en/use/data-model.md#collection)
+there are resources for individual [collections](../data-model.md#collection)
 and their actions.
 
 <Note type="example">
@@ -83,9 +83,9 @@ with its own relevant [OpenAPI schema](https://swagger.io/specification/v3/):
 
 A single <Term>catalog API</Term> for a single catalog contains only a few types of endpoints to retrieve and update data or its
 internal schema, but most of them are "duplicated" for
-each [collection](/documentation/user/en/use/data-model.md#collection) within that catalog.
-Also, there is a set of endpoints for retrieving and updating schema of the parent [catalog](/documentation/user/en/use/data-model.md#catalog).
-Each endpoint then takes arguments and returns data specific to a given collection and [its schema](/documentation/user/en/use/schema.md#entity).
+each [collection](../data-model.md#collection) within that catalog.
+Also, there is a set of endpoints for retrieving and updating schema of the parent [catalog](../data-model.md#catalog).
+Each endpoint then takes arguments and returns data specific to a given collection and [its schema](../schema.md#entity).
 
 In addition to user-defined collections, there is a "virtual" simplified collection for each catalog in the REST API called `entity`
 that allows users to retrieve entities by global attributes without knowing the target collection. However, the `entity` "collection",
@@ -137,12 +137,12 @@ See [null handling](assets/dynamic-api-query-language-syntax.md#handling-null-va
 
 evitaDB is shipped with its own [query language](/documentation/user/en/query/basics.md), for which our REST API has its own facade.
 The main difference between these two is that the evitaDB's original language has generic set of constraints and doesn't
-care about concrete [collection](/documentation/user/en/use/data-model.md#collection) data structure, where the
-REST version has the same constraints but customized based on [collection](/documentation/user/en/use/data-model.md#collection) data structure
+care about concrete [collection](../data-model.md#collection) data structure, where the
+REST version has the same constraints but customized based on [collection](../data-model.md#collection) data structure
 to provide concrete available constraint for defined data structure.
 
 This custom version of the query language is possible because in our REST API, the query language is dynamically generated
-based on [internal collection schemas](/documentation/user/en/use/schema.md#entity) to display only constraints that
+based on [internal collection schemas](../schema.md#entity) to display only constraints that
 can actually be used to query data (which also changes based on context of nested constraints). This also provides constraint arguments with data types that match
 the internal data. This helps with the self-documentation because you don't necessarily need to know about
 the domain model, since the [OpenAPI](https://swagger.io/specification/v3/) schema can be used to auto-complete the available constraints.

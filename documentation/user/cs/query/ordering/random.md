@@ -2,11 +2,11 @@
 title: Náhodné pořadí
 date: '25.6.2023'
 perex: Náhodné pořadí je užitečné v situacích, kdy chcete uživateli pokaždé zobrazit jedinečný seznam entit, když k němu přistupuje.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: needed
 preferredLang: evitaql
 translated: 'true'
-commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 ## Náhodné řazení
 

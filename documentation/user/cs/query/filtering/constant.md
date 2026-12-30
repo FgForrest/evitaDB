@@ -2,11 +2,11 @@
 title: Konstantní filtrování
 perex: Pokud potřebujete získat entity podle jejich primárních klíčů nebo ověřit, že entity s konkrétními primárními klíči existují v databázi, je konstantní filtrační omezení tím pravým místem. Filtrování entit podle jejich primárních klíčů je nejrychlejší způsob, jak získat přístup k entitám v evitaDB.
 date: '26.5.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Primární klíč entity v množině
 
@@ -86,7 +86,7 @@ scope(
 </dl>
 
 Omezení `scope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/EntityScope.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/Queries/Filtering/Scope.cs</SourceClass></LS>) určuje, ve kterém rozsahu dotaz
+<LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/EntityScope.cs</SourceClass></LS>) určuje, ve kterém rozsahu dotaz
 hledá. K dispozici jsou dva rozsahy:
 
 - `LIVE` – výchozí rozsah, dotaz hledá v živých datech

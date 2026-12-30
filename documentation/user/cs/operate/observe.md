@@ -2,11 +2,11 @@
 title: Pozorovatelnost
 perex: Nástroje pro pozorovatelnost v evitaDB jsou navrženy tak, aby vám pomohly monitorovat běžící instance evitaDB a zároveň optimalizovat vaši aplikaci během vývoje. Všechny monitorovací nástroje vycházejí z našich provozních zkušeností a vývoje projektů elektronického obchodu.
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 **Funkce se stále vyvíjejí**
 
@@ -23,7 +23,7 @@ Výchozí konfiguraci Logbacku můžete nahradit vlastním souborem `logback.xml
 můžete například předat jako argument JVM `logback.configurationFile=/path/to/logback.xml`.
 
 Výchozí konfiguraci Logbacku najdete v repozitáři na GitHubu:
-<SourceClass>https://github.com/FgForrest/evitaDB/blob/dev/evita_server/src/main/resources/META-INF/logback.xml</SourceClass>
+<SourceClass>evita_server/src/main/resources/META-INF/logback.xml</SourceClass>
 
 ### Přístupový log
 

@@ -2,11 +2,11 @@
 title: Filtrování podle hierarchie
 perex: Filtrování podle hierarchie vám umožňuje dotazovat se na stromové struktury nebo položky, které odkazují na uzel v této struktuře. V e-commerce projektech je hierarchická struktura reprezentována stromem kategorií a položky, které na něj odkazují, jsou obvykle produkty nebo nějaký druh „inventáře“. Tato funkce úzce souvisí s procházením menu a výpisem položek relevantních pro aktuálně zobrazenou kategorii.
 date: '5.5.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 Filtrování podle hierarchie lze použít pouze na entity [označené jako hierarchické](../../use/data-model.md#hierarchické-umístění)
 nebo na entity, které na ně [odkazují](../../use/data-model.md#reference). Můžete tak vyhledat všechny přímé či nepřímé

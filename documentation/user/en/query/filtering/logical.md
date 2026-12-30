@@ -4,7 +4,7 @@ perex: |
   Logical expressions are the cornerstone of any query language and evitaDB is no different. They allow you to combine
   multiple filter expressions into one unambiguous expression.
 date: '26.5.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

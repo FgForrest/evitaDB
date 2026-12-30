@@ -5,7 +5,7 @@ perex: |
     document in some NoSQL databases). Understanding the entity structure is crucial for working with
     evitaDB.
 date: '11.5.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---
@@ -395,7 +395,7 @@ Reference schema is described by:
 
 Reflected reference is represented by the same interface as any other reference; its schema is described by:
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/ReflectedReferenceSchemaContract.java</SourceClass></LS>
-<LS to="c">(not yet supported in C# driver - see [issue 8](https://github.com/FgForrest/evitaDB-C-Sharp-client/issues/8))</LS>.
+<LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/IReflectedReferenceSchema.cs</SourceClass></LS>.
 
 </Note>
 

@@ -2,11 +2,11 @@
 title: Schéma
 perex: Schéma je logické znázornění katalogu, které určuje typy entit, jež mohou být uloženy, a vztahy mezi nimi. Umožňuje udržovat konzistenci vašich dat a je velmi užitečné pro automatické generování webových API nad tímto schématem.
 date: '11.5.2026'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: 'ce8cdf64327f340e1c902ba64a135f8b1c86dc8c'
 ---
 evitaDB si interně udržuje schéma každé [kolekce entit](data-model.md#kolekce) i každého [katalogu](data-model.md#katalog).
 Podporuje také [volnější režim](#evoluce), ve kterém schéma vytváří automaticky podle dat vkládaných do databáze.
@@ -180,8 +180,6 @@ Schéma entity můžete označit jako *zastaralé*. Označení se promítne do g
 ##### Seznam mutací souvisejících s typem entity
 </NoteTitle>
 
-<LS to="j,e,r,g">
-
 Mutace entity na nejvyšší úrovni:
 
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/catalog/CreateEntitySchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Catalogs/CreateEntitySchemaMutation.cs</SourceClass></LS>**
@@ -193,8 +191,6 @@ V rámci `ModifyEntitySchemaMutation` můžete použít mutace:
 
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/entity/ModifyEntitySchemaDescriptionMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Entities/ModifyEntitySchemaDescriptionMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/entity/ModifyEntitySchemaDeprecationNoticeMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/Entities/ModifyEntitySchemaDeprecationNoticeMutation.cs</SourceClass></LS>**
-
-</LS>
 
 <LS to="j,c">
 Schéma entity popisuje rozhraní
@@ -379,12 +375,9 @@ Atributy bez příznaků `filterable`, `sortable` a `unique` nezabírají opera�
 Pro atribut s indexem pro filtrování můžete zapnout [akcelerátor filtrování](#akcelerátory-filtrování). Zrychlí
 vyhodnocení některých omezení, ale zabere víc paměti a přidá práci při zápisu.
 
-<LS to="j,e,r,g">
-
 Příznak `localized` ve schématu říká, že se atribut vztahuje ke konkrétnímu jazykovému a regionálnímu nastavení
 <LS to="j,e,r,g">[locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html)</LS>
 <LS to="c">[locale](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.cultureinfo)</LS>.
-</LS>
 
 Schéma atributu můžete označit jako *zastaralé*. Označení se promítne do generované dokumentace webového API.
 
@@ -726,7 +719,6 @@ V rámci `ModifyEntitySchemaMutation` můžete použít tyto mutace:
 
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/CreateReferenceSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/CreateReferenceSchemaMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/CreateReflectedReferenceSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/CreateReflectedReferenceSchemaMutation.cs</SourceClass></LS>**
-- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/CreateReflectedReferenceSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>(not yet supported in C# driver - see [issue 8](https://github.com/FgForrest/evitaDB-C-Sharp-client/issues/8))</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/RemoveReferenceSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/RemoveReferenceSchemaMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/ModifyReferenceSchemaNameMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/ModifyReferenceSchemaNameMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/ModifyReferenceSchemaDescriptionMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/ModifyReferenceSchemaDescriptionMutation.cs</SourceClass></LS>**
@@ -734,12 +726,11 @@ V rámci `ModifyEntitySchemaMutation` můžete použít tyto mutace:
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/ModifyReferenceSchemaCardinalityMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/ModifyReferenceSchemaCardinalityMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/ModifyReferenceSchemaRelatedEntityMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/ModifyReferenceSchemaRelatedEntityMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/ModifyReferenceSchemaRelatedEntityGroupMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/ModifyReferenceSchemaRelatedEntityGroupMutation.cs</SourceClass></LS>**
-- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/ModifyReflectedReferenceAttributeInheritanceSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/ModifyReflectedReferenceAttributeInheritanceSchemaMutation.cs</SourceClass></LS>**
+- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/ModifyReflectedReferenceAttributeInheritanceSchemaMutation.java</SourceClass></LS><LS to="c">`ModifyReflectedReferenceAttributeInheritanceSchemaMutation` (klient pro C# tuto mutaci zatím nepodporuje)</LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/SetReferenceSchemaIndexedMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/SetReferenceSchemaIndexedMutation.cs</SourceClass></LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/SetReferenceSchemaFacetedMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/SetReferenceSchemaFacetedMutation.cs</SourceClass></LS>**
-- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/SetReferenceSchemaBucketedMutation.java</SourceClass></LS><LS to="c"><SourceClass>(not yet supported in C# driver)</SourceClass></LS>**
+- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/SetReferenceSchemaBucketedMutation.java</SourceClass></LS><LS to="c">`SetReferenceSchemaBucketedMutation` (klient pro C# tuto mutaci zatím nepodporuje)</LS>**
 - **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/ModifyReferenceAttributeSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Schemas/Mutations/References/ModifyReferenceAttributeSchemaMutation.cs</SourceClass></LS>**
-- **<LS to="j,e,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/schema/mutation/reference/ModifyReflectedReferenceAttributeInheritanceSchemaMutation.java</SourceClass></LS><LS to="c"><SourceClass>(not yet supported in C# driver - see [issue 8](https://github.com/FgForrest/evitaDB-C-Sharp-client/issues/8))</SourceClass></LS>**
 
 `ModifyReferenceAttributeSchemaMutation` očekává vnořené [mutace atributů](#atributy).
 
@@ -936,7 +927,7 @@ skupinu do příslušného typu indexu.
 
 </Note>
 
-Při definici histogramu zadáte **výraz pro hodnotu**. Jde o [výraz v EvitaEL](../query/expression-language.md),
+Při definici histogramu zadáte **výraz pro hodnotu**. Jde o [výraz v EvitaEL](expression-language.md),
 který určuje hodnotu atributu pro zařazení každé instance reference do bucketu histogramu. Například
 `$reference.referencedEntity.attributes['basicUnitValue']` načte atribut `basicUnitValue` z referencované entity.
 Pro jednu referenci můžete v každém rozsahu definovat více **pojmenovaných indexů histogramů**. Název histogramu
@@ -990,7 +981,7 @@ do indexu histogramů. Pokud reference používá fasety i histogramy, můžete 
 mezi oba typy indexů. Například parametry pro zaškrtávací políčka přidáte do indexu faset a parametry pro
 posuvníky do indexu histogramů. Obě podmínky patří do jedné definice reference.
 
-Oba výrazy používají jazyk [EvitaEL](../query/expression-language.md) a evitaDB je **vyhodnocuje při indexování**,
+Oba výrazy používají jazyk [EvitaEL](expression-language.md) a evitaDB je **vyhodnocuje při indexování**,
 tedy při vytvoření nebo změně entity. Podle výsledku přidá instanci reference do příslušného indexu nebo ji z něj
 odebere. Při dotazu už indexy obsahují pouze instance, které splnily podmínky. Při výpočtu souhrnu tedy není
 třeba výrazy znovu vyhodnocovat.
@@ -1032,9 +1023,10 @@ Lokalizovaný atribut nebo asociovaná data se čtou pro jedno jazykové nastave
 `$reference.referencedEntity.localizedAttributes['x']['en']`. Výraz může hodnoty porovnávat a používat logické
 i aritmetické operátory, `??`, `?.` a matematické funkce. U seznamů může použít `size()`, `any(...)`,
 `all(...)`, `none(...)` nebo spread. Predikát či mapování přistupuje k prvku přes `$`. Název atributu nebo
-asociovaných dat musí být řetězcový literál. Jazykové nastavení nebo index pole lze vypočítat, výraz pro tento
-výpočet však nesmí číst `$entity` ani `$reference`. Uvnitř predikátu nebo mapování ve spreadu může číst prvek
-`$`, například `$entity.associatedData['rows'].any($[$.size() - 1] > 0)`.
+asociovaných dat musí být řetězcový literál. Výraz pro jazykové nastavení nebo index pole může uvnitř predikátu
+či mapování pracovat s aktuálním prvkem `$`, nesmí však číst `$entity` ani `$reference`. Jazykové nastavení
+zadejte jako řetězec a index jako číslo typu `long` počítané od nuly. Pokud každý řádek obsahuje alespoň jedno číslo,
+výraz `$entity.associatedData['rows'].any($[0] > 0)` ověří, zda některý řádek začíná kladným číslem.
 
 Podmínka histogramu **nesmí** číst:
 

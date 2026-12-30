@@ -5,7 +5,7 @@ perex: |
   optimize your application during development. All monitoring facilities are based on our operational experience and
   development of e-commerce projects.
 date: '17.1.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---
@@ -25,7 +25,7 @@ way as [documented on Logback site](https://logback.qos.ch/manual/configuration.
 passing `logback.configurationFile=/path/to/logback.xml` as a JVM argument.
 
 Our default Logback configuration can be found in GitHub repository:
-<SourceClass>https://github.com/FgForrest/evitaDB/blob/dev/evita_server/src/main/resources/META-INF/logback.xml</SourceClass>
+<SourceClass>evita_server/src/main/resources/META-INF/logback.xml</SourceClass>
 
 ### Access log
 

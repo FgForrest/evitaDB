@@ -1,10 +1,11 @@
 ---
 title: Výběr HTTP serveru pro evitaDB
 perex: Plánujeme nabídnout několik způsobů komunikace s klienty evitaDB. K tomu jsme potřebovali univerzální HTTP server, který by zpracovával síťový provoz.
+category: deep-dive
 date: '17.6.2022'
 author: Lukáš Hornych, Jan Novotný
 motive: ../en/assets/images/03-choosing-http-server.png
-commit: '6044b1e2017245d156efdcfad48501560551f62d'
+commit: '5d364c31e78116ab2c31b2767329016e6aff8045'
 ---
 Hlavním cílem je nyní
 poskytnout [GraphQL](https://graphql.org/), [REST](https://en.wikipedia.org/wiki/Representational_state_transfer),

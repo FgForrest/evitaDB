@@ -31,7 +31,7 @@ import java.lang.annotation.RetentionPolicy;
  * Annotation representing a value expression. Used within other annotations
  * (e.g. {@link Histogram}) to define computed values.
  *
- * Check the `documentation/user/en/query/expression-language.md` for possible expressions. Typical example is
+ * Check the `documentation/user/en/use/expression-language.md` for possible expressions. Typical example is
  * <pre>
  *     $referencedEntity.attributes['basicUnitValue'] ?? 0.0
  * </pre>

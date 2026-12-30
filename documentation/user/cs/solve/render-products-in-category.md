@@ -2,10 +2,10 @@
 title: Zobrazení produktů v kategorii
 perex: Výpis a filtrování produktů přiřazených k hierarchické entitě (obvykle kategorii) patří mezi nejběžnější úkoly v katalogových e-commerce systémech. Zároveň však patří mezi nejnáročnější z hlediska výkonu a použitelnosti. Tento článek přináší sadu osvědčených postupů a příkladů pro implementaci této funkcionality ve vaší aplikaci.
 date: '11.5.2026'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 translated: 'true'
-commit: db22fc3114a674fa1d094ea1840cd6e6f3959f88
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 Typická stránka s výpisem produktů může vypadat takto:
 
@@ -307,6 +307,21 @@ Výsledek dotazu je následující:
 Minimální a maximální cenu najdete přímo v objektu `priceHistogram` (`min` a `max`) a jednotlivé buckety s dolní hranicí najdete v poli `buckets`. Údaj `overallCount` udává celkový počet produktů v histogramu. V našem případě odpovídá počtu produktů v kategorii, protože všechna omezení pro výběr produktů jsou povinná.
 
 Buckety, které se překrývají s rozsahem vybraným uživatelem, jsou označené jako `requested`. Můžete je zvýraznit třeba jinou barvou.
+
+## Jak spojit fasety s cenovým histogramem
+
+Na úvodní stránce evitaDB je ve výpisu chytrých hodinek předem vybraná značka *Apple*. V ukázkovém katalogu
+jí odpovídá primární klíč `66465`. Dotaz načte první čtyři hodinky a jejich aktuální ceny v eurech z ceníku
+`basic`. V ukázkových datech odpovídá filtru celkem 85 produktů.
+
+Ze stejné odpovědi můžete vykreslit i panel filtrů. U každé značky a materiálu zjistíte, jak by se po výběru
+dané možnosti změnil počet výsledků. Pro cenový filtr dotaz požaduje histogram s deseti intervaly.
+
+<SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
+
+[Chytré hodinky Apple s filtry značky a materiálu](/documentation/user/en/solve/examples/filtering-products-in-category/smartwatch-faceted-search.evitaql)
+
+</SourceCodeTabs>
 
 ## Možnosti řazení
 

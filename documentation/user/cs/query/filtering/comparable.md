@@ -2,11 +2,11 @@
 title: Porovnatelné filtrování
 date: '29.5.2023'
 perex: Všechny datové typy atributů v evitaDB mají vzájemně porovnatelné hodnoty – vždy je možné jednoznačně určit, zda jsou dvě hodnoty stejné, jedna je menší než druhá, nebo naopak. Tato skutečnost je základem základní sady filtračních omezení, která běžně používáte při vytváření dotazů.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 <Note type="info">
 Obecná pravidla pro práci s datovými typy a poli najdete v [základech dotazovacího jazyka](../basics.md#obecná-pravidla-dotazů).

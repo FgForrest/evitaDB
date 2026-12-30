@@ -232,6 +232,60 @@ class BitmapChangesTest {
 		}
 
 		@Test
+		@DisplayName("should preserve the reader's view and prepare the final representation only once")
+		void shouldKeepIntermediateViewUnchanged() {
+			final PersistentRoaringBitmap original = PersistentRoaringBitmap.bitmapOf(1, 2, 3);
+			final BitmapChanges changes = new BitmapChanges(original);
+			changes.addRecordId(4);
+			final PersistentRoaringBitmap view = changes.getMergedBitmap();
+			assertFalse(view.hasRunCompression());
+			assertSame(view, changes.getMergedBitmap());
+
+			final PersistentRoaringBitmap prepared = changes.getBitmapForCommit();
+			assertTrue(prepared.hasRunCompression());
+			assertFalse(view.hasRunCompression());
+			assertEquals(view, prepared);
+			assertSame(prepared, changes.getBitmapForCommit());
+			assertFalse(changes.addRecordId(4));
+			assertSame(prepared, changes.getMergedBitmap());
+			assertArrayEquals(new int[]{1, 2, 3}, original.toArray());
+		}
+
+		@Test
+		@DisplayName("should reuse a three-element array and optimize the next version after a write or restore")
+		void shouldInvalidatePreparedRepresentation() {
+			final BitmapChanges changes = new BitmapChanges(PersistentRoaringBitmap.bitmapOf(1, 2));
+			changes.addRecordId(3);
+			final PersistentRoaringBitmap tiny = changes.getMergedBitmap();
+			assertSame(tiny, changes.getBitmapForCommit());
+			changes.addRecordId(4);
+			final BitmapChanges.BitmapChangesMemento saved = changes.snapshot();
+			final PersistentRoaringBitmap first = changes.getBitmapForCommit();
+			assertTrue(first.hasRunCompression());
+
+			changes.removeRecordId(2);
+			assertArrayEquals(new int[]{1, 3, 4}, changes.getBitmapForCommit().toArray());
+			changes.restore(saved);
+			assertFalse(changes.getMergedBitmap().hasRunCompression());
+			final PersistentRoaringBitmap restored = changes.getBitmapForCommit();
+			assertTrue(restored.hasRunCompression());
+			assertEquals(first, restored);
+			assertArrayEquals(new int[]{1, 2, 3}, tiny.toArray());
+		}
+
+		@Test
+		@DisplayName("should leave an uncompressed baseline untouched when changes cancel out")
+		void shouldNotOptimizeAnUnchangedBaseline() {
+			final PersistentRoaringBitmap original = PersistentRoaringBitmap.bitmapOf(1, 2, 3, 4, 5);
+			final BitmapChanges changes = new BitmapChanges(original);
+			changes.removeRecordId(5);
+			assertTrue(changes.getBitmapForCommit().hasRunCompression());
+			changes.addRecordId(5);
+			assertSame(original, changes.getBitmapForCommit());
+			assertFalse(original.hasRunCompression());
+		}
+
+		@Test
 		@DisplayName("should return merged with insertions")
 		void shouldReturnMergedWithInsertions() {
 			final PersistentRoaringBitmap original = PersistentRoaringBitmap.bitmapOf(1, 2, 3);

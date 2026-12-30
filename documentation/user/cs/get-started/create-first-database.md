@@ -2,11 +2,11 @@
 title: Vytvoření první databáze
 perex: Tento článek vás provede základy práce s evitaDB API pro vytváření, aktualizaci, dotazování a mazání entit v katalogu.
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '4c8e30c17df75524da54fca556c6f170e32409b2'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <LS to="j">
 
@@ -63,7 +63,7 @@ mohou mít ceny.
 ## Definujte nový katalog se schématem
 
 Nový prázdný katalog můžete vytvořit přes
-[systémové API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)
+[systémové API](../use/connectors/graphql.md#instance-graphql-api)
 na adrese `https://your-server:5555/gql/system`.
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java" langSpecificTabOnly local>
@@ -71,7 +71,7 @@ na adrese `https://your-server:5555/gql/system`.
 [Příklad vytvoření prázdného katalogu](/documentation/user/en/get-started/example/define-catalog.graphql)
 </SourceCodeTabs>
 
-Pak přes [API pro schéma katalogu](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)
+Pak přes [API pro schéma katalogu](../use/connectors/graphql.md#instance-graphql-api)
 na adrese `https://your-server:5555/gql/evita/schema` upravte schéma katalogu a přidejte do něj předdefinovaná
 schémata kolekcí `Brand`, `Category` a `Product`. Každá kolekce má lokalizované nebo nelokalizované atributy.
 Kategorie tvoří hierarchický strom a produkty mohou mít ceny.
@@ -88,7 +88,7 @@ Kategorie tvoří hierarchický strom a produkty mohou mít ceny.
 ## Definujte nový katalog se schématem
 
 Nový prázdný katalog můžete vytvořit přes
-[systémové API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)
+[systémové API](../use/connectors/rest.md#instance-rest-api)
 na adrese `https://your-server:5555/rest/system/catalogs`.
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java" langSpecificTabOnly local>
@@ -96,7 +96,7 @@ na adrese `https://your-server:5555/rest/system/catalogs`.
 [Příklad vytvoření prázdného katalogu](/documentation/user/en/get-started/example/define-catalog.rest)
 </SourceCodeTabs>
 
-Pak přes [API pro schéma katalogu](/documentation/user/en/use/connectors/rest.md#rest-api-instances)
+Pak přes [API pro schéma katalogu](../use/connectors/rest.md#instance-rest-api)
 na adrese `https://your-server:5555/rest/evita/schema` upravte schéma katalogu a přidejte do něj předdefinovaná
 schémata kolekcí `Brand`, `Category` a `Product`. Každá kolekce má lokalizované nebo nelokalizované atributy.
 Kategorie tvoří hierarchický strom a produkty mohou mít ceny.
@@ -137,7 +137,7 @@ Právě vytvořenou entitu můžete načíst v jiné relaci pouze pro čtení.
 ## Otevřete relaci ke katalogu a vložte svou první entitu
 
 Jakmile vytvoříte katalog a znáte jeho schéma, můžete do něj vložit první entitu přes
-[API pro data katalogu](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)
+[API pro data katalogu](../use/connectors/graphql.md#instance-graphql-api)
 na adrese `https://your-server:5555/gql/evita`.
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/define-catalog-with-schema.java" langSpecificTabOnly local>
@@ -162,7 +162,7 @@ Právě vytvořenou entitu můžete načíst přes stejné API pro data katalogu
 ## Otevřete relaci ke katalogu a vložte svou první entitu
 
 Jakmile vytvoříte katalog a znáte jeho schéma, můžete do něj vložit první entitu přes
-[API pro data katalogu](/documentation/user/en/use/connectors/rest.md#rest-api-instances)
+[API pro data katalogu](../use/connectors/rest.md#instance-rest-api)
 na adrese `https://your-server:5555/rest/evita/brand`.
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/define-catalog-with-schema.java" langSpecificTabOnly local>
@@ -280,7 +280,7 @@ Podrobnosti najdete v [popisu API pro zápis](../use/api/write-data.md#upsert).
 
 </LS>
 
-<LS to="j">
+<LS to="j,c">
 
 ## Smazání libovolné existující entity
 

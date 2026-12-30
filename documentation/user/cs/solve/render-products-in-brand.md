@@ -1,9 +1,9 @@
 ---
 title: Vykreslit odkazovanou značku
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 translated: 'true'
-commit: '8e239567a3b73b840d3738ce797b5fa26dcd4585'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 **Článek připravujeme**
 

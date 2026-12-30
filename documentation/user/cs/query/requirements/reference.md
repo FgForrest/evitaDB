@@ -2,13 +2,13 @@
 title: Souhrn referencí
 date: '11.5.2026'
 perex: 'Souhrny referencí — historicky nazývané *filtrování podle faset* — jsou základní datovou strukturou, která pohání uživatelská rozhraní pro parametrizované filtrování. Dotaz požaduje, aby evitaDB spolu s nalezenými entitami vrátila také strom všech souvisejících referencí (značka, parametr, skupina, …) s počty výskytů, volitelnými predikcemi dopadu a volitelnými číselnými histogramy. Přepínání těchto referencí v uživatelském rozhraní umožňuje uživatelům v reálném čase a s ohledem na počty výskytů upřesňovat výslednou množinu. Výhody jsou dvojí: zlepšuje uživatelský zážitek díky mnohem cílenějšímu vyhledávání a měřitelně zvyšuje konverzi na e-commerce webech tím, že pomáhá zákazníkům rychleji najít produkty odpovídající jejich kritériím.'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '3d21b4294f6d14152a267beab6f0488c1187e991'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
-![Příklad filtrování podle faset](../../../en/query/requirements/assets/facet-filtering.png "Facet filter example")
+![Příklad filtrování podle faset](../../../en/query/requirements/assets/facet-filtering.png "Příklad filtrování podle faset")
 
 Při vyhledávání podle referencí (faset) je důležité, aby se uživatelé vyhnuli kombinacím, které nevrátí žádné výsledky. Uživatelské rozhraní může postupně omezovat možnosti, které vzhledem k dosavadnímu výběru nedávají smysl, a hned ukazovat, o kolik výsledků přibude nebo ubude po výběru další možnosti.
 
@@ -20,17 +20,17 @@ Pokud je možností hodně, hodí se vyhledávací pole nebo intervalový posuvn
 
 Jak se souhrn referencí počítá, si můžete vyzkoušet na záložce s vizualizací v [evitaLab](https://demo.evitadb.io):
 
-![Vizualizace souhrnu referencí v konzoli evitaLab](../../../en/query/requirements/assets/facet-visualization.png "Reference summary visualization in the evitaLab console")
+![Vizualizace souhrnu referencí v konzoli evitaLab](../../../en/query/requirements/assets/facet-visualization.png "Vizualizace souhrnu referencí v konzoli evitaLab")
 
 Vizualizace odráží strukturu samotného souhrnu:
 
 | Ikona                                                                                         | Význam                                                                                                                                                                                                                 |
 |-----------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | ![Reference](../../../en/query/requirements/assets/link-variant-custom.png)                                                  | Na nejvyšší úrovni vidíte reference, označené ikonou řetězu.                                                                                                                                                          |
-| ![Reference group](../../../en/query/requirements/assets/format-list-group-custom.png)                                       | Pod nimi jsou skupiny nalezené uvnitř těchto referencí, označené ikonou skupiny, a pod skupinami jsou jednotlivé referenční možnosti.                                           |
-| ![Results matching the option](../../../en/query/requirements/assets/counter-custom.png)                                     | Počet vrácených entit, které odpovídají této referenční možnosti, když uživatel nemá vybránu žádnou jinou možnost (tj. [`userFilter`](../filtering/behavioral.md#uživatelský-filtr) je prázdný). |
-| ![Current number of results / difference when selected](../../../en/query/requirements/assets/set-right-custom.png)          | Aktuální počet entit odpovídajících filtračním omezením; lomítko odděluje tento počet od rozdílu v počtu výsledků, pokud by byla tato možnost přidána do uživatelského filtru.   |
-| ![Total number of results with this option selected](../../../en/query/requirements/assets/set-all-custom.png)               | Celkový počet entit, které by výsledek obsahoval, pokud by byla tato možnost vybrána (tj. velikost datové sady, která této možnosti odpovídá).                                  |
+| ![Skupina referencí](../../../en/query/requirements/assets/format-list-group-custom.png)                                       | Pod nimi jsou skupiny nalezené uvnitř těchto referencí, označené ikonou skupiny, a pod skupinami jsou jednotlivé referenční možnosti.                                           |
+| ![Počet výsledků odpovídajících dané možnosti](../../../en/query/requirements/assets/counter-custom.png)                                     | Počet vrácených entit, které odpovídají této referenční možnosti, když uživatel nemá vybránu žádnou jinou možnost (tj. [`userFilter`](../filtering/behavioral.md#uživatelský-filtr) je prázdný). |
+| ![Aktuální počet výsledků / změna po výběru možnosti](../../../en/query/requirements/assets/set-right-custom.png)          | Aktuální počet entit odpovídajících filtračním omezením; lomítko odděluje tento počet od rozdílu v počtu výsledků, pokud by byla tato možnost přidána do uživatelského filtru.   |
+| ![Celkový počet výsledků po výběru možnosti](../../../en/query/requirements/assets/set-all-custom.png)               | Celkový počet entit, které by výsledek obsahoval, pokud by byla tato možnost vybrána (tj. velikost datové sady, která této možnosti odpovídá).                                  |
 
 ### Výchozí pravidla výpočtu referencí
 
@@ -309,10 +309,18 @@ s následujícími údaji:
   </dd>
   <dt>hasSense</dt>
   <dd>
-    `TRUE`, pokud možnost v kombinaci s aktuálním dotazem stále vrací nějaké výsledky (matchCount > 0), jinak `FALSE`.
-    Umožňuje UI označit odpovídající zaškrtávací políčko jako *neaktivní*, pokud by jeho výběr vedl k nulovému výsledku.
+    Pokud by výběr možnosti vedl k prázdnému výsledku, má `hasSense` hodnotu `false`. Pokud alespoň jedna entita
+    zůstane a počet výsledků se změní, má `hasSense` hodnotu `true`. Když se počet výsledků nezmění, evitaDB
+    ponechá v každé skupině, do které daná možnost patří, vybranou pouze tuto možnost. Ostatní filtry zachová.
+    Pokud takto upravenému dotazu vyhovuje alespoň jedna entita, má `hasSense` hodnotu `true`, jinak `false`.
   </dd>
 </dl>
+
+Představte si, že jste vybrali značku *Apple* a materiál *Titanium*. Zobrazí se některé produkty značky
+Apple. Žádný produkt značky Fitbit ale nemá požadovaný materiál. Když jako další značku přidáte *Fitbit*,
+ve výsledcích zůstanou produkty Apple, takže `matchCount` je kladný a `difference` je nula. Pokud jako jedinou značku
+ponecháte *Fitbit* a materiál *Titanium* zůstane vybraný, dotazu nevyhoví žádný produkt. Proto pro značku
+*Fitbit* vrátí evitaDB `hasSense: false`.
 
 ### Načítání referencovaných entit a entit skupin
 

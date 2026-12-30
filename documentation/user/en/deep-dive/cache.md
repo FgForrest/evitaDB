@@ -2,7 +2,7 @@
 title: Cache
 perex: The formula result cache reuses eligible intermediate computations across queries, with memory budgeting and sampled verification.
 date: '14.11.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 ---
 
 The formula result cache retains intermediate query computations in memory for reuse by later queries. It is **disabled by default** and can be

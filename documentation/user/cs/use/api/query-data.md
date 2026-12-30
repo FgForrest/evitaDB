@@ -2,11 +2,11 @@
 title: Dotazování na data
 perex: Tento článek obsahuje hlavní principy dotazování na data v evitaDB, popis datového API týkajícího se získávání entit a související doporučení.
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 
 [Dotaz v evitaDB](../../query/basics.md) má podobu stromu vnořených omezení a dělí se na čtyři <LS to="g">_logické_</LS> části.
@@ -639,14 +639,14 @@ Dotaz evitaDB se v GraphQL API zapisuje do dvou částí, které mají každá v
 - výstupní pole dotazu
   - určují strukturu odpovědi. GraphQL API z nich automaticky odvodí požadavky pro evitaDB, takže je nemusíte vypisovat ručně
 
-Každý GraphQL dotaz používá některou z těchto forem zápisu. Každá [kolekce entit](/documentation/user/en/use/data-model.md#collection)
+Každý GraphQL dotaz používá některou z těchto forem zápisu. Každá [kolekce entit](../data-model.md#kolekce)
 má k dispozici následující GraphQL dotazy:
 
 - `getCollectionName`
 - `listCollectionName`
 - `queryCollectionName`
 
-kde `CollectionName` je název konkrétní [kolekce entit](/documentation/user/en/use/data-model.md#collection), např. `queryProduct` nebo `queryCategory`.
+kde `CollectionName` je název konkrétní [kolekce entit](../data-model.md#kolekce), např. `queryProduct` nebo `queryCategory`.
 
 ### `get` dotazy
 
@@ -741,8 +741,8 @@ Jejich URL mají následující formát.
 - `/rest/catalog-name/entity-collection/list`
 - `/rest/catalog-name/entity-collection/query`
 
-kde `catalog-name` je název konkrétního [katalogu](/documentation/user/en/use/data-model.md#catalog) a
-`entity-collection` je název konkrétní [kolekce entit](/documentation/user/en/use/data-model.md#collection),
+kde `catalog-name` je název konkrétního [katalogu](../data-model.md#katalog) a
+`entity-collection` je název konkrétní [kolekce entit](../data-model.md#kolekce),
 například `/rest/evita/product/get` nebo `/rest/evita/category/query`.
 
 ### `get` dotazy

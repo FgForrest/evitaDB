@@ -2,6 +2,7 @@
 title: Automated Documentation Translation into World Languages
 perex: |
   We are preparing a new version of our website, a significant part of which is user and developer documentation. Maintaining documentation in more than one language is beyond our capacity, so we chose English, but the ambition to provide documentation in developers' native languages never left us. In this article, we offer a look at the mechanism we want to use to achieve this.
+category: tooling
 date: '3.1.2026'
 author: 'Jan Novotný'
 motive: assets/images/23-maven-comenius-plugin.png

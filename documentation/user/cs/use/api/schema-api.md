@@ -2,11 +2,11 @@
 title: API pro práci se schématem
 perex: 'V současné době můžete definovat schéma pomocí rozhraní API pro Javu, C#, REST a GraphQL. Tato kapitola popisuje všechny uvedené možnosti.'
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '9ab772afe8a5f0050faeb0baaa4d21b78e24c26f'
 ---
 <LS to="j">
 
@@ -122,7 +122,7 @@ K popisu modelu slouží následující anotace:
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/Expression.java</SourceClass></dt>
     <dd>
-        <p>Anotace představuje hodnotu [výrazu v EvitaEL](../../query/expression-language.md). V anotacích
+        <p>Anotace představuje hodnotu [výrazu v EvitaEL](../expression-language.md). V anotacích
         `@Reference` a `@ScopeReferenceSettings` určuje vypočítané hodnoty nebo logické podmínky.</p>
         <p>Například `@Expression("$reference.referencedEntity.attributes['status'] == 'ACTIVE'")` definuje podmínku
         pro [podmíněné indexování faset](../schema.md#podmíněné-indexování-pomocí-výrazů) a
@@ -194,7 +194,7 @@ které potřebné mutace vygenerují.
 </Note>
 
 Schéma katalogu můžete vytvořit nebo aktualizovat přes
-[API pro schéma katalogu](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)
+[API pro schéma katalogu](../connectors/graphql.md#instance-graphql-api)
 na adrese `https://your-server:5555/gql/evita/schema`:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
@@ -232,7 +232,7 @@ s buildery schémat entit, které potřebné mutace vygenerují.
 </Note>
 
 Schéma katalogu můžete vytvořit nebo aktualizovat přes
-[API katalogu](/documentation/user/en/use/connectors/rest.md#rest-api-instances)
+[API katalogu](../connectors/rest.md#instance-rest-api)
 na adrese `https://your-server:5555/rest/evita/schema`:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>

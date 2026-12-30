@@ -2,11 +2,11 @@
 title: Logické filtrování
 perex: Logické výrazy jsou základem každého dotazovacího jazyka a evitaDB není výjimkou. Umožňují vám kombinovat více filtračních výrazů do jednoho jednoznačného výrazu.
 date: '26.5.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: ecc9ddd4a929f8020bca123be8bf4b2ed9b635b7
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 <Note type="warning">
 

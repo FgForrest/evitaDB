@@ -1,6 +1,7 @@
 ---
 title: Choosing HTTP server for evitaDB
 perex: We plan to provide several ways to communicate with evitaDB clients. For that we needed some universal HTTP server that would handle network traffic.
+category: deep-dive
 date: '17.6.2022'
 author: 'Lukáš Hornych, Jan Novotný'
 motive: assets/images/03-choosing-http-server.png

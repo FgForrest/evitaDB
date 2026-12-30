@@ -2,11 +2,11 @@
 title: Datové typy
 perex: Článek poskytuje úvod do datových typů v dotazovacím jazyce EvitaDB, včetně základních a složených typů, a obsahuje ukázky kódu pro demonstraci jejich použití.
 date: '23.8.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 Tento dokument uvádí všechny datové typy, které v evitaDB můžete použít k uložení dat pro klienta do
 [atributů](data-model.md#atributy-unikátní-filtrovatelné-řaditelné-lokalizované)

@@ -4,7 +4,7 @@ perex: |
   There are situations when the order of entities is specified outside evitaDB. The constant order constraints allow to
   control the order of the selected entities by a caller logic.
 date: '17.1.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'needed'
 preferredLang: 'evitaql'
 ---

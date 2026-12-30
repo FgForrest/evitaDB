@@ -6,7 +6,7 @@ perex: |
   between the two languages, so the C# API is not 100% identical to the Java one. Many of mentioned differences are mostly
   semantics and language conventions.
 date: '10.11.2023'
-author: 'Ing. Tomáš Pozler'
+author: 'Tomáš Pozler'
 preferredLang: 'cs'
 ---
 
@@ -59,7 +59,7 @@ is thread safe and only single instance of it is expected to be used in the appl
 <Note type="info">
 The client instance is created regardless of whether the server is available. In order to verify that the server can be
 reached you need to call some method on it. The usual scenario would be opening a new session
-to existing <Term location="/documentation/user/en/index.md">catalog</Term>.
+to an existing [catalog](../data-model.md#catalog).
 </Note>
 
 <Note type="warning">

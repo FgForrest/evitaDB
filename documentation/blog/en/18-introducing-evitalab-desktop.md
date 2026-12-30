@@ -4,6 +4,7 @@ perex: |
   Our web-based GUI client evitaLab has proven to be an irreplaceable tool when working with evitaDB. The one major thing
   that was missing in our daily usage was an easy way to connect to different evitaDB servers. Therefore, from the very
   beginning we wanted a desktop version that could connect to any evitaDB server from a single place.
+category: evitalab
 date: '06.05.2025'
 author: 'Lukáš Hornych'
 motive: assets/images/18-introducing-evitalab-desktop.png

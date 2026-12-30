@@ -5,7 +5,7 @@ date: '24.3.2023'
 author: Lukáš Hornych
 preferredLang: rest
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '6bcc8bc93e41a8a8a41ad9ba9966f2b2904426b0'
 ---
 <LS to="e,j,c,g">
 Tato kapitola se týká pouze rozhraní REST v evitaDB. Pokud vás zajímají podrobnosti implementace REST,
@@ -42,7 +42,7 @@ odpovídajícími definici v evitaDB.
 	</dl>
 </UsedTerms>
 
-Každý [katalog](/documentation/user/en/use/data-model.md#catalog) v evitaDB má vlastní REST API na samostatné URL.
+Každý [katalog](../data-model.md#katalog) v evitaDB má vlastní REST API na samostatné URL.
 Toto API zpřístupňuje pouze data daného katalogu. Pro správu evitaDB slouží samostatná instance REST API,
 <Term>systémové API</Term>, přes které můžete například vytvářet a mazat katalogy.
 
@@ -51,9 +51,9 @@ případně vyhrazené slovo `system` pro <Term>systémové API</Term>.
 [Schéma OpenAPI](https://swagger.io/specification/v3/) se seznamem všech dostupných endpointů dané instance
 stáhnete požadavkem HTTP `GET` na její základní URL.
 
-Za základní URL následuje cesta ke konkrétnímu zdroji. U <Term>systémového API</Term> jsou těmito zdroji
+Za základní URL následuje cesta ke konkrétnímu zdroji. U <Term name="systémové API">systémového API</Term> jsou těmito zdroji
 obvykle katalogy. <Term>Katalogové API</Term> má zdroje pro jednotlivé
-[kolekce](/documentation/user/en/use/data-model.md#collection) a operace nad nimi.
+[kolekce](../data-model.md#kolekce) a operace nad nimi.
 
 <Note type="example">
 
@@ -76,9 +76,9 @@ každou s vlastním [schématem OpenAPI](https://swagger.io/specification/v3/):
 ### Struktura katalogového API
 
 <Term>Katalogové API</Term> má jen několik typů endpointů pro čtení a změny dat nebo jejich vnitřního schématu.
-Většina z nich se opakuje pro každou [kolekci](/documentation/user/en/use/data-model.md#collection) v katalogu.
-Další sada endpointů slouží ke čtení a změnám schématu nadřazeného [katalogu](/documentation/user/en/use/data-model.md#catalog).
-Endpointy pro kolekce přijímají argumenty a vracejí data podle dané kolekce a [jejího schématu](/documentation/user/en/use/schema.md#entity).
+Většina z nich se opakuje pro každou [kolekci](../data-model.md#kolekce) v katalogu.
+Další sada endpointů slouží ke čtení a změnám schématu nadřazeného [katalogu](../data-model.md#katalog).
+Endpointy pro kolekce přijímají argumenty a vracejí data podle dané kolekce a [jejího schématu](../schema.md#entita).
 
 Kromě kolekcí, které si definujete sami, má REST API každého katalogu také zjednodušenou virtuální kolekci `entity`.
 Přes ni můžete načítat entity podle globálních atributů, i když neznáte cílovou kolekci.
@@ -130,12 +130,12 @@ Příklady najdete v části o [zpracování hodnot null](../../../en/use/connec
 
 evitaDB má vlastní [dotazovací jazyk](/documentation/user/en/query/basics.md), který REST API zpřístupňuje
 ve vlastní podobě. Původní jazyk používá obecnou sadu omezení bez ohledu na datovou strukturu
-[kolekce](/documentation/user/en/use/data-model.md#collection). Verze pro REST vychází ze stejných omezení,
-ale přizpůsobuje je struktuře konkrétní [kolekce](/documentation/user/en/use/data-model.md#collection)
+[kolekce](../data-model.md#kolekce). Verze pro REST vychází ze stejných omezení,
+ale přizpůsobuje je struktuře konkrétní [kolekce](../data-model.md#kolekce)
 a nabízí jen omezení dostupná pro tuto strukturu.
 
 REST API dynamicky sestavuje dotazovací jazyk podle
-[interních schémat kolekcí](/documentation/user/en/use/schema.md#entity). Nabízí jen omezení, která skutečně
+[interních schémat kolekcí](../schema.md#entita). Nabízí jen omezení, která skutečně
 můžete použít, a zohledňuje přitom i kontext vnořených omezení. Datové typy argumentů odpovídají interním datům.
 Schéma [OpenAPI](https://swagger.io/specification/v3/) tak můžete využít k automatickému doplňování dostupných omezení,
 i když doménový model neznáte.

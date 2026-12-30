@@ -2,11 +2,11 @@
 title: Telemetrie
 date: '7.12.2023'
 perex: Když provozujete komplexní databázový systém, často potřebujete vědět, co se děje „pod kapotou“ databázového stroje, abyste mohli optimalizovat své dotazy a podobně. Telemetrie je sada nástrojů, která vám pomáhá pochopit, jak jsou vaše akce plánovány a prováděny.
-author: Bc. Lukáš Hornych
+author: Lukáš Hornych
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '3c3c70085d844892e44b2636dc36eb1a05bdbefc'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Telemetrie dotazu
 

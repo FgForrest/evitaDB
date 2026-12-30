@@ -2,10 +2,10 @@
 title: Konfigurace
 perex: Tento článek je kompletním průvodcem konfigurací instance evitaDB.
 date: '14.7.2024'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 translated: 'true'
-commit: '1caae07d834ffb048038dae546f90e8a1bb42f2b'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 Server evitaDB se konfiguruje ve formátu YAML. Následující ukázka obsahuje výchozí nastavení:
 
@@ -1184,8 +1184,8 @@ Společná nastavení najdete v sekci `certificate` pod `api`:
   <dt>generateAndUseSelfSigned</dt>
   <dd>
     <p>**Výchozí:** `true`</p>
-    <p>Při hodnotě `true` server během startu automaticky vytvoří pro <Term location="/documentation/user/en/operate/tls.md">certifikační autoritu</Term>
-    samopodepsaný <Term location="/documentation/user/en/operate/tls.md">certifikát</Term> a k němu <Term location="/documentation/user/en/operate/tls.md">soukromý klíč</Term>. Použije je při komunikaci s klienty.</p>
+    <p>Při hodnotě `true` server během startu automaticky vytvoří pro <Term location="/documentation/user/en/operate/tls.md" name="certificate authority">certifikační autoritu</Term>
+    samopodepsaný <Term location="/documentation/user/en/operate/tls.md" name="certificate">certifikát</Term> a k němu <Term location="/documentation/user/en/operate/tls.md" name="private key">soukromý klíč</Term>. Použije je při komunikaci s klienty.</p>
   </dd>
   <dt>folderPath</dt>
   <dd>
@@ -1194,7 +1194,7 @@ Společná nastavení najdete v sekci `certificate` pod `api`:
   </dd>
   <dt>custom</dt>
   <dd>
-    <p>Tato sekce umožňuje nastavit externě dodaný <Term location="/documentation/user/en/operate/tls.md">certifikát</Term>. Používá se pouze pokud je `generateAndUseSelfSigned` nastaveno na `false`.</p>
+    <p>Tato sekce umožňuje nastavit externě dodaný <Term location="/documentation/user/en/operate/tls.md" name="certificate">certifikát</Term>. Používá se pouze pokud je `generateAndUseSelfSigned` nastaveno na `false`.</p>
     <p>Sekce vyžaduje tato vnořená nastavení:</p>
       - **`certificate`**: cesta k veřejné části souboru certifikátu (*.crt)
       - **`privateKey`**: cesta k soukromému klíči certifikátu (*.key)
@@ -1221,8 +1221,8 @@ Společná nastavení najdete v sekci `certificate` pod `api`:
     </NoteTitle>
 
     Ano. Certifikát můžete do úložiště důvěryhodných certifikátů Javy importovat standardním postupem. V tomto
-    případě importujete pro <Term location="/documentation/user/en/operate/tls.md">certifikační autoritu</Term>
-    její <Term location="/documentation/user/en/operate/tls.md">certifikát</Term>. Podrobný postup najdete v [tomto článku](https://medium.com/expedia-group-tech/how-to-import-public-certificates-into-javas-truststore-from-a-browser-a35e49a806dc).
+    případě importujete pro <Term location="/documentation/user/en/operate/tls.md" name="certificate authority">certifikační autoritu</Term>
+    její <Term location="/documentation/user/en/operate/tls.md" name="certificate">certifikát</Term>. Podrobný postup najdete v [tomto článku](https://medium.com/expedia-group-tech/how-to-import-public-certificates-into-javas-truststore-from-a-browser-a35e49a806dc).
 
     </Note>
   </dd>

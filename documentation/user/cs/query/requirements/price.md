@@ -2,11 +2,11 @@
 title: Cena
 date: '9.6.2025'
 perex: Tato kapitola se zabývá zpracováním cen s daní i bez daně pro B2C a B2B scénáře a také nastavením výchozích priorit ceníků pro zajištění konzistentních cen ve vašich dotazech.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '0ab841a7baabfd773b73979fa8915b23035fc2bc'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Typ ceny
 
@@ -138,7 +138,7 @@ defaultAccompanyingPriceLists(
     </dd>
 </dl>
 
-Požadavek <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/DefaultAccompanyingPriceLists.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/DefaultAccompanyingPrice.cs</SourceClass></LS>
+Požadavek <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/DefaultAccompanyingPriceLists.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/DefaultAccompanyingPriceLists.cs</SourceClass></LS>
 nastavuje v rámci dotazu prioritu ceníků pro požadavky [`accompanyingPriceContent`](fetching.md#načítání-doprovodných-cen),
 které neuvádějí vlastní pořadí ceníků. Nastavte jej na nejvyšší úrovni dotazu, abyste mohli stejné pořadí použít
 i ve vnořených požadavcích [`entityFetch`](fetching.md#entity-fetch).

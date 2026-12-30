@@ -6,7 +6,7 @@ perex: |
     product attributes, enabling customers to adjust their search criteria efficiently. They facilitate a more
     interactive and precise filtering experience, allowing users to modify the range of properties like price or size
     based on actual item availability.
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

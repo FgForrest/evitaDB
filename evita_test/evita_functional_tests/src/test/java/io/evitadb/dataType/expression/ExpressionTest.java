@@ -30,9 +30,12 @@ import io.evitadb.api.query.expression.object.accessor.ObjectPropertyAccessor;
 import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.exception.ExpressionEvaluationException;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -49,6 +52,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.utils.ListBuilder.list;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.evitadb.test.TestTags.CONTRACT;
@@ -68,6 +72,73 @@ public class ExpressionTest {
 		// provide accessors for test objects
 		ObjectAccessorRegistry.getInstance().registerPropertyAccessor(new TestObjectAccessor());
 		ObjectAccessorRegistry.getInstance().registerPropertyAccessor(new NestedTestObjectAccessor());
+	}
+
+	/**
+	 * Records the current conversion to the left operand type. Revisit if comparisons promote both operands.
+	 */
+	@Test
+	@DisplayName("Mixed numeric comparisons currently depend on operand order")
+	void shouldReproduceNumericComparisonConversion() {
+		assertThrows(ExpressionEvaluationException.class, () -> evaluate("2 == 2.5", Map.of()));
+		assertEquals(false, evaluate("2.5 == 2", Map.of()));
+		assertEquals(false, evaluate("2.0 == 2.5", Map.of()));
+		assertThrows(ExpressionEvaluationException.class, () -> evaluate("2 < 2.5", Map.of()));
+		assertEquals(true, evaluate("2.0 < 2.5", Map.of()));
+	}
+
+	/**
+	 * Captures current limitations for the EvitaEL examples. Update these assertions and the guide together
+	 * when rounding, numeric index conversion or primitive array mapping changes.
+	 */
+	@Test
+	@DisplayName("Current rounding, computed index and primitive array spread limitations")
+	void shouldReproduceCurrentExpressionLimitations() {
+		assertEquals(new BigDecimal("1E+1"), evaluate("round(12.5)", Map.of()));
+		assertEquals(new BigDecimal("0.5"), evaluate("round(0.45)", Map.of()));
+
+		final Map<String, Object> variables = Map.of("scores", new int[] {1, 2});
+		assertEquals(2, evaluate("$scores[1]", variables));
+		assertThrows(ExpressionEvaluationException.class, () -> evaluate("$scores?[2]", variables));
+		assertEquals(true, evaluate("$scores.all($ > 0)", variables));
+		assertThrows(ExpressionEvaluationException.class, () -> evaluate("$scores[$scores.size() - 1]", variables));
+		assertThrows(ExpressionEvaluationException.class, () -> evaluate("$scores.*[$]", variables));
+	}
+
+	/**
+	 * Captures a current limitation of compact spread on object arrays. Revisit when it starts dropping nulls.
+	 */
+	@Test
+	@DisplayName("Compact spread currently preserves the positions of object array elements")
+	void shouldReproduceCompactArraySpreadBehavior() {
+		final String[] values = {"new", null};
+		final Map<String, Object> variables = Map.of("tags", values, "list", Arrays.asList(values));
+		assertEquals(List.of("new"), evaluate("$list.*![$]", variables));
+		assertArrayEquals(values, (Object[]) evaluate("$tags.*![$]", variables));
+	}
+
+	/**
+	 * Exercises the index and predicate used by the reference indexing example.
+	 */
+	@Test
+	@DisplayName("An array index in a predicate reads the current row")
+	void shouldTestFirstNumberInEachRow() {
+		final Map<String, Object> variables = Map.of("rows", List.of(new int[] {-1, 2}, new int[] {3, 0}));
+		assertEquals(true, evaluate("$rows.any($[0] > 0)", variables));
+		assertEquals(false, evaluate("$rows.all($[0] > 0)", variables));
+	}
+
+	/**
+	 * Records the current evaluation order so the safe navigation examples stay accurate.
+	 *
+	 * @param expression expression whose result can be inferred from its left operand
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"true || $items[1]", "false && $items[1]", "true ?? $items[1]"})
+	@DisplayName("Boolean and coalescing operators currently evaluate the right operand even when unused")
+	void shouldEvaluateBothOperands(@Nonnull String expression) {
+		final Map<String, Object> variables = Map.of("items", List.of(false));
+		assertThrows(ExpressionEvaluationException.class, () -> evaluate(expression, variables));
 	}
 
 	@ParameterizedTest

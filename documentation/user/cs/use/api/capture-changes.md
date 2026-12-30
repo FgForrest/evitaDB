@@ -2,11 +2,11 @@
 title: Zachytávání změn dat
 perex: Zachytávání změn dat (CDC) je návrhový vzor používaný ke sledování a zachycování změn provedených ve schématu a datech v databázi. evitaDB podporuje CDC prostřednictvím všech svých API, což umožňuje vývojářům velmi snadno monitorovat a reagovat na změny dat téměř v reálném čase v jejich preferovaném programovacím jazyce. Tento dokument vysvětluje, jak implementovat CDC pomocí našeho API.
 date: '21.10.2025'
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: needed
 preferredLang: java
 translated: 'true'
-commit: '4c7c4716566189b47000b3e3cd46581b58ccbe7f'
+commit: '4b918981be23eae03c383ff508613eae4df54585'
 ---
 Databáze zapisuje všechny změny do logu [Write-Ahead Log (WAL)](https://en.wikipedia.org/wiki/Write-ahead_logging). Tento log zajišťuje integritu a trvanlivost dat a slouží také k zachytávání změn dat (CDC). Jakmile se katalog přepne do transakčního stavu `ACTIVE`, mohou klienti začít odebírat změny schématu i dat katalogu.
 
@@ -116,18 +116,23 @@ Mutace probíhají na různých úrovních a některé obsahují další mutace.
 
 Bez filtračních kritérií dostanete mutace ze všech úrovní hierarchie v jediném plochém streamu. Například upsert atributu dostanete jednou jako součást upsertu entity a podruhé jako samostatnou mutaci atributu. V praxi klient většinou potřebuje buď přehled změn na úrovni entit, nebo úzce vymezené změny na nižší úrovni, třeba jen změny atributů s určitým názvem. Plochý stream filtrovaný jedinou podmínkou pokrývá obě situace a dá se snadno použít.
 
+<LS to="g,r">
+
+## Nastavení odběru přes WebSocket
+
+Při navazování spojení pošlete hlavičku `Origin` odpovídající HTTP(S) adrese serveru.
+Odešlete `connection_init` a před prvním odběrem počkejte na `connection_ack`.
+[Protokol WebSocket](../connectors/websocket-protocol.md) popisuje formát zpráv a ukončení odběru.
+
+</LS>
 <LS to="g">
 
 ## Nastavení GraphQL klienta
 
-Pokud chcete odebírat změny, nastavte klienta GraphQL tak, aby požadavky na odběr posílal
-serveru přes WebSocket pomocí protokolu
-[GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md).
-WebSocket používá stejné adresy URL jako dotazy a mutace.
+Pro odběry použijte `graphql-transport-ws` na stejné cestě jako pro HTTP.
 Dotazy a mutace GraphQL posílejte přes HTTP. Endpoint WebSocket přijímá pouze odběry.
-Při navazování spojení WebSocket pošlete hlavičku `Origin` s původem odpovídajícím HTTP(S) adrese serveru.
 
-Každá [instance API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) nabízí vlastní odběry
+Každá [instance API](../connectors/graphql.md#instance-graphql-api) nabízí vlastní odběry
 podle svého zaměření (viz níže). Některé odběry CDC jsou dostupné ve všech instancích.
 
 Každý odběr v naší implementaci GraphQL má dvě verze:
@@ -145,32 +150,14 @@ Netypovaná verze nabízí `body` jako obecný `Object`.
 Klient tak dostane všechny typy mutací i jejich úplná data v jediném výstupním poli. Musí si ale sám namapovat objekt JSON a vybrat z něj potřebné údaje.
 Tuto možnost používejte pouze v případě, že klient skutečně potřebuje všechna data.
 
----
+</LS>
+<LS to="r">
 
 ## Nastavení REST klienta
 
-Pokud chcete odebírat změny, nastavte klienta WebSocket tak, aby požadavky na odběr posílal
-serveru pomocí našeho
-[vlastního WebSocket protokolu](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md) založeného na
-protokolu [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md).
-WebSocket používá stejné adresy URL jako dotazy a mutace.
-Při navazování spojení WebSocket pošlete hlavičku `Origin` s původem odpovídajícím HTTP(S) adrese serveru.
-
-<Note type="info">
-
-<NoteTitle toggles="true">
-
-##### REST over WebSocket protokol
-
-</NoteTitle>
-
-Specifikace OpenAPI neurčuje standard pro API s aktualizacemi v reálném čase a takové API v ní ani nelze popsat. Proto jsme vytvořili
-[vlastní WebSocket protokol](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md) založený na
-protokolu [GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md).
-Vlastní protokol v základní specifikaci OpenAPI přímo popsat nemůžeme. Zahrnuli jsme do ní aspoň typy CDC,
-například objekty mutací a událostí, aby se o ně mohli opřít vývojáři klientů.
-
-</Note>
+Použijte `rest-transport-ws` na cestě `/rest/system/change-captures` pro změny na úrovni serveru nebo
+`/rest/{catalogName}/change-captures` pro změny v katalogu. Do pole `payload` zprávy `subscribe` vložte
+požadavek na odběr. Typy událostí a mutací najdete ve specifikaci OpenAPI.
 
 </LS>
 
@@ -307,11 +294,8 @@ Odběratel dostává události, jakmile k příslušným změnám v enginu dojde
 
 Stream zachytávání na úrovni engine je dostupný v system API prostřednictvím endpointu `/rest/system/change-captures`.
 
-Nastavení je velmi jednoduché:
-1. otevřete spojení WebSocket požadavkem `GET` s přechodem na protokol WebSocket,
-2. v rámci WebSocket spojení odešlete zprávu `connection_init`
-3. v rámci WebSocket spojení odešlete zprávu `subscribe` s objektem `ChangeSystemCaptureRequest` definujícím
-   strategii filtrování (dle [specifikace WebSocket](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md)).
+Po přijetí `connection_ack` odešlete zprávu `subscribe`. Do pole `payload` vložte požadavek
+`ChangeSystemCaptureRequest` s pravidly filtrování.
 
 CDC stream nyní bude klientovi zasílat objekty `ChangeSystemCapture` zabalené do zpráv `next`.
 
@@ -778,12 +762,8 @@ klíčem `745` počínaje následující verzí katalogu.
 
 Stream pro zachytávání na úrovni katalogu je dostupný v katalogovém API přes endpoint `/rest/{catalogName}/change-captures`.
 
-Nastavení je velmi jednoduché:
-1. otevřete spojení WebSocket požadavkem `GET` s přechodem na protokol WebSocket,
-2. odešlete zprávu `connection_init` v rámci WebSocket připojení
-3. odešlete zprávu `subscribe` v rámci WebSocket připojení s `ChangeCatalogCaptureRequest` definujícím
-   strategii filtrování (jak je specifikováno ve
-   [WebSocket specifikaci](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md)).
+Po přijetí `connection_ack` odešlete zprávu `subscribe`. Do pole `payload` vložte požadavek
+`ChangeCatalogCaptureRequest` s pravidly filtrování.
 
 Klient pak ze streamu dostává objekty `ChangeCatalogCapture` ve zprávách `next`.
 Záznam obsahuje `entityType`, pokud se operace týká dat entity nebo jejího schématu. Pokud se operace týká konkrétní entity,

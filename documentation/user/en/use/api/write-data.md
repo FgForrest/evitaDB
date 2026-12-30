@@ -4,7 +4,7 @@ perex: |
     This article contains the main principles for authoring data in evitaDB, the description of the data API regarding
     entity upsert and deletion and related recommendations.
 date: '31.10.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---
@@ -77,8 +77,8 @@ sessions in parallel to this particular catalog.
 <LS to="g,r">
 
 Any newly created catalog starts in `WARMUP` state and must be manually switched to *transactional* mode using the
-<LS to="g">[system API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS>
-<LS to="r">[system API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS>
+<LS to="g">[system API](../connectors/graphql.md#graphql-api-instances)</LS>
+<LS to="r">[system API](../connectors/rest.md#rest-api-instances)</LS>
 by executing:
 
 <SourceCodeTabs setup="/documentation/user/en/get-started/example/complete-startup.java,/documentation/user/en/get-started/example/define-test-catalog.java" langSpecificTabOnly local>
@@ -175,11 +175,11 @@ In the <LS to="g">GraphQL</LS><LS to="r">REST</LS> API,
 the immutability is implicit by design. You may be able to modify the returned entity objects in your client
 application, but these changes cannot be propagated to the evitaDB server, so it is recommended to make your client model
 immutable as well (see the Java API for inspiration). The only way to modify the data is to use the
-<LS to="g">[catalog data API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS>
-<LS to="r">[catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS>
+<LS to="g">[catalog data API](../connectors/graphql.md#graphql-api-instances)</LS>
+<LS to="r">[catalog API](../connectors/rest.md#rest-api-instances)</LS>
 and manually send evitaDB mutations with individual changes using one of the
 <LS to="g">`updateCollectionName` GraphQL mutations specific to</LS>
-<LS to="r">REST endpoints for modifying data of</LS> your selected [entity collection](/documentation/user/en/use/data-model.md#collection).
+<LS to="r">REST endpoints for modifying data of</LS> your selected [entity collection](../data-model.md#collection).
 
 </LS>
 
@@ -234,7 +234,7 @@ three components into account:
 If you need a thorough comparison that compares all model data, you must use the <LS to="j">`differsFrom`</LS><LS to="c">`DiffersFrom`</LS> method defined in the
 <LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/ContentComparator.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IContentComparator.cs</SourceClass></LS>
 interface and implemented by the
-<LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityContract.java</SourceClass></LS><LS to="c"><SourceClass><SourceClass>EvitaDB.Client/Models/Data/IEntity.cs</SourceClass></SourceClass></LS>.
+<LS to="j"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/EntityContract.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/IEntity.cs</SourceClass></LS>.
 
 </Note>
 
@@ -563,19 +563,19 @@ will create a library with e.g. entity builders that will generate the collectio
 
 <LS to="g">
 
-You can create a new entity or update an existing one using the [catalog data API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)
+You can create a new entity or update an existing one using the [catalog data API](../connectors/graphql.md#graphql-api-instances)
 at the `https://your-server:5555/gql/evita` URL. This API contains `upsertCollectionName` GraphQL mutations for each
-[entity collection](/documentation/user/en/use/data-model.md#collection) that are customized to collections'
-[schemas](/documentation/user/en/use/schema.md#entity). These mutations take a collection of evitaDB mutations which define
+[entity collection](../data-model.md#collection) that are customized to collections'
+[schemas](../schema.md#entity). These mutations take a collection of evitaDB mutations which define
 the changes to be applied to an entity. In one go, you can then retrieve the entity with the changes applied by defining
 return data.
 
 </LS>
 <LS to="r">
 
-You can create a new entity or update an existing one using the [catalog API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)
+You can create a new entity or update an existing one using the [catalog API](../connectors/rest.md#rest-api-instances)
 at a collection endpoint, for example `https://your-server:5555/test/evita/product` with `PUT` HTTP method.
-These endpoints are customized to collections' [schemas](/documentation/user/en/use/schema.md#entity). These endpoints take a
+These endpoints are customized to collections' [schemas](../schema.md#entity). These endpoints take a
 collection of evitaDB mutations which define the changes to be applied to an entity. In one go, you can then retrieve the
 entity with the changes applied by defining requirements.
 

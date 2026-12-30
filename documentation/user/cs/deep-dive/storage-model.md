@@ -2,9 +2,9 @@
 title: Model ukládání dat
 perex: Pokud vás zajímá interní model ukládání dat systému, je tento článek určen právě vám. Z pohledu uživatele není znalost tohoto modelu nutná, ale může vám pomoci pochopit určité aspekty systému a jeho chování. Na rozdíl od mnoha jiných systémů používá evitaDB vlastní model ukládání dat postavený na principu úložiště typu klíč–hodnota s proměnnou délkou hodnoty. Zároveň je ukládání dat výhradně přírůstkové, což znamená, že jednou zapsaná data se již nikdy nemění.
 date: '5.4.2024'
-author: Ing. Jan Novotný
+author: Jan Novotný
 translated: 'true'
-commit: '5d2897bb2aa2a86057444c13cf3ffc671ffa4927'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 ## Základní typy souborů a jejich vztahy
 
@@ -59,7 +59,7 @@ Níže je vysvětlení jednotlivých položek:
     <dt>Generation Id</dt>
     <dd>Číslo generace označuje verzi katalogu při zápisu záznamu. Kompakce označuje kopírované záznamy verzí katalogu, nad kterou běží. Záznamy se vyhledávají pomocí <a href="#offset-index">offset indexu</a>. Při jeho načítání se ověřuje, že čísla generací směrem ke starším fragmentům nikdy nerostou. Číslo lze využít také při případné rekonstrukci dat.</dd>
     <dt>Payload</dt>
-    <dd>Vlastní data záznamu. Tato sekce může mít proměnnou délku a obsahuje konkrétní informace odpovídající typu záznamu. Velikost výstupního bufferu (viz <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">outputBufferSize</a>) omezuje payload jednoho záznamu (jednoho rámce) a jakékoli jednotlivé řetězcové nebo binární hodnoty v něm. Větší payload pokračuje v bezprostředně následujících záznamech (řídicí bit č. 2), takže velikost uložených dat jako celku není bufferem omezena.</dd>
+    <dd>Vlastní data záznamu. Tato sekce může mít proměnnou délku a obsahuje konkrétní informace odpovídající typu záznamu. Velikost výstupního bufferu (viz <a href="../operate/configure.md?lang=evitaql#konfigurace-úložiště" target="_blank">outputBufferSize</a>) omezuje payload jednoho záznamu (jednoho rámce) a jakékoli jednotlivé řetězcové nebo binární hodnoty v něm. Větší payload pokračuje v bezprostředně následujících záznamech (řídicí bit č. 2), takže velikost uložených dat jako celku není bufferem omezena.</dd>
     <dt>Kontrolní součet - CRC32C</dt>
     <dd>Kontrolní součet používaný k ověření integrity dat v rámci záznamu. Používá se k detekci chyb při čtení dat v sekci payload. Pokrývá payload tak, jak je uložen na disku (komprimovaný, pokud je záznam komprimovaný) a řídicí bajt, ale ne délku záznamu ani generation id. Samotná hodnota CRC32C má 32 bitů a je uložena v 8bajtovém poli. Pokud jsou kontrolní součty vypnuty, pole obsahuje `0xFFFFFFFFFFFFFFFF` a řídicí bit č. 3 není nastaven.</dd>
 </dl>
@@ -74,9 +74,9 @@ Pokud se serializovaná data nevejdou do výstupního bufferu, evitaDB payload r
 
 #### Náklady na kontrolní součty a kompresi
 
-Kontrolní součty počítá optimalizovaná varianta CRC32 z JDK, konkrétně <a href="https://www.ietf.org/rfc/rfc3720.txt" target="_blank">CRC32C</a>. Výpočet i ověřování mají minimální režii, takže doporučujeme ponechat kontrolní součty zapnuté, jak je tomu ve výchozím nastavení. Vypnout je můžete volbou `computeCRC32C` v <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">konfiguraci úložiště</a>. Pak evitaDB při čtení existující součty ignoruje a při zápisu nové nepočítá.
+Kontrolní součty počítá optimalizovaná varianta CRC32 z JDK, konkrétně <a href="https://www.ietf.org/rfc/rfc3720.txt" target="_blank">CRC32C</a>. Výpočet i ověřování mají minimální režii, takže doporučujeme ponechat kontrolní součty zapnuté, jak je tomu ve výchozím nastavení. Vypnout je můžete volbou `computeCRC32C` v <a href="../operate/configure.md?lang=evitaql#konfigurace-úložiště" target="_blank">konfiguraci úložiště</a>. Pak evitaDB při čtení existující součty ignoruje a při zápisu nové nepočítá.
 
-Komprese zvyšuje nároky na paměť, protože při ní databáze potřebuje dva stejně velké buffery. Ve výstupním bufferu jsou nekomprimovaná data, ve druhém jejich komprimovaná podoba. Pokud se data kompresí nezmenší, databáze uloží původní verzi, i když pokus o kompresi už něco stál. Při čtení určuje řídicí bit č. 4, zda je před deserializací potřeba dekomprese. Kromě procesorového času na dekompresi čtení žádnou další režii nemá. Většina nákladů na kompresi tedy vzniká při zápisu. Kompresi zapnete volbou `compress` v <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">konfiguraci úložiště</a>. Ve výchozím nastavení je vypnutá. Pokud se při vypnuté kompresi pokusíte načíst komprimovaná data, čtení selže.
+Komprese zvyšuje nároky na paměť, protože při ní databáze potřebuje dva stejně velké buffery. Ve výstupním bufferu jsou nekomprimovaná data, ve druhém jejich komprimovaná podoba. Pokud se data kompresí nezmenší, databáze uloží původní verzi, i když pokus o kompresi už něco stál. Při čtení určuje řídicí bit č. 4, zda je před deserializací potřeba dekomprese. Kromě procesorového času na dekompresi čtení žádnou další režii nemá. Většina nákladů na kompresi tedy vzniká při zápisu. Kompresi zapnete volbou `compress` v <a href="../operate/configure.md?lang=evitaql#konfigurace-úložiště" target="_blank">konfiguraci úložiště</a>. Ve výchozím nastavení je vypnutá. Pokud se při vypnuté kompresi pokusíte načíst komprimovaná data, čtení selže.
 
 ### Zaváděcí soubor
 
@@ -185,7 +185,7 @@ Kontrolní součet za transakcí je vypočítán ze všech bajtů před ním a t
 
 Vaše data jsou tedy stále chráněna, jen dvěma mechanismy místo jednoho:
 
-- **Kontrolní součet odhalí neúplně zapsanou nebo poškozenou transakci.** K tomu může dojít například při výpadku napájení uprostřed commitu nebo když disk vrátí nesprávné bajty. Poškozená transakce kontrolou neprojde a vše zapsané před ní zůstane platné. Proto také vypnutí `computeCRC32C` zpomaluje zápis. Bez kontrolních součtů musí evitaDB poškození předcházet tím, že každý zápis v daném pořadí dokončí přímo na zařízení (viz <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">konfigurace úložiště</a>).
+- **Kontrolní součet odhalí neúplně zapsanou nebo poškozenou transakci.** K tomu může dojít například při výpadku napájení uprostřed commitu nebo když disk vrátí nesprávné bajty. Poškozená transakce kontrolou neprojde a vše zapsané před ní zůstane platné. Proto také vypnutí `computeCRC32C` zpomaluje zápis. Bez kontrolních součtů musí evitaDB poškození předcházet tím, že každý zápis v daném pořadí dokončí přímo na zařízení (viz <a href="../operate/configure.md?lang=evitaql#konfigurace-úložiště" target="_blank">konfigurace úložiště</a>).
 - **Transakce, které jsou přeskládané, opakované nebo chybí, jsou odhaleny verzí katalogu.** Každá transakce je označena verzí katalogu, kterou vytváří, a tato čísla rostou přesně o jedna. Když evitaDB přehrává log, trvá na tom, aby je viděla v tomto pořadí bez vynechání, takže log, jehož transakce byly přeuspořádány, duplikovány nebo zkopírovány odjinud, je odmítnut dříve, než se cokoli z něj použije.
 
 Oba mechanismy slouží k odhalení neúmyslného poškození. Proti úmyslným změnám WAL nepomůže ani jiný kontrolní součet, protože ten, kdo může změnit data, může změnit i jejich kontrolní součty.
@@ -220,7 +220,7 @@ S kontrolními součty zapnutými start ověřuje trailery starších WAL soubor
 
 </Note>
 
-Write-ahead log má maximální velikost souboru nastavenou pomocí <a href="/documentation/operate/configure?lang=evitaql#transaction-configuration" target="_blank">walFileSizeBytes</a>. Jakmile je tento limit dosažen, soubor je uzavřen a je vytvořen nový s dalším indexem v názvu. Transakce není nikdy rozdělena do dvou souborů, takže transakce větší než tento limit je odmítnuta. Maximální počet WAL souborů je určen pomocí <a href="/documentation/operate/configure?lang=evitaql#transaction-configuration" target="_blank">walFileCountKept</a>. Pokud je tento maximální počet překročen, nejstarší soubor je odstraněn—ale pouze tehdy, když každá transakce v něm je pokryta publikovaným bootstrap záznamem, protože do té doby je WAL jedinou trvalou kopií těchto změn, takže počet souborů může dočasně limit překročit. Tento mechanismus zajišťuje, že WAL soubory nikdy nepřerostou do nadměrné velikosti a nehromadí se na disku donekonečna.
+Write-ahead log má maximální velikost souboru nastavenou pomocí <a href="../operate/configure.md?lang=evitaql#konfigurace-transakcí" target="_blank">walFileSizeBytes</a>. Jakmile je tento limit dosažen, soubor je uzavřen a je vytvořen nový s dalším indexem v názvu. Transakce není nikdy rozdělena do dvou souborů, takže transakce větší než tento limit je odmítnuta. Maximální počet WAL souborů je určen pomocí <a href="../operate/configure.md?lang=evitaql#konfigurace-transakcí" target="_blank">walFileCountKept</a>. Pokud je tento maximální počet překročen, nejstarší soubor je odstraněn—ale pouze tehdy, když každá transakce v něm je pokryta publikovaným bootstrap záznamem, protože do té doby je WAL jedinou trvalou kopií těchto změn, takže počet souborů může dočasně limit překročit. Tento mechanismus zajišťuje, že WAL soubory nikdy nepřerostou do nadměrné velikosti a nehromadí se na disku donekonečna.
 
 Každý WAL soubor začíná a končí kumulativním kontrolním součtem CRC32C. Ten na začátku je kopií závěrečného kontrolního součtu předchozího WAL souboru (nebo nulou pro úplně první soubor), takže každý soubor zaznamenává, který mu předcházel. Jak je vysvětleno výše, ve skutečnosti pořadí při startu databáze ověřují verze katalogu, nikoli tato hodnota.
 
@@ -266,7 +266,7 @@ Ke kompresi payloadu používá evitaDB algoritmus Deflate z JDK. Výstupní buf
 
 ### Kompakce datových souborů
 
-Kompakce brání hromadění zastaralých dat v datových souborech. Taková data zpomalují start databáze, protože je musí při čtení projít a přeskočit, a zabírají místo v cache souborového systému, kde by jinak mohla být potřebná data. evitaDB je proto pravidelně odstraňuje podle nastavených <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">prahových hodnot</a>. Kompakce proběhne, když je soubor větší než `fileSizeCompactionThresholdBytes` a podíl aktivních záznamů klesne pod `minimalActiveRecordShare`. Aby evitaDB tentýž soubor nepřepisovala příliš často, čeká od předchozí kompakce alespoň `minCompactionIntervalMilliseconds`. Pokud však podíl aktivních záznamů klesne pod `maxWasteActiveShare`, provede kompakci okamžitě.
+Kompakce brání hromadění zastaralých dat v datových souborech. Taková data zpomalují start databáze, protože je musí při čtení projít a přeskočit, a zabírají místo v cache souborového systému, kde by jinak mohla být potřebná data. evitaDB je proto pravidelně odstraňuje podle nastavených <a href="../operate/configure.md?lang=evitaql#konfigurace-úložiště" target="_blank">prahových hodnot</a>. Kompakce proběhne, když je soubor větší než `fileSizeCompactionThresholdBytes` a podíl aktivních záznamů klesne pod `minimalActiveRecordShare`. Aby evitaDB tentýž soubor nepřepisovala příliš často, čeká od předchozí kompakce alespoň `minCompactionIntervalMilliseconds`. Pokud však podíl aktivních záznamů klesne pod `maxWasteActiveShare`, provede kompakci okamžitě.
 
 Pokud jsou podmínky splněné, kompakce se spustí při dokončování zápisu datového souboru po zpracování transakce nebo při hromadném plnění v režimu *warm-up*. Soubor se tak zbytečně nezvětšuje, ale zpracování může kvůli kompakci trvat déle.
 
@@ -278,7 +278,7 @@ Dokud evitaDB nezveřejní zaváděcí záznam s ukazatelem na nový soubor, pla
 
 Protože evitaDB data jen přidává, můžete se vrátit i k datům, která se v aktuální verzi změnila nebo už v ní nejsou. Původní datový soubor ovšem musí stále existovat. evitaDB vyhledá příslušný zaváděcí záznam a načte offset index z odpovídajícího datového souboru, ať jde o aktivní soubor, nebo o soubor ponechaný na disku po <a href="#kompakce-datových-souborů">kompakci</a>. Podle položky v indexu pak načte příslušný datový záznam.
 
-evitaDB uchovává datové soubory po kompakci jen tehdy, když v <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">konfiguraci úložiště</a> zapnete volbu `timeTravelEnabled`. Ve výchozím nastavení je vypnutá. Bez ní sahá historie jen k poslední kompakci kteréhokoli datového souboru katalogu.
+evitaDB uchovává datové soubory po kompakci jen tehdy, když v <a href="../operate/configure.md?lang=evitaql#konfigurace-úložiště" target="_blank">konfiguraci úložiště</a> zapnete volbu `timeTravelEnabled`. Ve výchozím nastavení je vypnutá. Bez ní sahá historie jen k poslední kompakci kteréhokoli datového souboru katalogu.
 
 Tento proces není výrazně optimalizován na rychlost—spíše pouze využívá přidávací povahu dat pro vyhledávání historických záznamů (tato funkce sama o sobě z evitaDB nedělá plně temporální databázi specializovanou na časové dotazy). Umožňuje však zpětně sledovat historii záznamu (nebo sady záznamů) a také provádět zálohy databáze k určitému bodu v čase.
 

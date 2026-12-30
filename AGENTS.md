@@ -48,7 +48,15 @@ applies to Java APIs.
   [project utilities](documentation/developer/utilities.md) before adding a helper.
 - Generate new formula class IDs with `tools/generate-class-id.sh <fully.qualified.ClassName>`.
   Keep existing IDs stable.
-- Write user documentation in English under `documentation/user/en/`. The Czech mirror is machine-translated.
+- Keep `documentation/user/en/` as the source of truth. Use Comenius for new or substantially revised
+  Czech translations and preserve reviewed wording with targeted edits in `documentation/user/cs/`.
+  Follow the [documentation workflow](.claude/rules/documentation.md) for source tracking and link checks.
+- In the `author` field of blog posts and user documentation, use full names without academic titles.
+  Preserve diacritics and the order of co-authors across English and Czech versions.
+- Give every post under `documentation/blog/`, including drafts, exactly one `category` in its YAML front matter.
+  Use the same value in English and Czech. Choose `release` for evitaDB release notes, `deep-dive` for technical
+  explanations, `evitalab` for the web or desktop client, `tooling` for development tools and documentation,
+  or `company` for project news, team decisions and year-end reviews.
 - In a Piper/Hole session, use its mounted worktree pool for work that requires a separate checkout.
   When `$HOLE_WORKTREES_DIR` is set, create worktrees there. Outside Hole, use the project's normal Git workflow.
 

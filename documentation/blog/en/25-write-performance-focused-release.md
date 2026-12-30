@@ -2,8 +2,9 @@
 title: Release 2026.2 brings faster writes and a path to millions of records
 perex: |
   evitaDB 2026.2 brings fundamental changes to the write side of the database. New granular, persistent data structures dramatically cut the amount of data that has to be copied, relieve the pressure on the garbage collector and — together with storing only the parts of an index that actually changed — make datasets in the millions of records comfortable to work with. Beyond higher write throughput, the release widens the control you have over transaction conflicts, fixes the atomicity of entity-level operations and adds histograms over reference attributes and over range values, aimed at advanced filtering in e-commerce applications.
+category: release
 date: '28.07.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 motive: assets/images/25-write-performance-focused-release.png
 proofreading: 'needed'
 ---
@@ -65,7 +66,7 @@ The basic limitation of histograms was that they could be used on entity attribu
 > a) a faceted filter, if the parameters (their groups) are marked with the "enumerated type" flag
 > b) a histogram, if the parameters (their groups) are marked with the "interval type" flag
 
-Phrased this way, it becomes very easy for the client to render genuinely complex filtering options that let users draw their own boundaries around the results they see. Since these computations have to be very fast, the database must keep a number of figures precomputed — and that requires baking a specification this complex into the database schema itself. We used the [evitaEL expression language](https://evitadb.io/documentation/query/expression-language) for the job; it has been part of evitaDB since 2024 and until now mostly served the `spacing` rules that leave gaps on individual pages of a result. In a reference schema it now describes where the histogram's value is taken from (for example `$reference.referencedEntity.attributes['basicUnitValue']`), and the database derives from that on its own which structures need to be updated when entity data changes. A single reference can carry several histograms at once, each under its own name. The whole mechanism is described in [the schema documentation](https://evitadb.io/documentation/use/schema#reference-histograms).
+Phrased this way, it becomes very easy for the client to render genuinely complex filtering options that let users draw their own boundaries around the results they see. Since these computations have to be very fast, the database must keep a number of figures precomputed — and that requires baking a specification this complex into the database schema itself. We used the [evitaEL expression language](https://evitadb.io/documentation/use/expression-language) for the job; it has been part of evitaDB since 2024 and until now mostly served the `spacing` rules that leave gaps on individual pages of a result. In a reference schema it now describes where the histogram's value is taken from (for example `$reference.referencedEntity.attributes['basicUnitValue']`), and the database derives from that on its own which structures need to be updated when entity data changes. A single reference can carry several histograms at once, each under its own name. The whole mechanism is described in [the schema documentation](https://evitadb.io/documentation/use/schema#reference-histograms).
 
 ## Histograms over range values
 

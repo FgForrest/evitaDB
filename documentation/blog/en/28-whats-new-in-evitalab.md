@@ -5,6 +5,7 @@ perex: |
   a query telemetry visualiser, a catalog preview with restore to a past version, application-wide symbol search,
   live updates and a number of smaller improvements to the everyday work with evitaDB. This article walks you through
   all of them.
+category: evitalab
 date: '18.12.2026'
 author: 'Lukáš Hornych'
 motive: assets/images/28-whats-new-in-evitalab.png

@@ -5,6 +5,7 @@ perex: |
   use. However, due to the gRPC API, we still had to run a separate Netty server under the hood. This was far from ideal,
   and we hoped that with Undertow 3.0, which promised to move to Netty, we could unify all APIs under one server. 
   Unfortunately, the development of Undertow 3.0 has not progressed in years and we had to look for alternatives.
+category: deep-dive
 date: '10.8.2024'
 author: 'Jan Novotný'
 motive: assets/images/13-armeria-motive.png

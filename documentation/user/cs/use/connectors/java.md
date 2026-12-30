@@ -2,10 +2,10 @@
 title: Java
 perex: Java API je nativní rozhraní pro komunikaci s evitaDB. Umožňuje spouštět evitaDB jako vestavěnou databázi nebo se připojit k vzdálenému databázovému serveru. Je navrženo tak, aby sdílelo společná rozhraní pro oba scénáře, což vám umožňuje přepínat mezi vestavěným a vzdáleným režimem bez nutnosti měnit váš kód. To je obzvláště užitečné během vývoje nebo jednotkového testování, kdy můžete použít vestavěnou databázi a v produkci přejít na vzdálenou databázi.
 date: '26.10.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 preferredLang: java
 translated: 'true'
-commit: '3b6de27811ac4cc0aa31d8a684c1674888a7efdd'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
 <LS to="e,c,g,r">
 Tato kapitola se věnuje ovladači evitaDB pro Javu. Podrobnosti o jeho implementaci zobrazíte volbou Javy v pravém horním rohu.
@@ -47,7 +47,7 @@ můžete bezpečně používat z více vláken. V aplikaci se obvykle používá
 pool gRPC spojení pro paralelní komunikaci se serverem.
 
 <Note type="info">
-Instanci klienta můžete vytvořit i bez dostupného serveru. Dostupnost ověříte až voláním některé z metod klienta. Obvykle stačí [otevřít novou relaci](../../get-started/create-first-database.md?lang=java#otevřete-relaci-ke-katalogu-a-vložte-svou-první-entitu) nad existujícím <Term location="/documentation/user/en/index.md">katalogem</Term>.
+Instanci klienta můžete vytvořit i bez dostupného serveru. Dostupnost ověříte až voláním některé z metod klienta. Obvykle stačí [otevřít novou relaci](../../get-started/create-first-database.md?lang=java#otevřete-relaci-ke-katalogu-a-vložte-svou-první-entitu) nad existujícím [katalogem](../data-model.md#katalog).
 </Note>
 
 <Note type="warning">

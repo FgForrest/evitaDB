@@ -2,11 +2,11 @@
 title: Štítek
 date: '12.12.2024'
 perex: Štítky umožňují označit dotaz pro pozdější identifikaci.
-author: Ing. Jan Novotný
+author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: d2563bebc949a2dee1199cdfee4716e7ae0a3c68
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 ## Label
 
