@@ -6,7 +6,7 @@ author: Jan Novotný
 proofreading: done
 preferredLang: java
 translated: 'true'
-commit: '9ab772afe8a5f0050faeb0baaa4d21b78e24c26f'
+commit: 'ce8cdf64327f340e1c902ba64a135f8b1c86dc8c'
 ---
 evitaDB si interně udržuje schéma každé [kolekce entit](data-model.md#kolekce) i každého [katalogu](data-model.md#katalog).
 Podporuje také [volnější režim](#evoluce), ve kterém schéma vytváří automaticky podle dat vkládaných do databáze.
@@ -1023,9 +1023,10 @@ Lokalizovaný atribut nebo asociovaná data se čtou pro jedno jazykové nastave
 `$reference.referencedEntity.localizedAttributes['x']['en']`. Výraz může hodnoty porovnávat a používat logické
 i aritmetické operátory, `??`, `?.` a matematické funkce. U seznamů může použít `size()`, `any(...)`,
 `all(...)`, `none(...)` nebo spread. Predikát či mapování přistupuje k prvku přes `$`. Název atributu nebo
-asociovaných dat musí být řetězcový literál. Jazykové nastavení nebo index pole lze vypočítat, výraz pro tento
-výpočet však nesmí číst `$entity` ani `$reference`. Uvnitř predikátu nebo mapování ve spreadu může číst prvek
-`$`, například `$entity.associatedData['rows'].any($[$.size() - 1] > 0)`.
+asociovaných dat musí být řetězcový literál. Výraz pro jazykové nastavení nebo index pole může uvnitř predikátu
+či mapování pracovat s aktuálním prvkem `$`, nesmí však číst `$entity` ani `$reference`. Jazykové nastavení
+zadejte jako řetězec a index jako číslo typu `long` počítané od nuly. Pokud každý řádek obsahuje alespoň jedno číslo,
+výraz `$entity.associatedData['rows'].any($[0] > 0)` ověří, zda některý řádek začíná kladným číslem.
 
 Podmínka histogramu **nesmí** číst:
 
