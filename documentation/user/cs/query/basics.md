@@ -6,7 +6,7 @@ author: Jan Novotný
 proofreading: done
 preferredLang: evitaql
 translated: 'true'
-commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
+commit: 'c4e9bd965a8c78c361c0ada1ddbde67368641403'
 ---
 <LS to="e,j,c">
 
@@ -319,7 +319,7 @@ Ve složitějším příkladu má entita atribut `validity`, který obsahuje pol
 
 ```plain
 [2023-01-01T00:00:00+01:00,2023-02-01T00:00:00+01:00]
-[2023-06-01T00:00:00+01:00,2022-07-01T00:00:00+01:00]
+[2023-06-01T00:00:00+01:00,2023-07-01T00:00:00+01:00]
 [2023-12-01T00:00:00+01:00,2024-01-01T00:00:00+01:00]
 ```
 
@@ -369,6 +369,7 @@ Sama podle dat entity nefiltrují:
 
 - [in scope](filtering/behavioral.md#v-rozsahu)
 - [user filter](filtering/behavioral.md#uživatelský-filtr)
+- [`filterGroupBy`](requirements/reference.md#filtrování-souhrnu-referencí)
 
 ### Konstantní omezení
 
@@ -387,8 +388,8 @@ použijí hodnoty pro vybranou lokalizaci:
 
 ### Porovnávací omezení
 
-Porovnávací omezení porovnávají hodnotu konkrétního atributu s konstantami zadanými jako argumenty.
-Do výsledku se dostanou jen entity, jejichž hodnota podmínku splňuje.
+Porovnávací omezení porovnávají zadanou hodnotu s atributem nebo primárním klíčem entity.
+Do výsledku se dostanou jen entity, které podmínku splňují.
 
 - [attribute equals](filtering/comparable.md#shoda-hodnoty-atributu)
 - [attribute greater than](filtering/comparable.md#atribut-větší-než)
@@ -398,6 +399,11 @@ Do výsledku se dostanou jen entity, jejichž hodnota podmínku splňuje.
 - [attribute between](filtering/comparable.md#hodnota-atributu-v-rozsahu)
 - [attribute in set](filtering/comparable.md#hodnota-atributu-v-množině)
 - [attribute is](filtering/comparable.md#atribut-existuje)
+- [`entityPrimaryKeyGreaterThan`](filtering/comparable.md#primární-klíč-entity-větší-než)
+- [`entityPrimaryKeyGreaterThanEquals`](filtering/comparable.md#primární-klíč-entity-větší-nebo-roven)
+- [`entityPrimaryKeyLessThan`](filtering/comparable.md#primární-klíč-entity-menší-než)
+- [`entityPrimaryKeyLessThanEquals`](filtering/comparable.md#primární-klíč-entity-menší-nebo-roven)
+- [`entityPrimaryKeyBetween`](filtering/comparable.md#primární-klíč-entity-v-rozmezí)
 
 ### Řetězcová omezení
 
@@ -411,7 +417,7 @@ Do výsledku se dostanou jen entity, jejichž hodnota podmínku splňuje.
 ### Rozsahová omezení
 
 Rozsahová omezení jsou podobná [porovnávacím omezením](#porovnávací-omezení). Pracují výhradně s atributy typu
-<LS to="e,j,r,g"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/Range.java</SourceClass></LS><LS to="e,j,r,g"><SourceClass>EvitaDB.Client/DataTypes/Range.cs</SourceClass></LS> a umožňují operace specifické pro rozsahy:
+<LS to="e,j,r,g"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/Range.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/DataTypes/Range.cs</SourceClass></LS> a umožňují operace specifické pro rozsahy:
 
 - [attribute in range](filtering/range.md#atribut-v-rozsahu)
 - [attribute in range now](filtering/range.md#aktuální-čas-v-rozsahu-atributu)
@@ -423,6 +429,7 @@ Cenová omezení vybírají entity, které mají cenu splňující zadanou podm�
 - [price in currency](filtering/price.md#cena-v-měně)
 - [price in price lists](filtering/price.md#cena-v-ceníku)
 - [price valid in](filtering/price.md#cena-platná-v-čase)
+- [`priceValidInNow`](filtering/price.md#cena-platná-nyní)
 - [price between](filtering/price.md#cena-v-rozmezí)
 
 ### Referenční omezení
@@ -432,7 +439,12 @@ nebo podle toho, zda referencovaná entita sama splňuje filtrační omezení:
 
 - [reference having](filtering/references.md#reference-having)
 - [entity having](filtering/references.md#entity-having)
+- [`groupHaving`](filtering/references.md#group-having)
 - [facet having](filtering/references.md#facet-having)
+  - [`includingChildren`](filtering/references.md#including-children)
+  - [`includingChildrenHaving`](filtering/references.md#including-children-having)
+  - [`includingChildrenExcept`](filtering/references.md#including-children-except)
+- [`histogramHaving`](filtering/references.md#histogram-having)
 
 ### Hierarchická omezení
 
@@ -440,7 +452,9 @@ Hierarchická omezení využívají reference na entity uspořádané do stromu.
 na určitou část stromu:
 
 - [hierarchy within](filtering/hierarchy.md#hierarchywithin)
+- [`hierarchyWithinSelf`](filtering/hierarchy.md#hierarchywithin)
 - [hierarchy within root](filtering/hierarchy.md#hierarchywithinroot)
+- [`hierarchyWithinRootSelf`](filtering/hierarchy.md#hierarchywithinroot)
 - [excluding root](filtering/hierarchy.md#excludingroot)
 - [excluding](filtering/hierarchy.md#excluding)
 - [having](filtering/hierarchy.md#having)
@@ -461,10 +475,17 @@ K dispozici jsou následující omezení řazení:
 - [price natural](ordering/price.md#řazení-podle-prodejní-ceny)
 - [price discount](ordering/price.md#řazení-podle-slevy)
 - [reference property](ordering/reference.md#reference-property)
+  - [`pickFirstByEntityProperty`](ordering/reference.md#pick-first-by-entity-property)
+  - [`traverseByEntityProperty`](ordering/reference.md#traverse-by-entity-property)
 - [entity property](ordering/reference.md#entity-property)
 - [entity group property](ordering/reference.md#entity-group-property)
 - [random](ordering/random.md#náhodné-řazení)
+- [`randomWithSeed`](ordering/random.md#náhodné-řazení-se-seedem)
+- [`segments`](ordering/segment.md#segmenty)
+  - [`segment`](ordering/segment.md#segment)
+    - [`limit`](ordering/segment.md#segment)
 - [in scope](ordering/behavioral.md#in-scope)
+- [`orderGroupBy`](requirements/reference.md#řazení-souhrnu-referencí)
 
 ## Požadavky
 
@@ -512,7 +533,18 @@ Pokud chcete načíst tělo entity, přidejte do dotazu některý z následujíc
 - [reference content](requirements/fetching.md#obsah-referencí)
 - [hierarchy content](requirements/fetching.md#obsah-hierarchie)
 <LS to="e,j,r,c">
-- [data v lokalizacích](requirements/fetching.md#data-v-lokalizacích)
+- [`attributeContentAll`](requirements/fetching.md#všechny-atributy)
+- [`associatedDataContentAll`](requirements/fetching.md#všechna-asociovaná-data)
+- [`priceContentRespectingFilter`](requirements/fetching.md#ceny-podle-filtru)
+- [`priceContentAll`](requirements/fetching.md#všechny-ceny)
+- [`accompanyingPriceContentDefault`](requirements/fetching.md#načítání-doprovodných-cen)
+- [`referenceContentWithAttributes`](requirements/fetching.md#reference-s-atributy)
+- [`dataInLocales`](requirements/fetching.md#data-v-lokalizacích)
+- [`dataInLocalesAll`](requirements/fetching.md#všechna-data-v-lokalizacích)
+</LS>
+<LS to="e,j,c">
+- [`referenceContentAll`](requirements/fetching.md#všechny-reference)
+- [`referenceContentAllWithAttributes`](requirements/fetching.md#všechny-reference-s-atributy)
 </LS>
 
 ### Hierarchie
@@ -544,9 +576,15 @@ dané volby do filtru, a volitelně i číselné histogramy pro jednotlivé skup
 - [reference summary of reference](requirements/reference.md#souhrn-pro-konkrétní-referenci)
 </LS>
 - [histogram statistics](requirements/reference.md#histogramové-statistiky)
+<LS to="e,j,c">
+- [`referenceSummaryWithHistograms`](requirements/reference.md#histogramové-statistiky)
+- [`referenceSummaryOfReferenceWithHistograms`](requirements/reference.md#histogramové-statistiky)
+</LS>
 - [facet groups conjunction](requirements/reference.md#konjunkce-skupin-faset)
 - [facet groups disjunction](requirements/reference.md#disjunkce-skupin-faset)
 - [facet groups negation](requirements/reference.md#negace-skupin-faset)
+- [`facetGroupsExclusivity`](requirements/reference.md#exkluzivita-skupin-faset)
+- [`facetCalculationRules`](requirements/reference.md#pravidla-výpočtu-faset)
 
 ### Histogram
 
@@ -569,3 +607,6 @@ nebo výpočtu histogramů entit:
 Pomocí požadavků na telemetrii získáte dodatečné údaje o tom, jak databázový stroj dotaz zpracoval:
 
 - [query telemetry](requirements/telemetry.md#telemetrie-dotazu)
+<LS to="e,j,g,r">
+- [`plan`](requirements/telemetry.md#plán-vzorců)
+</LS>
