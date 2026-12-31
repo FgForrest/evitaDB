@@ -23,6 +23,7 @@
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
+import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
@@ -41,6 +42,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Currency;
 import java.util.List;
 
@@ -107,6 +109,9 @@ public final class ShowcaseCatalog {
 					.withAttribute("scenario", String.class, attr -> attr.filterable())
 					.withAttribute("countries", String[].class, attr -> attr.filterable().nullable())
 					.withAttribute("order", Integer.class, attr -> attr.nullable().sortable())
+					.withAttribute("availability", DateTimeRange[].class, attr -> attr.nullable().filterable())
+					.withAttribute("sales", Integer.class, attr -> attr.nullable().filterable().sortable())
+					.withAttribute("freshness", Integer.class, attr -> attr.nullable().filterable().sortable())
 					.withAttribute("sample", Integer.class, attr -> attr.nullable().filterable().sortable())
 					.withAttribute("inStock", Boolean.class, attr -> attr.nullable().filterable())
 					.withReferenceToEntity("brand", "Brand", Cardinality.ZERO_OR_ONE, ref -> ref.indexed().faceted())
@@ -126,7 +131,7 @@ public final class ShowcaseCatalog {
 				return true;
 			});
 		}
-		System.out.println("Verified showcase: 328 products, 14 categories, 24 prices, 4 menus, 6 histograms.");
+		System.out.println("Verified showcase: 351 products, 14 categories, 24 prices, 4 menus, 6 histograms.");
 	}
 
 	/**
@@ -174,10 +179,53 @@ public final class ShowcaseCatalog {
 	}
 
 	/**
+	 * @param start first available day of June 2026 in UTC
+	 * @param end last available day, inclusive
+	 * @return the complete sales window at second precision
+	 */
+	@Nonnull
+	private static DateTimeRange window(int start, int end) {
+		return DateTimeRange.between(
+			OffsetDateTime.of(2026, 6, start, 0, 0, 0, 0, ZoneOffset.UTC),
+			OffsetDateTime.of(2026, 6, end, 23, 59, 59, 0, ZoneOffset.UTC)
+		);
+	}
+
+	/**
+	 * Halo ranks among both the newest headphones and the best sellers.
+	 * @param session catalog writer
+	 */
+	private static void insertListings(@Nonnull EvitaSessionContract session) {
+		final String[] headphones = {
+			"Halo", "Drift", "Cove", "Pulse", "Echo", "Bloom", "Night", "Peak", "Dusk",
+			"Reef", "Mist", "Lunar", "Haze", "Wave", "Rise", "Flint", "Dawn", "Storm"
+		};
+		final int[] sales = {826, 135, 492, 980, 600, 240, 766, 421, 318, 554, 355, 627, 107, 470, 195, 821, 568, 294};
+		for (int i = 0; i < headphones.length; i++) {
+			session.upsertEntity(product(session, 500 + i, headphones[i], "collection")
+				.setAttribute("freshness", headphones.length - i)
+				.setAttribute("sales", sales[i]));
+		}
+		final String[] models = {"Coral", "Summit", "Bay", "Horizon", "Tide"};
+		final DateTimeRange[][] periods = {
+			{window(1, 6), window(15, 19)},
+			{window(4, 10), window(21, 26)},
+			{window(9, 16), window(22, 28)},
+			{window(2, 4), window(12, 13), window(25, 28)},
+			{window(7, 9), window(17, 24)}
+		};
+		for (int i = 0; i < models.length; i++) {
+			session.upsertEntity(product(session, 520 + i, models[i], "availability")
+				.setAttribute("availability", periods[i]));
+		}
+	}
+
+	/**
 	 * Inserts products with stable IDs for the website controls.
 	 * @param session catalog writer
 	 */
 	private static void populate(@Nonnull EvitaSessionContract session) {
+		insertListings(session);
 		final EntityBuilder shoe = product(session, 1, "Trail shoes", "prices");
 		offers(shoe, null, 120, 84, 95);
 		session.upsertEntity(shoe);
@@ -277,7 +325,7 @@ public final class ShowcaseCatalog {
 	 * @param session reader on the reopened catalog
 	 */
 	private static void verify(@Nonnull EvitaSessionContract session) {
-		check("products", 328, session.getEntityCollectionSize("Product"));
+		check("products", 351, session.getEntityCollectionSize("Product"));
 		check("categories", 14, session.getEntityCollectionSize("Category"));
 		for (final int month : new int[]{6, 7}) {
 			prices(session, month, new String[]{"sale", "standard"}, month == 6 ?
@@ -294,6 +342,24 @@ public final class ShowcaseCatalog {
 				facetHaving("parameterValues", entityPrimaryKeyInSet(107944))
 			))
 		)).getTotalRecordCount());
+		check("June 10", 2, session.querySealedEntity(query(
+			collection("Product"), filterBy(attributeInRange("availability", window(10, 10).getPreciseFrom()))
+		)).getTotalRecordCount());
+		check("June 10 to 16", 4, session.querySealedEntity(query(
+			collection("Product"),
+			filterBy(attributeBetween("availability", window(10, 10).getPreciseFrom(), window(16, 16).getPreciseTo()))
+		)).getTotalRecordCount());
+		final List<Integer> secondPage = session.querySealedEntity(query(
+			collection("Product"), filterBy(attributeEquals("scenario", "collection")),
+			orderBy(segments(
+				segment(orderBy(attributeNatural("freshness", OrderDirection.DESC)), limit(3)),
+				segment(orderBy(attributeNatural("sales", OrderDirection.DESC)))
+			)),
+			require(page(2, 6, spacing(gap(2, "$pageNumber % 2 == 1"))))
+		)).getRecordData().stream().map(SealedEntity::getPrimaryKey).toList();
+		if (!secondPage.equals(List.of(515, 506, 511, 504, 516, 509))) {
+			throw new IllegalStateException("Unexpected products after the banner page " + secondPage);
+		}
 		verifyMenus(session);
 		verifyHistograms(session, "standard", 20, 200, 38);
 		verifyHistograms(session, "center", 900, 1120, 28);

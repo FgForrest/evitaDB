@@ -30,6 +30,13 @@ The schema, IDs, data and checks live in `ShowcaseCatalog.java`. Filter Product 
   A zero material means no material facet. Eight watches have a nonzero sample number and synthetic stock status
   for the bitmap illustration. The other watches have no stock attribute. The snapshot is local to this tool.
   Rebuilding the catalog requires no access to the demo server.
+- `collection` has 18 headphones (500–517). Rank the three newest by descending `freshness`, then
+  the remaining models by descending `sales`. Halo qualifies for both segments and appears once.
+  A six-slot page with two slots reserved on odd pages has 4, 6, 4 and 4 products on successive pages.
+  The storefront places its banner in the reserved space.
+- `availability` has five models (520–524) with disjoint June 2026 sales periods in a `DateTimeRange[]`.
+  Each period runs from midnight UTC through 23:59:59 UTC on its last day. Two models are on sale
+  on June 10. Four have at least one period overlapping June 10–16. None are on sale on June 30.
 - `histogram` contains 48 products with three price lists spanning 20 to 2,000 EUR. Select exactly one list.
   In `standard`, 38 products cost at most 200 EUR. In `center`, 28 products cost 900 to 1,120 EUR.
   In `edges`, 24 products cost at most 200 EUR and the other 24 cost at least 1,820 EUR.
