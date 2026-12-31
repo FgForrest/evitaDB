@@ -30,8 +30,10 @@ The schema, IDs, data and checks live in `ShowcaseCatalog.java`. Filter Product 
   A zero material means no material facet. Eight watches have a nonzero sample number and synthetic stock status
   for the bitmap illustration. The other watches have no stock attribute. The snapshot is local to this tool.
   Rebuilding the catalog requires no access to the demo server.
-- `histogram` contains 48 prices from 20 to 2,000 EUR. A user filter up to 200 EUR returns 38 products.
-  The standard and equalized histograms still cover all 48 prices.
+- `histogram` contains 48 products with three price lists spanning 20 to 2,000 EUR. Select exactly one list.
+  In `standard`, 38 products cost at most 200 EUR. In `center`, 28 products cost 900 to 1,120 EUR.
+  In `edges`, 24 products cost at most 200 EUR and the other 24 cost at least 1,820 EUR.
+  Both histogram modes cover all 48 prices even when the user filter falls in the empty middle.
 
 For a new engine release, change `evita.version` in the standalone POM and run the same command with a
 fresh directory. Commit the version together with any fixture or API updates. Check out the earlier revision

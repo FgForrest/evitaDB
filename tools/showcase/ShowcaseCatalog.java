@@ -54,11 +54,31 @@ public final class ShowcaseCatalog {
 	private static final DateTimeRange JUNE = DateTimeRange.between(
 		OffsetDateTime.parse("2026-06-01T00:00:00+02:00"), OffsetDateTime.parse("2026-06-30T23:59:59+02:00")
 	);
-	private static final int[] DISTRIBUTION = {
+	private static final int[] STANDARD = {
 		20, 25, 30, 34, 39, 43, 48, 52, 55, 59, 61, 64, 69, 71, 74, 77, 80, 84, 87, 90, 92, 96, 99, 102,
 		105, 109, 113, 118, 122, 128, 132, 139, 145, 153, 163, 177, 190, 199, 215, 249, 279, 319, 415, 540,
 		690, 850, 1290, 2000
 	};
+
+	// Reflect the lower half around EUR 1,010 to keep the same endpoints for all three price lists.
+	private static final int[] CENTER = {
+		20, 350, 540, 650, 720, 780, 820, 850, 875, 890, 900, 915,
+		927, 938, 948, 957, 965, 972, 979, 985, 991, 996, 1002, 1007
+	};
+	private static final int[] EDGES = {
+		20, 23, 26, 29, 32, 35, 38, 42, 46, 50, 54, 59,
+		64, 69, 75, 81, 88, 96, 105, 117, 131, 148, 170, 200
+	};
+
+	/**
+	 * @param lower first half of a symmetric distribution
+	 * @param index zero-based offer index
+	 * @return the corresponding price in EUR
+	 */
+	@Nonnull
+	private static BigDecimal mirroredPrice(@Nonnull int[] lower, int index) {
+		return BigDecimal.valueOf(index < lower.length ? lower[index] : 2020 - lower[2 * lower.length - index - 1]);
+	}
 
 	/**
 	 * Publishes a new catalog and reopens its storage before verification.
@@ -106,7 +126,7 @@ public final class ShowcaseCatalog {
 				return true;
 			});
 		}
-		System.out.println("Verified showcase: 328 products, 14 categories, 24 prices, 4 menus, 2 histograms.");
+		System.out.println("Verified showcase: 328 products, 14 categories, 24 prices, 4 menus, 6 histograms.");
 	}
 
 	/**
@@ -174,9 +194,13 @@ public final class ShowcaseCatalog {
 		offers(sizes, 42, 124, 87, 89);
 		session.upsertEntity(sizes);
 		final String[] lines = {"Pace", "Pulse", "Tempo", "Orbit", "Summit", "Apex"};
-		for (int i = 0; i < DISTRIBUTION.length; i++) {
+		for (int i = 0; i < STANDARD.length; i++) {
 			final EntityBuilder item = product(session, 100 + i, lines[i / 8] + " " + (i % 8 + 1), "histogram");
-			offers(item, null, DISTRIBUTION[i], null, null);
+			offers(item, null, STANDARD[i], null, null);
+			final BigDecimal center = mirroredPrice(CENTER, i);
+			final BigDecimal edges = mirroredPrice(EDGES, i);
+			item.setPrice(1, "center", EUR, center, BigDecimal.ZERO, center, true);
+			item.setPrice(1, "edges", EUR, edges, BigDecimal.ZERO, edges, true);
 			session.upsertEntity(item);
 		}
 		branch(session, 10, "Electronics", "ACTIVE", "Orbit Lite", "Pulse XL", "Frame X", "Tempo Air");
@@ -271,7 +295,10 @@ public final class ShowcaseCatalog {
 			))
 		)).getTotalRecordCount());
 		verifyMenus(session);
-		verifyHistograms(session);
+		verifyHistograms(session, "standard", 20, 200, 38);
+		verifyHistograms(session, "center", 900, 1120, 28);
+		verifyHistograms(session, "edges", 20, 200, 24);
+		verifyHistograms(session, "edges", 201, 1819, 0);
 	}
 
 	/**
@@ -312,17 +339,23 @@ public final class ShowcaseCatalog {
 	/**
 	 * The price slider narrows results while the histogram retains the entire distribution.
 	 * @param session catalog reader
+	 * @param list price distribution
+	 * @param low minimum price
+	 * @param high maximum price
+	 * @param expected number of products in the interval
 	 */
-	private static void verifyHistograms(@Nonnull EvitaSessionContract session) {
+	private static void verifyHistograms(
+		@Nonnull EvitaSessionContract session, @Nonnull String list, int low, int high, int expected
+	) {
 		final HistogramBehavior[] modes = {HistogramBehavior.STANDARD, HistogramBehavior.EQUALIZED};
 		for (final HistogramBehavior behavior : modes) {
 			final EvitaResponse<SealedEntity> result = session.querySealedEntity(query(
 				collection("Product"),
-				filterBy(attributeEquals("scenario", "histogram"), priceInCurrency(EUR), priceInPriceLists("standard"),
-					userFilter(priceBetween(BigDecimal.ZERO, BigDecimal.valueOf(200)))),
-				require(priceHistogram(12, behavior))
+				filterBy(attributeEquals("scenario", "histogram"), priceInCurrency(EUR), priceInPriceLists(list),
+					userFilter(priceBetween(BigDecimal.valueOf(low), BigDecimal.valueOf(high)))),
+				require(priceHistogram(24, behavior))
 			));
-			check("up to EUR 200", 38, result.getTotalRecordCount());
+			check(list, expected, result.getTotalRecordCount());
 			final PriceHistogram histogram = result.getExtraResult(PriceHistogram.class);
 			check(behavior.name(), 48, histogram.getOverallCount());
 		}
