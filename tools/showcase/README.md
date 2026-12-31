@@ -25,6 +25,11 @@ The schema, IDs, data and checks live in `ShowcaseCatalog.java`. Filter Product 
 - `menu` has two category roots, Electronics (10) and Black Friday (20). Only the latter root is private.
   Excluding its subtree hides four products. Filtering countries to DE removes the last camera from each
   visible branch, so Photography, Cameras and Mirrorless disappear together.
+- `watches` uses the 269 smartwatches recorded from the public evitaDB demo on 31 December 2026.
+  `watches.tsv` preserves their display order, product IDs, brand and material IDs, and gross and net EUR prices.
+  A zero material means no material facet. Eight watches have a nonzero sample number and synthetic stock status
+  for the bitmap illustration. The other watches have no stock attribute. The snapshot is local to this tool.
+  Rebuilding the catalog requires no access to the demo server.
 - `histogram` contains 48 prices from 20 to 2,000 EUR. A user filter up to 200 EUR returns 38 products.
   The standard and equalized histograms still cover all 48 prices.
 

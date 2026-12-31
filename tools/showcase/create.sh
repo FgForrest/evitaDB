@@ -21,5 +21,6 @@ dependencies=$(cat "$classpath")
 (
 	mkdir -- "$1"
 	CDPATH= cd -- "$1"
-	java -Dorg.slf4j.simpleLogger.defaultLogLevel=warn -cp "$dependencies" "$source_dir/ShowcaseCatalog.java"
+	java -Dorg.slf4j.simpleLogger.defaultLogLevel=warn -cp "$dependencies" \
+		"$source_dir/ShowcaseCatalog.java" "$source_dir/watches.tsv"
 )

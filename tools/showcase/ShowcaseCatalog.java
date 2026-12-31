@@ -36,6 +36,7 @@ import io.evitadb.dataType.DateTimeRange;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -61,9 +62,11 @@ public final class ShowcaseCatalog {
 
 	/**
 	 * Publishes a new catalog and reopens its storage before verification.
-	 * @param args unused
+	 * @param args path to the watch snapshot
+	 * @throws IOException if the snapshot cannot be read
 	 */
-	public static void main(@Nonnull String[] args) {
+	public static void main(@Nonnull String[] args) throws IOException {
+		final List<String> watches = Files.readAllLines(Path.of(args[0]));
 		if (Files.exists(Path.of("data"))) {
 			throw new IllegalStateException("Use a fresh directory for showcase storage.");
 		}
@@ -74,13 +77,26 @@ public final class ShowcaseCatalog {
 				.withEntitySchema("Category", schema -> schema.withoutGeneratedPrimaryKey().withHierarchy()
 					.withAttribute("name", String.class, attr -> attr.filterable())
 					.withAttribute("status", String.class, attr -> attr.filterable()))
+				.withEntitySchema("Brand", schema -> schema.withoutGeneratedPrimaryKey()
+					.withAttribute("name", String.class, attr -> attr.sortable()))
+				.withEntitySchema("Material", schema -> schema.withoutGeneratedPrimaryKey()
+					.withAttribute("name", String.class, attr -> attr.filterable())
+					.withAttribute("order", Integer.class, attr -> attr.sortable()))
 				.withEntitySchema("Product", schema -> schema.withoutGeneratedPrimaryKey().withPriceInCurrency(EUR)
 					.withAttribute("name", String.class, attr -> attr.filterable())
 					.withAttribute("scenario", String.class, attr -> attr.filterable())
 					.withAttribute("countries", String[].class, attr -> attr.filterable().nullable())
+					.withAttribute("order", Integer.class, attr -> attr.nullable().sortable())
+					.withAttribute("sample", Integer.class, attr -> attr.nullable().filterable().sortable())
+					.withAttribute("inStock", Boolean.class, attr -> attr.nullable().filterable())
+					.withReferenceToEntity("brand", "Brand", Cardinality.ZERO_OR_ONE, ref -> ref.indexed().faceted())
+					.withReferenceToEntity(
+						"parameterValues", "Material", Cardinality.ZERO_OR_MORE, ref -> ref.indexed().faceted()
+					)
 					.withReferenceToEntity("categories", "Category", Cardinality.ZERO_OR_MORE, ref -> ref.indexed()))
 				.updateAndFetchViaNewSession(evita);
 			evita.updateCatalog(CATALOG, ShowcaseCatalog::populate);
+			evita.updateCatalog(CATALOG, session -> { insertWatches(session, watches); });
 			evita.updateCatalog(CATALOG, EvitaSessionContract::goLiveAndClose);
 		}
 		try (final Evita evita = new Evita(config)) {
@@ -90,7 +106,51 @@ public final class ShowcaseCatalog {
 				return true;
 			});
 		}
-		System.out.println("Verified showcase: 59 products, 14 categories, 24 prices, 4 menus, 2 histograms.");
+		System.out.println("Verified showcase: 328 products, 14 categories, 24 prices, 4 menus, 2 histograms.");
+	}
+
+	/**
+	 * Preserve the public demo's order, facet keys and prices. Stock belongs to the eight-column example only.
+	 * @param session catalog writer
+	 * @param rows snapshot including its header
+	 */
+	private static void insertWatches(@Nonnull EvitaSessionContract session, @Nonnull List<String> rows) {
+		session.upsertEntity(session.createNewEntity("Brand", 107892).setAttribute("name", "Amazfit"));
+		session.upsertEntity(session.createNewEntity("Brand", 66465).setAttribute("name", "Apple"));
+		session.upsertEntity(session.createNewEntity("Brand", 108264).setAttribute("name", "Fitbit"));
+		session.upsertEntity(session.createNewEntity("Brand", 108311).setAttribute("name", "Garmin"));
+		session.upsertEntity(session.createNewEntity("Brand", 106571).setAttribute("name", "Google"));
+		session.upsertEntity(session.createNewEntity("Brand", 104501).setAttribute("name", "Huawei"));
+		session.upsertEntity(session.createNewEntity("Brand", 64703).setAttribute("name", "Samsung"));
+		session.upsertEntity(session.createNewEntity("Brand", 105094).setAttribute("name", "Xiaomi"));
+		session.upsertEntity(session.createNewEntity("Material", 107867)
+			.setAttribute("name", "Stainless steel").setAttribute("order", 1));
+		session.upsertEntity(session.createNewEntity("Material", 107944)
+			.setAttribute("name", "Titanium").setAttribute("order", 2));
+		session.upsertEntity(session.createNewEntity("Material", 108179)
+			.setAttribute("name", "Ceramic").setAttribute("order", 3));
+		session.upsertEntity(session.createNewEntity("Material", 108198)
+			.setAttribute("name", "Aluminium").setAttribute("order", 4));
+		session.upsertEntity(session.createNewEntity("Material", 108302)
+			.setAttribute("name", "Metal").setAttribute("order", 5));
+		for (int i = 1; i < rows.size(); i++) {
+			final String[] row = rows.get(i).split("\t");
+			final EntityBuilder watch = product(session, Integer.parseInt(row[0]), row[1], "watches")
+				.setAttribute("order", i)
+				.setReference("brand", "Brand", Cardinality.ZERO_OR_ONE, Integer.parseInt(row[2]))
+				.setPrice(
+					1, "basic", EUR, new BigDecimal(row[5]), BigDecimal.valueOf(21), new BigDecimal(row[4]), true
+				);
+			final int material = Integer.parseInt(row[3]);
+			if (material > 0) {
+				watch.setReference("parameterValues", "Material", Cardinality.ZERO_OR_MORE, material);
+			}
+			final int sample = Integer.parseInt(row[6]);
+			if (sample > 0) {
+				watch.setAttribute("sample", sample).setAttribute("inStock", "1".equals(row[7]));
+			}
+			session.upsertEntity(watch);
+		}
 	}
 
 	/**
@@ -113,8 +173,9 @@ public final class ShowcaseCatalog {
 		offers(sizes, 41, 120, 84, 95);
 		offers(sizes, 42, 124, 87, 89);
 		session.upsertEntity(sizes);
+		final String[] lines = {"Pace", "Pulse", "Tempo", "Orbit", "Summit", "Apex"};
 		for (int i = 0; i < DISTRIBUTION.length; i++) {
-			final EntityBuilder item = product(session, 100 + i, "Sample " + (i + 1), "histogram");
+			final EntityBuilder item = product(session, 100 + i, lines[i / 8] + " " + (i % 8 + 1), "histogram");
 			offers(item, null, DISTRIBUTION[i], null, null);
 			session.upsertEntity(item);
 		}
@@ -192,7 +253,7 @@ public final class ShowcaseCatalog {
 	 * @param session reader on the reopened catalog
 	 */
 	private static void verify(@Nonnull EvitaSessionContract session) {
-		check("products", 59, session.getEntityCollectionSize("Product"));
+		check("products", 328, session.getEntityCollectionSize("Product"));
 		check("categories", 14, session.getEntityCollectionSize("Category"));
 		for (final int month : new int[]{6, 7}) {
 			prices(session, month, new String[]{"sale", "standard"}, month == 6 ?
@@ -202,6 +263,13 @@ public final class ShowcaseCatalog {
 				new int[]{95, 124, 86} : new int[]{84, 122, 84});
 			prices(session, month, new String[]{"trade", "standard", "sale"}, new int[]{84, 122, 84});
 		}
+		check("Apple Titanium", 21, session.querySealedEntity(query(
+			collection("Product"),
+			filterBy(attributeEquals("scenario", "watches"), userFilter(
+				facetHaving("brand", entityPrimaryKeyInSet(66465)),
+				facetHaving("parameterValues", entityPrimaryKeyInSet(107944))
+			))
+		)).getTotalRecordCount());
 		verifyMenus(session);
 		verifyHistograms(session);
 	}
