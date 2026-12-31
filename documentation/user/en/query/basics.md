@@ -339,7 +339,7 @@ array attribute called `validity` that contains multiple time periods when the e
 
 ```plain
 [2023-01-01T00:00:00+01:00,2023-02-01T00:00:00+01:00]
-[2023-06-01T00:00:00+01:00,2022-07-01T00:00:00+01:00]
+[2023-06-01T00:00:00+01:00,2023-07-01T00:00:00+01:00]
 [2023-12-01T00:00:00+01:00,2024-01-01T00:00:00+01:00]
 ```
 
@@ -390,6 +390,7 @@ their data. These constraints wrap other filtering constraints to modify their b
 
 - [in scope](filtering/behavioral.md#in-scope)
 - [user filter](filtering/behavioral.md#user-filter)
+- [`filterGroupBy`](requirements/reference.md#filtering-the-reference-summary)
 
 ### Constant constraints
 
@@ -409,8 +410,8 @@ to pick the correct values for comparison in other filter constraints that targe
 
 ### Comparable constraints
 
-Comparable constraints compare the constants passed as arguments with a specific attribute of an entity, and then filter
-the resulting output to only include values that satisfy the constraint.
+Comparable constraints compare a specified value with an attribute or the primary key of an entity.
+Only entities that satisfy the comparison are returned.
 
 - [attribute equals](filtering/comparable.md#attribute-equals)
 - [attribute greater than](filtering/comparable.md#attribute-greater-than)
@@ -420,6 +421,11 @@ the resulting output to only include values that satisfy the constraint.
 - [attribute between](filtering/comparable.md#attribute-between)
 - [attribute in set](filtering/comparable.md#attribute-in-set)
 - [attribute is](filtering/comparable.md#attribute-is)
+- [`entityPrimaryKeyGreaterThan`](filtering/comparable.md#entity-primary-key-greater-than)
+- [`entityPrimaryKeyGreaterThanEquals`](filtering/comparable.md#entity-primary-key-greater-than-equals)
+- [`entityPrimaryKeyLessThan`](filtering/comparable.md#entity-primary-key-less-than)
+- [`entityPrimaryKeyLessThanEquals`](filtering/comparable.md#entity-primary-key-less-than-equals)
+- [`entityPrimaryKeyBetween`](filtering/comparable.md#entity-primary-key-between)
 
 ### String constraints
 
@@ -433,8 +439,8 @@ allow operations specific to it:
 
 ### Range constraints
 
-String constraints are similar to [Comparable](#comparable-constraints), but operate only on the
-<LS to="e,j,r,g"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/Range.java</SourceClass></LS><LS to="e,j,r,g"><SourceClass>EvitaDB.Client/DataTypes/Range.cs</SourceClass></LS> attribute datatype and
+Range constraints are similar to [Comparable](#comparable-constraints), but operate only on the
+<LS to="e,j,r,g"><SourceClass>evita_common/src/main/java/io/evitadb/dataType/Range.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/DataTypes/Range.cs</SourceClass></LS> attribute datatype and
 allow operations specific to it:
 
 - [attribute in range](filtering/range.md#attribute-in-range)
@@ -442,11 +448,12 @@ allow operations specific to it:
 
 ### Price constraints
 
-Price constraints allow filtering entities by matching a price they posses:
+Price constraints allow filtering entities by matching a price they possess:
 
 - [price in currency](filtering/price.md#price-in-currency)
 - [price in price lists](filtering/price.md#price-in-price-lists)
 - [price valid in](filtering/price.md#price-valid-in)
+- [`priceValidInNow`](filtering/price.md#price-valid-in-now)
 - [price between](filtering/price.md#price-between)
 
 ### Reference constraints
@@ -456,7 +463,12 @@ references/relationships to other entities, or a filtering constraint on the ref
 
 - [reference having](filtering/references.md#reference-having)
 - [entity having](filtering/references.md#entity-having)
+- [`groupHaving`](filtering/references.md#group-having)
 - [facet having](filtering/references.md#facet-having)
+  - [`includingChildren`](filtering/references.md#including-children)
+  - [`includingChildrenHaving`](filtering/references.md#including-children-having)
+  - [`includingChildrenExcept`](filtering/references.md#including-children-except)
+- [`histogramHaving`](filtering/references.md#histogram-having)
 
 ### Hierarchy constraints
 
@@ -464,7 +476,9 @@ Hierarchy constraints take advantage of references to a hierarchical set of enti
 filtering of entities by the fact that they refer to a particular part of the tree:
 
 - [hierarchy within](filtering/hierarchy.md#hierarchy-within)
+- [`hierarchyWithinSelf`](filtering/hierarchy.md#hierarchy-within)
 - [hierarchy within root](filtering/hierarchy.md#hierarchy-within-root)
+- [`hierarchyWithinRootSelf`](filtering/hierarchy.md#hierarchy-within-root)
 - [excluding root](filtering/hierarchy.md#excluding-root)
 - [excluding](filtering/hierarchy.md#excluding)
 - [having](filtering/hierarchy.md#having)
@@ -485,10 +499,17 @@ Order constraints allow you to define a rule that controls the order of entities
 - [price natural](ordering/price.md#price-natural)
 - [price discount](ordering/price.md#price-discount)
 - [reference property](ordering/reference.md#reference-property)
+  - [`pickFirstByEntityProperty`](ordering/reference.md#pick-first-by-entity-property)
+  - [`traverseByEntityProperty`](ordering/reference.md#traverse-by-entity-property)
 - [entity property](ordering/reference.md#entity-property)
 - [entity group property](ordering/reference.md#entity-group-property)
 - [random](ordering/random.md#random)
+- [`randomWithSeed`](ordering/random.md#random-with-seed)
+- [`segments`](ordering/segment.md#segments)
+  - [`segment`](ordering/segment.md#segment)
+    - [`limit`](ordering/segment.md#segment)
 - [in scope](ordering/behavioral.md#in-scope)
+- [`orderGroupBy`](requirements/reference.md#ordering-the-reference-summary)
 
 ## Require
 
@@ -538,7 +559,18 @@ of it:
 - [reference content](requirements/fetching.md#reference-content)
 - [hierarchy content](requirements/fetching.md#hierarchy-content)
 <LS to="e,j,r,c">
-- [data in locale](requirements/fetching.md#data-in-locales)
+- [`attributeContentAll`](requirements/fetching.md#attribute-content-all)
+- [`associatedDataContentAll`](requirements/fetching.md#associated-data-content-all)
+- [`priceContentRespectingFilter`](requirements/fetching.md#price-content-respecting-filter)
+- [`priceContentAll`](requirements/fetching.md#price-content-all)
+- [`accompanyingPriceContentDefault`](requirements/fetching.md#accompanying-price-content)
+- [`referenceContentWithAttributes`](requirements/fetching.md#reference-content-with-attributes)
+- [`dataInLocales`](requirements/fetching.md#data-in-locales)
+- [`dataInLocalesAll`](requirements/fetching.md#data-in-locales-all)
+</LS>
+<LS to="e,j,c">
+- [`referenceContentAll`](requirements/fetching.md#reference-content-all)
+- [`referenceContentAllWithAttributes`](requirements/fetching.md#reference-content-all-with-attributes)
 </LS>
 
 ### Hierarchy
@@ -571,9 +603,15 @@ is added to the filter, plus optional per-group numeric histograms for slider-dr
 - [reference summary of reference](requirements/reference.md#reference-summary-of-reference)
 </LS>
 - [histogram statistics](requirements/reference.md#histogram-statistics)
+<LS to="e,j,c">
+- [`referenceSummaryWithHistograms`](requirements/reference.md#histogram-statistics)
+- [`referenceSummaryOfReferenceWithHistograms`](requirements/reference.md#histogram-statistics)
+</LS>
 - [facet groups conjunction](requirements/reference.md#facet-groups-conjunction)
 - [facet groups disjunction](requirements/reference.md#facet-groups-disjunction)
 - [facet groups negation](requirements/reference.md#facet-groups-negation)
+- [`facetGroupsExclusivity`](requirements/reference.md#facet-groups-exclusivity)
+- [`facetCalculationRules`](requirements/reference.md#facet-calculation-rules)
 
 ### Histogram
 
@@ -597,3 +635,6 @@ The telemetry requirements trigger the calculation of additional telemetry data 
 database engine:
 
 - [query telemetry](requirements/telemetry.md#query-telemetry)
+<LS to="e,j,g,r">
+- [`plan`](requirements/telemetry.md#the-formula-plan)
+</LS>
