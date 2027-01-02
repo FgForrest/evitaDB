@@ -156,6 +156,25 @@ class ProgressRecordTest implements EvitaTestSupport {
 			assertFalse(record.isCompletedExceptionally());
 		}
 
+		/** The caller may abandon its result before the engine runs the queued operation. */
+		@Test
+		@DisplayName("Client cancellation leaves the completion callback registered")
+		void shouldFinalizeTheOperationWhenTheClientCancelsItsProgress() {
+			final List<Runnable> queued = new ArrayList<>();
+			final AtomicInteger calls = new AtomicInteger();
+			final ProgressingFuture<String> future = new ProgressingFuture<>(1, ignored -> "result");
+			final ProgressRecord<String> progress = new ProgressRecord<>(
+				UUID.randomUUID(), "op", null, future, ignored -> {}, ignored -> calls.incrementAndGet(), queued::add
+			);
+			assertTrue(progress.onCompletion().toCompletableFuture().cancel(false));
+			for (int i = 0; i < queued.size(); i++) {
+				queued.get(i).run();
+			}
+			assertEquals("result", future.getNow(null));
+			assertEquals(1, calls.get());
+			assertTrue(progress.onCompletion().toCompletableFuture().isCancelled());
+		}
+
 		/**
 		 * Verifies that the ProgressingFuture-based constructor calls `updatePercentCompleted(0)` during
 		 * construction, and the observer receives the initial 0% notification. The synchronous `Runnable::run`

@@ -178,9 +178,10 @@ public class ProgressRecord<T> implements Progress<T> {
 		if (progressObserver != null) {
 			this.progressObservers.add(progressObserver);
 		}
+		// Completing or cancelling the public future must never suppress the operator's cleanup callback.
 		this.onCompletion = progressingFuture.whenComplete(
 			(t, throwable) -> onProgressCompletion.accept(this)
-		);
+		).copy();
 		this.percentCompleted = new AtomicInteger(-1);
 		progressingFuture.setProgressConsumer(
 			(stepsDone, totalSteps) -> this.updatePercentCompleted(

@@ -153,6 +153,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Flow;
@@ -259,6 +260,8 @@ public final class Evita implements EvitaContract {
 	 */
 	@Getter
 	private final Scheduler serviceExecutor;
+	/** One latch per folder held by a schema publisher, including one retired during deactivation. */
+	private final Map<CatalogFolderId, CountDownLatch> schemaSubmissions = CollectionUtils.createConcurrentHashMap(16);
 	/**
 	 * Transaction manager that is responsible for managing engine transactions in the evitaDB engine.
 	 */
@@ -296,10 +299,9 @@ public final class Evita implements EvitaContract {
 	 * Flag that is set to TRUE when Evita fully loads all catalogs, that should be active after startup.
 	 */
 	@Getter private final CompletableFuture<Void> fullyInitialized;
-	/**
-	 * Flag that is se to TRUE when Evita. is ready to serve application calls.
-	 * Aim of this flag is to refuse any calls after {@link #close()} method has been called.
-	 */
+	/** Set only while invoking an embedded session termination callback, including nested callbacks. */
+	private final ThreadLocal<Boolean> inTerminationCallback = new ThreadLocal<>();
+	/** Cleared when shutdown starts to refuse new work. */
 	@Getter private final AtomicBoolean active = new AtomicBoolean(false);
 	/**
 	 * Flag that is initially set to {@link ServerOptions#readOnly()} from {@link EvitaConfiguration}.
@@ -494,7 +496,17 @@ public final class Evita implements EvitaContract {
 		this.onSessionCreationCallback = onSessionCreationCallback == null ?
 			Functions.noOpConsumer() : onSessionCreationCallback;
 		this.onSessionTerminationCallback = onSessionTerminationCallback == null ?
-			Functions.noOpConsumer() : onSessionTerminationCallback;
+			Functions.noOpConsumer() : session -> {
+				final boolean nested = this.inTerminationCallback.get() != null;
+				this.inTerminationCallback.set(true);
+				try {
+					onSessionTerminationCallback.accept(session);
+				} finally {
+					if (!nested) {
+						this.inTerminationCallback.remove();
+					}
+				}
+			};
 		// resolved before any executor or storage exists, so that a malformed value stops the start with nothing to
 		// release, rather than failing a catalog load later as if the catalog were corrupted
 		this.missingHistogramValueBehavior = MissingHistogramValueBehavior.fromSystemProperty();
@@ -956,6 +968,43 @@ public final class Evita implements EvitaContract {
 		);
 	}
 
+	/**
+	 * Reserves the folder through submission of the round's engine WAL records. A reactivated manager
+	 * must wait for the retired publisher before moving its own live marker. On timeout it can still
+	 * retry publication. A timeout leaves no waiter in the map.
+	 *
+	 * @param catalogName name whose current binding identifies the storage folder
+	 * @param timeoutMillis maximum wait for the previous publisher in milliseconds
+	 * @return action to run when the submission ends, including failure, before delivering client callbacks
+	 * @throws InterruptedException if interrupted while waiting for the retired publisher
+	 * @throws TransactionTimedOutException if the folder remains busy
+	 * @throws CatalogPublicationSkippedException if the catalog no longer has a binding
+	 */
+	@Nonnull
+	public Runnable reserveSchemaSubmission(@Nonnull String catalogName, long timeoutMillis)
+		throws InterruptedException {
+		final ExpandedEngineState state = this.engineState.get();
+		final CatalogFolderId folder = state == null ? null : state.boundFolderIdFor(catalogName);
+		if (folder == null) {
+			throw new CatalogPublicationSkippedException(catalogName);
+		}
+		final CountDownLatch finished = new CountDownLatch(1);
+		final long start = System.nanoTime();
+		final long budget = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+		CountDownLatch previous;
+		while ((previous = this.schemaSubmissions.putIfAbsent(folder, finished)) != null) {
+			// Several reactivations can leave more than one waiter. Share one budget across all owners.
+			final long remaining = budget - (System.nanoTime() - start);
+			if (remaining <= 0 || !previous.await(remaining, TimeUnit.NANOSECONDS)) {
+				throw new TransactionTimedOutException("Previous schema submission did not finish in time.");
+			}
+		}
+		return () -> {
+			this.schemaSubmissions.remove(folder, finished);
+			finished.countDown();
+		};
+	}
+
 	@Override
 	public <T> T queryCatalog(
 		@Nonnull String catalogName, @Nonnull Function<EvitaSessionContract, T> queryLogic,
@@ -1269,14 +1318,27 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
-	 * Terminates Evita instance, releases all resources, locks and cleans memory.
-	 * This method is idempotent and may be called multiple times. Only first call is really processed and others are
-	 * ignored.
+	 * Closes sessions, catalogs and executors and releases storage synchronously for ordinary callers.
+	 * A termination callback can run under the engine lock or on a worker needed by an accepted mutation.
+	 * In either case it must return before shutdown waits for that mutation. Shutdown then runs on a separate
+	 * thread and storage remains locked until teardown finishes. Repeated calls return immediately, including
+	 * calls from listeners invoked by shutdown itself.
 	 */
 	@Override
 	public void close() {
 		if (this.active.compareAndSet(true, false)) {
-			closeInternal();
+			if (this.inTerminationCallback.get() != null ||
+				this.engineTransactionManager.isStateLockHeldByCurrentThread()) {
+				try {
+					Thread.ofPlatform().daemon(false).name("evita-close").start(this::closeInternal);
+				} catch (RuntimeException | Error ex) {
+					// No thread took ownership. Allow another caller to retry.
+					this.active.set(true);
+					throw ex;
+				}
+			} else {
+				closeInternal();
+			}
 		}
 	}
 
@@ -2289,7 +2351,9 @@ public final class Evita implements EvitaContract {
 	 * Attempts to close all resources of evitaDB.
 	 */
 	private void closeInternal() {
-		// hand the JFR hooks back first - they are held by a static of the JDK, so one left behind outlives every
+		// An accepted rename may still replace the catalog that shutdown must terminate.
+		this.engineTransactionManager.stopAdmissionAndAwaitHandovers();
+		// hand the JFR hooks back - they are held by a static of the JDK, so one left behind outlives every
 		// other resource released below and pins this instance along with it
 		retireStatisticsHooks();
 

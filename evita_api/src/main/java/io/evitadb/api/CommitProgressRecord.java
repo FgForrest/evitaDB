@@ -36,6 +36,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 
 /**
@@ -198,7 +199,7 @@ public class CommitProgressRecord implements CommitProgress {
 	/**
 	 * Serial queue backing the async {@link #complete(CommitBehavior, CommitVersions, Executor)} variant.
 	 *
-	 * Every stage-completion action is appended here instead of being fired directly, so that a stage's
+	 * Each asynchronous request reserves a slot before invoking termination, so that a stage's
 	 * actual `complete()` call — including the synchronous firing of every listener already registered on
 	 * it — always finishes running before the next queued stage's `complete()` call begins.
 	 *
@@ -210,45 +211,15 @@ public class CommitProgressRecord implements CommitProgress {
 	 * listener (e.g. one attached right after this record was created), it can end up firing first,
 	 * letting a later stage's client notification win the race and arrive before the earlier stage's
 	 * notification, even though the underlying futures themselves always complete in the correct order.
-	 * Routing every completion through this single-file queue makes listener-firing order match stage
+	 * Routing asynchronous completions through this queue makes listener-firing order match stage
 	 * order too, for any consumer, regardless of executor timing.
 	 *
-	 * **Access**: only ever read or written inside the `synchronized` {@link #enqueueCompletion} — never
-	 * a plain {@link java.util.concurrent.atomic.AtomicReference} with a `updateAndGet`/`getAndUpdate`
-	 * style compare-and-swap, because the update here has a side effect (`thenRunAsync` registers a real
-	 * listener on `previous`). A CAS-based update re-invokes its function on every lost race, and a lost
-	 * attempt's already-registered listener cannot be un-registered — it fires later against a stale
-	 * chain link regardless, reintroducing the exact out-of-order-firing bug this queue exists to prevent.
-	 * A monitor makes the append a single, un-retried critical section instead.
+	 * A side-effect-free swap reserves a place before invoking the termination hook. Only after the
+	 * swap do we attach actions, so an inline executor or a rejection never runs listeners under a lock.
+	 * A termination hook must return before its stage and any later queued stage can be delivered.
 	 */
-	private CompletableFuture<Void> completionSequencer = CompletableFuture.completedFuture(null);
-
-	/**
-	 * Appends `stage.complete(commitVersions)` to the serial {@link #completionSequencer}, guaranteeing it
-	 * runs only once every previously queued stage completion — and, transitively, every listener already
-	 * registered on that earlier stage — has finished. Never blocks the caller on the queued work itself:
-	 * the whole queue runs on `executor`; `synchronized` here only guards the (sub-microsecond) append of
-	 * one more link, not the eventual `stage.complete(...)` call.
-	 *
-	 * @param stage          the stage to complete once its turn in the queue arrives
-	 * @param commitVersions the versions to complete `stage` with
-	 * @param executor       the executor the queued action (and its rejection recovery) runs on
-	 */
-	private synchronized void enqueueCompletion(
-		@Nonnull CompletableFuture<CommitVersions> stage,
-		@Nonnull CommitVersions commitVersions,
-		@Nonnull Executor executor
-	) {
-		this.completionSequencer = this.completionSequencer
-			.thenRunAsync(() -> stage.complete(commitVersions), executor)
-			.exceptionally(ex -> {
-				// the executor rejected the task (shutdown / saturated queue) — complete the stage
-				// immediately so the pipeline can still terminate, and recover here so a rejection
-				// can never poison the queue for later stages
-				stage.complete(commitVersions);
-				return null;
-			});
-	}
+	private final AtomicReference<CompletableFuture<Void>> completionSequencer =
+		new AtomicReference<>(CompletableFuture.completedFuture(null));
 
 	/**
 	 * Invokes the termination callback defensively.
@@ -328,7 +299,8 @@ public class CommitProgressRecord implements CommitProgress {
 	 * The callback is invoked just before marking the stage configured in {@link #terminationStage} as complete.
 	 * This allows session cleanup logic to execute at the appropriate commit milestone.
 	 *
-	 * @param terminationSequence callback invoked before completing the termination stage; must not throw exceptions
+	 * @param terminationSequence callback invoked before completing the termination stage. It must return
+	 *                            without waiting for that stage or later stages of the same commit.
 	 */
 	public CommitProgressRecord(@Nonnull BiConsumer<CommitVersions, Throwable> terminationSequence) {
 		this.terminationSequence = terminationSequence;
@@ -461,8 +433,8 @@ public class CommitProgressRecord implements CommitProgress {
 	 * running before stage N+1's `complete()` call begins, even if stage N was still pending when stage
 	 * N+1 was requested. See {@link #completionSequencer} for why this is necessary.
 	 *
-	 * **Fallback**: If the executor rejects a queued task, that stage is completed immediately instead
-	 * (see {@link #enqueueCompletion(CompletableFuture, CommitVersions, Executor)}).
+	 * A termination hook must return without waiting for its own stage or a later one. Their delivery
+	 * depends on that return. A failed executor dispatch completes the stage inline and releases the next slot.
 	 *
 	 * **Use Cases**
 	 *
@@ -478,8 +450,17 @@ public class CommitProgressRecord implements CommitProgress {
 	public void complete(
 		@Nonnull CommitBehavior commitBehavior, @Nonnull CommitVersions commitVersions, @Nonnull Executor executor) {
 		final CompletableFuture<CommitVersions> stage = getStage(commitBehavior);
-		completeAfterTermination(
-			commitBehavior, commitVersions, null, () -> enqueueCompletion(stage, commitVersions, executor)
+		final CompletableFuture<Void> delivered = new CompletableFuture<>();
+		final CompletableFuture<Void> previous = this.completionSequencer.getAndSet(delivered);
+		completeAfterTermination(commitBehavior, commitVersions, null, () ->
+			previous.thenRunAsync(() -> stage.complete(commitVersions), executor)
+				.whenComplete((ignored, failure) -> {
+					if (failure != null) {
+						// A failed dispatch must neither strand this stage nor poison its successors.
+						stage.complete(commitVersions);
+					}
+					delivered.complete(null);
+				})
 		);
 	}
 

@@ -27,6 +27,7 @@ package io.evitadb.core.transaction.engine.operators;
 import io.evitadb.api.CatalogContract;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.exception.CatalogBeingUpgradedException;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.requestResponse.progress.ProgressingFuture;
 import io.evitadb.api.requestResponse.schema.mutation.engine.UpgradeCatalogFormatMutation;
 import io.evitadb.core.Evita;
@@ -37,6 +38,7 @@ import io.evitadb.core.transaction.engine.AbstractEngineStateUpdater;
 import io.evitadb.core.transaction.engine.EngineStateUpdater;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
 import io.evitadb.utils.Assert;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import java.util.Optional;
@@ -69,6 +71,7 @@ import java.util.function.Consumer;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
+@Slf4j
 public class UpgradeCatalogFormatMutationOperator
 	implements EngineMutationOperator<Void, UpgradeCatalogFormatMutation> {
 
@@ -182,18 +185,31 @@ public class UpgradeCatalogFormatMutationOperator
 				// already-loaded `Catalog`, the name was already in `activeCatalogs` and stays there —
 				// the real `Catalog` instance is then re-installed by the regular load or runtime path
 				// via `Evita#replaceCatalogReference`, which uses the correct bucket move at that time.
-				completionEngineStateUpdater.accept(
-					new AbstractEngineStateUpdater(transactionId, mutation) {
-						@Override
-						public ExpandedEngineState apply(long version, @Nonnull ExpandedEngineState expandedEngineState) {
-							return ExpandedEngineState
-								.builder(expandedEngineState)
-								.withVersion(version)
-								.withInFlightPlaceholder(priorCatalog)
-								.build();
+				try {
+					completionEngineStateUpdater.accept(
+						new AbstractEngineStateUpdater(transactionId, mutation) {
+							@Override
+							public ExpandedEngineState apply(
+								long version, @Nonnull ExpandedEngineState expandedEngineState
+							) {
+								return ExpandedEngineState
+									.builder(expandedEngineState)
+									.withVersion(version)
+									.withInFlightPlaceholder(priorCatalog)
+									.build();
+							}
 						}
+					);
+				} catch (InstanceTerminatedException ex) {
+					// Shutdown sees only the placeholder. The operator still owns the displaced instance.
+					if (priorCatalog instanceof Catalog) {
+						CatalogTerminationHelper.terminateQuietly(
+							log, priorCatalog, catalogName,
+							"Failed to close upgraded catalog `{}` during shutdown. Storage handles may remain open."
+						);
 					}
-				);
+					throw ex;
+				}
 
 				// Emit the host event ONLY if the prior reference was a real `Catalog` — a runtime
 				// upgrade against an already-loaded catalog. The boot-time path stores an

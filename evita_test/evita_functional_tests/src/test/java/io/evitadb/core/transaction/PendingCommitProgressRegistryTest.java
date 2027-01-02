@@ -545,6 +545,24 @@ class PendingCommitProgressRegistryTest {
 			);
 		}
 
+		/** Recovery measures time since publication even when the record was registered much earlier. */
+		@Test
+		@DisplayName("The watchdog allows a full delivery interval after publication")
+		void shouldSpareAQueuedPublicationWithinTheStallBound() {
+			final CommitProgressRecord record = new CommitProgressRecord();
+			at(0);
+			this.registry.register(5L, record, new CommitVersions(5L, 1));
+			at(101);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			this.registry.claimPublication(4L, 5L, submission, ignored -> {});
+			submission.complete(null);
+			assertEquals(0, this.registry.sweepStalledRecords(MAX_STALL, 5L));
+			assertFalse(record.isDone());
+			at(202);
+			assertEquals(0, this.registry.sweepStalledRecords(MAX_STALL, 5L));
+			assertTrue(record.isCompletedSuccessfully());
+		}
+
 		/**
 		 * A round that has just made a record visible claims its success, runs the session termination and queues the
 		 * completion of the future on the request executor. A sweep landing before that executor runs it sees an old
@@ -815,6 +833,224 @@ class PendingCommitProgressRegistryTest {
 				record.isCompletedSuccessfully(),
 				"a record that completed successfully before shutdown must stay successful"
 			);
+		}
+	}
+
+	@Nested
+	@DisplayName("Claim of a schema round that submits its notifications after the live view moves")
+	class SchemaPublicationClaimTest {
+
+		/** Shutdown inside the first hook must be able to settle the next record in the same round. */
+		@Test
+		@DisplayName("Shutdown in the first hook can recover the rest of the round")
+		void shouldExposeTheWholePublishedRangeBeforeCallingTheFirstHook() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final CommitProgressRecord second = new CommitProgressRecord();
+			final CompletableFuture<Boolean> recoveredInsideHook = new CompletableFuture<>();
+			final CommitProgressRecord first = new CommitProgressRecord((versions, failure) -> {
+				registry.failAllPendingAndLaterRegistrations("shutdown");
+				recoveredInsideHook.complete(second.isCompletedSuccessfully());
+			});
+			registry.register(5L, first, new CommitVersions(5L, 1));
+			registry.register(6L, second, new CommitVersions(6L, 1));
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			registry.claimPublication(4L, 6L, submission, SYNCHRONOUS);
+			submission.complete(null);
+			assertTrue(recoveredInsideHook.getNow(false));
+			assertTrue(first.isCompletedSuccessfully());
+			assertEquals(0, registry.size());
+		}
+
+		/** Client cancellation of visibility must leave lost executor work recoverable. */
+		@Test
+		@DisplayName("Cancelling visibility leaves a lost WAL notification recoverable")
+		void shouldRecoverWalAfterClientCancelsVisibility() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			registry.register(5L, record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			registry.claimPublication(4L, 5L, submission, ignored -> {});
+			submission.complete(null);
+			record.onChangesVisible().toCompletableFuture().cancel(false);
+			assertEquals(1, registry.size());
+			registry.failAllPendingAndLaterRegistrations("shutdown");
+			assertEquals(versions, record.onWalAppended().toCompletableFuture().getNow(null));
+			assertTrue(record.onChangesVisible().toCompletableFuture().isCancelled());
+			assertEquals(0, registry.size());
+		}
+
+		/** The caller owns its future but the pipeline owns termination. */
+		@ParameterizedTest
+		@EnumSource(CommitBehavior.class)
+		@DisplayName("Cancelling the termination stage cannot suppress the publication hook")
+		void shouldTerminateWhenClientCancelledTheStage(@Nonnull CommitBehavior stage) {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final AtomicInteger calls = new AtomicInteger();
+			final CommitProgressRecord record = new CommitProgressRecord(
+				(versions, failure) -> calls.incrementAndGet()
+			);
+			record.setTerminationStage(stage);
+			registry.register(5L, record, new CommitVersions(5L, 1));
+			record.on(stage).toCompletableFuture().cancel(false);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			registry.claimPublication(4L, 5L, submission, SYNCHRONOUS);
+			submission.complete(null);
+			assertEquals(1, calls.get());
+			assertTrue(record.on(stage).toCompletableFuture().isCancelled());
+			assertEquals(0, registry.size());
+		}
+
+		/** A greedy publication may reach the second commit before the WAL worker announces it. */
+		@Test
+		@DisplayName("Publication supplies a WAL notification delayed by another commit in the same force")
+		void shouldDeliverMissingWalBeforeVisibilityAcrossOneForce() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final List<String> events = new ArrayList<>();
+			final CommitProgressRecord record = new CommitProgressRecord((versions, failure) -> events.add("hook"));
+			record.setTerminationStage(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE);
+			final CommitVersions versions = new CommitVersions(6L, 1);
+			record.complete(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, versions);
+			record.onWalAppended().thenRun(() -> events.add("wal"));
+			record.onChangesVisible().thenRun(() -> events.add("visible"));
+			registry.register(6L, record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			registry.claimPublication(4L, 6L, submission, SYNCHRONOUS);
+			submission.complete(null);
+			assertEquals(List.of("hook", "wal", "visible"), events);
+			record.complete(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, versions, SYNCHRONOUS);
+			assertEquals(3, events.size());
+			assertEquals(0, registry.size());
+		}
+
+		/** The watchdog must replay a dropped delivery with the published outcome, even without shutdown. */
+		@Test
+		@DisplayName("The watchdog recovers lost delivery and preserves the termination outcome")
+		void shouldRecoverDroppedPublicationWithoutRepeatingTermination() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final AtomicInteger calls = new AtomicInteger();
+			final CommitProgressRecord record = new CommitProgressRecord(
+				(versions, failure) -> calls.incrementAndGet()
+			);
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			registry.register(5L, record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			registry.claimPublication(4L, 5L, submission, ignored -> {});
+			submission.complete(null);
+			assertFalse(record.isDone());
+			assertEquals(0, registry.sweepStalledRecords(Duration.ZERO, 5L));
+			assertTrue(record.isCompletedSuccessfully());
+			assertEquals(1, calls.get());
+			assertEquals(0, registry.size());
+		}
+
+		/**
+		 * The pipeline stops while the round is between its live marker and its notifications: the failure waits for
+		 * the round's outcome, and a submitted round reports the record visible.
+		 */
+		@Test
+		@DisplayName("should defer a pipeline failure until the schema round has submitted its notifications")
+		void shouldDeferAPipelineFailureUntilTheSchemaRoundSubmits() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			registry.register(5L, record, versions);
+			preCompleteUpstreamStages(record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+
+			final CommitProgressRecord next = new CommitProgressRecord();
+			registry.register(6L, next, new CommitVersions(6L, 1));
+			registry.claimPublication(4L, 5L, submission, ignored -> {});
+			registry.failAllPendingAndLaterRegistrations("the transaction manager is being closed");
+			assertFalse(
+				record.onChangesVisible().toCompletableFuture().isDone(),
+				"the pipeline failure took a record its schema round still decides"
+			);
+
+			assertTrue(next.onChangesVisible().toCompletableFuture().isCompletedExceptionally());
+			submission.complete(null);
+			assertTrue(record.isCompletedSuccessfully(), "a submitted schema round must report its record visible");
+			assertEquals(0, registry.size());
+		}
+
+		/**
+		 * The pipeline stops after the round submitted its notifications but before the queued completion of the
+		 * visibility ran. Shutdown must recover that success even if the task never runs.
+		 */
+		@Test
+		@DisplayName("should not fail a submitted schema round whose visibility completion is still queued")
+		void shouldNotFailASubmittedSchemaRoundWhoseCompletionIsQueued() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			registry.register(5L, record, versions);
+			preCompleteUpstreamStages(record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			final List<Runnable> queued = new ArrayList<>();
+
+			registry.claimPublication(4L, 5L, submission, queued::add);
+			submission.complete(null);
+			assertEquals(1, queued.size());
+			assertFalse(record.isDone());
+			registry.failAllPendingAndLaterRegistrations("the transaction manager is being closed");
+			// Simulate shutdownNow discarding the accepted task.
+			queued.clear();
+			assertEquals(0, registry.size());
+			assertTrue(record.isCompletedSuccessfully(), "a submitted schema round must report its record visible");
+		}
+
+		/**
+		 * The pipeline stops while the round holds the claim, and the round's submission is then refused: the
+		 * deferred failure is replayed, so the record does not wait for a pipeline that will never run again.
+		 */
+		@Test
+		@DisplayName("should replay a deferred pipeline failure when the schema round is refused")
+		void shouldReplayADeferredPipelineFailureWhenTheSchemaRoundIsRefused() throws Exception {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			registry.register(5L, record, versions);
+			preCompleteUpstreamStages(record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+
+			registry.claimPublication(4L, 5L, submission, SYNCHRONOUS);
+			registry.failAllPendingAndLaterRegistrations("the transaction manager is being closed");
+			submission.completeExceptionally(new IllegalStateException("notification refused"));
+
+			final ExecutionException ex = assertThrows(
+				ExecutionException.class,
+				() -> record.onChangesVisible().toCompletableFuture().get(1, TimeUnit.SECONDS)
+			);
+			assertInstanceOf(TransactionException.class, ex.getCause());
+			assertTrue(ex.getCause().getMessage().contains("the transaction manager is being closed"));
+			assertEquals(0, registry.size());
+		}
+
+		/**
+		 * The round's submission is refused while the pipeline keeps running: the claim is released, so the failure
+		 * the round's own trunk task reports afterwards settles the record.
+		 */
+		@Test
+		@DisplayName("should release the claim of a refused schema round to the round's own failure handling")
+		void shouldReleaseTheClaimOfARefusedSchemaRound() throws Exception {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			registry.register(5L, record, versions);
+			preCompleteUpstreamStages(record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			final IllegalStateException refusal = new IllegalStateException("notification refused");
+
+			registry.claimPublication(4L, 5L, submission, SYNCHRONOUS);
+			submission.completeExceptionally(refusal);
+			assertFalse(record.onChangesVisible().toCompletableFuture().isDone());
+			registry.failChangesVisible(5L, record, refusal);
+
+			final ExecutionException ex = assertThrows(
+				ExecutionException.class,
+				() -> record.onChangesVisible().toCompletableFuture().get(1, TimeUnit.SECONDS)
+			);
+			assertEquals(refusal, ex.getCause());
 		}
 	}
 }
