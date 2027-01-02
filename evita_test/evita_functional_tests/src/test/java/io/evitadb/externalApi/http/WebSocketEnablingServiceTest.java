@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nonnull;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
@@ -52,7 +53,23 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @Tag(EXTERNAL_API)
 @Tag(SECURITY)
 @DisplayName("WebSocket upgrade")
-class WebSocketEnablingServiceTest {
+public class WebSocketEnablingServiceTest {
+
+	/**
+	 * Builds a server with the same upgrade and error handling as the external APIs.
+	 *
+	 * @param handler endpoint serving the WebSocket
+	 * @return the server to start and close in the test
+	 */
+	@Nonnull
+	public static Server createServer(@Nonnull WebSocketHandler handler) {
+		return Server.builder().http(0)
+			.errorHandler(LoggingServerErrorHandler.INSTANCE)
+			.service("/", new WebSocketEnablingService(
+				(ctx, request) -> HttpResponse.of(HttpStatus.NOT_FOUND), handler
+			))
+			.build();
+	}
 
 	/** Verifies that the upgrade enforces the socket origin policy. */
 	@Nested
@@ -69,12 +86,7 @@ class WebSocketEnablingServiceTest {
 		@DisplayName("WebSocket upgrade requires a matching Origin header")
 		void shouldRequireMatchingOriginWhenUpgradingToWebSocket() throws Exception {
 			try (
-				final Server server = Server.builder().http(0)
-					.service("/", new WebSocketEnablingService(
-						(ctx, request) -> HttpResponse.of(HttpStatus.NOT_FOUND),
-						(ctx, socket) -> socket.incomingWebSocket()
-					))
-					.build();
+				final Server server = createServer((ctx, socket) -> socket.incomingWebSocket());
 				final HttpClient client = HttpClient.newHttpClient()
 			) {
 				server.start().get(30, TimeUnit.SECONDS);

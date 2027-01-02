@@ -29,10 +29,16 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxy;
 import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.linecorp.armeria.common.HttpHeaderNames;
+import com.linecorp.armeria.common.HttpMethod;
+import com.linecorp.armeria.common.HttpRequest;
+import com.linecorp.armeria.common.RequestHeaders;
 import com.linecorp.armeria.common.stream.StreamMessage;
 import com.linecorp.armeria.common.websocket.WebSocketCloseStatus;
 import com.linecorp.armeria.common.websocket.WebSocketFrame;
 import com.linecorp.armeria.common.websocket.WebSocketFrameType;
+import com.linecorp.armeria.server.Server;
+import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureCriteria;
@@ -42,6 +48,7 @@ import io.evitadb.dataType.ContainerType;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.graphql.io.webSocket.ManualPublisher.ManualSubscription;
+import io.evitadb.externalApi.http.WebSocketEnablingServiceTest;
 import io.evitadb.externalApi.http.WebSocketHandler;
 import io.evitadb.externalApi.rest.io.webSocket.DtoConvertingStreamProcessor;
 import io.evitadb.test.EvitaTestSupport;
@@ -60,9 +67,14 @@ import org.reactivestreams.Subscription;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.WebSocket;
+import java.net.http.WebSocketHandshakeException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -74,6 +86,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -122,6 +136,66 @@ public abstract class AbstractTransportWsHandlerTest implements EvitaTestSupport
 		if (this.socket != null) {
 			this.socket.close();
 		}
+	}
+
+	/**
+	 * Checks the upgrade on the wire because an in-memory conversation bypasses the response headers.
+	 *
+	 * @throws Exception when the server cannot start or the handshake fails unexpectedly
+	 */
+	@Test
+	@DisplayName("The upgrade selects only the subprotocol of the routed endpoint")
+	void shouldNegotiateEndpointSubprotocol() throws Exception {
+		final String expected = getSubprotocol();
+		final String other = "graphql-transport-ws".equals(expected) ? "rest-transport-ws" : "graphql-transport-ws";
+		try (
+			final Server server = WebSocketEnablingServiceTest.createServer(createHandler(new ManualPublisher()));
+			final HttpClient client = HttpClient.newHttpClient()
+		) {
+			server.start().get(30, TimeUnit.SECONDS);
+			final String authority = "127.0.0.1:" + server.activeLocalPort();
+			final URI url = URI.create("ws://" + authority + "/");
+			final WebSocket.Listener listener = new WebSocket.Listener() {};
+
+			for (final WebSocket.Builder builder : List.of(
+				client.newWebSocketBuilder().subprotocols(expected),
+				client.newWebSocketBuilder().subprotocols(other, expected),
+				client.newWebSocketBuilder().subprotocols("*", expected)
+			)) {
+				final WebSocket connection = builder.header("Origin", "http://" + authority)
+					.buildAsync(url, listener).get(30, TimeUnit.SECONDS);
+				try {
+					assertEquals(expected, connection.getSubprotocol());
+				} finally {
+					connection.abort();
+				}
+			}
+
+			for (final WebSocket.Builder builder : List.of(
+				client.newWebSocketBuilder().subprotocols(other),
+				client.newWebSocketBuilder().subprotocols("*"),
+				client.newWebSocketBuilder()
+			)) {
+				final ExecutionException failure = assertThrows(ExecutionException.class, () ->
+					builder.header("Origin", "http://" + authority).buildAsync(url, listener).get(30, TimeUnit.SECONDS)
+				);
+				assertEquals(400, assertInstanceOf(WebSocketHandshakeException.class, failure.getCause())
+					.getResponse().statusCode());
+			}
+		}
+	}
+
+	/** Checks the equivalent multi-header form of a comma-separated offer allowed by RFC 6455, section 11.3.4. */
+	@Test
+	@DisplayName("A client can offer the endpoint subprotocol in a second header field")
+	void shouldNegotiateSubprotocolFromRepeatedHeader() {
+		final RequestHeaders headers = RequestHeaders.builder(HttpMethod.GET, "/")
+			.add(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, "unknown")
+			.add(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, getSubprotocol())
+			.build();
+		final ServiceRequestContext ctx = ServiceRequestContext.builder(HttpRequest.of(headers)).build();
+		createHandler(new ManualPublisher()).negotiateSubprotocol(ctx, getSubprotocol());
+		assertEquals(getSubprotocol(), ctx.additionalResponseHeaders().get(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL));
 	}
 
 	@Test
