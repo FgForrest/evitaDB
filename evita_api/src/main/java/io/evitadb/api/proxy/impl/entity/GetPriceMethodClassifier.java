@@ -30,7 +30,6 @@ import io.evitadb.api.proxy.impl.ProxyUtils.OptionalProducingOperator;
 import io.evitadb.api.proxy.impl.ProxyUtils.ResultWrapper;
 import io.evitadb.api.proxy.impl.SealedEntityProxyState;
 import io.evitadb.api.query.require.AccompanyingPriceContent;
-import io.evitadb.api.requestResponse.data.Droppable;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PricesContract;
@@ -47,7 +46,6 @@ import io.evitadb.function.ExceptionRethrowingFunction;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
-import io.evitadb.utils.CollectorUtils;
 import io.evitadb.utils.NumberUtils;
 import io.evitadb.utils.ReflectionLookup;
 import one.edee.oss.proxycian.CurriedMethodContextInvocationHandler;
@@ -60,22 +58,20 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Currency;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.stream.Stream;
 
 import static io.evitadb.api.proxy.impl.ProxyUtils.getResolvedTypes;
-import static java.util.Optional.of;
-import static java.util.Optional.ofNullable;
 
 /**
  * Identifies methods that are used to get prices from an sealed entity and provides their implementation.
@@ -125,7 +121,16 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 		if (parameterType == PriceContract.class) {
 			return sellingPrice ?
 				entity -> entity.isPriceForSaleContextAvailable() ? entity.getPriceForSale().orElse(null) : null :
-				entity -> entity.pricesAvailable() ? prices(entity, priceList).findFirst().orElse(null) : null;
+				entity -> {
+					if (entity.pricesAvailable()) {
+						for (final PriceContract candidate : entity.getPrices()) {
+							if (candidate.exists() && (priceList == null || priceList.equals(candidate.priceList()))) {
+								return candidate;
+							}
+						}
+					}
+					return null;
+				};
 		}
 		if (!parameterType.isArray() && parameterType != Set.class &&
 			parameterType != List.class && parameterType != Collection.class) {
@@ -140,142 +145,150 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 			if (!available && parameterType.isArray()) {
 				return null;
 			}
-			final Stream<PriceContract> values = !available ? Stream.empty() :
-				sellingPrice ? entity.getAllPricesForSale().stream() : prices(entity, priceList);
-			return collectPrices(values, parameterType);
+			final Collection<PriceContract> values = !available ? List.of() :
+				sellingPrice ? entity.getAllPricesForSale() : entity.getPrices();
+			return collectPrices(
+				values, parameterType, sellingPrice ? null : priceList, sellingPrice, PriceArguments.NONE, null
+			);
 		};
 	}
 
 	/**
-	 * @param entity source of fetched prices
-	 * @param priceList optional restriction from the annotation
-	 * @return existing prices matching the restriction
-	 */
-	@Nonnull
-	private static Stream<PriceContract> prices(@Nonnull EntityContract entity, @Nullable String priceList) {
-		final Stream<PriceContract> prices = entity.getPrices().stream().filter(Droppable::exists);
-		return priceList == null ? prices : prices.filter(it -> priceList.equals(it.priceList()));
-	}
-
-	/**
-	 * @param prices prices matching all restrictions
-	 * @param type array or collection declared by the contract
-	 * @return prices in encounter order
-	 */
-	@Nonnull
-	private static Object collectPrices(@Nonnull Stream<PriceContract> prices, @Nonnull Class<?> type) {
-		if (type.isArray()) {
-			return prices.toArray(PriceContract[]::new);
-		}
-		return Set.class.isAssignableFrom(type) ?
-			prices.collect(CollectorUtils.toUnmodifiableLinkedHashSet()) : prices.toList();
-	}
-
-	/**
-	 * @param prices prices matching all restrictions
-	 * @return the only matching price or null
-	 * @throws UnexpectedResultCountException if several prices match
+	 * Scans prices once. Scalar getters count every match for the ambiguity diagnostic.
+	 *
+	 * @param prices prices in encounter order
+	 * @param type array or collection type, or null for a scalar
+	 * @param priceList fixed price list from the annotation
+	 * @param sellingPrice whether the entity has already selected selling prices
+	 * @param readers argument positions resolved during classification
+	 * @param args getter arguments, absent for constructor parameters
+	 * @return matching prices or null for a missing scalar
 	 */
 	@Nullable
-	private static PriceContract singlePrice(@Nonnull Stream<PriceContract> prices) {
-		final Iterator<PriceContract> iterator = prices.iterator();
-		if (!iterator.hasNext()) {
-			return null;
+	private static Object collectPrices(
+		@Nonnull Collection<PriceContract> prices,
+		@Nullable Class<?> type,
+		@Nullable String priceList,
+		boolean sellingPrice,
+		@Nonnull PriceArguments readers,
+		@Nullable Object[] args
+	) {
+		final Integer id = readers.id < 0 ? null :
+			EvitaDataTypes.toTargetType((Serializable) args[readers.id], int.class);
+		final Currency currency = readers.currency < 0 ? null : (Currency) args[readers.currency];
+		final OffsetDateTime moment = readers.moment < 0 ? null : (OffsetDateTime) args[readers.moment];
+		final Object lists = readers.lists < 0 ? null : args[readers.lists];
+		final String[] names = lists instanceof String[] array ? array : null;
+		final boolean filterLists = !ArrayUtils.isEmpty(names);
+		// Avoid hashing short argument lists. Bound the work for large lists and many prices.
+		final Set<String> allowed;
+		if (names != null && names.length > 8 && prices.size() > 8) {
+			allowed = CollectionUtils.createHashSet(names.length);
+			Collections.addAll(allowed, names);
+		} else {
+			allowed = null;
 		}
-		final PriceContract first = iterator.next();
-		int count = 1;
-		while (iterator.hasNext()) {
-			iterator.next();
-			count++;
+
+		final boolean array = type != null && type.isArray();
+		final boolean set = type != null && Set.class.isAssignableFrom(type);
+		final int capacity = readers == PriceArguments.NONE && priceList == null ?
+			prices.size() : Math.min(prices.size(), 8);
+		final Set<PriceContract> unique = set ? CollectionUtils.createLinkedHashSet(capacity) : null;
+		final List<PriceContract> values = type != null && !set && !array ? new ArrayList<>(capacity) : null;
+		PriceContract[] matches = array ? new PriceContract[capacity] : null;
+		PriceContract match = null;
+		int count = 0;
+		for (final PriceContract price : prices) {
+			if ((!sellingPrice && !price.exists()) ||
+				(priceList != null && !priceList.equals(price.priceList())) ||
+				(id != null && id != price.priceId()) ||
+				(currency != null && !currency.equals(price.currency())) ||
+				(moment != null && !price.validAt(moment)) ||
+				(readers.singleList && !price.priceList().equals(lists)) ||
+				(filterLists && (allowed == null ?
+					!ArrayUtils.contains(names, price.priceList()) : !allowed.contains(price.priceList())))) {
+				continue;
+			}
+			if (matches != null) {
+				if (count == matches.length) {
+					matches = Arrays.copyOf(matches, Math.min(prices.size(), count * 2));
+				}
+				matches[count++] = price;
+			} else if (unique != null) {
+				unique.add(price);
+			} else if (values != null) {
+				values.add(price);
+			} else {
+				match = price;
+				count++;
+			}
+		}
+		if (matches != null) {
+			return count == matches.length ? matches : Arrays.copyOf(matches, count);
+		}
+		if (unique != null) {
+			return Collections.unmodifiableSet(unique);
+		}
+		if (values != null) {
+			return Collections.unmodifiableList(values);
 		}
 		if (count > 1) {
 			throw new UnexpectedResultCountException(count);
 		}
-		return first;
+		return match;
+	}
+
+	/** Getter argument positions resolved once per method. Missing filters have index -1. */
+	private record PriceArguments(int id, int currency, int moment, int lists, boolean singleList) {
+		private static final PriceArguments NONE = new PriceArguments(-1, -1, -1, -1, false);
 	}
 
 	/**
 	 * @param proxyClass contract declaring the getter
 	 * @param method getter to analyze
 	 * @param annotation price annotation for diagnostics
-	 * @return argument readers keyed by normalized filter type
+	 * @return argument positions by normalized filter type
 	 */
 	@Nonnull
-	private static Map<Class<?>, Function<Object[], Object>> collectPriceArgumentFetchers(
+	private static PriceArguments resolvePriceArguments(
 		@Nonnull Class<?> proxyClass,
 		@Nonnull Method method,
 		@Nonnull Class<? extends Annotation> annotation
 	) {
 		final Class<?>[] types = method.getParameterTypes();
-		final Map<Class<?>, Function<Object[], Object>> readers = CollectionUtils.createHashMap(types.length);
+		if (types.length == 0) {
+			return PriceArguments.NONE;
+		}
+		final Map<Class<?>, Integer> positions = CollectionUtils.createHashMap(types.length);
 		for (int i = 0; i < types.length; i++) {
-			final int index = i;
 			final Class<?> type = types[i];
 			final Class<?> key;
-			final Function<Object[], Object> reader;
 			if (type == String.class || type == String[].class) {
 				key = String[].class;
-				reader = type == String.class ? args -> new String[]{(String) args[index]} : args -> args[index];
 			} else if (type == OffsetDateTime.class || type == Currency.class) {
 				key = type;
-				reader = args -> args[index];
 			} else if (NumberUtils.isIntConvertibleNumber(type)) {
 				key = int.class;
-				reader = args -> EvitaDataTypes.toTargetType((Serializable) args[index], int.class);
 			} else {
 				throw new EntityClassInvalidException(
 					proxyClass, "Method `" + method + "` annotated with @" + annotation.getSimpleName() +
 						" contains unsupported argument type `" + type + "`!"
 				);
 			}
-			if (readers.putIfAbsent(key, reader) != null) {
+			if (positions.putIfAbsent(key, i) != null) {
 				throw new EntityClassInvalidException(
 					proxyClass, "Method `" + method + "` annotated with @" + annotation.getSimpleName() +
 						" contains multiple arguments for the same price filter `" + key.getSimpleName() + "`!"
 				);
 			}
 		}
-		return readers;
-	}
-
-	/**
-	 * @param prices prices selected by the annotation
-	 * @param readers normalized argument readers
-	 * @param args actual getter arguments
-	 * @return prices satisfying all supplied filters
-	 */
-	@Nonnull
-	private static Stream<PriceContract> filterPrices(
-		@Nonnull Stream<PriceContract> prices,
-		@Nonnull Map<Class<?>, Function<Object[], Object>> readers,
-		@Nonnull Object[] args
-	) {
-		if (readers.isEmpty()) {
-			return prices;
-		}
-		final Integer id = (Integer) ofNullable(readers.get(int.class)).map(it -> it.apply(args)).orElse(null);
-		final Currency currency = (Currency) ofNullable(readers.get(Currency.class))
-			.map(it -> it.apply(args)).orElse(null);
-		final OffsetDateTime moment = (OffsetDateTime) ofNullable(readers.get(OffsetDateTime.class))
-			.map(it -> it.apply(args)).orElse(null);
-		final String[] lists = (String[]) ofNullable(readers.get(String[].class))
-			.map(it -> it.apply(args)).orElse(null);
-		final Set<String> allowed = ArrayUtils.isEmpty(lists) ? null : CollectionUtils.createHashSet(lists.length);
-		if (allowed != null) {
-			Collections.addAll(allowed, lists);
-		}
-		return prices.filter(price ->
-			(id == null || id.equals(price.priceId())) &&
-			(currency == null || currency.equals(price.currency())) &&
-			(moment == null || price.validAt(moment)) &&
-			(allowed == null || allowed.contains(price.priceList()))
+		final int lists = positions.getOrDefault(String[].class, -1);
+		return new PriceArguments(
+			positions.getOrDefault(int.class, -1), positions.getOrDefault(Currency.class, -1),
+			positions.getOrDefault(OffsetDateTime.class, -1), lists, lists >= 0 && types[lists] == String.class
 		);
 	}
 
-	/**
-	 * Creates an implementation of the method returning a single price for sale that matches either original query
-	 * when the entity was fetched or matches the context passed in the method call arguments.
-	 */
 	@Nonnull
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> singlePriceForSaleResult(
 		@Nonnull Class<?> proxyClass,
@@ -288,23 +301,20 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 				() -> priceForSaleSupplier.apply(theState.entity())
 			);
 		} else {
-			final Map<Class<?>, Function<Object[], Object>> argumentFetchers =
-				collectPriceArgumentFetchers(proxyClass, method, PriceForSale.class);
-			final boolean singlePriceList = Arrays.asList(method.getParameterTypes()).contains(String.class);
+			final PriceArguments readers = resolvePriceArguments(proxyClass, method, PriceForSale.class);
 			return (entityClassifier, theMethod, args, theState, invokeSuper) -> {
-				final String[] priceLists = ofNullable(argumentFetchers.get(String[].class))
-					.map(it -> (String[]) it.apply(args))
-					.orElseThrow();
-				final Currency currency = ofNullable(argumentFetchers.get(Currency.class))
-					.map(it -> (Currency) it.apply(args))
-					.orElseThrow();
-				final OffsetDateTime moment = ofNullable(argumentFetchers.get(OffsetDateTime.class))
-					.map(it -> (OffsetDateTime) it.apply(args))
-					.orElse(null);
+				if (readers.lists < 0 || readers.currency < 0 || args[readers.currency] == null ||
+					(!readers.singleList && args[readers.lists] == null)) {
+					throw new NoSuchElementException("No value present");
+				}
+				final String[] priceLists = readers.singleList ?
+					new String[]{(String) args[readers.lists]} : (String[]) args[readers.lists];
+				final Currency currency = (Currency) args[readers.currency];
+				final OffsetDateTime moment = readers.moment < 0 ? null : (OffsetDateTime) args[readers.moment];
 				return resultWrapper.wrap(
 					() -> {
 						final EntityContract entity = theState.entity();
-						if (!singlePriceList) {
+						if (!readers.singleList) {
 							return entity.getPriceForSale(currency, moment, priceLists).orElse(null);
 						}
 						if (entity instanceof EntityDecorator decorator) {
@@ -387,8 +397,8 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 							resultWrapper
 						);
 					}
-					final Map<Class<?>, Function<Object[], Object>> readers =
-						collectPriceArgumentFetchers(proxyState.getProxyClass(), method, PriceForSale.class);
+					final PriceArguments readers =
+						resolvePriceArguments(proxyState.getProxyClass(), method, PriceForSale.class);
 					return (proxy, invokedMethod, args, state, invokeSuper) -> resultWrapper.wrap(() -> {
 						final EntityContract entity = state.entity();
 						if (resultWrapper instanceof OptionalProducingOperator &&
@@ -396,7 +406,7 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 							return null;
 						}
 						return collectPrices(
-							filterPrices(entity.getAllPricesForSale().stream(), readers, args), collectionType
+							entity.getAllPricesForSale(), collectionType, null, true, readers, args
 						);
 					});
 				} else if (accompanyingPrice != null) {
@@ -415,15 +425,14 @@ public class GetPriceMethodClassifier extends DirectMethodClassification<Object,
 					final String priceList = price.priceList().isBlank() ?
 						null : price.priceList();
 
-					final Map<Class<?>, Function<Object[], Object>> readers =
-						collectPriceArgumentFetchers(proxyState.getProxyClass(), method, Price.class);
+					final PriceArguments readers =
+						resolvePriceArguments(proxyState.getProxyClass(), method, Price.class);
 					return (proxy, invokedMethod, args, state, invokeSuper) -> resultWrapper.wrap(() -> {
 						final EntityContract entity = state.entity();
 						if (resultWrapper instanceof OptionalProducingOperator && !entity.pricesAvailable()) {
 							return null;
 						}
-						final Stream<PriceContract> matches = filterPrices(prices(entity, priceList), readers, args);
-						return collectionType == null ? singlePrice(matches) : collectPrices(matches, collectionType);
+						return collectPrices(entity.getPrices(), collectionType, priceList, false, readers, args);
 					});
 				}
 			}

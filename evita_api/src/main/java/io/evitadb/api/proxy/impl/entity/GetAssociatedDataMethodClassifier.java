@@ -27,7 +27,6 @@ import io.evitadb.api.exception.EntityClassInvalidException;
 import io.evitadb.api.proxy.impl.ProxyUtils.OptionalProducingOperator;
 import io.evitadb.api.proxy.impl.SealedEntityProxyState;
 import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataValue;
-import io.evitadb.api.requestResponse.data.Droppable;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.annotation.AssociatedData;
 import io.evitadb.api.requestResponse.data.annotation.AssociatedDataRef;
@@ -49,10 +48,10 @@ import java.io.Serializable;
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 import java.util.Set;
 
 import static io.evitadb.dataType.data.ComplexDataObjectConverter.getOriginalForm;
@@ -68,6 +67,22 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 	 * We may reuse singleton instance since advice is stateless.
 	 */
 	public static final GetAssociatedDataMethodClassifier INSTANCE = new GetAssociatedDataMethodClassifier();
+
+	/**
+	 * @param data fetched data, possibly removed by a pending edit
+	 * @param type type requested by the contract
+	 * @param lookup reflection metadata for complex objects
+	 * @return converted value, or the primitive boolean default when absent
+	 */
+	@Nullable
+	private static Serializable readValue(
+		@Nullable AssociatedDataValue data, @Nonnull Class<? extends Serializable> type,
+		@Nonnull ReflectionLookup lookup
+	) {
+		final Serializable value = data != null && data.exists() ? data.value() : null;
+		final Serializable converted = value == null ? null : convertValue(value, type, lookup);
+		return converted == null && type == boolean.class ? Boolean.FALSE : converted;
+	}
 
 	/**
 	 * Tries to identify associated data name from the class field related to the constructor parameter.
@@ -213,14 +228,10 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		@Nonnull ReflectionLookup reflectionLookup
 	) {
 		if (entity.associatedDataAvailable(associatedDataName)) {
-			return entity.getAssociatedDataValue(
-					associatedDataName
-				)
-				.filter(Droppable::exists)
-				.map(AssociatedDataValue::value)
-				.map(value -> getOriginalForm(value, String.class, reflectionLookup))
-				.map(it -> Enum.valueOf(enumType, it))
-				.orElse(null);
+			final AssociatedDataValue data = entity.getAssociatedDataValue(associatedDataName).orElse(null);
+			final String name = data != null && data.exists() && data.value() != null ?
+				getOriginalForm(data.value(), String.class, reflectionLookup) : null;
+			return name == null ? null : Enum.valueOf(enumType, name);
 		} else {
 			return null;
 		}
@@ -253,14 +264,10 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 				);
 			} else if (locale != null) {
 				//noinspection unchecked
-				return entity.getAssociatedDataValue(
-						associatedDataName,
-						locale
-					).filter(Droppable::exists)
-					.map(AssociatedDataValue::value)
-					.map(value -> getOriginalForm(value, String.class, reflectionLookup))
-					.map(it -> Enum.valueOf(enumType, it))
-					.orElse(null);
+				final AssociatedDataValue data = entity.getAssociatedDataValue(associatedDataName, locale).orElse(null);
+				final String name = data != null && data.exists() && data.value() != null ?
+					getOriginalForm(data.value(), String.class, reflectionLookup) : null;
+				return name == null ? null : Enum.valueOf(enumType, name);
 			} else {
 				return null;
 			}
@@ -287,13 +294,9 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		@Nonnull ReflectionLookup reflectionLookup
 	) {
 		if (entity.associatedDataAvailable(associatedDataName)) {
-			return entity.getAssociatedDataValue(
-					associatedDataName
-				)
-				.filter(Droppable::exists)
-				.map(AssociatedDataValue::value)
-				.map(value -> convertValue(value, requestedType, reflectionLookup))
-				.orElse(requestedType == boolean.class ? Boolean.FALSE : null);
+			return readValue(
+				entity.getAssociatedDataValue(associatedDataName).orElse(null), requestedType, reflectionLookup
+			);
 		} else {
 			return requestedType == boolean.class ? Boolean.FALSE : null;
 		}
@@ -321,23 +324,21 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 			final Locale locale = entityDecorator.getRequestedLocale();
 			if (locale == null && entityDecorator.isMultipleLocalesRequested()) {
 				if (requestedType.isArray()) {
-					return entity.getAssociatedDataLocales()
-						.stream()
-						.filter(entityDecorator::isLocaleRequested)
-						.map(it -> {
-							//noinspection unchecked
-							return entity.getAssociatedDataValue(
-									associatedDataName,
-									it
-								)
-								.filter(Droppable::exists)
-								.map(AssociatedDataValue::value)
-								.map(value -> getOriginalForm(value, requestedType.getComponentType(), reflectionLookup))
-								// an array value cannot become an item of the array of the same type
-								.filter(requestedType.getComponentType()::isInstance)
-								.orElse(null);
-						})
-						.toArray(count -> (Serializable[]) Array.newInstance(requestedType.getComponentType(), count));
+					final Set<Locale> locales = entity.getAssociatedDataLocales();
+					final Class<? extends Serializable> component = requestedType.getComponentType();
+					final Serializable[] values = (Serializable[]) Array.newInstance(component, locales.size());
+					int index = 0;
+					for (final Locale translation : locales) {
+						if (entityDecorator.isLocaleRequested(translation)) {
+							final AssociatedDataValue data =
+								entity.getAssociatedDataValue(associatedDataName, translation).orElse(null);
+							final Serializable value = data != null && data.exists() && data.value() != null ?
+								getOriginalForm(data.value(), component, reflectionLookup) : null;
+							// Preserve a slot for each requested translation, even for an incompatible array.
+							values[index++] = component.isInstance(value) ? value : null;
+						}
+					}
+					return index == values.length ? values : Arrays.copyOf(values, index);
 				} else {
 					throw new EvitaInvalidUsageException(
 						"Cannot initialize associated data `" + associatedDataName + "` in a constructor " +
@@ -346,14 +347,10 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 				}
 			} else if (locale != null) {
 				//noinspection unchecked
-				return entity.getAssociatedDataValue(
-						associatedDataName,
-						locale
-					)
-					.filter(Droppable::exists)
-					.map(AssociatedDataValue::value)
-					.map(it -> convertValue(it, requestedType, reflectionLookup))
-					.orElse(requestedType == boolean.class ? Boolean.FALSE : null);
+				return readValue(
+					entity.getAssociatedDataValue(associatedDataName, locale).orElse(null),
+					requestedType, reflectionLookup
+				);
 			} else {
 				return requestedType == boolean.class ? Boolean.FALSE : null;
 			}
@@ -391,14 +388,9 @@ public class GetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 						entity.associatedDataAvailable(name, locale) : entity.associatedDataAvailable(name))) {
 						return null;
 					}
-					final Optional<AssociatedDataValue> data = takesLocale ?
-						entity.getAssociatedDataValue(name, locale) : entity.getAssociatedDataValue(name);
-					return result.adapt(
-						data.filter(Droppable::exists)
-							.map(AssociatedDataValue::value)
-							.map(it -> convertValue(it, result.valueType(), state.getReflectionLookup()))
-							.orElse(result.valueType() == boolean.class ? Boolean.FALSE : null)
-					);
+					final AssociatedDataValue data = (takesLocale ?
+						entity.getAssociatedDataValue(name, locale) : entity.getAssociatedDataValue(name)).orElse(null);
+					return result.adapt(readValue(data, result.valueType(), state.getReflectionLookup()));
 				});
 			}
 		);

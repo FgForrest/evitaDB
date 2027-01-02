@@ -31,7 +31,6 @@ import io.evitadb.api.proxy.impl.ProxyUtils.OptionalProducingOperator;
 import io.evitadb.api.proxy.impl.ProxyUtils.ResultWrapper;
 import io.evitadb.api.proxy.impl.SealedEntityProxyState;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
-import io.evitadb.api.requestResponse.data.Droppable;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.annotation.Attribute;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
@@ -45,6 +44,7 @@ import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.function.ExceptionRethrowingFunction;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassUtils;
+import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.NamingConvention;
 import io.evitadb.utils.ReflectionLookup;
 import one.edee.oss.proxycian.DirectMethodClassification;
@@ -55,16 +55,15 @@ import java.io.Serializable;
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import static io.evitadb.api.proxy.impl.ProxyUtils.getResolvedTypes;
 import static io.evitadb.dataType.EvitaDataTypes.toTargetType;
@@ -80,6 +79,15 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 	 * We may reuse singleton instance since advice is stateless.
 	 */
 	public static final GetAttributeMethodClassifier INSTANCE = new GetAttributeMethodClassifier();
+
+	/**
+	 * @param attribute fetched attribute, possibly removed by a pending edit
+	 * @return the stored value or null so the schema default can apply
+	 */
+	@Nullable
+	private static Serializable existingValue(@Nullable AttributeValue attribute) {
+		return attribute != null && attribute.exists() ? attribute.value() : null;
+	}
 
 	/**
 	 * Provides default value (according to a schema or implicit rules) instead of null.
@@ -152,14 +160,23 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 				final Optional<AttributeValue> attribute = localized ?
 					entity.getAttributeValue(name, locale) : entity.getAttributeValue(name);
 				final Serializable[] values = (Serializable[]) defaults.apply(
-					attribute.filter(Droppable::exists).map(AttributeValue::value).orElse(null)
+					existingValue(attribute.orElse(null))
 				);
 				if (values == null) {
 					return GetterResult.asCollection(parameterType, null);
 				}
-				final Stream<? extends Serializable> converted = Arrays.stream(values)
-					.map(it -> toTargetType(it, itemType, decimalPlaces));
-				return parameterType == Set.class ? converted.collect(Collectors.toSet()) : converted.toList();
+				if (parameterType == Set.class) {
+					final Set<Serializable> converted = CollectionUtils.createHashSet(values.length);
+					for (final Serializable value : values) {
+						converted.add(toTargetType(value, itemType, decimalPlaces));
+					}
+					return converted;
+				}
+				final List<Serializable> converted = new ArrayList<>(values.length);
+				for (final Serializable value : values) {
+					converted.add(toTargetType(value, itemType, decimalPlaces));
+				}
+				return Collections.unmodifiableList(converted);
 			};
 		}
 		if (parameterType.isEnum()) {
@@ -367,10 +384,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			//noinspection unchecked
 			return EvitaDataTypes.toTargetType(
 				defaultValueProvider.apply(
-					entity.getAttributeValue(attributeName)
-						.filter(Droppable::exists)
-						.map(AttributeValue::value)
-						.orElse(null)
+					existingValue(entity.getAttributeValue(attributeName).orElse(null))
 				),
 				requestedType,
 				indexedDecimalPlaces
@@ -403,25 +417,16 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 		final Locale locale = getRequestedLocale(entity);
 		if (locale == null && isMultipleLocalesRequested(entity) && entity.attributeAvailable(attributeName)) {
 			if (requestedType.isArray()) {
-				return entity.getAttributeLocales()
-					.stream()
-					.map(it -> {
-						//noinspection DataFlowIssue,unchecked
-						return EvitaDataTypes.toTargetType(
-							defaultValueProvider.apply(
-								entity.getAttributeValue(
-										attributeName,
-										it
-									)
-									.filter(Droppable::exists)
-									.map(AttributeValue::value)
-									.orElse(null)
-							),
-							requestedType.getComponentType(),
-							indexedDecimalPlaces
-						);
-					})
-					.toArray(count -> (Serializable[]) Array.newInstance(requestedType.getComponentType(), count));
+				final Set<Locale> locales = entity.getAttributeLocales();
+				final Class<? extends Serializable> component = requestedType.getComponentType();
+				final Serializable[] values = (Serializable[]) Array.newInstance(component, locales.size());
+				int index = 0;
+				for (final Locale translation : locales) {
+					final AttributeValue attribute = entity.getAttributeValue(attributeName, translation).orElse(null);
+					final Serializable value = existingValue(attribute);
+					values[index++] = toTargetType(defaultValueProvider.apply(value), component, indexedDecimalPlaces);
+				}
+				return values;
 			} else {
 				throw new EvitaInvalidUsageException(
 					"Cannot initialize attribute `" + attributeName + "` in a constructor as a single value since " +
@@ -432,13 +437,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			//noinspection unchecked
 			return toTargetType(
 				defaultValueProvider.apply(
-					entity.getAttributeValue(
-							attributeName,
-							locale
-						)
-						.filter(Droppable::exists)
-						.map(AttributeValue::value)
-						.orElse(null)
+					existingValue(entity.getAttributeValue(attributeName, locale).orElse(null))
 				),
 				requestedType,
 				indexedDecimalPlaces
@@ -468,10 +467,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 	) {
 		if (entity.attributeAvailable(attributeName)) {
 			final String enumName = (String) defaultValueProvider.apply(
-				entity.getAttributeValue(attributeName)
-					.filter(Droppable::exists)
-					.map(AttributeValue::value)
-					.orElse(null)
+				existingValue(entity.getAttributeValue(attributeName).orElse(null))
 			);
 			return enumName == null ? null : Enum.valueOf(parameterType, enumName);
 		} else {
@@ -504,13 +500,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 			);
 		} else if (locale != null && entity.attributeAvailable(attributeName, locale)) {
 			final String enumName = (String) defaultValueProvider.apply(
-				entity.getAttributeValue(
-						attributeName,
-						locale
-					)
-					.filter(Droppable::exists)
-					.map(AttributeValue::value)
-					.orElse(null)
+				existingValue(entity.getAttributeValue(attributeName, locale).orElse(null))
 			);
 			return enumName == null ? null : Enum.valueOf(parameterType, enumName);
 		} else {
@@ -558,8 +548,7 @@ public class GetAttributeMethodClassifier extends DirectMethodClassification<Obj
 							return null;
 						}
 						final Serializable value = localized ? entity.getAttribute(name, locale) :
-							entity.getAttributeValue(name).filter(Droppable::exists)
-									.map(AttributeValue::value).orElse(null);
+							existingValue(entity.getAttributeValue(name).orElse(null));
 						return result.adapt(toTargetType(defaults.apply(value), result.valueType(), decimalPlaces));
 					});
 				};

@@ -30,6 +30,7 @@ import io.evitadb.api.exception.UnexpectedResultCountException;
 import io.evitadb.api.proxy.impl.ProxycianFactory;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.QueryPriceMode;
+import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.SealedEntity;
@@ -119,6 +120,7 @@ class PriceReadContractFunctionalTest {
 	 */
 	private static final int PRODUCT_WITH_VARIANTS = 3;
 	private static final int PRODUCT_WITH_SUM = 4;
+	private static final int MANY_LISTS = 5;
 
 	/**
 	 * Stores the products. The ids of the prices are unique among all products.
@@ -155,6 +157,11 @@ class PriceReadContractFunctionalTest {
 				.setPrice(22, VIP, CZK, 1, amount(20), amount(21), amount(24), true)
 				.setPrice(23, BASIC, CZK, 2, amount(30), amount(21), amount(36), true)
 				.upsertVia(session);
+			final EntityBuilder product = session.createNewEntity(Entities.PRODUCT, MANY_LISTS);
+			for (int i = 0; i < 12; i++) {
+				product.setPrice(30 + i, "list" + i, CZK, amount(10), amount(21), amount(12), true);
+			}
+			product.upsertVia(session);
 		});
 		return new DataCarrier();
 	}
@@ -311,6 +318,25 @@ class PriceReadContractFunctionalTest {
 			assertNull(product.getPrice(DURING_SALE, 6L, BASIC));
 			assertNull(product.getPrice(DURING_SALE, 1L, "sale"));
 			assertEquals(1, product.getPrice(DURING_SALE, 1L).priceId());
+		}
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should preserve price order and ignore duplicate list filters for large selections")
+		@UseDataSet(DATA_SET)
+		void shouldKeepPriceOrderAcrossLists(@Nonnull EvitaSessionContract session) {
+			final PriceContractView product = fetch(session, PriceContractView.class, MANY_LISTS, priceContentAll());
+			final List<PriceContract> prices = product.getPrices(CZK);
+			assertEquals(12, prices.size());
+			final PriceContract[] expected = prices.toArray(PriceContract[]::new);
+			assertArrayEquals(expected, product.getPricesAsArray(CZK));
+			assertArrayEquals(expected, product.getPricesByList(
+				"list11", "list10", "list9", "list8", "list7", "list6", "list5",
+				"list4", "list3", "list2", "list1", "list0", "list0"
+			));
+			assertEquals(Set.of(31, 39), ids(product.getPricesByList("list9", "list1", "list1")));
+			assertThrows(UnsupportedOperationException.class, prices::clear);
+			assertThrows(UnsupportedOperationException.class, product.getPricesAsSet(CZK)::clear);
 		}
 
 		/** @param session session with the product fixtures */
@@ -841,6 +867,14 @@ class PriceReadContractFunctionalTest {
 		@Price
 		@Nullable
 		PriceContract[] getPricesAsArray(@Nonnull Currency currency);
+
+		/**
+		 * @param lists price lists to include
+		 * @return matching prices in entity order
+		 */
+		@Price
+		@Nonnull
+		PriceContract[] getPricesByList(@Nonnull String... lists);
 
 		/**
 		 * Reads the price from the `vip` price list.

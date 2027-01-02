@@ -120,7 +120,7 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 		} else if (collection) {
 			extractor = (entity, reference) -> getLocalizedAttributeAsObjectArray(
 				name, valueType, decimalPlaces, defaults, entity, reference
-			).orElse(null);
+			);
 		} else {
 			extractor = singleLocalizedResult(name, valueType, decimalPlaces, defaults);
 		}
@@ -223,32 +223,27 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 		int indexedDecimalPlaces,
 		@Nonnull UnaryOperator<Serializable> defaultValueProvider
 	) {
+		@SuppressWarnings("unchecked")
+		final Class<? extends Serializable> requestedType = itemType.isArray() ?
+			(Class<? extends Serializable>) itemType.getComponentType() : itemType;
 		return (sealedEntity, reference) -> {
 			final LocaleSerializablePredicate localePredicate = ((EntityDecorator) sealedEntity).getLocalePredicate();
 			final Set<Locale> locales = localePredicate.getLocales();
 			final Locale locale = locales != null && locales.size() == 1 ? locales.iterator().next() : localePredicate.getImplicitLocale();
-			@SuppressWarnings({"unchecked", "rawtypes"}) final Class requestedType = ofNullable(itemType.getComponentType())
-				.orElse((Class) itemType);
 
 			if (locale == null && locales != null && locales.isEmpty()) {
 				if (itemType.isArray()) {
-					return sealedEntity.getAttributeLocales()
-						.stream()
-						.map(it -> {
-							// noinspection rawtypes,DataFlowIssue,unchecked
-							return toTargetType(
-								defaultValueProvider.apply(
-									reference.getAttribute(
-										attributeName,
-										it,
-										(Class) itemType.getComponentType()
-									)
-								),
-								requestedType,
-								indexedDecimalPlaces
-							);
-						})
-						.toArray(count -> (Serializable[]) Array.newInstance(itemType.getComponentType(), count));
+					final Set<Locale> translations = sealedEntity.getAttributeLocales();
+					final Serializable[] values =
+						(Serializable[]) Array.newInstance(requestedType, translations.size());
+					int index = 0;
+					for (final Locale translation : translations) {
+						final Serializable value = reference.getAttribute(attributeName, translation, requestedType);
+						values[index++] = toTargetType(
+							defaultValueProvider.apply(value), requestedType, indexedDecimalPlaces
+						);
+					}
+					return values;
 				} else {
 					throw new EvitaInvalidUsageException(
 						"Cannot initialize reference `" + reference.getReferenceName() + "` attribute `" + attributeName + "` " +
@@ -276,8 +271,8 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 	/**
 	 * Resolves the used locale(s) and retrieves reference attribute as array of objects.
 	 */
-	@Nonnull
-	private static Optional<Object[]> getLocalizedAttributeAsObjectArray(
+	@Nullable
+	private static Object[] getLocalizedAttributeAsObjectArray(
 		@Nonnull String attributeName,
 		@Nonnull Class<? extends Serializable> itemType,
 		int indexedDecimalPlaces,
@@ -292,23 +287,18 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 		final Object[] resultValue;
 		if (locale == null && locales != null && locales.isEmpty()) {
 			if (itemType.isArray()) {
-				resultValue = sealedEntity.getAttributeLocales()
-					.stream()
-					.map(it -> {
-						// noinspection rawtypes,DataFlowIssue,unchecked
-						return defaultValueProvider.apply(
-							toTargetType(
-								reference.getAttribute(
-									attributeName,
-									it,
-									(Class) itemType.getComponentType()
-								),
-								(Class) itemType.getComponentType(),
-								indexedDecimalPlaces
-							)
-						);
-					})
-					.toArray(count -> (Serializable[]) Array.newInstance(itemType.getComponentType(), count));
+				final Set<Locale> translations = sealedEntity.getAttributeLocales();
+				@SuppressWarnings("unchecked")
+				final Class<? extends Serializable> component =
+					(Class<? extends Serializable>) itemType.getComponentType();
+				resultValue = (Serializable[]) Array.newInstance(component, translations.size());
+				int index = 0;
+				for (final Locale translation : translations) {
+					final Serializable value = reference.getAttribute(attributeName, translation, component);
+					resultValue[index++] = defaultValueProvider.apply(
+						toTargetType(value, component, indexedDecimalPlaces)
+					);
+				}
 			} else {
 				throw new EvitaInvalidUsageException(
 					"Cannot initialize reference `" + reference.getReferenceName() + "` attribute `" + attributeName + "` " +
@@ -330,9 +320,9 @@ public class GetReferenceAttributeMethodClassifier extends DirectMethodClassific
 				indexedDecimalPlaces
 			);
 		} else {
-			return Optional.empty();
+			return null;
 		}
-		return ofNullable(resultValue);
+		return resultValue;
 	}
 
 	/**

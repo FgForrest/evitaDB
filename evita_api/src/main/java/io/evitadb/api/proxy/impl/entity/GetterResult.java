@@ -32,8 +32,8 @@ import io.evitadb.utils.CollectionUtils;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
+import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -61,12 +61,29 @@ public record GetterResult(
 	 * @return true for a getter with at most a locale argument and no mutation annotations
 	 */
 	public static boolean accepts(@Nonnull Method method) {
-		return (method.getParameterCount() == 0 ||
-			method.getParameterCount() == 1 && method.getParameterTypes()[0] == Locale.class) &&
-			!method.isAnnotationPresent(CreateWhenMissing.class) &&
-			!method.isAnnotationPresent(RemoveWhenExists.class) &&
-			Arrays.stream(method.getParameterAnnotations()).flatMap(Arrays::stream)
-				.noneMatch(it -> it instanceof CreateWhenMissing || it instanceof RemoveWhenExists);
+		final int count = method.getParameterCount();
+		return (count == 0 || count == 1 && method.getParameterTypes()[0] == Locale.class) &&
+			!hasMutationAnnotation(method);
+	}
+
+	/**
+	 * @param method candidate getter
+	 * @return whether the method or any parameter declares a mutation
+	 */
+	static boolean hasMutationAnnotation(@Nonnull Method method) {
+		if (method.isAnnotationPresent(CreateWhenMissing.class) || method.isAnnotationPresent(RemoveWhenExists.class)) {
+			return true;
+		}
+		if (method.getParameterCount() > 0) {
+			for (final Annotation[] parameter : method.getParameterAnnotations()) {
+				for (final Annotation annotation : parameter) {
+					if (annotation instanceof CreateWhenMissing || annotation instanceof RemoveWhenExists) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
 	}
 
 	/**
