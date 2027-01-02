@@ -81,7 +81,7 @@ module evita.external.api.core {
 	requires org.slf4j;
 	requires com.fasterxml.jackson.databind;
 	requires com.esotericsoftware.kryo;
-	requires zero.allocation.hashing;
+	requires net.openhft.hashing;
 
 	requires evita.api;
 	requires evita.common;
