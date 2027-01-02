@@ -211,7 +211,7 @@ public class CommitProgressRecord implements CommitProgress {
 	 * listener (e.g. one attached right after this record was created), it can end up firing first,
 	 * letting a later stage's client notification win the race and arrive before the earlier stage's
 	 * notification, even though the underlying futures themselves always complete in the correct order.
-	 * Routing every completion through this single-file queue makes listener-firing order match stage
+	 * Routing asynchronous completions through this queue makes listener-firing order match stage
 	 * order too, for any consumer, regardless of executor timing.
 	 *
 	 * A side-effect-free swap reserves a place before invoking the termination hook. Only after the

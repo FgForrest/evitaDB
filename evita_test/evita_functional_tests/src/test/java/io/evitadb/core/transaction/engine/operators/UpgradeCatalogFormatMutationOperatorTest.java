@@ -27,9 +27,11 @@ package io.evitadb.core.transaction.engine.operators;
 import io.evitadb.api.CatalogContract;
 import io.evitadb.core.engine.TestCatalogFolderContexts;
 import io.evitadb.api.CatalogState;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.requestResponse.progress.ProgressingFuture;
 import io.evitadb.api.requestResponse.schema.mutation.engine.UpgradeCatalogFormatMutation;
 import io.evitadb.core.Evita;
+import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.catalog.UnusableCatalog;
 import io.evitadb.core.engine.ExpandedEngineState;
 import io.evitadb.core.transaction.engine.EngineStateUpdater;
@@ -48,6 +50,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -58,6 +61,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -298,5 +302,29 @@ class UpgradeCatalogFormatMutationOperatorTest {
 		assertEquals(1, afterCompletion.engineState().activeCatalogs().length);
 		assertEquals(CATALOG_NAME, afterCompletion.engineState().activeCatalogs()[0]);
 		assertEquals(0, afterCompletion.engineState().inactiveCatalogs().length);
+	}
+
+	/** Shutdown can only terminate the placeholder once the upgrade starts. */
+	@Test
+	@DisplayName("An upgrade refused by shutdown releases the displaced live catalog")
+	void shouldReleaseDisplacedCatalogWhenShutdownRefusesInstall() {
+		final Catalog prior = mock(Catalog.class);
+		when(prior.getName()).thenReturn(CATALOG_NAME);
+		when(prior.getCatalogState()).thenReturn(CatalogState.ALIVE);
+		final Evita evita = mock(Evita.class);
+		final ExpandedEngineState state = buildStartingState(prior);
+		when(evita.getEngineState()).thenReturn(state);
+		final UpgradeCatalogFormatMutationOperator operator = new UpgradeCatalogFormatMutationOperator(
+			TestCatalogFolderContexts.onDirectory(STORAGE_DIRECTORY), ignored -> {}
+		);
+		final InstanceTerminatedException refused = new InstanceTerminatedException("instance");
+		final ProgressingFuture<Void> future = operator.applyMutation(
+			UUID.randomUUID(), new UpgradeCatalogFormatMutation(CATALOG_NAME, 4, 5), evita,
+			updater -> updater.apply(2L, state),
+			updater -> { throw refused; }
+		);
+		future.execute(Runnable::run);
+		assertSame(refused, assertThrows(ExecutionException.class, () -> future.get(5, TimeUnit.SECONDS)).getCause());
+		verify(prior).terminate();
 	}
 }

@@ -84,8 +84,8 @@ import java.util.function.LongSupplier;
  * the future on an executor; the sweep and a pipeline failure may still fail a future whose queued
  * completion never ran. A confirmed publication instead replays success without repeating termination.
  *
- * A publication round claims its records before it moves the live view, because it submits its schema notifications
- * only afterwards ([#claimPublication]). Until it has submitted them, the round's outcome decides the
+ * Every round claims its records before moving the live view ([#claimPublication]). Until publication
+ * and any required schema notifications finish, the round's outcome decides the
  * records: a pipeline failure meanwhile is deferred, replayed if the submission is refused, and dropped if it
  * succeeds - a record whose round is visible and whose notifications reached the engine WAL is never reported as
  * failed by the pipeline stopping.
@@ -267,11 +267,9 @@ public final class PendingCommitProgressRegistry {
 	}
 
 	/**
-	 * Claims the visibility of every unclaimed record in `(exclusiveFrom, inclusiveTo]` for a publication round that is
-	 * about to move the live view and to submit its schema notifications afterwards, and lets the outcome of that
-	 * submission settle them. Called under the catalog's propagation lock, before the live view moves; the
-	 * submission is completed after the lock is released, which is where the settlement runs, because completing a
-	 * record runs its session termination inline.
+	 * Claims unclaimed records in `(exclusiveFrom, inclusiveTo]` before the live view moves. Every round
+	 * settles after publication and any schema notifications. The publisher releases the propagation lock
+	 * first because settlement invokes session termination hooks inline.
 	 *
 	 * - **submitted**: deliver on `executor`. On termination or a stalled executor, replay success inline.
 	 *   The round is visible and any schema notifications reached the engine WAL.
@@ -280,8 +278,7 @@ public final class PendingCommitProgressRegistry {
 	 *
 	 * @param exclusiveFrom version that preceded the round
 	 * @param inclusiveTo   last version of the round
-	 * @param submission    completes once the round's schema notifications were submitted, or exceptionally once
-	 *                      they were refused
+	 * @param submission    completes after publication and any notification submissions, exceptionally on failure
 	 * @param executor      executor that settles the visibility futures of a submitted round
 	 */
 	void claimPublication(

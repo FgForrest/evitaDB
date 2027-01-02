@@ -275,7 +275,7 @@ public class SetCatalogStateMutationOperator implements EngineMutationOperator<V
 	 * process restarts.
 	 *
 	 * The exchange keeps the engine state version, as nothing is being committed. It is best-effort: a shutdown
-	 * has already cleared the engine state, which then holds nothing to withdraw, and any other failure is logged
+	 * may have frozen or cleared the engine state. Any other withdrawal failure is logged
 	 * so that the caller still terminates the instance.
 	 *
 	 * **Sessions are not closed here.** A session opened on the published instance before it is withdrawn keeps
@@ -316,7 +316,7 @@ public class SetCatalogStateMutationOperator implements EngineMutationOperator<V
 			// subscribers that heard it have to hear that it went back
 			evita.notifyCatalogStateSettled(catalogName, CatalogState.INACTIVE);
 		} catch (InstanceTerminatedException shuttingDown) {
-			// the engine state is cleared during shutdown, so there is no published instance left to withdraw
+			// shutdown has frozen or cleared the engine state and the caller will terminate the instance
 			log.debug("Engine shut down while withdrawing the failed activation of catalog `{}`.", catalogName);
 		} catch (Throwable withdrawalFailure) {
 			log.error(

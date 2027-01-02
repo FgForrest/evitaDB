@@ -83,9 +83,9 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 	private TestPaths paths;
 	/** Engine with real request, transaction and service executors. */
 	private Evita evita;
-	/** Read-only session the rename closes under the engine lock. */
+	/** Session whose termination callback requests shutdown. */
 	private volatile UUID renameReader;
-	/** Action run from the session hook of the rename reader. */
+	/** Action run from the selected reader’s termination hook. */
 	private volatile Runnable readerClosed = () -> {};
 
 	/**
@@ -148,6 +148,40 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 	}
 
 	/**
+	 * Nested termination must preserve the outer hook marker. Repeated close must return even if
+	 * shutdown is waiting for transaction workers.
+	 *
+	 * @throws Exception if either close call blocks on the occupied pool
+	 */
+	@Test
+	@DisplayName("Closing from a nested hook and closing again both return while workers are occupied")
+	void shouldReturnFromNestedHookAndRepeatedCloseBeforeShutdownCompletes() throws Exception {
+		this.evita.defineCatalog(SOURCE);
+		try (final EvitaSessionContract writer = this.evita.createReadWriteSession(SOURCE)) {
+			writer.goLiveAndClose();
+		}
+		final EvitaSessionContract outer = this.evita.createReadOnlySession(SOURCE);
+		final EvitaSessionContract inner = this.evita.createReadOnlySession(SOURCE);
+		this.renameReader = outer.getId();
+		final CountDownLatch resume = new CountDownLatch(1);
+		final CountDownLatch returned = new CountDownLatch(1);
+		try {
+			occupyWorkers(resume);
+			this.readerClosed = () -> {
+				inner.close();
+				this.evita.close();
+				returned.countDown();
+			};
+			CompletableFuture.runAsync(outer::close).get(WAIT_SECONDS, TimeUnit.SECONDS);
+			await(returned);
+			CompletableFuture.runAsync(this.evita::close).get(WAIT_SECONDS, TimeUnit.SECONDS);
+		} finally {
+			resume.countDown();
+		}
+		awaitExecutorsTerminated();
+	}
+
+	/**
 	 * A client can cancel its copy of progress while the real rename is queued behind busy workers.
 	 *
 	 * @throws Exception if shutdown does not observe the completed rename after the workers resume
@@ -156,17 +190,10 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 	@DisplayName("Shutdown drains a rename whose caller cancelled progress and refuses new operations")
 	void shouldAwaitRenameDespiteCancelledProgress() throws Exception {
 		this.evita.defineCatalog(SOURCE);
-		final CountDownLatch occupied = new CountDownLatch(TRANSACTION_WORKERS);
 		final CountDownLatch resume = new CountDownLatch(1);
 		final CompletableFuture<Void> drained;
 		try {
-			for (int i = 0; i < TRANSACTION_WORKERS; i++) {
-				this.evita.getTransactionExecutor().execute(() -> {
-					occupied.countDown();
-					await(resume);
-				});
-			}
-			await(occupied);
+			occupyWorkers(resume);
 			assertTrue(
 				this.evita.renameCatalogWithProgress(SOURCE, TARGET).onCompletion().toCompletableFuture().cancel(false)
 			);
@@ -198,17 +225,10 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 		try (final EvitaSessionContract session = this.evita.createReadWriteSession(SOURCE)) {
 			session.goLiveAndClose();
 		}
-		final CountDownLatch occupied = new CountDownLatch(TRANSACTION_WORKERS);
 		final CountDownLatch resume = new CountDownLatch(1);
 		final CountDownLatch returned = new CountDownLatch(1);
-		for (int i = 0; i < TRANSACTION_WORKERS; i++) {
-			this.evita.getTransactionExecutor().execute(() -> {
-				occupied.countDown();
-				await(resume);
-			});
-		}
 		try {
-			await(occupied);
+			occupyWorkers(resume);
 			// the engine executor is the transaction pool, so the creation is accepted and waits behind its workers
 			this.evita.applyMutation(new CreateCatalogSchemaMutation(OTHER));
 			this.readerClosed = () -> {
@@ -226,6 +246,22 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 		} finally {
 			resume.countDown();
 		}
+	}
+
+	/**
+	 * Occupies the entire engine executor until the caller opens the gate.
+	 *
+	 * @param resume release gate opened by the test in its finally block
+	 */
+	private void occupyWorkers(@Nonnull CountDownLatch resume) {
+		final CountDownLatch occupied = new CountDownLatch(TRANSACTION_WORKERS);
+		for (int i = 0; i < TRANSACTION_WORKERS; i++) {
+			this.evita.getTransactionExecutor().execute(() -> {
+				occupied.countDown();
+				await(resume);
+			});
+		}
+		await(occupied);
 	}
 
 	/**

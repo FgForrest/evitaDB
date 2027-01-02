@@ -545,6 +545,24 @@ class PendingCommitProgressRegistryTest {
 			);
 		}
 
+		/** Recovery measures time since publication even when the record was registered much earlier. */
+		@Test
+		@DisplayName("The watchdog allows a full delivery interval after publication")
+		void shouldSpareAQueuedPublicationWithinTheStallBound() {
+			final CommitProgressRecord record = new CommitProgressRecord();
+			at(0);
+			this.registry.register(5L, record, new CommitVersions(5L, 1));
+			at(101);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			this.registry.claimPublication(4L, 5L, submission, ignored -> {});
+			submission.complete(null);
+			assertEquals(0, this.registry.sweepStalledRecords(MAX_STALL, 5L));
+			assertFalse(record.isDone());
+			at(202);
+			assertEquals(0, this.registry.sweepStalledRecords(MAX_STALL, 5L));
+			assertTrue(record.isCompletedSuccessfully());
+		}
+
 		/**
 		 * A round that has just made a record visible claims its success, runs the session termination and queues the
 		 * completion of the future on the request executor. A sweep landing before that executor runs it sees an old

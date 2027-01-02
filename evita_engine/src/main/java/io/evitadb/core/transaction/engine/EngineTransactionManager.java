@@ -664,8 +664,9 @@ public class EngineTransactionManager implements Closeable {
 	}
 
 	/**
-	 * Stops admission under the same lock as mutation registration. Waits outside the lock because the
-	 * asynchronous half needs it to install the final engine state. A failed operation is settled too.
+	 * Stops mutation admission, waits for rename and replace operations to finish, then freezes engine
+	 * state for the shutdown snapshot. The wait releases the engine lock so the operators can finish.
+	 * Other operators drain after shutdown clears the state.
 	 */
 	public void stopAdmissionAndAwaitHandovers() {
 		this.engineStateLock.lock();

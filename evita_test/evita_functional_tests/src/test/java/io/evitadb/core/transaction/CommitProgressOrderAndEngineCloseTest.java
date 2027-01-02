@@ -155,18 +155,22 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 		this.evita.waitUntilFullyInitialized();
 	}
 
-	/** Releases every held milestone, then closes the engine and removes its storage. */
+	/**
+	 * Releases held milestones before shutdown. Leave storage alone if shutdown times out.
+	 *
+	 * @throws Exception if shutdown does not finish in time
+	 */
 	@AfterEach
-	void tearDown() {
+	void tearDown() throws Exception {
 		this.releaseSchemaWal.countDown();
 		this.releaseSchemaPublication.countDown();
-		try {
-			if (this.evita != null) {
-				this.evita.close();
-			}
-		} finally {
-			cleanupTestPaths(this.paths);
+		if (this.evita != null) {
+			CompletableFuture.runAsync(this.evita::close).get(WAIT_SECONDS, TimeUnit.SECONDS);
+			assertTrue(this.evita.getTransactionExecutor().awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
+			assertTrue(this.evita.getServiceExecutor().awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
+			assertTrue(this.evita.getRequestExecutor().awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
 		}
+		cleanupTestPaths(this.paths);
 	}
 
 	/**
@@ -186,6 +190,36 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 			release.run();
 		}
 		this.evita.reserveSchemaSubmission(SOURCE, 0).run();
+	}
+
+	/**
+	 * Contending publishers must be able to acquire the same folder in turn.
+	 *
+	 * @throws Exception if a publisher fails to acquire and release the folder
+	 */
+	@Test
+	@DisplayName("Multiple waiters can reserve a released folder in turn")
+	void shouldRetryReservationWhenAnotherWaiterWins() throws Exception {
+		createCatalog(SOURCE);
+		final Runnable release = this.evita.reserveSchemaSubmission(SOURCE, 0);
+		final CountDownLatch ready = new CountDownLatch(2);
+		final Runnable publish = () -> {
+			ready.countDown();
+			try {
+				this.evita.reserveSchemaSubmission(SOURCE, TimeUnit.SECONDS.toMillis(WAIT_SECONDS)).run();
+			} catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				throw new AssertionError(ex);
+			}
+		};
+		final CompletableFuture<Void> first = CompletableFuture.runAsync(publish);
+		final CompletableFuture<Void> second = CompletableFuture.runAsync(publish);
+		try {
+			await(ready);
+		} finally {
+			release.run();
+		}
+		CompletableFuture.allOf(first, second).get(WAIT_SECONDS, TimeUnit.SECONDS);
 	}
 
 	/**

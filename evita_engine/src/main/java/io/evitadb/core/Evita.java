@@ -260,7 +260,7 @@ public final class Evita implements EvitaContract {
 	 */
 	@Getter
 	private final Scheduler serviceExecutor;
-	/** A schema publisher may outlive deactivation. Its successor shares the folder and engine WAL. */
+	/** One latch per folder held by a schema publisher, including one retired during deactivation. */
 	private final Map<CatalogFolderId, CountDownLatch> schemaSubmissions = CollectionUtils.createConcurrentHashMap(16);
 	/**
 	 * Transaction manager that is responsible for managing engine transactions in the evitaDB engine.
@@ -989,10 +989,15 @@ public final class Evita implements EvitaContract {
 			throw new CatalogPublicationSkippedException(catalogName);
 		}
 		final CountDownLatch finished = new CountDownLatch(1);
-		final CountDownLatch previous = this.schemaSubmissions.putIfAbsent(folder, finished);
-		if (previous != null && (!previous.await(timeoutMillis, TimeUnit.MILLISECONDS) ||
-			this.schemaSubmissions.putIfAbsent(folder, finished) != null)) {
-			throw new TransactionTimedOutException("Previous schema submission did not finish in time.");
+		final long start = System.nanoTime();
+		final long budget = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+		CountDownLatch previous;
+		while ((previous = this.schemaSubmissions.putIfAbsent(folder, finished)) != null) {
+			// Several reactivations can leave more than one waiter. Share one budget across all owners.
+			final long remaining = budget - (System.nanoTime() - start);
+			if (remaining <= 0 || !previous.await(remaining, TimeUnit.NANOSECONDS)) {
+				throw new TransactionTimedOutException("Previous schema submission did not finish in time.");
+			}
 		}
 		return () -> {
 			this.schemaSubmissions.remove(folder, finished);
@@ -1313,6 +1318,7 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
+	 * Closes sessions, catalogs and executors and releases storage synchronously for ordinary callers.
 	 * A termination callback can run under the engine lock or on a worker needed by an accepted mutation.
 	 * In either case it must return before shutdown waits for that mutation. Shutdown then runs on a separate
 	 * thread and storage remains locked until teardown finishes. Repeated calls return immediately, including
