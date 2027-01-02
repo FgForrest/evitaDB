@@ -29,6 +29,7 @@ import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.CollectionUtils;
 import one.edee.oss.proxycian.CurriedMethodContextInvocationHandler;
 import one.edee.oss.proxycian.utils.GenericsUtils;
 
@@ -37,14 +38,14 @@ import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import static io.evitadb.api.proxy.impl.MethodArgumentsParser.parseArguments;
 
@@ -195,9 +196,29 @@ public final class AttributeMutation {
 			if (value == null) {
 				return null;
 			}
-			final Stream<?> items = Arrays.stream((Object[]) value)
-				.map(item -> EvitaDataTypes.toTargetType((Serializable) item, type));
-			return result == Set.class ? items.collect(Collectors.toSet()) : items.toList();
+			final Object[] items = (Object[]) value;
+			if (result == Set.class) {
+				final Set<Serializable> converted = CollectionUtils.createHashSet(items.length);
+				for (final Object item : items) {
+					converted.add(EvitaDataTypes.toTargetType((Serializable) item, type));
+				}
+				return converted;
+			}
+			return asList(items, type);
 		};
+	}
+
+	/**
+	 * @param items previous attribute or associated data array
+	 * @param type declared element type
+	 * @return converted values in original order, including nulls
+	 */
+	@Nonnull
+	static List<Serializable> asList(@Nonnull Object[] items, @Nonnull Class<? extends Serializable> type) {
+		final List<Serializable> converted = new ArrayList<>(items.length);
+		for (final Object item : items) {
+			converted.add(EvitaDataTypes.toTargetType((Serializable) item, type));
+		}
+		return Collections.unmodifiableList(converted);
 	}
 }

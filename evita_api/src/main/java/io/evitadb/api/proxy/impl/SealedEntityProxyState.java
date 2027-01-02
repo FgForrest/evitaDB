@@ -208,13 +208,11 @@ public class SealedEntityProxyState
 							this.firstUpsertCallback = null;
 						}
 						// we need to mark all references as upserted, since they were persisted along with the entity
-						this.generatedProxyObjects
-							.entrySet()
-							.stream()
-							.filter(goEntry -> goEntry.getKey() instanceof ReferenceProxyCacheKey)
-							.forEach(entry ->
-								entry.getValue().referenceUpserted(propagation, entityReference, outcome)
-							);
+						this.generatedProxyObjects.forEach((key, holder) -> {
+							if (key instanceof ReferenceProxyCacheKey) {
+								holder.referenceUpserted(propagation, entityReference, outcome);
+							}
+						});
 					}
 				)
 			);
@@ -504,19 +502,19 @@ public class SealedEntityProxyState
 	 */
 	public void propagateReferenceMutations(@Nonnull Propagation propagation) {
 		final InternalEntityBuilder theEntityBuilder = entityBuilder();
-		this.generatedProxyObjects
-			.entrySet()
-			.stream()
-			.filter(it -> it.getKey() instanceof ReferenceProxyCacheKey)
-			.map(Map.Entry::getValue)
-			.forEach(holder -> {
+		this.generatedProxyObjects.forEach((key, holder) -> {
+			if (key instanceof ReferenceProxyCacheKey) {
 				if (propagation == Propagation.DEEP) {
 					holder.mergeSeparateReferenceEditors();
 				}
-				holder.getSealedEntityReferenceProxies(Propagation.SHALLOW)
-					.flatMap(proxy -> proxy.getReferenceBuilderIfPresent().stream())
-					.forEach(builder -> theEntityBuilder.addOrReplaceReferenceMutations(builder, false));
-			});
+				final SealedEntityReferenceProxy proxy = holder.sharedReferenceProxy();
+				if (proxy != null) {
+					proxy.getReferenceBuilderIfPresent().ifPresent(
+						builder -> theEntityBuilder.addOrReplaceReferenceMutations(builder, false)
+					);
+				}
+			}
+		});
 	}
 
 	/**
@@ -532,12 +530,11 @@ public class SealedEntityProxyState
 			this.writeOutcome.checkReusable();
 		}
 		// all editors are checked, also the separately opened ones that a shallow propagation leaves out
-		this.generatedProxyObjects
-			.entrySet()
-			.stream()
-			.filter(it -> it.getKey() instanceof ReferenceProxyCacheKey)
-			.flatMap(it -> it.getValue().getSealedEntityReferenceProxies(Propagation.DEEP))
-			.forEach(SealedEntityReferenceProxy::getReferenceBuilderForUpsert);
+		this.generatedProxyObjects.forEach((key, holder) -> {
+			if (key instanceof ReferenceProxyCacheKey) {
+				holder.checkReferenceEditorsForUpsert();
+			}
+		});
 		propagateReferenceMutations(propagation);
 	}
 

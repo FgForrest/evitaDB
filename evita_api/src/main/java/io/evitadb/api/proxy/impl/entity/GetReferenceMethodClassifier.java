@@ -42,13 +42,11 @@ import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReference;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
-import io.evitadb.api.requestResponse.data.annotation.CreateWhenMissing;
 import io.evitadb.api.requestResponse.data.annotation.Entity;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.Reference;
 import io.evitadb.api.requestResponse.data.annotation.ReferenceRef;
 import io.evitadb.api.requestResponse.data.annotation.ReflectedReference;
-import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.data.structure.ReferenceDecorator;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -59,7 +57,7 @@ import io.evitadb.function.ExceptionRethrowingFunction;
 import io.evitadb.function.TriFunction;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassUtils;
-import io.evitadb.utils.CollectorUtils;
+import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.NamingConvention;
 import io.evitadb.utils.NumberUtils;
 import io.evitadb.utils.ReflectionLookup;
@@ -72,6 +70,7 @@ import java.io.Serializable;
 import java.lang.reflect.Array;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -85,7 +84,6 @@ import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.stream.Stream;
 
 import static io.evitadb.api.proxy.impl.reference.ReferenceAttributePredicate.combinePredicates;
 import static io.evitadb.api.proxy.impl.ProxyUtils.getResolvedTypes;
@@ -175,7 +173,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 			final EntityRef entityRefInstance = reflectionLookup.getClassAnnotation(itemType, EntityRef.class);
 			final boolean pointer = EntityReferenceContract.class.isAssignableFrom(itemType);
 			if (pointer || Number.class.isAssignableFrom(EvitaDataTypes.toWrappedForm(itemType))) {
-				final Function<Stream<ReferenceContract>, Object> project = pointerProjection(
+				final Function<ReferenceSelection, Object> project = pointerProjection(
 					referenceSchema, true, collectionType, pointer ? EntityReference.class : itemType
 				);
 				return entity -> project.apply(references(entity, referenceName));
@@ -289,11 +287,11 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 * @param unfiltered whether the caller supplied no arguments
 	 * @param container array or collection class, null for a scalar
 	 * @param item numeric type or EntityReference
-	 * @return projection accepting a null stream when the reference was not fetched
+	 * @return projection accepting a null selection when the reference was not fetched
 	 */
 	@SuppressWarnings("unchecked")
 	@Nonnull
-	private static Function<Stream<ReferenceContract>, Object> pointerProjection(
+	private static Function<ReferenceSelection, Object> pointerProjection(
 		@Nonnull ReferenceSchemaContract schema, boolean unfiltered,
 		@Nullable Class<?> container, @Nonnull Class<?> item
 	) {
@@ -304,8 +302,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				item == int.class,
 				() -> "Only array of integers (`int[]`) is supported, but method returns `" + item + "[]`!"
 			);
-			return refs -> refs == null ? null :
-				refs.filter(Objects::nonNull).mapToInt(ReferenceContract::getReferencedPrimaryKey).toArray();
+			return refs -> refs == null ? null : refs.primaryKeys();
 		}
 		final Function<ReferenceContract, Object> project;
 		if (item == EntityReference.class) {
@@ -318,32 +315,113 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 			);
 		}
 		if (container == null) {
-			return refs -> refs == null ? null : refs.findFirst().map(project).orElse(null);
+			return refs -> {
+				final ReferenceContract first = refs == null ? null : refs.first(false);
+				return first == null ? null : project.apply(first);
+			};
 		}
-		if (container.isArray() && item != EntityReference.class) {
-			return refs -> collect(refs == null ? null : refs.filter(Objects::nonNull).map(project), container, item);
-		}
-		return refs -> collect(refs == null ? null : refs.map(project), container, item);
+		return refs -> collect(refs, container, item, project, false);
 	}
 
 	/**
-	 * @param values projected results, null when the reference was not fetched
+	 * Keeps predicate evaluation lazy so scalar projections can stop at the first matching reference.
+	 *
+	 * @param links fetched references in encounter order
+	 * @param predicate optional filter supplied by the contract or caller
+	 */
+	private record ReferenceSelection(
+		@Nonnull Collection<ReferenceContract> links,
+		@Nullable Predicate<ReferenceContract> predicate
+	) {
+		/**
+		 * @param link candidate reference
+		 * @return whether the reference is visible to the getter
+		 */
+		private boolean matches(@Nonnull ReferenceContract link) {
+			return link.exists() && (this.predicate == null || this.predicate.test(link));
+		}
+
+		/**
+		 * @param requireUnique whether to reject a second match
+		 * @return the first matching reference or null
+		 */
+		@Nullable
+		private ReferenceContract first(boolean requireUnique) {
+			ReferenceContract first = null;
+			for (final ReferenceContract link : this.links) {
+				if (matches(link)) {
+					if (!requireUnique) {
+						return link;
+					}
+					if (first != null) {
+						throw new AmbiguousReferenceException(
+							first.getReferenceName(), first.getReferenceCardinality()
+						);
+					}
+					first = link;
+				}
+			}
+			return first;
+		}
+
+		/**
+		 * @return matching primary keys in encounter order, without boxing
+		 */
+		@Nonnull
+		private int[] primaryKeys() {
+			final int[] keys = new int[this.links.size()];
+			int count = 0;
+			for (final ReferenceContract link : this.links) {
+				if (matches(link)) {
+					keys[count++] = link.getReferencedPrimaryKey();
+				}
+			}
+			return count == keys.length ? keys : Arrays.copyOf(keys, count);
+		}
+	}
+
+	/**
+	 * @param refs null when the reference was not fetched
 	 * @param container declared result container
 	 * @param item array component type
+	 * @param project conversion of one matching reference
+	 * @param skipMissing whether to omit absent target entities
 	 * @return an ordered result, with null for an unavailable array and empty collections otherwise
 	 */
 	@Nullable
 	private static Object collect(
-		@Nullable Stream<?> values, @Nonnull Class<?> container, @Nonnull Class<?> item
+		@Nullable ReferenceSelection refs, @Nonnull Class<?> container, @Nonnull Class<?> item,
+		@Nonnull Function<ReferenceContract, Object> project, boolean skipMissing
 	) {
-		if (container.isArray()) {
-			return values == null ? null : values.toArray(size -> (Object[]) Array.newInstance(item, size));
+		final boolean set = Set.class.isAssignableFrom(container);
+		if (refs == null) {
+			return container.isArray() ? null : set ? Collections.emptySet() : Collections.emptyList();
 		}
-		if (Set.class.isAssignableFrom(container)) {
-			return values == null ? Collections.emptySet() :
-				values.collect(CollectorUtils.toUnmodifiableLinkedHashSet());
+		final int size = refs.links.size();
+		final Object[] array = container.isArray() ? (Object[]) Array.newInstance(item, size) : null;
+		final Set<Object> unique = set ? CollectionUtils.createLinkedHashSet(size) : null;
+		final List<Object> values = array == null && !set ? new ArrayList<>(size) : null;
+		int count = 0;
+		for (final ReferenceContract link : refs.links) {
+			if (!refs.matches(link)) {
+				continue;
+			}
+			final Object value = project.apply(link);
+			if (value == null && skipMissing) {
+				continue;
+			}
+			if (array != null) {
+				array[count++] = value;
+			} else if (unique != null) {
+				unique.add(value);
+			} else {
+				values.add(value);
+			}
 		}
-		return values == null ? Collections.emptyList() : values.toList();
+		if (array != null) {
+			return count == size ? array : Arrays.copyOf(array, count);
+		}
+		return unique == null ? Collections.unmodifiableList(values) : Collections.unmodifiableSet(unique);
 	}
 
 	/**
@@ -352,9 +430,9 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	 * @return surviving references in encounter order, or null for unfetched references
 	 */
 	@Nullable
-	private static Stream<ReferenceContract> references(@Nonnull EntityContract entity, @Nonnull String name) {
+	private static ReferenceSelection references(@Nonnull EntityContract entity, @Nonnull String name) {
 		return entity.referencesAvailable(name) ?
-			entity.getReferences(name).stream().filter(Droppable::exists) : null;
+			new ReferenceSelection(entity.getReferences(name), null) : null;
 	}
 
 	/**
@@ -365,24 +443,23 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull String entityName,
 		@Nonnull String referenceName,
 		@Nonnull Class<?> itemType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
+		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], ReferenceSelection> referenceExtractor,
 		@Nonnull Function<ReferenceDecorator, Optional<SealedEntity>> entityExtractor,
 		@Nonnull ResultWrapper resultWrapper,
 		@Nonnull ReferencedObjectType referencedObjectType
 	) {
 		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 			() -> {
-				final Stream<ReferenceContract> references = referenceExtractor.apply(theState.entity(), theState, args);
+				final ReferenceSelection references = referenceExtractor.apply(theState.entity(), theState, args);
 				if (references == null) {
 					return null;
 				} else {
-					final Optional<ReferenceContract> firstReference = references.findFirst();
-					if (firstReference.isEmpty()) {
+					final ReferenceContract theReference = references.first(false);
+					if (theReference == null) {
 						return theState.getPendingReferencedEntityObjectIfPresent(
 							referenceName, itemType, referencedObjectType
 						).orElse(null);
 					} else {
-						final ReferenceContract theReference = firstReference.get();
 						final boolean group = referencedObjectType == ReferencedObjectType.GROUP;
 						final int key;
 						if (group) {
@@ -430,22 +507,11 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull BiFunction<Class<?>, EntityContract, Object> proxyFactory
 	) {
 		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				final Optional<ReferenceContract> firstReference = sealedEntity.getReferences(referenceName)
-					.stream()
-					.filter(Droppable::exists)
-					.findFirst();
-				//noinspection rawtypes,unchecked
-				return firstReference
-					.map(
-						referenceContract -> createProxy(
-							entityName, referenceName, itemType, proxyFactory, referenceContract, entityExtractor
-						)
-					)
-					.orElse(null);
-			} else {
-				return null;
-			}
+			final ReferenceSelection refs = references(sealedEntity, referenceName);
+			final ReferenceContract first = refs == null ? null : refs.first(false);
+			return first == null ? null : createProxy(
+				entityName, referenceName, itemType, proxyFactory, first, entityExtractor
+			);
 		};
 	}
 
@@ -511,21 +577,11 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull Map<String, EntitySchemaContract> referencedEntitySchemas
 	) {
 		return sealedEntity -> {
-			if (sealedEntity.referencesAvailable(referenceName)) {
-				final Optional<ReferenceContract> firstReference = sealedEntity.getReferences(referenceName)
-					.stream()
-					.filter(Droppable::exists)
-					.findFirst();
-				return firstReference.map(
-						referenceContract -> toReferenceType(
-							referenceContract, mainType, itemType, sealedEntity, referencedEntitySchemas,
-							proxyReferenceFactory
-						)
-					)
-					.orElse(null);
-			} else {
-				return null;
-			}
+			final ReferenceSelection refs = references(sealedEntity, referenceName);
+			final ReferenceContract first = refs == null ? null : refs.first(false);
+			return first == null ? null : toReferenceType(
+				first, mainType, itemType, sealedEntity, referencedEntitySchemas, proxyReferenceFactory
+			);
 		};
 	}
 
@@ -535,31 +591,16 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	@Nonnull
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> singleReferenceResult(
 		@Nonnull Class<?> itemType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
+		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], ReferenceSelection> referenceExtractor,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		return (entityClassifier, theMethod, args, theState, invokeSuper) -> resultWrapper.wrap(
 			() -> {
 				final EntityContract entity = theState.entity();
-				final Stream<ReferenceContract> references = referenceExtractor.apply(entity, theState, args);
+				final ReferenceSelection references = referenceExtractor.apply(entity, theState, args);
 
-				if (references == null) {
-					return null;
-				} else {
-					final ReferenceContract[] referencesAsArray = references.toArray(ReferenceContract[]::new);
-					if (referencesAsArray.length > 1) {
-						final ReferenceContract firstReference = referencesAsArray[0];
-						throw new AmbiguousReferenceException(
-							firstReference.getReferenceName(),
-							firstReference.getReferenceCardinality()
-						);
-					} else if (referencesAsArray.length == 0) {
-						return null;
-					} else {
-						final ReferenceContract ref = referencesAsArray[0];
-						return toReferenceType(ref, itemType, theState);
-					}
-				}
+				final ReferenceContract ref = references == null ? null : references.first(true);
+				return ref == null ? null : toReferenceType(ref, itemType, theState);
 			}
 		);
 	}
@@ -651,7 +692,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull String targetEntityType,
 		@Nullable Class<?> collectionType,
 		@Nonnull Class<?> itemType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
+		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], ReferenceSelection> referenceExtractor,
 		@Nonnull ResultWrapper resultWrapper
 	) {
 		final String entityName = entitySchema.getName();
@@ -668,14 +709,12 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 			);
 		}
 		return (proxy, method, args, state, invokeSuper) -> resultWrapper.wrap(() -> {
-			final Stream<ReferenceContract> refs = referenceExtractor.apply(state.entity(), state, args);
+			final ReferenceSelection refs = referenceExtractor.apply(state.entity(), state, args);
 			final BiFunction<Class<?>, EntityContract, Object> factory =
 				(type, entity) -> state.getOrCreateReferencedEntityProxy(referenceName, type, entity, side);
 			return collect(
-				refs == null ? null : refs.map(ref ->
-					createProxy(entityName, referenceName, itemType, factory, ref, extract)
-				).filter(Objects::nonNull),
-				collectionType, itemType
+				refs, collectionType, itemType,
+				ref -> createProxy(entityName, referenceName, itemType, factory, ref, extract), true
 			);
 		});
 	}
@@ -709,10 +748,8 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 			final Collection<ReferenceContract> links = entity.referencesAvailable(referenceName) ?
 				entity.getReferences(referenceName) : Collections.emptyList();
 			return collect(
-				links.isEmpty() ? null : links.stream().filter(Droppable::exists)
-					.map(ref -> createProxy(entityName, referenceName, itemType, proxyFactory, ref, extract))
-					.filter(Objects::nonNull),
-				collectionType, itemType
+				links.isEmpty() ? null : new ReferenceSelection(links, null), collectionType, itemType,
+				ref -> createProxy(entityName, referenceName, itemType, proxyFactory, ref, extract), true
 			);
 		};
 	}
@@ -725,7 +762,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nonnull ReferenceSchemaContract referenceSchema,
 		boolean noFurtherContextAvailable,
 		@Nullable Class<?> collectionType,
-		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor,
+		@Nonnull TriFunction<EntityContract, SealedEntityProxyState, Object[], ReferenceSelection> referenceExtractor,
 		@Nonnull Class<?> itemType,
 		@Nonnull ResultWrapper resultWrapper
 	) {
@@ -734,9 +771,9 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 			return singleReferenceResult(itemType, referenceExtractor, resultWrapper);
 		}
 		return (proxy, method, args, state, invokeSuper) -> resultWrapper.wrap(() -> {
-			final Stream<ReferenceContract> refs = referenceExtractor.apply(state.entity(), state, args);
+			final ReferenceSelection refs = referenceExtractor.apply(state.entity(), state, args);
 			return collect(
-				refs == null ? null : refs.map(ref -> toReferenceType(ref, itemType, state)), collectionType, itemType
+				refs, collectionType, itemType, ref -> toReferenceType(ref, itemType, state), false
 			);
 		});
 	}
@@ -759,12 +796,11 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 			return singleReferenceResult(referenceName, mainType, itemType, proxyReferenceFactory, referencedEntitySchemas);
 		}
 		return entity -> {
-			final Stream<ReferenceContract> refs = references(entity, referenceName);
+			final ReferenceSelection refs = references(entity, referenceName);
 			return collect(
-				refs == null ? null : refs.map(ref -> toReferenceType(
-					ref, mainType, itemType, entity, referencedEntitySchemas, proxyReferenceFactory
-				)),
-				collectionType, itemType
+				refs, collectionType, itemType,
+				ref -> toReferenceType(ref, mainType, itemType, entity, referencedEntitySchemas, proxyReferenceFactory),
+				false
 			);
 		};
 	}
@@ -778,10 +814,7 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				// we are interested only in abstract methods without parameters
 				if (returnType.equals(proxyState.getProxyClass()) ||
 					void.class.equals(returnType) ||
-					method.isAnnotationPresent(CreateWhenMissing.class) ||
-					Arrays.stream(method.getParameterAnnotations()).flatMap(Arrays::stream).anyMatch(CreateWhenMissing.class::isInstance) ||
-					method.isAnnotationPresent(RemoveWhenExists.class) ||
-					Arrays.stream(method.getParameterAnnotations()).flatMap(Arrays::stream).anyMatch(RemoveWhenExists.class::isInstance)
+					GetterResult.hasMutationAnnotation(method)
 				) {
 					return null;
 				}
@@ -828,15 +861,15 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					final ParsedArguments parsedArguments = getParsedArguments(method, proxyState);
 					final boolean noFurtherContextAvailable = method.getParameterCount() == 0;
 
-					@Nonnull final TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> referenceExtractor =
-						parsedArguments.getReferenceExtractor(referenceSchema, resultWrapper);
+					final TriFunction<EntityContract, SealedEntityProxyState, Object[], ReferenceSelection>
+						referenceExtractor = parsedArguments.getReferenceExtractor(referenceSchema, resultWrapper);
 
 					// return the appropriate result
 					final Entity entityInstance = reflectionLookup.getClassAnnotation(itemType, Entity.class);
 					final EntityRef entityRefInstance = reflectionLookup.getClassAnnotation(itemType, EntityRef.class);
 					final boolean pointer = EntityReferenceContract.class.isAssignableFrom(itemType);
 					if (pointer || Number.class.isAssignableFrom(EvitaDataTypes.toWrappedForm(itemType))) {
-						final Function<Stream<ReferenceContract>, Object> project = pointerProjection(
+						final Function<ReferenceSelection, Object> project = pointerProjection(
 							referenceSchema, noFurtherContextAvailable, collectionType,
 							pointer ? EntityReference.class : itemType
 						);
@@ -935,59 +968,33 @@ public class GetReferenceMethodClassifier extends DirectMethodClassification<Obj
 
 		@SuppressWarnings("unchecked")
 		@Nonnull
-		public TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> getReferenceExtractor(
+		public TriFunction<EntityContract, SealedEntityProxyState, Object[], ReferenceSelection> getReferenceExtractor(
 			@Nonnull ReferenceSchemaContract referenceSchema,
 			@Nonnull ResultWrapper resultWrapper
 		) {
 			final String referenceName = referenceSchema.getName();
-			final TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> retrievalFct;
-			if (this.referencedIdIndex.isEmpty()) {
-				retrievalFct = (entity, theState, args) ->
-					entity.getReferences(referenceName).stream().filter(Droppable::exists);
-			} else {
-				final int index = this.referencedIdIndex.getAsInt();
-				retrievalFct = (entity, theState, args) -> {
-					final Number referencedEntityId = (Number) args[index];
-					return entity.getReferences(referenceName, referencedEntityId.intValue())
-						      .stream()
-						      .filter(Droppable::exists);
-				};
-			}
-
-			final TriFunction<EntityContract, SealedEntityProxyState, Object[], Stream<ReferenceContract>> finalRetrievalFct;
-			if (this.predicateIndex.isPresent() || this.constantPredicate.isPresent()) {
-				finalRetrievalFct = (entity, theState, args) -> {
-					final Predicate<Object> predicate = this.predicateIndex.isPresent() ?
-						(Predicate<Object>) args[this.predicateIndex.getAsInt()] : null;
-					final Predicate<Object> combinedPredicate = combinePredicates(
-						predicate, this.constantPredicate.orElse(null), args);
-					return retrievalFct.apply(entity, theState, args)
-						            .filter(reference -> {
-							            final Object objectToTest;
-							            if (predicateType().isPresent()) {
-								            objectToTest = theState.getOrCreateEntityReferenceProxy(
-									            referenceSchema,
-									            this.predicateType().get().resolvedType(),
-									            reference,
-									            ProxyInput.READ_ONLY_REFERENCE
-								            );
-							            } else {
-								            objectToTest = reference;
-							            }
-							            return combinedPredicate.test(objectToTest);
-						            });
-				};
-			} else {
-				finalRetrievalFct = retrievalFct;
-			}
-
-			if (resultWrapper instanceof OptionalProducingOperator) {
-				return (theEntity, theState, args) ->
-					theEntity.referencesAvailable(referenceName) ?
-						finalRetrievalFct.apply(theEntity, theState, args) : null;
-			} else {
-				return finalRetrievalFct;
-			}
+			final boolean optional = resultWrapper instanceof OptionalProducingOperator;
+			final int idIndex = this.referencedIdIndex.orElse(-1);
+			final int filterIndex = this.predicateIndex.orElse(-1);
+			final ReferenceAttributePredicate constant = this.constantPredicate.orElse(null);
+			final ResolvedParameter parameter = this.predicateType.orElse(null);
+			return (entity, state, args) -> {
+				if (optional && !entity.referencesAvailable(referenceName)) {
+					return null;
+				}
+				final Collection<ReferenceContract> links = idIndex < 0 ? entity.getReferences(referenceName) :
+					entity.getReferences(referenceName, ((Number) args[idIndex]).intValue());
+				if (filterIndex < 0 && constant == null) {
+					return new ReferenceSelection(links, null);
+				}
+				final Predicate<Object> predicate = filterIndex < 0 ? null : (Predicate<Object>) args[filterIndex];
+				final Predicate<Object> combined = combinePredicates(predicate, constant, args);
+				return new ReferenceSelection(links, reference -> combined.test(
+					parameter == null ? reference : state.getOrCreateEntityReferenceProxy(
+						referenceSchema, parameter.resolvedType(), reference, ProxyInput.READ_ONLY_REFERENCE
+					)
+				));
+			};
 		}
 	}
 }

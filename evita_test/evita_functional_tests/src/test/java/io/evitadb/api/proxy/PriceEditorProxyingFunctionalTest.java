@@ -53,6 +53,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Currency;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 import static io.evitadb.api.query.Query.query;
@@ -267,6 +268,24 @@ class PriceEditorProxyingFunctionalTest {
 			);
 		}
 
+		/** @param evita database with the product schema */
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("Should return only matching price IDs and keep the result independent of later edits")
+		void shouldSnapshotRemovedPriceIds(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor editor = session.createNewEntity(ProductEditor.class, 22);
+				editor.setPrice(price(1, BASIC, EUR, "10"));
+				editor.setPrice(price(2, VIP, CZK, "20"));
+				final List<Long> removed = editor.removePricesAndReturnIds(EUR);
+				assertEquals(List.of(1L), removed);
+				assertTrue(editor.removePricesAndReturnIds(EUR).isEmpty());
+				assertArrayEquals(new int[]{2}, editor.removeAllPricesAndReturnTheirIds());
+				assertEquals(List.of(1L), removed);
+				assertThrows(UnsupportedOperationException.class, removed::clear);
+			});
+		}
+
 		@Test
 		@UseDataSet(PRICE_EDITOR_DATA_SET)
 		@DisplayName("should remove prices in the passed currency")
@@ -287,9 +306,12 @@ class PriceEditorProxyingFunctionalTest {
 					assertFalse(editor.removePrice(price(1, VIP, EUR, "10")));
 					assertNull(editor.removePriceAndReturnIt(1, VIP, EUR));
 
+					assertEquals(2, editor.getPrices(EUR).size());
 					assertTrue(editor.removePrice(price(1, BASIC, EUR, "10")));
+					assertEquals(2, editor.getPrices(EUR).iterator().next().priceId());
 					final PriceContract removedPrice = editor.removePriceAndReturnIt(2, VIP, EUR);
 					assertNotNull(removedPrice);
+					assertEquals(Set.of(), editor.getPrices(EUR));
 					assertEquals(new BigDecimal("20"), removedPrice.priceWithoutTax());
 				}
 			);
@@ -486,6 +508,14 @@ class PriceEditorProxyingFunctionalTest {
 	 */
 	@EntityRef(PRODUCT)
 	public interface Product extends EntityClassifier {
+
+		/**
+		 * @param currency requested currency
+		 * @return current prices including pending edits
+		 */
+		@Price
+		@Nonnull Set<PriceContract> getPrices(@Nonnull Currency currency);
+
 	}
 
 	/**
@@ -624,6 +654,15 @@ class PriceEditorProxyingFunctionalTest {
 		@Price
 		@RemoveWhenExists
 		void removePricesByCurrency(@Nonnull Currency currency);
+
+		/**
+		 * @param currency currency to remove
+		 * @return the IDs of the removed prices
+		 */
+		@Price
+		@RemoveWhenExists
+		@Nonnull
+		List<Long> removePricesAndReturnIds(@Nonnull Currency currency);
 
 		/**
 		 * Removes the price with the same business key and returns true when there was any.

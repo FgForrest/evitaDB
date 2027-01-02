@@ -25,12 +25,14 @@ package io.evitadb.api.proxy;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.ContextMissingException;
+import io.evitadb.api.exception.EntityClassInvalidException;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.requestResponse.data.annotation.AssociatedDataRef;
 import io.evitadb.api.requestResponse.data.annotation.EntityRef;
 import io.evitadb.api.requestResponse.data.annotation.PrimaryKeyRef;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaEditor;
 import io.evitadb.core.Evita;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.test.Entities;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
@@ -108,6 +110,7 @@ class AssociatedDataReadContractFunctionalTest {
 				.withAssociatedData(VOLUME, Long.class, AssociatedDataSchemaEditor::nullable)
 				.withAssociatedData(NOTES, String[].class, AssociatedDataSchemaEditor::nullable)
 				.withAssociatedData(DIMENSION, Dimension.class, AssociatedDataSchemaEditor::nullable)
+				.withAssociatedData("condition", String.class, whichIs -> whichIs.localized().nullable())
 				.withAssociatedData(WARRANTY, String.class, whichIs -> whichIs.localized().nullable())
 				.withAssociatedData(MANUALS, String[].class, whichIs -> whichIs.localized().nullable())
 				.withAssociatedData(PACKAGING, Dimension.class, whichIs -> whichIs.localized().nullable())
@@ -119,6 +122,7 @@ class AssociatedDataReadContractFunctionalTest {
 				.setAssociatedData(VOLUME, 8L)
 				.setAssociatedData(NOTES, new String[]{"fragile", "heavy"})
 				.setAssociatedData(DIMENSION, new Dimension("width", 10))
+				.setAssociatedData("condition", Locale.GERMAN, Status.AVAILABLE.name())
 				.setAssociatedData(WARRANTY, Locale.ENGLISH, "2 years")
 				.setAssociatedData(WARRANTY, Locale.GERMAN, "2 Jahre")
 				.setAssociatedData(MANUALS, Locale.ENGLISH, new String[]{"assembly", "care"})
@@ -382,6 +386,7 @@ class AssociatedDataReadContractFunctionalTest {
 			assertArrayEquals(new String[]{"assembly", "care"}, product.getManuals(Locale.ENGLISH));
 			assertEquals(List.of("Aufbau", "Pflege"), product.getManualsAsList(Locale.GERMAN));
 			assertEquals(Set.of("Aufbau", "Pflege"), product.getManualsAsSet(Locale.GERMAN));
+			assertEquals(Optional.of(Set.of("Aufbau", "Pflege")), product.getManualsAsSetIfPresent(Locale.GERMAN));
 			assertEquals(new Dimension("Karton", 2), product.getPackaging(Locale.GERMAN));
 		}
 
@@ -402,6 +407,7 @@ class AssociatedDataReadContractFunctionalTest {
 			assertThrows(ContextMissingException.class, () -> product.getWarrantyOrThrow(Locale.GERMAN));
 			assertNull(product.getWarranty(Locale.GERMAN));
 			assertNull(product.getPackaging(Locale.GERMAN));
+			assertEquals(Optional.empty(), product.getManualsAsSetIfPresent(Locale.GERMAN));
 		}
 
 	}
@@ -409,6 +415,54 @@ class AssociatedDataReadContractFunctionalTest {
 	@Nested
 	@DisplayName("Value passed to a record")
 	class RecordTest {
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should reject a scalar record field for array data")
+		@UseDataSet(DATA_SET)
+		void shouldRejectScalarArrayTarget(@Nonnull EvitaSessionContract session) {
+			assertThrows(EntityClassInvalidException.class, () -> fetch(
+				session, InvalidNotesRecord.class, FILLED_PRODUCT, associatedDataContentAll()
+			));
+		}
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should reject concatenating manual lists from multiple locales")
+		@UseDataSet(DATA_SET)
+		void shouldRejectAmbiguousLists(@Nonnull EvitaSessionContract session) {
+			final EntityClassInvalidException error = assertThrows(EntityClassInvalidException.class, () -> fetch(
+				session, ManualsRecord.class, FILLED_PRODUCT, associatedDataContentAll(), dataInLocalesAll()
+			));
+			assertInstanceOf(EvitaInvalidUsageException.class, error.getCause());
+		}
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should convert only the selected translation to an enum")
+		@UseDataSet(DATA_SET)
+		void shouldReadLocalizedEnum(@Nonnull EvitaSessionContract session) {
+			assertEquals(Status.AVAILABLE, fetch(
+				session, ConditionRecord.class, FILLED_PRODUCT,
+				associatedDataContentAll(), dataInLocales(Locale.GERMAN)
+			).condition());
+			assertNull(fetch(
+				session, ConditionRecord.class, FILLED_PRODUCT,
+				associatedDataContentAll(), dataInLocales(Locale.ENGLISH)
+			).condition());
+			assertNull(fetch(session, ConditionRecord.class, FILLED_PRODUCT).condition());
+		}
+
+		/** @param session session with the product fixtures */
+		@Test
+		@DisplayName("Should reject ambiguous locales for a scalar enum")
+		@UseDataSet(DATA_SET)
+		void shouldRejectAmbiguousEnum(@Nonnull EvitaSessionContract session) {
+			final EntityClassInvalidException error = assertThrows(EntityClassInvalidException.class, () -> fetch(
+				session, ConditionRecord.class, FILLED_PRODUCT, associatedDataContentAll(), dataInLocalesAll()
+			));
+			assertInstanceOf(EvitaInvalidUsageException.class, error.getCause());
+		}
 
 		/**
 		 * A record reads the same translation as an interface method without an argument.
@@ -424,6 +478,8 @@ class AssociatedDataReadContractFunctionalTest {
 				associatedDataContentAll(), dataInLocales(Locale.GERMAN)
 			);
 
+			assertArrayEquals(new String[]{"fragile", "heavy"}, product.notes());
+			assertEquals(Set.of("fragile", "heavy"), product.notesAsSet());
 			assertEquals(List.of("fragile", "heavy"), List.copyOf(product.notesAsCollection()));
 			assertEquals("2 Jahre", product.warranty());
 			assertArrayEquals(new String[]{"Aufbau", "Pflege"}, product.manuals());
@@ -448,6 +504,8 @@ class AssociatedDataReadContractFunctionalTest {
 			final AssociatedDataRecord notFetched = fetch(session, AssociatedDataRecord.class, FILLED_PRODUCT);
 
 			for (final AssociatedDataRecord product : List.of(notSet, notFetched)) {
+				assertNull(product.notes());
+				assertEquals(Set.of(), product.notesAsSet());
 				assertEquals(List.of(), List.copyOf(product.notesAsCollection()));
 				assertNull(product.warranty());
 				assertNull(product.manuals());
@@ -752,6 +810,13 @@ class AssociatedDataReadContractFunctionalTest {
 		Set<String> getManualsAsSet(@Nonnull Locale locale);
 
 		/**
+		 * @param locale requested translation
+		 * @return the distinct values if this translation is available
+		 */
+		@AssociatedDataRef(MANUALS)
+		@Nonnull Optional<Set<String>> getManualsAsSetIfPresent(@Nonnull Locale locale);
+
+		/**
 		 * Reads the packaging.
 		 *
 		 * @param locale the locale of the translation
@@ -776,6 +841,8 @@ class AssociatedDataReadContractFunctionalTest {
 	 * Immutable read contract filled through the constructor.
 	 *
 	 * @param id                the primary key of the product
+	 * @param notes              notes in stored order
+	 * @param notesAsSet         distinct notes
 	 * @param notesAsCollection array associated data as a collection
 	 * @param warranty          localized string
 	 * @param manuals           localized array associated data as an array
@@ -787,6 +854,8 @@ class AssociatedDataReadContractFunctionalTest {
 	@EntityRef(Entities.PRODUCT)
 	public record AssociatedDataRecord(
 		@PrimaryKeyRef int id,
+		@AssociatedDataRef(NOTES) @Nullable String[] notes,
+		@AssociatedDataRef(NOTES) @Nonnull Set<String> notesAsSet,
 		@AssociatedDataRef(NOTES) @Nonnull Collection<String> notesAsCollection,
 		@AssociatedDataRef(WARRANTY) @Nullable String warranty,
 		@AssociatedDataRef(MANUALS) @Nullable String[] manuals,
@@ -817,5 +886,20 @@ class AssociatedDataReadContractFunctionalTest {
 		@PrimaryKeyRef int id,
 		@AssociatedDataRef(WARRANTY) @Nonnull String[] warranties
 	) implements Serializable {
+	}
+
+	/** @param condition localized status stored as a string */
+	@EntityRef(Entities.PRODUCT)
+	public record ConditionRecord(@AssociatedDataRef("condition") @Nullable Status condition) implements Serializable {
+	}
+
+	/** @param notes invalid scalar target for an array */
+	@EntityRef(Entities.PRODUCT)
+	public record InvalidNotesRecord(@AssociatedDataRef(NOTES) @Nullable String notes) implements Serializable {
+	}
+
+	/** @param manuals translated manuals in storage order */
+	@EntityRef(Entities.PRODUCT)
+	public record ManualsRecord(@Nonnull List<String> manuals) implements Serializable {
 	}
 }

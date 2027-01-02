@@ -53,7 +53,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
 
 import static io.evitadb.api.proxy.impl.entityBuilder.EntityBuilderAdvice.editorMutation;
 
@@ -113,39 +112,29 @@ public class SetParentEntityMethodClassifier extends DirectMethodClassification<
 		final Entity consumerTypeEntityInstance = consumerType == null ? null : reflectionLookup.getClassAnnotation(consumerType, Entity.class);
 		final EntityRef consumerTypeEntityRefInstance = consumerType == null ? null : reflectionLookup.getClassAnnotation(consumerType, EntityRef.class);
 
-		final Optional<String> referencedEntityType = Stream.concat(
-				Stream.of(parameterEntityInstance, consumerTypeEntityInstance).filter(Objects::nonNull).map(Entity::name),
-				Stream.of(parameterEntityRefInstance, consumerTypeEntityRefInstance).filter(Objects::nonNull).map(EntityRef::value)
-			)
-			.findFirst();
-
-		Assert.isTrue(
-			referencedEntityType.map(it -> Objects.equals(it, entityType)).orElse(true),
-			() -> {
-				final Optional<Class<?>> problemType = Stream.concat(
-						Stream.of(parameterEntityRefInstance, parameterEntityInstance).filter(Objects::nonNull).map(it -> parameterType),
-						Stream.of(consumerTypeEntityRefInstance, consumerTypeEntityInstance).filter(Objects::nonNull).map(it -> consumerType)
-					)
-					.findFirst();
-				return new EntityClassInvalidException(
-					parameterType,
-					"Referenced parent class type `" + problemType + "` must represent same entity type, " +
-						" but the class `" + parameterType + "` is annotated with @Entity referencing `" +
-						referencedEntityType.orElse("N/A") + "` entity type!"
-				);
-			}
-		);
-
-		return referencedEntityType
-			.map(it -> {
-				if (parameterEntityInstance != null || parameterEntityRefInstance != null) {
-					return EntityRecognizedIn.PARAMETER;
-				} else if (consumerTypeEntityInstance != null || consumerTypeEntityRefInstance != null) {
-					return EntityRecognizedIn.CONSUMER;
-				} else {
-					return null;
-				}
-			});
+		final String referencedEntityType;
+		if (parameterEntityInstance != null) {
+			referencedEntityType = parameterEntityInstance.name();
+		} else if (consumerTypeEntityInstance != null) {
+			referencedEntityType = consumerTypeEntityInstance.name();
+		} else if (parameterEntityRefInstance != null) {
+			referencedEntityType = parameterEntityRefInstance.value();
+		} else if (consumerTypeEntityRefInstance != null) {
+			referencedEntityType = consumerTypeEntityRefInstance.value();
+		} else {
+			return Optional.empty();
+		}
+		final boolean parameter = parameterEntityInstance != null || parameterEntityRefInstance != null;
+		if (!referencedEntityType.equals(entityType)) {
+			final Optional<Class<?>> problemType = Optional.of(parameter ? parameterType : consumerType);
+			throw new EntityClassInvalidException(
+				parameterType,
+				"Referenced parent class type `" + problemType + "` must represent same entity type, " +
+					" but the class `" + parameterType + "` is annotated with @Entity referencing `" +
+					referencedEntityType + "` entity type!"
+			);
+		}
+		return Optional.of(parameter ? EntityRecognizedIn.PARAMETER : EntityRecognizedIn.CONSUMER);
 	}
 
 	/**

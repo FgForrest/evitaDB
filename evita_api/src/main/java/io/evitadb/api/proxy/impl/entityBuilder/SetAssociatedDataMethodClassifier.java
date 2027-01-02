@@ -45,6 +45,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Locale;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -122,6 +123,25 @@ public class SetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 	}
 
 	/**
+	 * @param items values supplied by the editor
+	 * @param type stored element type
+	 * @param converter conversion for each element
+	 * @return typed array as a single value so the builder treats an empty array as removal
+	 */
+	@Nonnull
+	private static Serializable convertItems(
+		@Nonnull Collection<?> items, @Nonnull Class<? extends Serializable> type,
+		@Nonnull Function<Serializable, Serializable> converter
+	) {
+		final Serializable[] values = (Serializable[]) Array.newInstance(type, items.size());
+		int index = 0;
+		for (final Object item : items) {
+			values[index++] = converter.apply((Serializable) item);
+		}
+		return values;
+	}
+
+	/**
 	 * Sets the value of the specified associated data using an array value.
 	 *
 	 * @param associatedDataName The name of the associated data to be set.
@@ -140,12 +160,9 @@ public class SetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		if (value == null) {
 			entityBuilder.removeAssociatedData(associatedDataName);
 		} else {
-			//noinspection unchecked,rawtypes
 			entityBuilder.setAssociatedData(
 				associatedDataName,
-				((Collection) value).stream()
-					.map(it -> valueConverter.apply((Serializable) it))
-					.toArray(cnt -> Array.newInstance(plainType, cnt))
+				convertItems((Collection<?>) value, plainType, valueConverter)
 			);
 		}
 	}
@@ -209,12 +226,9 @@ public class SetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 		if (value == null) {
 			entityBuilder.removeAssociatedData(associatedDataName, locale);
 		} else {
-			//noinspection unchecked,rawtypes
 			entityBuilder.setAssociatedData(
 				associatedDataName, locale,
-				((Collection) value).stream()
-					.map(it -> valueConverter.apply((Serializable) it))
-					.toArray(cnt -> Array.newInstance(plainType, cnt))
+				convertItems((Collection<?>) value, plainType, valueConverter)
 			);
 		}
 	}
@@ -405,9 +419,10 @@ public class SetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 			final Class arrayType = GenericsUtils.getGenericTypeFromCollection(
 				proxyClass, method.getGenericReturnType()
 			).arrayType();
-			return (value, lookup) -> Arrays.stream(
-				(Object[]) ComplexDataObjectConverter.getOriginalForm(value, arrayType, lookup)
-			).toList();
+			return (value, lookup) -> {
+				final Object[] items = (Object[]) ComplexDataObjectConverter.getOriginalForm(value, arrayType, lookup);
+				return Collections.unmodifiableList(Arrays.asList(items == value ? items.clone() : items));
+			};
 		}
 		if (!schema.isLocalized()) {
 			Assert.isTrue(
@@ -416,8 +431,6 @@ public class SetAssociatedDataMethodClassifier extends DirectMethodClassificatio
 			);
 		}
 		final Class itemType = GenericsUtils.getMethodReturnType(proxyClass, method);
-		return (value, lookup) -> Arrays.stream((Object[]) value)
-			.map(item -> EvitaDataTypes.toTargetType((Serializable) item, itemType))
-			.toList();
+		return (value, lookup) -> AttributeMutation.asList((Object[]) value, itemType);
 	}
 }

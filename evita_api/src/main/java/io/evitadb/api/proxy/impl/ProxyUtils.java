@@ -137,8 +137,12 @@ public class ProxyUtils {
 	 * @return whether the getter declares missing context
 	 */
 	public static boolean declaresMissingContext(@Nonnull Method method) {
-		return Arrays.stream(method.getExceptionTypes())
-			.anyMatch(type -> type.isAssignableFrom(ContextMissingException.class));
+		for (final Class<?> type : method.getExceptionTypes()) {
+			if (type.isAssignableFrom(ContextMissingException.class)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
