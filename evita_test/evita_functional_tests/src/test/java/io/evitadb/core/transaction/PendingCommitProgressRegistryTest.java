@@ -822,6 +822,26 @@ class PendingCommitProgressRegistryTest {
 	@DisplayName("Claim of a schema round that submits its notifications after the live view moves")
 	class SchemaPublicationClaimTest {
 
+		/** Shutdown inside the first hook must be able to settle the next record in the same round. */
+		@Test
+		void shouldExposeTheWholePublishedRangeBeforeCallingTheFirstHook() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final CommitProgressRecord second = new CommitProgressRecord();
+			final CompletableFuture<Boolean> recoveredInsideHook = new CompletableFuture<>();
+			final CommitProgressRecord first = new CommitProgressRecord((versions, failure) -> {
+				registry.failAllPendingAndLaterRegistrations("shutdown");
+				recoveredInsideHook.complete(second.isCompletedSuccessfully());
+			});
+			registry.register(5L, first, new CommitVersions(5L, 1));
+			registry.register(6L, second, new CommitVersions(6L, 1));
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			registry.claimPublication(4L, 6L, submission, SYNCHRONOUS);
+			submission.complete(null);
+			assertTrue(recoveredInsideHook.getNow(false));
+			assertTrue(first.isCompletedSuccessfully());
+			assertEquals(0, registry.size());
+		}
+
 		/** Client cancellation of visibility must leave lost executor work recoverable. */
 		@Test
 		void shouldRecoverWalAfterClientCancelsVisibility() {

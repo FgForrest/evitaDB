@@ -300,35 +300,55 @@ public final class PendingCommitProgressRegistry {
 			return;
 		}
 		submission.whenComplete((ignored, failure) -> {
+			// Publish the outcome for the entire range before the first hook can block. In particular,
+			// shutdown and the watchdog must be able to recover N+1 while N is inside a session hook.
+			final long now = this.nanoClock.getAsLong();
 			for (final PendingEntry entry : claimed) {
 				if (failure == null) {
-					// A drainer can publish the entire force before the WAL worker reaches this record.
-					// Publication proves both upstream milestones. Reserve them in order even in that case.
-					final CommitProgressRecord record = entry.record();
-					if (!record.onConflictResolved().toCompletableFuture().isDone()) {
-						record.complete(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, entry.commitVersions(), executor);
-					}
-					if (!record.onWalAppended().toCompletableFuture().isDone()) {
-						record.complete(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, entry.commitVersions(), executor);
-					}
-					record.complete(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, entry.commitVersions(), executor);
-					entry.successQueuedAtNanos().set(this.nanoClock.getAsLong());
+					entry.successQueuedAtNanos().set(now);
 					entry.claim().set(Completion.PUBLISHED_QUEUED);
-					if (entry.terminationReason().get() != null || this.terminalReason != null) {
-						record.complete(entry.commitVersions());
-					}
-					removeIfSettled(entry.commitVersions().catalogVersion(), entry);
 				} else {
-					// released before the reason is read: a terminal failure either sees the released claim and fails
-					// the record itself, or has stored its reason before it found the claim taken
 					entry.claim().set(null);
+				}
+			}
+			for (final PendingEntry entry : claimed) {
+				try {
 					final String reason = entry.terminationReason().get();
-					if (reason != null) {
+					if (failure == null) {
+						deliverPublication(entry, executor);
+					} else if (reason != null) {
+						// Release before checking the reason so a racing stop sees the release or we see its reason.
 						failTerminatedEntry(entry.commitVersions().catalogVersion(), entry, reason);
 					}
+				} catch (RuntimeException | Error ex) {
+					log.error("Cannot deliver commit progress for {}.", entry.commitVersions(), ex);
 				}
 			}
 		});
+	}
+
+	/**
+	 * Publication proves both upstream milestones even when the drainer beats the WAL worker to this record.
+	 * An executor shutting down may discard accepted work, so replay inline if shutdown already started.
+	 *
+	 * @param entry record of the published round
+	 * @param executor executor that normally delivers the milestones
+	 */
+	private void deliverPublication(@Nonnull PendingEntry entry, @Nonnull Executor executor) {
+		final CommitProgressRecord record = entry.record();
+		final CommitVersions versions = entry.commitVersions();
+		if (entry.terminationReason().get() != null || this.terminalReason != null) {
+			record.complete(versions);
+		} else {
+			if (!record.onConflictResolved().toCompletableFuture().isDone()) {
+				record.complete(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, versions, executor);
+			}
+			if (!record.onWalAppended().toCompletableFuture().isDone()) {
+				record.complete(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, versions, executor);
+			}
+			record.complete(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, versions, executor);
+		}
+		removeIfSettled(versions.catalogVersion(), entry);
 	}
 
 	/**

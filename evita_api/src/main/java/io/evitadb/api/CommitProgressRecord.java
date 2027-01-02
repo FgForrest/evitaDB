@@ -433,7 +433,8 @@ public class CommitProgressRecord implements CommitProgress {
 	 * running before stage N+1's `complete()` call begins, even if stage N was still pending when stage
 	 * N+1 was requested. See {@link #completionSequencer} for why this is necessary.
 	 *
-	 * **Fallback**: If the executor rejects a queued task, that stage is completed immediately instead.
+	 * A termination hook must return without waiting for its own stage or a later one. Their delivery
+	 * depends on that return. A failed executor dispatch completes the stage inline and releases the next slot.
 	 *
 	 * **Use Cases**
 	 *
