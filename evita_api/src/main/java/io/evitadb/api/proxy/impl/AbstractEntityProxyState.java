@@ -1202,20 +1202,18 @@ abstract class AbstractEntityProxyState implements
 		 * Applies separate edits to the shared builder in the order the editors were opened.
 		 */
 		void mergeSeparateReferenceEditors() {
-			final Optional<SealedEntityReferenceProxy> shared =
-				getSealedEntityReferenceProxies(Propagation.SHALLOW).findFirst();
-			separateReferenceProxies()
-				.flatMap(proxy -> proxy.getReferenceBuilderIfPresent().stream())
-				.filter(ReferenceBuilder::hasChanges)
-				.forEach(source -> {
-					// a separate editor is opened from a contract that the entity has handed out
-					final SealedEntityReferenceProxy target = shared.orElseThrow(
-						() -> new GenericEvitaInternalError(
+			final SealedEntityReferenceProxy shared = sharedReferenceProxy();
+			forEachSeparateReference(proxy -> {
+				final ReferenceBuilder source = proxy.getReferenceBuilderIfPresent().orElse(null);
+				if (source != null && source.hasChanges()) {
+					if (shared == null) {
+						throw new GenericEvitaInternalError(
 							"Reference `" + source.getReferenceKey() + "` is edited, but its entity does not know it!"
-						)
-					);
-					SealedEntityReferenceProxyState.applyReferenceChanges(source, target.getReferenceBuilder());
-				});
+						);
+					}
+					SealedEntityReferenceProxyState.applyReferenceChanges(source, shared.getReferenceBuilder());
+				}
+			});
 		}
 
 		/**
@@ -1235,11 +1233,13 @@ abstract class AbstractEntityProxyState implements
 				return;
 			}
 			final boolean changed = shared.builder != null && shared.builder.hasChanges();
-			getSealedEntityReferenceProxies(Propagation.SHALLOW)
-				.map(ProxyWithUpsertCallback::referenceProxyState)
-				.forEach(state -> state.notifyBuilderUpserted(entityReference, outcome, false));
+			final SealedEntityReferenceProxy representative = sharedReferenceProxy();
+			if (representative != null) {
+				referenceProxyState(representative).notifyBuilderUpserted(entityReference, outcome, false);
+			}
 			if (propagation == Propagation.DEEP) {
-				separateReferenceProxies().map(proxy -> referenceProxyState(proxy).editingState()).forEach(separate -> {
+				forEachSeparateReference(proxy -> {
+					final ReferenceEditingState separate = referenceProxyState(proxy).editingState();
 					if (changed || separate.builder != null && separate.builder.hasChanges()) {
 						separate.writeOutcome = outcome;
 					}
@@ -1338,19 +1338,42 @@ abstract class AbstractEntityProxyState implements
 		 * @param key the key of the persisted reference
 		 */
 		void rekeySeparateReferenceEditors(@Nonnull ReferenceKey key) {
-			separateReferenceProxies().map(ProxyWithUpsertCallback::referenceProxyState)
-				.forEach(state -> state.rekeyReference(key));
+			forEachSeparateReference(proxy -> referenceProxyState(proxy).rekeyReference(key));
 		}
 
 		/**
-		 * Returns the reference proxies that edit the reference independently.
-		 *
-		 * @return the separate proxies
+		 * @return the first proxy sharing the owner's editing state, or null if none exists
 		 */
-		@Nonnull
-		private Stream<SealedEntityReferenceProxy> separateReferenceProxies() {
-			return referenceProxies()
-				.filter(proxy -> referenceProxyState(proxy).editingState() != this.referenceEditingState);
+		@Nullable
+		SealedEntityReferenceProxy sharedReferenceProxy() {
+			for (final Object candidate : this.proxies) {
+				if (candidate instanceof SealedEntityReferenceProxy proxy &&
+					referenceProxyState(proxy).editingState() == this.referenceEditingState) {
+					return proxy;
+				}
+			}
+			return null;
+		}
+
+		/** Checks every editor before any of the reference changes are merged. */
+		void checkReferenceEditorsForUpsert() {
+			for (final Object candidate : this.proxies) {
+				if (candidate instanceof SealedEntityReferenceProxy proxy) {
+					proxy.getReferenceBuilderForUpsert();
+				}
+			}
+		}
+
+		/**
+		 * @param action operation on independently opened editors in opening order
+		 */
+		private void forEachSeparateReference(@Nonnull Consumer<SealedEntityReferenceProxy> action) {
+			for (final Object candidate : this.proxies) {
+				if (candidate instanceof SealedEntityReferenceProxy proxy &&
+					referenceProxyState(proxy).editingState() != this.referenceEditingState) {
+					action.accept(proxy);
+				}
+			}
 		}
 
 		/**

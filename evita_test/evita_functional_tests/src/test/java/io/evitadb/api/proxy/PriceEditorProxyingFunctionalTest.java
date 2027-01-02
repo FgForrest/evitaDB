@@ -268,6 +268,24 @@ class PriceEditorProxyingFunctionalTest {
 			);
 		}
 
+		/** @param evita database with the product schema */
+		@Test
+		@UseDataSet(PRICE_EDITOR_DATA_SET)
+		@DisplayName("Should return only matching price IDs and keep the result independent of later edits")
+		void shouldSnapshotRemovedPriceIds(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final ProductEditor editor = session.createNewEntity(ProductEditor.class, 22);
+				editor.setPrice(price(1, BASIC, EUR, "10"));
+				editor.setPrice(price(2, VIP, CZK, "20"));
+				final List<Long> removed = editor.removePricesAndReturnIds(EUR);
+				assertEquals(List.of(1L), removed);
+				assertTrue(editor.removePricesAndReturnIds(EUR).isEmpty());
+				assertArrayEquals(new int[]{2}, editor.removeAllPricesAndReturnTheirIds());
+				assertEquals(List.of(1L), removed);
+				assertThrows(UnsupportedOperationException.class, removed::clear);
+			});
+		}
+
 		@Test
 		@UseDataSet(PRICE_EDITOR_DATA_SET)
 		@DisplayName("should remove prices in the passed currency")
@@ -636,6 +654,15 @@ class PriceEditorProxyingFunctionalTest {
 		@Price
 		@RemoveWhenExists
 		void removePricesByCurrency(@Nonnull Currency currency);
+
+		/**
+		 * @param currency currency to remove
+		 * @return the IDs of the removed prices
+		 */
+		@Price
+		@RemoveWhenExists
+		@Nonnull
+		List<Long> removePricesAndReturnIds(@Nonnull Currency currency);
 
 		/**
 		 * Removes the price with the same business key and returns true when there was any.

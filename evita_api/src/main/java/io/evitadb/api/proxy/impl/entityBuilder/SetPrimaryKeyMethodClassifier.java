@@ -78,12 +78,16 @@ public class SetPrimaryKeyMethodClassifier extends DirectMethodClassification<Ob
 			final ReflectionLookup lookup = state.getReflectionLookup();
 			final boolean explicitKey = lookup.getAnnotationInstance(method, PrimaryKey.class) != null ||
 				lookup.getAnnotationInstance(method, PrimaryKeyRef.class) != null;
-			if (!explicitKey && (
-				OTHER_MAPPINGS.stream().anyMatch(mapping -> lookup.getAnnotationInstance(method, mapping) != null) ||
-					(lookup.getAnnotationInstanceForProperty(method, PrimaryKey.class) == null &&
-						lookup.getAnnotationInstanceForProperty(method, PrimaryKeyRef.class) == null)
-			)) {
-				return null;
+			if (!explicitKey) {
+				for (final Class<? extends Annotation> mapping : OTHER_MAPPINGS) {
+					if (lookup.getAnnotationInstance(method, mapping) != null) {
+						return null;
+					}
+				}
+				if (lookup.getAnnotationInstanceForProperty(method, PrimaryKey.class) == null &&
+					lookup.getAnnotationInstanceForProperty(method, PrimaryKeyRef.class) == null) {
+					return null;
+				}
 			}
 			return (proxy, invokedMethod, args, currentState, invokeSuper) -> {
 				currentState.setPrimaryKey(requirePrimaryKey((Number) args[0]));

@@ -77,10 +77,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
-import java.util.stream.Stream;
 
 import static io.evitadb.api.proxy.impl.reference.ReferenceAttributePredicate.combinePredicates;
 import static io.evitadb.api.proxy.impl.entityBuilder.EntityBuilderAdvice.editorMutation;
@@ -102,6 +100,24 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 	public static final SetReferenceMethodClassifier INSTANCE = new SetReferenceMethodClassifier();
 
 	/**
+	 * @param lookup annotation lookup for the contract
+	 * @param type potential entity or reference type
+	 * @return annotated entity name, or null when the type is absent or unannotated
+	 */
+	@Nullable
+	private static String entityName(@Nonnull ReflectionLookup lookup, @Nullable Class<?> type) {
+		if (type == null) {
+			return null;
+		}
+		final Entity entity = lookup.getClassAnnotation(type, Entity.class);
+		if (entity != null) {
+			return entity.name();
+		}
+		final EntityRef ref = lookup.getClassAnnotation(type, EntityRef.class);
+		return ref == null ? null : ref.value();
+	}
+
+	/**
 	 * Asserts that the entity annotation on the referenced class is consistent with the entity type of the parent.
 	 *
 	 * @param reflectionLookup the reflection lookup
@@ -117,54 +133,37 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		@Nullable ResolvedParameter parameterType,
 		@Nullable Class<?> consumerType
 	) {
-		final Optional<Entity> parameterEntityInstance = parameterType == null ? empty() : ofNullable(
-			reflectionLookup.getClassAnnotation(parameterType.resolvedType(), Entity.class));
-		final Optional<EntityRef> parameterEntityRefInstance = parameterType == null ? empty() : ofNullable(
-			reflectionLookup.getClassAnnotation(parameterType.resolvedType(), EntityRef.class));
-		final Optional<Entity> consumerTypeEntityInstance = consumerType == null ? empty() : ofNullable(
-			reflectionLookup.getClassAnnotation(consumerType, Entity.class));
-		final Optional<EntityRef> consumerTypeEntityRefInstance = consumerType == null ? empty() : ofNullable(
-			reflectionLookup.getClassAnnotation(consumerType, EntityRef.class));
-		final Optional<Entity> returnTypeEntityInstance = returnType == null ? empty() : ofNullable(
-			reflectionLookup.getClassAnnotation(returnType, Entity.class));
-		final Optional<EntityRef> returnTypeEntityRefInstance = returnType == null ? empty() : ofNullable(
-			reflectionLookup.getClassAnnotation(returnType, EntityRef.class));
-
-		final Optional<String> referencedEntityType = Stream.of(
-			                                                    parameterEntityInstance.map(Entity::name),
-			                                                    parameterEntityRefInstance.map(EntityRef::value),
-			                                                    consumerTypeEntityInstance.map(Entity::name),
-			                                                    consumerTypeEntityRefInstance.map(EntityRef::value),
-			                                                    returnTypeEntityInstance.map(Entity::name),
-			                                                    returnTypeEntityRefInstance.map(EntityRef::value)
-		                                                    )
-		                                                    .filter(Optional::isPresent)
-		                                                    .map(Optional::get)
-		                                                    .findFirst();
-
+		final String parameterEntity = parameterType == null ? null :
+			entityName(reflectionLookup, parameterType.resolvedType());
+		final String consumerEntity = parameterEntity == null ? entityName(reflectionLookup, consumerType) : null;
+		final String referencedEntityType;
 		final EntityRecognizedIn recognizedIn;
 		final ResolvedParameter entityContract;
-		if (parameterEntityInstance.isPresent() || parameterEntityRefInstance.isPresent()) {
+		if (parameterEntity != null) {
+			referencedEntityType = parameterEntity;
 			entityContract = parameterType;
 			recognizedIn = EntityRecognizedIn.PARAMETER;
-		} else if (consumerTypeEntityInstance.isPresent() || consumerTypeEntityRefInstance.isPresent()) {
+		} else if (consumerEntity != null) {
+			referencedEntityType = consumerEntity;
 			entityContract = new ResolvedParameter(consumerType, consumerType);
 			recognizedIn = EntityRecognizedIn.CONSUMER;
-		} else if (returnTypeEntityInstance.isPresent() || returnTypeEntityRefInstance.isPresent()) {
+		} else {
+			referencedEntityType = entityName(reflectionLookup, returnType);
+			if (referencedEntityType == null) {
+				return empty();
+			}
 			entityContract = new ResolvedParameter(returnType, returnType);
 			recognizedIn = EntityRecognizedIn.RETURN_TYPE;
-		} else {
-			return empty();
 		}
 
 		final String expectedReferencedEntityType = referenceSchema.getReferencedEntityType();
-		if (referencedEntityType.map(it -> it.equals(expectedReferencedEntityType)).orElse(false)) {
+		if (referencedEntityType.equals(expectedReferencedEntityType)) {
 			return of(
 				new RecognizedContext(
 					recognizedIn, entityContract, expectedReferencedEntityType, false
 				)
 			);
-		} else if (referencedEntityType.map(it -> it.equals(referenceSchema.getReferencedGroupType())).orElse(false)) {
+		} else if (referencedEntityType.equals(referenceSchema.getReferencedGroupType())) {
 			return of(
 				new RecognizedContext(
 					recognizedIn, entityContract, expectedReferencedEntityType, true
@@ -180,7 +179,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					(consumerType != null || parameterType != null ? "neither the parameter type `" + ofNullable(
 						(Class) consumerType).orElse(parameterType.resolvedType()).getName() + "` nor " : "") +
 					"the return type `" + returnType.getName() + "` is annotated with @Entity referencing `" +
-					referencedEntityType.orElse("N/A") + "` entity type!"
+					referencedEntityType + "` entity type!"
 			);
 		} else {
 			//noinspection rawtypes
@@ -192,7 +191,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					(consumerType != null || parameterType != null ? "neither the parameter type `" + ofNullable(
 						(Class) consumerType).orElse(parameterType.resolvedType()).getName() + "` nor " : "") +
 					"the return type `" + returnType.getName() + "` is annotated with @Entity referencing `" +
-					referencedEntityType.orElse("N/A") + "` entity type!"
+					referencedEntityType + "` entity type!"
 			);
 		}
 	}
@@ -689,10 +688,14 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 					throw new ReferenceAllowsDuplicatesException(referenceName, theState.getEntitySchema(), Operation.WRITE);
 				} else {
 					final int requestedPrimaryKey = requireReferencedId(args, referencedIdIndex, referenceName);
-					referencedEntity = references.stream()
-						.filter(it -> it.getReferencedPrimaryKey() == requestedPrimaryKey)
-						.findFirst()
-						.flatMap(ReferenceContract::getReferencedEntity);
+					ReferenceContract match = null;
+					for (final ReferenceContract reference : references) {
+						if (reference.getReferencedPrimaryKey() == requestedPrimaryKey) {
+							match = reference;
+							break;
+						}
+					}
+					referencedEntity = match == null ? empty() : match.getReferencedEntity();
 				}
 			}
 			final Object referenceProxy = theState.getOrCreateReferencedEntityProxy(
@@ -940,9 +943,12 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 		for (int key : keys) {
 			targets.add(key);
 		}
-		final List<ReferenceContract> references = entityBuilder.getReferences(referenceName).stream()
-			.filter(reference -> targets.contains(reference.getReferencedPrimaryKey()))
-			.toList();
+		final List<ReferenceContract> references = new ArrayList<>(keys.length);
+		for (final ReferenceContract reference : entityBuilder.getReferences(referenceName)) {
+			if (targets.contains(reference.getReferencedPrimaryKey())) {
+				references.add(reference);
+			}
+		}
 		return new ReferenceRemoval(references, targets::contains);
 	}
 
@@ -1045,17 +1051,18 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 						null;
 					final Predicate<Object> composedPredicate = combinePredicates(predicate, constantPredicate, args);
 					final List<Serializable> removedKeys = new ArrayList<>(8);
-					references
-						.stream()
-						.filter(ref -> applyPredicateOnReadOnlyProxy(theState, referenceSchema, predicateType, ref, composedPredicate))
-						.forEach(it -> {
+					for (final ReferenceContract it : references) {
+						if (applyPredicateOnReadOnlyProxy(
+							theState, referenceSchema, predicateType, it, composedPredicate
+						)) {
 							final ReferenceKey referenceKey = it.getReferenceKey();
 							removeReference(theState, referenceKey);
 							removedKeys.add(
 								keyType == Integer.class ? referenceKey.primaryKey() :
 									EvitaDataTypes.toTargetType(referenceKey.primaryKey(), keyType)
 							);
-						});
+						}
+					}
 					return removalResult(removedKeys, resultType, returnType);
 				};
 			} else {
@@ -1081,13 +1088,14 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				final Predicate<Object> predicate = predicateIndex >= 0 ? (Predicate<Object>) Objects.requireNonNull(
 					args[predicateIndex]) : null;
 				final Predicate<Object> composedPredicate = combinePredicates(predicate, constantPredicate, args);
-				references
-					.stream()
-					.filter(ref -> applyPredicateOnReadOnlyProxy(theState, referenceSchema, predicateType, ref, composedPredicate))
-					.forEach(it -> {
+				for (final ReferenceContract it : references) {
+					if (applyPredicateOnReadOnlyProxy(
+						theState, referenceSchema, predicateType, it, composedPredicate
+					)) {
 						final ReferenceKey referenceKey = it.getReferenceKey();
 						removeReference(theState, referenceKey);
-					});
+					}
+				}
 				return null;
 			};
 		} else if (boolean.class.equals(returnType) || Boolean.class.equals(returnType)) {
@@ -1100,16 +1108,17 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				final Predicate<Object> predicate = predicateIndex >= 0 ? (Predicate<Object>) Objects.requireNonNull(
 					args[predicateIndex]) : null;
 				final Predicate<Object> composedPredicate = combinePredicates(predicate, constantPredicate, args);
-				final AtomicBoolean removedAny = new AtomicBoolean(false);
-				references
-					.stream()
-					.filter(ref -> applyPredicateOnReadOnlyProxy(theState, referenceSchema, predicateType, ref, composedPredicate))
-					.forEach(it -> {
+				boolean removedAny = false;
+				for (final ReferenceContract it : references) {
+					if (applyPredicateOnReadOnlyProxy(
+						theState, referenceSchema, predicateType, it, composedPredicate
+					)) {
 						final ReferenceKey referenceKey = it.getReferenceKey();
 						removeReference(theState, referenceKey);
-						removedAny.set(true);
-					});
-				return removedAny.get();
+						removedAny = true;
+					}
+				}
+				return removedAny;
 			};
 		} else {
 			if (returnType.equals(proxyState.getProxyClass())) {
@@ -1240,25 +1249,26 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				//noinspection unchecked
 				final Predicate<Object> predicate = predicateIndex >= 0 ? (Predicate<Object>) Objects.requireNonNull(args[predicateIndex]) : null;
 				final Predicate<Object> composedPredicate = combinePredicates(predicate, constantPredicate, args);
-				final List<ReferenceContract> referencesToRemove = references
-					.stream()
-					.filter(
-						ref -> applyPredicateOnReadOnlyProxy(
-							theState, referenceSchema, predicateType, ref, composedPredicate
-						)
-					)
-					.toList();
-				if (referencesToRemove.size() > 1) {
-					throw new EvitaInvalidUsageException(
-						"Cannot remove reference `" + referenceName +
-							"` from entity `" + theState.getEntitySchema().getName() + "` " +
-							"because there is more than single reference!"
-					);
-				} else if (referencesToRemove.isEmpty()) {
+				ReferenceContract match = null;
+				for (final ReferenceContract candidate : references) {
+					if (applyPredicateOnReadOnlyProxy(
+						theState, referenceSchema, predicateType, candidate, composedPredicate
+					)) {
+						if (match != null) {
+							throw new EvitaInvalidUsageException(
+								"Cannot remove reference `" + referenceName +
+									"` from entity `" + theState.getEntitySchema().getName() + "` " +
+									"because there is more than single reference!"
+							);
+						}
+						match = candidate;
+					}
+				}
+				if (match == null) {
 					removal.discardDrafts(theState, referenceName, unconditional);
 					return null;
 				} else {
-					final ReferenceContract reference = referencesToRemove.get(0);
+					final ReferenceContract reference = match;
 					final Object body = entityRecognizedInReturnType ?
 						getTargetBodyForRemoval(theState, reference, returnType) : null;
 					removal.discardDrafts(theState, referenceName, unconditional);
