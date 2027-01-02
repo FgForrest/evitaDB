@@ -235,7 +235,7 @@
 			<dependency>
 				<groupId>net.openhft</groupId>
 				<artifactId>zero-allocation-hashing</artifactId>
-				<version>2026.0</version>
+				<version>2026.1</version>
 			</dependency>
 			<dependency>
 				<groupId>one.edee.oss</groupId>
@@ -934,7 +934,7 @@
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-source-plugin</artifactId>
-				<version>3.4.0</version>
+				<version>3.5.0</version>
 				<configuration>
 					<forceCreation>true</forceCreation>
 					<encoding>UTF-8</encoding>
