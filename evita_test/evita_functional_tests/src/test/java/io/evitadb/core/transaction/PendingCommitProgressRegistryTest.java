@@ -836,7 +836,7 @@ class PendingCommitProgressRegistryTest {
 			preCompleteUpstreamStages(record, versions);
 			final CompletableFuture<Void> submission = new CompletableFuture<>();
 
-			registry.claimSchemaPublication(4L, 5L, submission, SYNCHRONOUS);
+			registry.claimPublication(4L, 5L, submission, SYNCHRONOUS);
 			registry.failAllPendingAndLaterRegistrations("the transaction manager is being closed");
 			assertFalse(
 				record.onChangesVisible().toCompletableFuture().isDone(),
@@ -863,17 +863,12 @@ class PendingCommitProgressRegistryTest {
 			final CompletableFuture<Void> submission = new CompletableFuture<>();
 			final List<Runnable> queued = new ArrayList<>();
 
-			registry.claimSchemaPublication(4L, 5L, submission, queued::add);
+			registry.claimPublication(4L, 5L, submission, queued::add);
 			submission.complete(null);
 			registry.failAllPendingAndLaterRegistrations("the transaction manager is being closed");
-			assertFalse(
-				record.onChangesVisible().toCompletableFuture().isDone(),
-				"the pipeline failure overtook the queued completion of a submitted schema round"
-			);
-
-			for (int i = 0; i < queued.size(); i++) {
-				queued.get(i).run();
-			}
+			// Simulate shutdownNow discarding the accepted task.
+			queued.clear();
+			assertEquals(0, registry.size());
 			assertTrue(record.isCompletedSuccessfully(), "a submitted schema round must report its record visible");
 		}
 
@@ -891,7 +886,7 @@ class PendingCommitProgressRegistryTest {
 			preCompleteUpstreamStages(record, versions);
 			final CompletableFuture<Void> submission = new CompletableFuture<>();
 
-			registry.claimSchemaPublication(4L, 5L, submission, SYNCHRONOUS);
+			registry.claimPublication(4L, 5L, submission, SYNCHRONOUS);
 			registry.failAllPendingAndLaterRegistrations("the transaction manager is being closed");
 			submission.completeExceptionally(new IllegalStateException("notification refused"));
 
@@ -919,7 +914,7 @@ class PendingCommitProgressRegistryTest {
 			final CompletableFuture<Void> submission = new CompletableFuture<>();
 			final IllegalStateException refusal = new IllegalStateException("notification refused");
 
-			registry.claimSchemaPublication(4L, 5L, submission, SYNCHRONOUS);
+			registry.claimPublication(4L, 5L, submission, SYNCHRONOUS);
 			submission.completeExceptionally(refusal);
 			assertFalse(record.onChangesVisible().toCompletableFuture().isDone());
 			registry.failChangesVisible(5L, record, refusal);

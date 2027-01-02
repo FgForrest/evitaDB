@@ -32,7 +32,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import javax.annotation.Nonnull;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -73,6 +75,9 @@ class CommitProgressMilestoneOrderTest {
 		record.setTerminationStage(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE);
 		final CommitVersions versions = new CommitVersions(2L, 1);
 		record.complete(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, versions, Runnable::run);
+		final List<String> delivered = new CopyOnWriteArrayList<>();
+		record.onWalAppended().thenRun(() -> delivered.add("wal"));
+		record.onChangesVisible().thenRun(() -> delivered.add("visible"));
 		final CompletableFuture<Void> wal = CompletableFuture.runAsync(
 			() -> record.complete(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, versions, Runnable::run)
 		);
@@ -84,6 +89,7 @@ class CommitProgressMilestoneOrderTest {
 			resume.countDown();
 		}
 		wal.get(WAIT_SECONDS, TimeUnit.SECONDS);
+		assertEquals(List.of("wal", "visible"), delivered);
 		assertEquals(versions, record.onWalAppended().toCompletableFuture().get(WAIT_SECONDS, TimeUnit.SECONDS));
 		assertEquals(versions, record.onChangesVisible().toCompletableFuture().get(WAIT_SECONDS, TimeUnit.SECONDS));
 	}

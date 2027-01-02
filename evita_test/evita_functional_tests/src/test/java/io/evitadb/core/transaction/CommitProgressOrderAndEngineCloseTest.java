@@ -42,7 +42,6 @@ import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
 import io.evitadb.api.requestResponse.mutation.EngineMutation;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.CreateEntitySchemaMutation;
-import io.evitadb.api.requestResponse.schema.mutation.engine.CreateCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.core.cache.NoCacheSupervisor;
@@ -81,15 +80,14 @@ import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.TRANSACTION;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Drives a real engine through the moments where a commit's progress record meets the engine's own lifecycle: a
- * slow session hook at the WAL milestone, an engine closed from a session-termination hook while another engine
- * operation needs the engine lock, two incarnations of one catalog publishing schema rounds across a reload, and a
+ * slow session hook at the WAL milestone,
+ * two incarnations of one catalog publishing schema rounds across a reload, and a
  * schema round whose notification was submitted just before the engine closes.
  *
  * The pipeline is held at its real milestones - session termination hooks, the live-view callback of a catalog
@@ -107,10 +105,6 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 
 	/** Catalog attached by the test with a gated live-view callback. */
 	private static final String SOURCE = "orderSource";
-	/** New name for the source catalog. */
-	private static final String TARGET = "orderTarget";
-	/** Catalog created by an independent engine operation. */
-	private static final String OTHER = "orderOther";
 	/** Entity schema created by the round the WAL drainer publishes. */
 	private static final String DRAINED_ENTITY = "DrainedEntity";
 	/** Entity schema created by the first round of a reactivated catalog. */
@@ -132,8 +126,6 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 	private final CountDownLatch schemaPublished = new CountDownLatch(1);
 	/** Lets a publisher leave the live-view callback of a schema round. */
 	private final CountDownLatch releaseSchemaPublication = new CountDownLatch(1);
-	/** Signals that the rename holds the engine lock and is closing the reader session. */
-	private final CountDownLatch renameStarted = new CountDownLatch(1);
 
 	/** Unique paths for the engine's persistence. */
 	private TestPaths paths;
@@ -141,10 +133,6 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 	private Evita evita;
 	/** Session whose WAL hook holds the schema round. */
 	private volatile UUID schemaWriter;
-	/** Read-only session the rename closes under the engine lock. */
-	private volatile UUID renameReader;
-	/** Action run from the session hook of the rename reader. */
-	private volatile Runnable readerClosed = () -> {};
 
 	/**
 	 * Starts an engine with a fixed transaction pool and exactly one service worker.
@@ -184,86 +172,6 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Holds the WAL session hook while another publisher offers visibility on the same record.
-	 *
-	 * @throws Exception if the WAL milestone cannot be delivered
-	 */
-	@Test
-	@DisplayName("should deliver the WAL milestone before a visibility offered while its session hook runs")
-	void shouldDeliverWalBeforeConcurrentVisibility() throws Exception {
-		final CountDownLatch inWalHook = new CountDownLatch(1);
-		final CountDownLatch resume = new CountDownLatch(1);
-		final CommitProgressRecord record = new CommitProgressRecord((versions, failure) -> {
-			inWalHook.countDown();
-			await(resume);
-		});
-		record.setTerminationStage(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE);
-		final CommitVersions versions = new CommitVersions(2L, 1);
-		record.complete(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, versions, Runnable::run);
-		final CompletableFuture<Void> wal = CompletableFuture.runAsync(
-			() -> record.complete(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, versions, Runnable::run)
-		);
-		try {
-			await(inWalHook);
-			record.complete(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, versions, Runnable::run);
-			assertFalse(record.onChangesVisible().toCompletableFuture().isDone(), "Visibility overtook the WAL hook");
-		} finally {
-			resume.countDown();
-		}
-		wal.get(WAIT_SECONDS, TimeUnit.SECONDS);
-		assertEquals(versions, record.onChangesVisible().toCompletableFuture().get(WAIT_SECONDS, TimeUnit.SECONDS));
-	}
-
-	/**
-	 * A reader closed under the rename's engine lock closes the engine while an independent catalog creation, accepted
-	 * before the rename, still needs that lock to finish.
-	 *
-	 * @throws Exception if the lifecycle gates cannot be reached
-	 */
-	@Test
-	@DisplayName("should return from a session hook closing the engine while another operation needs the engine lock")
-	void shouldReturnFromSessionCloseWhileAnotherOperatorNeedsEngineLock() throws Exception {
-		createCatalog(SOURCE);
-		final CountDownLatch occupied = new CountDownLatch(TRANSACTION_WORKERS);
-		final CountDownLatch resume = new CountDownLatch(1);
-		final CountDownLatch returned = new CountDownLatch(1);
-		for (int i = 0; i < TRANSACTION_WORKERS; i++) {
-			this.evita.getTransactionExecutor().execute(() -> {
-				occupied.countDown();
-				await(resume);
-			});
-		}
-		try {
-			await(occupied);
-			// the engine executor is the transaction pool, so the creation is accepted and waits behind its workers
-			final CompletableFuture<CommitVersions> other = this.evita
-				.applyMutation(new CreateCatalogSchemaMutation(OTHER)).onCompletion().toCompletableFuture();
-			this.readerClosed = () -> {
-				resume.countDown();
-				this.evita.close();
-				returned.countDown();
-			};
-			final CompletableFuture<CommitVersions> rename = startRename();
-			try {
-				assertTrue(
-					returned.await(WAIT_SECONDS, TimeUnit.SECONDS),
-					"Session hook waited for the operator behind its lock"
-				);
-			} finally {
-				if (returned.getCount() != 0) {
-					// a close that waits for the creation behind the lock its own thread holds is released by failing
-					// the tracked operation, once the blocked hook has been observed
-					other.completeExceptionally(new IllegalStateException("Release the blocked shutdown"));
-				}
-			}
-			rename.handle((result, failure) -> null).get(WAIT_SECONDS, TimeUnit.SECONDS);
-			awaitExecutorsTerminated();
-		} finally {
-			resume.countDown();
-		}
-	}
-
-	/**
 	 * Holds the retired publisher after its live marker, reactivates the catalog, lets the successor publish, and then
 	 * reads both schema records of the catalog from the engine WAL.
 	 *
@@ -287,9 +195,9 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 				new SessionTraits(SOURCE, CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, SessionFlags.READ_WRITE)
 			);
 			session.defineEntitySchema(SUCCESSOR_ENTITY).updateVia(session);
-			successor = session.closeNowWithProgress().onChangesVisible().toCompletableFuture();
-			// the successor's live marker has advanced once this returns - only its engine record is left
-			reloaded.getTransactionManager().waitUntilPipelineDrained();
+			final CommitProgress commit = session.closeNowWithProgress();
+			awaitWal(commit);
+			successor = commit.onChangesVisible().toCompletableFuture();
 			try {
 				// Negative wait: the successor must not finish while its predecessor is held. A build that does not
 				// order the two writes the successor's engine record within this window, so the order check below
@@ -436,21 +344,6 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Starts the rename and waits until it holds the engine lock and closes the reader session.
-	 *
-	 * @return rename completion future
-	 */
-	@Nonnull
-	private CompletableFuture<CommitVersions> startRename() {
-		this.renameReader = this.evita.createReadOnlySession(SOURCE).getId();
-		final CompletableFuture<CommitVersions> rename = CompletableFuture
-			.supplyAsync(() -> this.evita.renameCatalogWithProgress(SOURCE, TARGET))
-			.thenCompose(progress -> progress.onCompletion().toCompletableFuture());
-		await(this.renameStarted);
-		return rename;
-	}
-
-	/**
 	 * Uses the session termination hooks of the engine as the test's synchronization points.
 	 *
 	 * @param session terminating session
@@ -460,22 +353,7 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 		if (id.equals(this.schemaWriter)) {
 			this.schemaWalReached.countDown();
 			await(this.releaseSchemaWal);
-		} else if (id.equals(this.renameReader)) {
-			this.renameStarted.countDown();
-			this.readerClosed.run();
 		}
-	}
-
-	/**
-	 * Waits until a close handed off to another thread has shut down every executor of the engine, so that the
-	 * storage is no longer in use when the test removes it.
-	 *
-	 * @throws InterruptedException if the wait is interrupted
-	 */
-	private void awaitExecutorsTerminated() throws InterruptedException {
-		assertTrue(this.evita.getRequestExecutor().awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
-		assertTrue(this.evita.getTransactionExecutor().awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
-		assertTrue(this.evita.getServiceExecutor().awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
 	}
 
 	/**

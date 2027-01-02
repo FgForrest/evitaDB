@@ -157,6 +157,8 @@ public class EngineTransactionManager implements Closeable {
 	 * Lock that is used to synchronize access to the engine state.
 	 */
 	private final ReentrantLock engineStateLock = new ReentrantLock();
+	/** Protected by the engine state lock. */
+	private boolean closing;
 	/**
 	 * Handed to the preconditioned {@link #applyMutation} overload by the plain one, so that the ordinary path
 	 * that constrains nothing allocates no array per mutation.
@@ -452,6 +454,9 @@ public class EngineTransactionManager implements Closeable {
 				// reads as if operators ran unlocked, which is the opposite of the truth.
 				this.engineStateLock.lock();
 				try {
+					if (this.closing) {
+						throw new InstanceTerminatedException("instance");
+					}
 					// verify that we can perform the mutation
 					verifyEngineMutationIsNotInConflictWithOthers(engineMutation, conflictKeys);
 					// verify that we can perform the mutation
@@ -642,23 +647,31 @@ public class EngineTransactionManager implements Closeable {
 	 * failure escape the wait is precisely what leaves the engine's folder lock held for the life of the process.
 	 */
 	public void close() {
-		// wait for all engine level tasks to complete - for their COMPLETION, not for their success. A mutation still
-		// in flight when the engine goes down fails by construction (`Evita#closeCatalogs` clears the engine state
-		// before this runs, so the state update below it has nothing to build on), and propagating that failure here
-		// would skip the release below and leave the engine's folder lock held - which the next start reports as
-		// `FolderAlreadyUsedException` against a process that has already exited
-		CompletableFuture.allOf(
-			this.currentCatalogMutations.values()
-				.stream()
-				.map(it -> it.onCompletion().toCompletableFuture().exceptionally(ex -> null))
-				.toArray(CompletableFuture[]::new)
-		).join();
+		stopAcceptingMutationsAndDrain();
 		// close the engine executor
 		IOUtils.closeQuietly(
 			this.progressRegistry::close,
 			this.changeObserver::close,
 			this.enginePersistenceService::close
 		);
+	}
+
+	/**
+	 * Stops admission under the same lock as mutation registration. Waits outside the lock because the
+	 * asynchronous half needs it to install the final engine state. A failed operation is settled too.
+	 */
+	public void stopAcceptingMutationsAndDrain() {
+		this.engineStateLock.lock();
+		try {
+			this.closing = true;
+		} finally {
+			this.engineStateLock.unlock();
+		}
+		CompletableFuture.allOf(
+			this.currentCatalogMutations.values().stream()
+				.map(it -> it.onCompletion().toCompletableFuture().exceptionally(ex -> null))
+				.toArray(CompletableFuture[]::new)
+		).join();
 	}
 
 	/**
