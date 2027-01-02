@@ -30,8 +30,13 @@ import com.linecorp.armeria.common.websocket.WebSocketFrame;
 import com.linecorp.armeria.common.websocket.WebSocketWriter;
 import com.linecorp.armeria.internal.shaded.guava.base.Splitter;
 import com.linecorp.armeria.server.ServiceRequestContext;
+import io.evitadb.externalApi.exception.ExternalApiInvalidUsageException;
 
 import javax.annotation.Nonnull;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Handler of incoming routable {@link WebSocket}s.
@@ -47,8 +52,28 @@ import javax.annotation.Nonnull;
  */
 public interface WebSocketHandler {
 
+	/** Caps the number of unconsumed events buffered per operation, with room for a burst of live host events. */
+	int SUBSCRIPTION_WINDOW = 256;
+
+	/** Legacy constant retained for compatibility. A client must offer the exact subprotocol even if it sends '*'. */
 	String SUB_PROTOCOL_WILDCARD = "*";
 	Splitter SUBPROTOCOL_SPLITTER = Splitter.on(',').trimResults().omitEmptyStrings();
+
+	/**
+	 * Creates a private-use close status, fitting the reason alongside the two-byte code in the 125-byte frame.
+	 *
+	 * @param code private-use close code
+	 * @param reason reason to send to the peer
+	 * @return the status with a reason truncated at a UTF-8 character boundary
+	 */
+	@Nonnull
+	static WebSocketCloseStatus privateUseCloseStatus(int code, @Nonnull String reason) {
+		final CharBuffer characters = CharBuffer.wrap(reason);
+		StandardCharsets.UTF_8.newEncoder()
+			.onMalformedInput(CodingErrorAction.REPLACE)
+			.encode(characters, ByteBuffer.allocate(123), true);
+		return WebSocketCloseStatus.ofPrivateUse(code, reason.substring(0, characters.position()));
+	}
 
 	/**
 	 * Handles the incoming {@link RoutableWebSocket} and returns {@link WebSocket} created via
@@ -57,17 +82,41 @@ public interface WebSocketHandler {
 	@Nonnull
 	WebSocket handle(@Nonnull ServiceRequestContext ctx, @Nonnull RoutableWebSocket in);
 
-	default boolean isSubprotocolSupported(@Nonnull ServiceRequestContext ctx, @Nonnull String subprotocol) {
-		final String subprotocols = ctx.request().headers().get(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, "");
-		return SUBPROTOCOL_SPLITTER.splitToStream(subprotocols)
-		                           .anyMatch(sub -> SUB_PROTOCOL_WILDCARD.equals(sub) || subprotocol.equals(sub));
+	/**
+	 * Selects the routed endpoint's subprotocol for the upgrade response.
+	 *
+	 * @param ctx context of the upgrade request
+	 * @param subprotocol required subprotocol of this endpoint
+	 * @throws ExternalApiInvalidUsageException if the client did not offer the required subprotocol
+	 */
+	default void negotiateSubprotocol(@Nonnull ServiceRequestContext ctx, @Nonnull String subprotocol) {
+		if (!isSubprotocolSupported(ctx, subprotocol)) {
+			throw new ExternalApiInvalidUsageException("Expected WebSocket subprotocol `" + subprotocol + "`.");
+		}
+		ctx.setAdditionalResponseHeader(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL, subprotocol);
 	}
 
+	/**
+	 * Checks all occurrences of the request header for a case-sensitive match.
+	 *
+	 * @param ctx context of the upgrade request
+	 * @param subprotocol required subprotocol of this endpoint
+	 * @return whether the client offered this subprotocol
+	 */
+	default boolean isSubprotocolSupported(@Nonnull ServiceRequestContext ctx, @Nonnull String subprotocol) {
+		return ctx.request().headers().getAll(HttpHeaderNames.SEC_WEBSOCKET_PROTOCOL).stream()
+			.flatMap(SUBPROTOCOL_SPLITTER::splitToStream)
+			.anyMatch(subprotocol::equals);
+	}
+
+	/**
+	 * Legacy helper for handlers that already opened a socket. Use
+	 * {@link #negotiateSubprotocol(ServiceRequestContext, String)} during the upgrade.
+	 *
+	 * @return a socket closed with a protocol error
+	 */
 	@Nonnull
 	default WebSocket subprotocolNotSupported() {
-		// this is not an ideal solution to not accepting WebSocket connection due to invalid subprotocol, but we don't
-		// know that before the WebSocket channel is opened and routed due to the Armeria limitations of WebSocketService
-		// placement needing to be registered as a root service
 		return closeWithError(WebSocketCloseStatus.PROTOCOL_ERROR, "Subprotocol not supported.");
 	}
 

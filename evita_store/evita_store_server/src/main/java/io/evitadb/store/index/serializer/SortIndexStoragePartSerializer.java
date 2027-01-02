@@ -70,9 +70,9 @@ import static io.evitadb.utils.CollectionUtils.createHashMap;
  * without re-sorting) can be non-ascending within a block; such a part falls back to a raw `writeInts` encoding flagged
  * by a per-part `blockDeltaEncoded` boolean, so it round-trips losslessly. View-mode parts (no values/cardinalities,
  * re-derived from the shared {@link io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexStoragePart}
- * on load) keep the raw encoding because their block lengths are not available here. The released-minor formats are
- * read by {@link SortIndexStoragePartSerializer_2025_5} / {@link SortIndexStoragePartSerializer_2026_1}; the prior
- * 2026.2 format is read losslessly by {@link SortIndexStoragePartSerializer_2026_2}.
+ * on load) keep the raw encoding because their block lengths are not available here.
+ * {@link SortIndexStoragePartSerializer_2026_1} and {@link SortIndexStoragePartSerializer_2026_2} read the respective
+ * released formats.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */

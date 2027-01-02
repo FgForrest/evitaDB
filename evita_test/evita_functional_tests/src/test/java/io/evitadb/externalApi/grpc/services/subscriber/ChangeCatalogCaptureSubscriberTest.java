@@ -104,7 +104,7 @@ class ChangeCatalogCaptureSubscriberTest implements TestConstants {
 		when(server.config()).thenReturn(serverConfig);
 		when(serverConfig.idleTimeoutMillis()).thenReturn(LONG_TIMEOUT_MILLIS);
 		this.subscriber = new ChangeCatalogCaptureSubscriber(
-			this.scheduler, TEST_CATALOG, CATALOG_ID, this.responseObserver, null, this.liveVersion::get, serviceContext
+			this.scheduler, TEST_CATALOG, CATALOG_ID, this.responseObserver, this.liveVersion::get, serviceContext
 		);
 	}
 

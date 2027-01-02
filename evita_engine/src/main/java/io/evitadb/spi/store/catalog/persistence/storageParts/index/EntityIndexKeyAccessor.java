@@ -31,8 +31,8 @@ import io.evitadb.index.EntityIndexKey;
  * {@link EntityIndexKey} from any index-related storage part without casting to a concrete type.
  *
  * This interface is implemented by storage parts such as
- * {@link io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart},
- * {@link io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexStoragePart} and similar parts
+ * {@link EntityIndexStoragePart},
+ * {@link FilterIndexStoragePart} and similar parts
  * that belong to a particular entity index scope.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021

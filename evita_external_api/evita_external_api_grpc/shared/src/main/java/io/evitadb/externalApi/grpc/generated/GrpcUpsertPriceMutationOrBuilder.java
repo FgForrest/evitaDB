@@ -252,26 +252,8 @@ public interface GrpcUpsertPriceMutationOrBuilder extends
 
   /**
    * <pre>
-   * Controls whether price is subject to filtering / sorting logic, non-sellable prices will be fetched along with
-   * entity but won't be considered when evaluating search query. These prices may be
-   * used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-   * as "usual price") but are not considered as the "selling" price.
-   * Deprecated since 2024.10 - RENAMED TO "indexed"
-   * </pre>
-   *
-   * <code>bool sellable = 9 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcUpsertPriceMutation.sellable is deprecated.
-   *     See GrpcPriceMutations.proto;l=52
-   * @return The sellable.
-   */
-  @java.lang.Deprecated boolean getSellable();
-
-  /**
-   * <pre>
-   * Controls whether price is subject to filtering / sorting logic, non-indexed prices will be fetched along with
-   * entity but won't be considered when evaluating search query. These prices may be
-   * used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-   * as "usual price") but are not considered as the "selling" price.
+   * Whether the price participates in filtering and sorting. A non-indexed price can still be fetched
+   * with the entity for display, for example as a reference price.
    * </pre>
    *
    * <code>bool indexed = 10;</code>

@@ -27,10 +27,12 @@ import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.dataType.ContainerType;
 import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * Record describing the location and form of the CDC event in the evitaDB that should be captured.
@@ -39,7 +41,8 @@ import java.util.Arrays;
  * @param entityPrimaryKey the {@link EntityContract#getPrimaryKey()} of the intercepted entity
  * @param operation        the intercepted type of {@link Operation}
  * @param containerType    the intercepted {@link ContainerType} of the entity data
- * @param containerName    the intercepted name of the container (e.g. `attribute`, `reference`, `associatedData`)
+ * @param containerName    the intercepted name of the container (e.g. `attribute`, `reference`, `associatedData`);
+ *                         a `null` item is refused when the site is constructed
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2023
  */
 public record DataSite(
@@ -60,6 +63,11 @@ public record DataSite(
 			Arrays.sort(containerType);
 		}
 		if (containerName != null) {
+			// a container name comes from application configuration, so a null item is a usage error - refused here,
+			// before the sort, rather than turning into a subscription that silently matches nothing
+			for (final String name : containerName) {
+				Assert.notNull(name, "Argument `containerName` of `DataSite` must not contain null items.");
+			}
 			Arrays.sort(containerName);
 		}
 	}
@@ -200,8 +208,8 @@ public record DataSite(
 	public boolean equals(Object o) {
 		if (!(o instanceof DataSite that)) return false;
 
-		return java.util.Objects.equals(this.entityType, that.entityType) &&
-			java.util.Objects.equals(this.entityPrimaryKey, that.entityPrimaryKey) &&
+		return Objects.equals(this.entityType, that.entityType) &&
+			Objects.equals(this.entityPrimaryKey, that.entityPrimaryKey) &&
 			Arrays.equals(this.operation, that.operation) &&
 			Arrays.equals(this.containerType, that.containerType) &&
 			Arrays.equals(this.containerName, that.containerName);
@@ -209,8 +217,8 @@ public record DataSite(
 
 	@Override
 	public int hashCode() {
-		int result = java.util.Objects.hashCode(this.entityType);
-		result = 31 * result + java.util.Objects.hashCode(this.entityPrimaryKey);
+		int result = Objects.hashCode(this.entityType);
+		result = 31 * result + Objects.hashCode(this.entityPrimaryKey);
 		result = 31 * result + Arrays.hashCode(this.operation);
 		result = 31 * result + Arrays.hashCode(this.containerType);
 		result = 31 * result + Arrays.hashCode(this.containerName);

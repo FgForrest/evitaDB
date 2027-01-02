@@ -17,7 +17,7 @@
           "global" : {
             "code" : "alcatel-3-1",
             "orderedQuantity" : "0.00000",
-            "published" : "2026-07-27T10:33:03.083+02:00"
+            "published" : "2026-12-14T16:04:42.773+01:00"
           }
         },
         "prices" : [
@@ -92,7 +92,7 @@
           "global" : {
             "code" : "logitech-mx-keys",
             "orderedQuantity" : "0.00000",
-            "published" : "2026-07-27T10:32:51.792+02:00"
+            "published" : "2026-12-14T16:04:27+01:00"
           }
         },
         "prices" : [
@@ -167,7 +167,7 @@
           "global" : {
             "code" : "immax-neo-lite-smart-christmas-led-tree",
             "orderedQuantity" : "0.00000",
-            "published" : "2026-07-27T10:32:51.691+02:00"
+            "published" : "2026-12-14T16:04:26.861+01:00"
           }
         },
         "prices" : [
@@ -242,7 +242,7 @@
           "global" : {
             "code" : "genius-sp-hf2800bt",
             "orderedQuantity" : "0.00000",
-            "published" : "2026-07-27T10:32:51.438+02:00"
+            "published" : "2026-12-14T16:04:26.4+01:00"
           }
         },
         "prices" : [
@@ -317,7 +317,7 @@
           "global" : {
             "code" : "24v5c",
             "orderedQuantity" : "0.00000",
-            "published" : "2026-07-27T10:32:47.389+02:00"
+            "published" : "2026-12-14T16:04:19.955+01:00"
           }
         },
         "prices" : [
@@ -392,7 +392,7 @@
           "global" : {
             "code" : "logitech-mx-anywhere-3",
             "orderedQuantity" : "0.00000",
-            "published" : "2026-07-27T10:32:46.52+02:00"
+            "published" : "2026-12-14T16:04:18.029+01:00"
           }
         },
         "prices" : [
@@ -467,7 +467,7 @@
           "global" : {
             "code" : "fitbit-luxe",
             "orderedQuantity" : "0.00000",
-            "published" : "2026-07-27T10:32:25.962+02:00"
+            "published" : "2026-12-14T16:03:49.822+01:00"
           }
         },
         "prices" : [
@@ -542,7 +542,7 @@
           "global" : {
             "code" : "oppo-a16e",
             "orderedQuantity" : "0.00000",
-            "published" : "2026-07-27T10:32:17.89+02:00"
+            "published" : "2026-12-14T16:03:39.192+01:00"
           }
         },
         "prices" : [
@@ -617,7 +617,7 @@
           "global" : {
             "code" : "alcatel-3",
             "orderedQuantity" : "0.00000",
-            "published" : "2026-07-27T10:32:12.472+02:00"
+            "published" : "2026-12-14T16:03:32.792+01:00"
           }
         },
         "prices" : [
@@ -704,7 +704,7 @@
           "global" : {
             "code" : "amazon-kindle-paperwhite-signature-edition",
             "orderedQuantity" : "0.00000",
-            "published" : "2026-07-27T10:32:10.392+02:00"
+            "published" : "2026-12-14T16:03:29.92+01:00"
           }
         },
         "prices" : [

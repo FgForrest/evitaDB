@@ -59,8 +59,6 @@ import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.Collection;
-import java.util.Currency;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedList;
@@ -77,7 +75,6 @@ import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.generator.DataGenerator.*;
 import static io.evitadb.utils.MapBuilder.map;
 import static org.hamcrest.Matchers.nullValue;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.GRAPHQL;
@@ -268,19 +265,6 @@ public abstract class CatalogGraphQLDataEndpointFunctionalTest extends GraphQLEn
 	}
 
 	@Nonnull
-	protected Map<String, Object> createEntityDtoWithFormattedPrice(@Nonnull SealedEntity entity) {
-		final NumberFormat priceFormatter = NumberFormat.getCurrencyInstance(CZECH_LOCALE);
-		priceFormatter.setCurrency(CURRENCY_CZK);
-
-		return map()
-			.e(GraphQLEntityDescriptor.PRICE.name(), map()
-				.e(PriceDescriptor.PRICE_WITH_TAX.name(), priceFormatter.format(entity.getPrices(CURRENCY_CZK, PRICE_LIST_BASIC).iterator().next().priceWithTax()))
-				.build())
-			.build();
-	}
-
-
-	@Nonnull
 	protected Map<String, Object> createEntityDtoWithFormattedPrices(@Nonnull SealedEntity entity) {
 		final NumberFormat priceFormatter = NumberFormat.getCurrencyInstance(CZECH_LOCALE);
 		priceFormatter.setCurrency(CURRENCY_CZK);
@@ -356,27 +340,6 @@ public abstract class CatalogGraphQLDataEndpointFunctionalTest extends GraphQLEn
 			.e(EntityDescriptor.PRIMARY_KEY.name(), entity.getPrimaryKey())
 			.e(EntityDescriptor.TYPE.name(), Entities.PRODUCT)
 			.e(EntityDescriptor.MULTIPLE_PRICES_FOR_SALE_AVAILABLE.name(), multiplePricesForSaleAvailable)
-			.build();
-	}
-
-	@Nonnull
-	protected Map<String, Object> createEntityDtoWithPrice(@Nonnull SealedEntity entity) {
-		return createEntityDtoWithPrice(entity, CURRENCY_CZK, PRICE_LIST_BASIC);
-	}
-
-	@Nonnull
-	protected Map<String, Object> createEntityDtoWithPrice(@Nonnull SealedEntity entity, @Nonnull Currency currency, @Nonnull String priceList) {
-		final Collection<PriceContract> prices = entity.getPrices(currency, priceList);
-		assertEquals(1, prices.size());
-		return map()
-			.e(EntityDescriptor.PRIMARY_KEY.name(), entity.getPrimaryKey())
-			.e(EntityDescriptor.TYPE.name(), Entities.PRODUCT)
-			.e(GraphQLEntityDescriptor.PRICE.name(), map()
-				.e(TYPENAME_FIELD, PriceDescriptor.THIS.name())
-				.e(PriceDescriptor.CURRENCY.name(), currency.toString())
-				.e(PriceDescriptor.PRICE_LIST.name(), priceList)
-				.e(PriceDescriptor.PRICE_WITH_TAX.name(), prices.iterator().next().priceWithTax().toString())
-				.build())
 			.build();
 	}
 

@@ -5,7 +5,7 @@ perex: |
   while keeping calculations efficient and fast. This article contains various approaches we've used in the past that 
   you may find useful. This article is expected to grow over time as we discover new approaches.
 date: '25.2.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 ---
 

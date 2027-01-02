@@ -88,18 +88,72 @@ import java.util.stream.Stream;
  * relation or hierarchy query is encountered, it adds specific {@link EntityIndexType#REFERENCED_ENTITY} that contains
  * limited subset of the entities related to that placement/relation.
  *
+ * A visitor created in constraint check mode (see {@link QueryPlanningContext#isConstraintCheckOnly()}) selects
+ * nothing. It visits the same constraints and raises the schema refusals that selection raises over data, but it
+ * registers no candidate, resolves no partition and reads no index that holds data. Index selection is where the
+ * planner learns that a query matches nothing, and the check that follows has to stay fast and allocate almost nothing
+ * whatever the size of the collections - see {@link QueryPlanningContext#runInConstraintCheckMode(Runnable)} for why
+ * the mode exists and what every translator owes it. A new path here that reads an index belongs behind
+ * `constraintCheckOnly`.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 public class IndexSelectionVisitor implements ConstraintVisitor {
+	/**
+	 * Planning context of the query being examined. Supplies the schema, the requested scopes and the indexes.
+	 */
 	private final QueryPlanningContext queryContext;
+	/**
+	 * Candidate index sets collected so far, in registration order. The constructor registers the main candidate (the
+	 * global entity indexes, or the catalog indexes), the visit adds reduced-index candidates for hierarchy and
+	 * reference constraints. The planner reads the list to let the alternatives compete. It stays empty in constraint
+	 * check mode.
+	 */
 	@Getter private final List<TargetIndexes<? extends Index<?>>> targetIndexes = new LinkedList<>();
+	/**
+	 * Basis of the cardinality limit that decides whether a reduced-index candidate is worth its cost: both
+	 * `addHierarchyIndexOption` and `addReferenceIndexOption` use half of it as `cardinalityLimit` and mark the
+	 * candidate `HIGH_CARDINALITY` when its owner rows exceed that limit. It has three states, fixed in the
+	 * constructor:
+	 *
+	 * - `0` in constraint check mode. Both methods return before they compute the limit.
+	 * - the summed primary-key count of the global entity indexes of the requested scopes, when the entity type has
+	 *   a global entity index.
+	 * - `Integer.MIN_VALUE` when the entity type has no global entity index and the catalog index is the main
+	 *   candidate. The limit is then negative, so no candidate fits within it and every reduced-index candidate
+	 *   carries `HIGH_CARDINALITY`.
+	 */
 	private final int mainIndexCardinality;
+	/**
+	 * `true` when the planning context was in constraint check mode at the moment this visitor was created. It is
+	 * read once, in the constructor, and never changes, because an index selection visitor serves a single planning
+	 * pass: the planner creates it either in regular mode, or inside
+	 * {@link QueryPlanningContext#runInConstraintCheckMode(Runnable)} for a nested query check. This differs from
+	 * {@link FilterByVisitor#isConstraintCheckOnly()}, which also becomes `true` for the duration of a temporary check
+	 * nested inside a translation.
+	 */
+	private final boolean constraintCheckOnly;
+	/**
+	 * Lightweight visitor without target indexes, created lazily by `getFilterByVisitor()`. It only translates the
+	 * constraints that index selection needs, such as the hierarchy node formula and the reference candidate
+	 * discovery, and takes over the constraint check mode of the context.
+	 */
 	private FilterByVisitor filterByVisitor;
 
+	/**
+	 * Registers the main candidate up front: the global entity indexes of the requested scopes, or the catalog
+	 * indexes of those scopes when the entity type has no global entity index. In constraint check mode it registers
+	 * nothing and reads no index. The constraints are then examined by {@link #visit(Constraint)}.
+	 *
+	 * @param queryContext planning context of the query, whose check mode the visitor keeps for its lifetime
+	 */
 	public IndexSelectionVisitor(@Nonnull QueryPlanningContext queryContext) {
 		this.queryContext = queryContext;
+		this.constraintCheckOnly = queryContext.isConstraintCheckOnly();
 		final Set<Scope> allowedScopes = this.queryContext.getScopes();
-		if (this.queryContext.hasEntityGlobalIndex()) {
+		if (this.constraintCheckOnly) {
+			this.mainIndexCardinality = 0;
+		} else if (this.queryContext.hasEntityGlobalIndex()) {
 			final List<GlobalEntityIndex> indexes = Arrays.stream(Scope.values())
 				.filter(allowedScopes::contains)
 				.map(this.queryContext::getGlobalEntityIndexIfExists)
@@ -213,6 +267,12 @@ public class IndexSelectionVisitor implements ConstraintVisitor {
 					} else {
 						//sanity check only
 						throw new GenericEvitaInternalError("Should never happen");
+					}
+					// the translation above is the check: it raises the schema refusals and registers the requested
+					// capabilities over empty stand-in indexes, so it reads no data. Everything below would read
+					// data (node bitmaps, partitions, cardinality) to register a candidate, and a check registers none.
+					if (this.constraintCheckOnly) {
+						return;
 					}
 					if (requestedHierarchyNodesFormula instanceof EmptyFormula) {
 						if (partialScopeCoverage) {
@@ -338,6 +398,7 @@ public class IndexSelectionVisitor implements ConstraintVisitor {
 		// this rewrite exists to avoid. The decision uses schemas and O(1) bitmap cardinalities only, so it can be
 		// taken here, before anything is materialised.
 		if (
+			!this.constraintCheckOnly &&
 			BidirectionalReferenceRewriter.isApplicable(
 				this.queryContext, entitySchema, referenceSchema, constraint, scopes
 			)
@@ -350,6 +411,12 @@ public class IndexSelectionVisitor implements ConstraintVisitor {
 		// catalog) and most candidates are rejected without ever needing them.
 		final ReducedIndexCandidates candidates = theFilterByVisitor
 			.getReferencedRecordEntityIndexCandidates(constraint, scopes);
+		// the discovery above is the check: it raises the schema refusals and registers the requested capabilities
+		// over empty stand-in indexes, so it reads no data. Everything below registers a candidate and sums
+		// cardinalities from data, and a check registers none.
+		if (this.constraintCheckOnly) {
+			return;
+		}
 		final int candidateCount = candidates.size();
 		final boolean partialScopeCoverage = coversFewerScopesThanQuery(scopes, theFilterByVisitor);
 

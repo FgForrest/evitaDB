@@ -58,9 +58,9 @@ import java.util.stream.Stream;
  *
  * See also:
  *
- * - {@link io.evitadb.api.requestResponse.schema.mutation.NamedSchemaMutation}
- * - {@link io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey}
- * - {@link io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext}
+ * - {@link NamedSchemaMutation}
+ * - {@link CollectionConflictKey}
+ * - {@link ConflictGenerationContext}
  * - {@link io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy}
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025

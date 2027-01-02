@@ -1,6 +1,7 @@
 ---
 name: consolidate-version-bumps
-description: Use when there are open Dependabot "bump" PRs (maven and/or github_actions, authored by app/dependabot) to assess, test locally, and consolidate into one commit on dev, or when reviewing/resolving Dependabot security alerts. Triggers include "consolidate the bump PRs", "handle the dependabot PRs", "bump dependencies", "close the version-bump PRs". Leaves feature/fix PRs and frozen research artifacts untouched.
+disable-model-invocation: true
+description: "Use when there are open Dependabot \"bump\" PRs (maven and/or github_actions, authored by app/dependabot) to assess, test locally, and consolidate into one commit on dev, or when reviewing/resolving Dependabot security alerts. Triggers include \"consolidate the bump PRs\", \"handle the dependabot PRs\", \"bump dependencies\", \"close the version-bump PRs\". Leaves feature/fix PRs and frozen research artifacts untouched."
 allowed-tools: Read, Edit, Write, Grep, Glob, AskUserQuestion, Bash(tools/consolidate-version-bumps.sh list*), Bash(tools/consolidate-version-bumps.sh diffs*), Bash(tools/consolidate-version-bumps.sh verify-pins*), Bash(tools/consolidate-version-bumps.sh verify-tag*), Bash(tools/consolidate-version-bumps.sh alerts*), Bash(mvn *), Bash(git status*), Bash(git diff*), Bash(git log*), Bash(git fetch*), Bash(gh pr list *), Bash(gh pr diff *), Bash(rg *), Bash(grep *), Bash(jq *)
 ---
 
@@ -34,7 +35,7 @@ how to test, what to commit, whether to push) stay with you.
   `documentation/research/**` (e.g. `.../nosql/spike_tests`) is frozen in time
   and NOT in the Maven reactor. Do not upgrade it, even to clear an alert.
 - **Ask before pushing.** Committing is fine; the push is the operator's
-  decision (use `AskUserQuestion`, or an explicit override when non-interactive —
+  decision (ask in the current session, or use an explicit override when non-interactive —
   see *Running from CI*).
 - **Do not disturb the operator's working tree.** Work in a `git worktree`, not
   by switching the current branch.
@@ -114,12 +115,16 @@ Do not proceed with any pin that is ❌/❓/⚠️ without resolving it.
 
 ### Step 4 — Fresh worktree off the default branch
 Compute the worktree path and branch name **once** and reuse the `$WT`/`$BR`/`$BASE`
-variables in every later step (the worktree is a sibling of the checkout, so
-nothing in the operator's working tree is disturbed and no path is hardcoded):
+variables in every later step. In a managed session, select a checkout in its mounted
+worktree pool as described in `AGENTS.md` before running these commands.
 ```shell
 BASE="${EVITA_DEFAULT_BRANCH:-dev}"            # this repo's default branch
-WT="$(git rev-parse --show-toplevel)-bumps"    # e.g. /path/to/evitaDB -> /path/to/evitaDB-bumps
 BR="chore-dependency-bumps-$(date +%Y-%m)"
+if [[ -n "${HOLE_WORKTREES_DIR:-}" ]]; then
+  WT="${HOLE_WORKTREES_DIR}/${BR}"
+else
+  WT="$(git rev-parse --show-toplevel)-bumps"
+fi
 git fetch origin "$BASE"
 git worktree add -b "$BR" "$WT" "origin/$BASE"
 ```
@@ -160,7 +165,7 @@ fix(security): bump <dep> <old> -> <new>
 ```
 
 ### Step 8 — Ask, then push to the default branch
-Confirm the fast-forward, then ask the operator how to land it (`AskUserQuestion`) —
+Confirm the fast-forward, then ask the operator how to land it in the current session —
 unless running non-interactively (see *Running from CI / non-interactively*).
 House style for these consolidated bump commits is a **direct commit on the
 default branch**, which requires branch-protection **bypass rights**. If the
@@ -203,7 +208,7 @@ git branch -d "$BR"
 This skill is interactive by default. To run it headlessly (e.g. a future CI
 action) account for:
 
-- **No prompts.** Replace the `AskUserQuestion` gates (Steps 8, 10) with explicit
+- **No prompts.** Replace the confirmation gates (Steps 8, 10) with explicit
   overrides — e.g. `CONSOLIDATE_AUTO_PUSH=1` to authorize the push and `--yes`
   to auto-clean the worktree. Never push without an explicit signal.
 - **Auth + scopes.** Read-only subcommands need only repo read scope; the

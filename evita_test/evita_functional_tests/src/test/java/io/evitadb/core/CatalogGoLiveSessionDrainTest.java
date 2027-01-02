@@ -90,7 +90,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 /**
  * Verifies that the engine-level go-live ({@link Evita#makeCatalogAlive(String)}) drains the session that is
  * already open on a warm-up catalog before {@code Catalog#goLive()} publishes the ALIVE bootstrap record, so that
- * no write can land on the superseded {@link io.evitadb.core.catalog.Catalog} instance - the defect of issue
+ * no write can land on the superseded {@link Catalog} instance - the defect of issue
  * #1495. Draining ahead of the warm-up flush as well is the operator's preference, not the property under test.
  *
  * Driven against a real {@link Evita}: the behaviour under test is the interaction of the mutation operator, the

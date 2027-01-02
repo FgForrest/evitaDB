@@ -1966,7 +1966,7 @@ class ReferenceSchemaBuilderTest {
 
 		/**
 		 * Verifies that indexed components survive applying
-		 * {@link io.evitadb.api.requestResponse.schema.mutation.reference.SetReferenceSchemaFacetedMutation}.
+		 * {@link SetReferenceSchemaFacetedMutation}.
 		 */
 		@Test
 		@DisplayName("should preserve components when setting faceted")
@@ -2341,7 +2341,7 @@ class ReferenceSchemaBuilderTest {
 		 * the histogram definition when other references precede this one on the same entity
 		 * schema. This is a regression test: the `bucketedPartially` mutation was losing
 		 * the bucketed histogram definition when both were absorbed into
-		 * {@link io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation}.
+		 * {@link CreateReferenceSchemaMutation}.
 		 */
 		@Test
 		@DisplayName("should preserve histogram definition when bucketedPartially is called after bucketed")

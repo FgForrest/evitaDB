@@ -182,44 +182,21 @@ public record PropertyDescriptor(@Nonnull String name,
 		return transformer.apply(this);
 	}
 
+	/**
+	 * Describes a nullable property whose type is the supplied object.
+	 *
+	 * @param propertyName name of the nullable property
+	 * @param objectReference descriptor supplying the type and the property description
+	 * @return a nullable object property carrying the object's description
+	 */
 	public static PropertyDescriptor nullableFromObject(
 		@Nonnull String propertyName,
 		@Nonnull ObjectDescriptor objectReference
 	) {
-		return fromObject(propertyName, objectReference, false, false);
-	}
-
-	public static PropertyDescriptor nonNullFromObject(
-		@Nonnull String propertyName,
-		@Nonnull ObjectDescriptor objectReference
-	) {
-		return fromObject(propertyName, objectReference, true, false);
-	}
-
-	public static PropertyDescriptor nullableListFromObject(
-		@Nonnull String propertyName,
-		@Nonnull ObjectDescriptor objectReference
-	) {
-		return fromObject(propertyName, objectReference, false, true);
-	}
-
-	public static PropertyDescriptor nonNullListFromObject(
-		@Nonnull String propertyName,
-		@Nonnull ObjectDescriptor objectReference
-	) {
-		return fromObject(propertyName, objectReference, true, true);
-	}
-
-	private static PropertyDescriptor fromObject(
-		@Nonnull String propertyName,
-		@Nonnull ObjectDescriptor objectReference,
-		boolean nonNull,
-		boolean list
-	) {
 		return PropertyDescriptor.builder()
 			.name(propertyName)
 			.description(objectReference.description())
-			.type(new TypePropertyDataTypeDescriptor(objectReference, nonNull, list))
+			.type(new TypePropertyDataTypeDescriptor(objectReference, false, false))
 			.build();
 	}
 }

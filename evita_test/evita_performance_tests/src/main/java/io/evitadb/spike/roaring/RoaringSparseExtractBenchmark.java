@@ -23,6 +23,7 @@
 
 package io.evitadb.spike.roaring;
 
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -87,7 +88,7 @@ public class RoaringSparseExtractBenchmark {
 	private static final int REPAIRED_MAGIC = 0x524F5250;
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/**

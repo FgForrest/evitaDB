@@ -52,6 +52,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -356,7 +357,7 @@ public class EntityByReferenceAttributePickFirstOracleFunctionalTest {
 				final Random random = new Random(SEED);
 				final Integer[] targetRank = new Integer[TARGET_COUNT + 1];
 				final List<Integer> ranks = new ArrayList<>(IntStream.rangeClosed(1, TARGET_COUNT).boxed().toList());
-				java.util.Collections.shuffle(ranks, random);
+				Collections.shuffle(ranks, random);
 				for (int target = 1; target <= TARGET_COUNT; target++) {
 					final EntityBuilder builder = session.createNewEntity(ENTITY_TARGET, target);
 					// every ninth target has no rank, so the nested sorter appends it after the ranked ones

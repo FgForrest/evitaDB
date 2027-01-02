@@ -1,7 +1,7 @@
 ---
 title: Schema-capability usage is counted per schema element in a collection-carried registry, not per physical index
 date: 2026-08-19
-updated: 2026-10-06 11:45
+updated: 2026-12-12 09:00
 status: accepted
 kind: feature
 issues: [1429]
@@ -9,7 +9,7 @@ prs: [1430]
 areas: [evita_api/api/statistics, evita_engine/index/usage, evita_engine/index/mutation, evita_engine/core/query, evita_engine/core/collection, evita_engine/core/catalog, evita_external_api/evita_external_api_grpc, evita_test/evita_performance_tests]
 supersedes: []
 superseded-by: []
-relates: [2026-08-16-per-index-usage-statistics, 2026-08-23-usage-statistics-tracking-switch, 2026-10-08-scope-faithful-planning-and-facet-summary-parity]
+relates: [2026-08-16-per-index-usage-statistics, 2026-08-23-usage-statistics-tracking-switch, 2026-10-08-scope-faithful-planning-and-facet-summary-parity, 2026-12-14-empty-query-check-reads-no-data]
 ---
 
 # Schema-capability usage is counted per schema element in a collection-carried registry, not per physical index
@@ -353,6 +353,9 @@ the `everRequested` fallback stays unimplemented.**
   constraint checks, sorter contexts and fetch-time plans (root-context record
   `QueryPlanningContext#countedCapabilities`), attributes requests on another collection's schema to that
   collection, counts queries matching nothing, and records nothing on the write path.
+- [2026-12-14-empty-query-check-reads-no-data](2026-12-14-empty-query-check-reads-no-data.md) — keeps the capability counts of a query matching
+  nothing equal to those of the same query over data while its check reads no data; nested checks hand their
+  holders over exactly as before.
 
 ## Timeline
 

@@ -222,7 +222,7 @@ public interface GrpcAttributeSchemaMutationOrBuilder extends
 
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is filterable.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -231,7 +231,7 @@ public interface GrpcAttributeSchemaMutationOrBuilder extends
   boolean hasSetAttributeSchemaFilterableMutation();
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is filterable.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -240,7 +240,7 @@ public interface GrpcAttributeSchemaMutationOrBuilder extends
   io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation getSetAttributeSchemaFilterableMutation();
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.filterable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is filterable.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaFilterableMutation setAttributeSchemaFilterableMutation = 10;</code>
@@ -330,7 +330,7 @@ public interface GrpcAttributeSchemaMutationOrBuilder extends
 
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is sortable.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -339,7 +339,7 @@ public interface GrpcAttributeSchemaMutationOrBuilder extends
   boolean hasSetAttributeSchemaSortableMutation();
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is sortable.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -348,7 +348,7 @@ public interface GrpcAttributeSchemaMutationOrBuilder extends
   io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation getSetAttributeSchemaSortableMutation();
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.sortable` in `EntitySchema`.
+   * Sets the scopes in which the attribute is sortable.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation setAttributeSchemaSortableMutation = 14;</code>
@@ -357,7 +357,7 @@ public interface GrpcAttributeSchemaMutationOrBuilder extends
 
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+   * Sets the collection-level attribute uniqueness rules per scope.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -366,7 +366,7 @@ public interface GrpcAttributeSchemaMutationOrBuilder extends
   boolean hasSetAttributeSchemaUniqueMutation();
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+   * Sets the collection-level attribute uniqueness rules per scope.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>
@@ -375,7 +375,7 @@ public interface GrpcAttributeSchemaMutationOrBuilder extends
   io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation getSetAttributeSchemaUniqueMutation();
   /**
    * <pre>
-   * Mutation is responsible for setting value `AttributeSchema.unique` in `EntitySchema`.
+   * Sets the collection-level attribute uniqueness rules per scope.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaUniqueMutation setAttributeSchemaUniqueMutation = 15;</code>

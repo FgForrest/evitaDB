@@ -23,18 +23,29 @@
 
 package io.evitadb.externalApi.rest.api.resolver.serializer;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.node.IntNode;
+import com.fasterxml.jackson.databind.node.LongNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import io.evitadb.api.requestResponse.data.structure.Price;
 import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
 import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.ComplexDataObject;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.IntegerNumberRange;
+import io.evitadb.dataType.ReferencedEntityPredecessor;
 import io.evitadb.dataType.ShortNumberRange;
 import io.evitadb.dataType.data.DataItemMap;
 import io.evitadb.dataType.data.DataItemValue;
+import io.evitadb.externalApi.serialization.BigDecimalSerializer;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -43,11 +54,14 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Currency;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static io.evitadb.test.TestTags.REST;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
@@ -62,6 +76,7 @@ import static io.evitadb.test.TestTags.SERIALIZATION;
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
 @Tag(SERIALIZATION)
+@DisplayName("REST JSON value serialization")
 class ObjectJsonSerializerTest {
 	private final ObjectMapper mapper = new ObjectMapper();
 	private final ObjectJsonSerializer tested = new ObjectJsonSerializer(this.mapper);
@@ -95,6 +110,78 @@ class ObjectJsonSerializerTest {
 		final String serialized = this.mapper.writeValueAsString(this.tested.serializeObject(4587665216654L));
 		assertEquals("\"4587665216654\"", serialized);
 	}
+
+	/** A referenced predecessor is returned as the integer accepted by the mutation input. */
+	@Test
+	@DisplayName("Serializes the head reference predecessor as its primary key marker")
+	void shouldSerializePrimaryKeyMarkerWhenReferencedPredecessorIsHead() {
+		assertEquals(IntNode.valueOf(-1), this.tested.serializeObject(ReferencedEntityPredecessor.HEAD));
+	}
+
+	/**
+	 * Checks DTO scalar kinds, exact 64-bit precision, and omission of a null boxed value.
+	 */
+	@Test
+	@DisplayName("Should apply REST scalar rules when serializing a DTO tree")
+	void shouldApplyRestScalarRulesWhenSerializingDto() {
+		final ObjectMapper mapper = new ObjectMapper().registerModule(new SimpleModule()
+			.addSerializer(new BigDecimalSerializer()));
+		final ScalarDto dto = new ScalarDto(9_007_199_254_740_993L, -9_007_199_254_740_995L, null,
+			42, new BigDecimal("154.2640"));
+
+		final JsonNode tree = new ObjectJsonSerializer(mapper).serializeDto(dto);
+		assertAll(
+			() -> assertEquals(TextNode.valueOf("9007199254740993"), tree.path("primitiveLong"), "primitive long"),
+			() -> assertEquals(TextNode.valueOf("-9007199254740995"), tree.path("boxedLong"), "boxed Long"),
+			() -> assertFalse(tree.has("absentLong"), "null Long"),
+			() -> assertEquals(IntNode.valueOf(42), tree.path("integer"), "int"),
+			() -> assertEquals(TextNode.valueOf("154.2640"), tree.path("decimal"), "BigDecimal"),
+			() -> assertEquals(LongNode.valueOf(dto.primitiveLong()), mapper.valueToTree(dto).path("primitiveLong"),
+				"shared mapper")
+		);
+	}
+
+	/**
+	 * Checks that 64-bit values below the top level - in a nested DTO, a list and a map - are written as text too.
+	 */
+	@Test
+	@DisplayName("Should write 64-bit integers nested in a DTO tree as text")
+	void shouldWriteNestedLongsAsTextWhenSerializingDto() {
+		final ContainerDto dto = new ContainerDto(
+			new ScalarDto(9_007_199_254_740_993L, 1L, null, 7, BigDecimal.ONE),
+			List.of(9_007_199_254_740_993L),
+			Map.of("key", -9_007_199_254_740_995L)
+		);
+
+		final JsonNode tree = this.tested.serializeDto(dto);
+
+		assertAll(
+			() -> assertEquals(TextNode.valueOf("9007199254740993"), tree.path("nested").path("primitiveLong"), "DTO"),
+			() -> assertEquals(TextNode.valueOf("9007199254740993"), tree.path("longs").path(0), "list member"),
+			() -> assertEquals(TextNode.valueOf("-9007199254740995"), tree.path("longsByKey").path("key"), "map value")
+		);
+	}
+
+	/**
+	 * DTO representative of the primitive, boxed, and optional values in a REST response.
+	 */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private record ScalarDto(
+		long primitiveLong,
+		@Nonnull Long boxedLong,
+		@Nullable Long absentLong,
+		int integer,
+		@Nonnull BigDecimal decimal
+	) {}
+
+	/**
+	 * DTO holding 64-bit integers below its own components.
+	 */
+	private record ContainerDto(
+		@Nonnull ScalarDto nested,
+		@Nonnull List<Long> longs,
+		@Nonnull Map<String, Long> longsByKey
+	) {}
 
 	@Test
 	void shouldSerializeZonedDateTime() throws Exception {

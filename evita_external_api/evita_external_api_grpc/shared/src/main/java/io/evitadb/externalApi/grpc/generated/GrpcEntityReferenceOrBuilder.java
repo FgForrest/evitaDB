@@ -68,22 +68,8 @@ public interface GrpcEntityReferenceOrBuilder extends
 
   /**
    * <pre>
-   * Deprecated since 2024.10 - value is deprecated, it was available only for entity references
-   * used in entity body, in other use-cases it was left as zero - which was a mistake in the design.
-   * in order to get the entity version you need to fetch the entity itself (with entity body).
-   * </pre>
-   *
-   * <code>int32 version = 3 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEntityReference.version is deprecated.
-   *     See GrpcEntity.proto;l=26
-   * @return The version.
-   */
-  @java.lang.Deprecated int getVersion();
-
-  /**
-   * <pre>
-   * Contains version of this reference and gets increased with any entity type update. Allows to execute
-   * optimistic locking i.e. avoiding parallel modifications.
+   * Version supplied for references in an entity body. Unset when the reference carries only identity.
+   * Fetch the entity body to obtain the referenced entity's own version.
    * </pre>
    *
    * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
@@ -92,8 +78,8 @@ public interface GrpcEntityReferenceOrBuilder extends
   boolean hasReferenceVersion();
   /**
    * <pre>
-   * Contains version of this reference and gets increased with any entity type update. Allows to execute
-   * optimistic locking i.e. avoiding parallel modifications.
+   * Version supplied for references in an entity body. Unset when the reference carries only identity.
+   * Fetch the entity body to obtain the referenced entity's own version.
    * </pre>
    *
    * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
@@ -102,8 +88,8 @@ public interface GrpcEntityReferenceOrBuilder extends
   com.google.protobuf.Int32Value getReferenceVersion();
   /**
    * <pre>
-   * Contains version of this reference and gets increased with any entity type update. Allows to execute
-   * optimistic locking i.e. avoiding parallel modifications.
+   * Version supplied for references in an entity body. Unset when the reference carries only identity.
+   * Fetch the entity body to obtain the referenced entity's own version.
    * </pre>
    *
    * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>

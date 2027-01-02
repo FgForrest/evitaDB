@@ -122,10 +122,11 @@ public abstract class AbstractPriceForSaleDataFetcher<P> implements DataFetcher<
 		//noinspection unchecked
 		return Optional.ofNullable((List<String>) environment.getArgument(PriceForSaleFieldHeaderDescriptor.PRICE_LISTS.name()))
 			.map(it -> it.toArray(String[]::new))
-			.or(() -> Optional.ofNullable((String) environment.getArgument(PriceForSaleFieldHeaderDescriptor.PRICE_LIST.name()))
-				.map(priceList -> new String[]{ priceList }))
 			.or(() -> Optional.ofNullable(entity.getPricePredicate().getPriceLists()))
-			.orElseThrow(() -> new GraphQLInvalidArgumentException("Missing price list argument. You can use `" + PriceForSaleFieldHeaderDescriptor.PRICE_LIST.name() + "` or `" + PriceForSaleFieldHeaderDescriptor.PRICE_LISTS.name() + "` parameter for specifying custom price list."));
+			.orElseThrow(() -> new GraphQLInvalidArgumentException(
+				"Missing price list argument. Use `" + PriceForSaleFieldHeaderDescriptor.PRICE_LISTS.name() +
+					"` to specify custom price lists."
+			));
 	}
 
 	@Nonnull

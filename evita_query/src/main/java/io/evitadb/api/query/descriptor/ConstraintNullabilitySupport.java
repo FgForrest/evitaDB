@@ -23,6 +23,8 @@
 
 package io.evitadb.api.query.descriptor;
 
+import io.evitadb.api.query.descriptor.ConstraintDescriptor.SupportedValues;
+
 /**
  * Defines the nullability requirements of a constraint, specifying whether it can operate on nullable data, non-null
  * data, or both. This metadata enables validation of constraint usage against schema definitions and helps external
@@ -36,9 +38,9 @@ package io.evitadb.api.query.descriptor;
  * - Some constraints require non-null data (e.g., numeric comparisons)
  * - Many constraints work with either nullable or non-null data (e.g., equality checks)
  *
- * At application startup, {@link io.evitadb.api.query.descriptor.ConstraintProcessor} reads
+ * At application startup, {@link ConstraintProcessor} reads
  * `{@link io.evitadb.api.query.descriptor.annotation.ConstraintSupportedValues#nullability()}` to populate this
- * metadata in the `{@link io.evitadb.api.query.descriptor.ConstraintDescriptor.SupportedValues}` structure.
+ * metadata in the `{@link SupportedValues}` structure.
  *
  * **Validation Context**
  *
@@ -65,9 +67,9 @@ package io.evitadb.api.query.descriptor;
  *
  * - `{@link io.evitadb.api.query.descriptor.annotation.ConstraintSupportedValues}` - Annotation declaring nullability
  * requirements
- * - `{@link io.evitadb.api.query.descriptor.ConstraintDescriptor.SupportedValues}` - Runtime descriptor containing
+ * - `{@link SupportedValues}` - Runtime descriptor containing
  * nullability support
- * - `{@link io.evitadb.api.query.descriptor.ConstraintProcessor}` - Processes nullability annotations at startup
+ * - `{@link ConstraintProcessor}` - Processes nullability annotations at startup
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2024
  */

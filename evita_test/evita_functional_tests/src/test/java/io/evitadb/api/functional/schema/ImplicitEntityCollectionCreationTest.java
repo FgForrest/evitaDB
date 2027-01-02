@@ -166,7 +166,7 @@ class ImplicitEntityCollectionCreationTest implements EvitaTestSupport {
 			session -> {
 				assertEquals(CATALOG_DESCRIPTION, session.getCatalogSchema().getDescription());
 				assertTrue(
-					session.getEntitySchemaOrThrow(ENTITY_TYPE).getAttribute(ATTRIBUTE_NAME).isPresent(),
+					session.getEntitySchemaOrThrowException(ENTITY_TYPE).getAttribute(ATTRIBUTE_NAME).isPresent(),
 					"attribute `" + ATTRIBUTE_NAME + "` must be present on `" + ENTITY_TYPE + "`"
 				);
 			}
@@ -212,7 +212,7 @@ class ImplicitEntityCollectionCreationTest implements EvitaTestSupport {
 			TEST_CATALOG,
 			session -> {
 				assertTrue(
-					session.getEntitySchemaOrThrow(ENTITY_TYPE).getAttribute(ATTRIBUTE_NAME).isPresent(),
+					session.getEntitySchemaOrThrowException(ENTITY_TYPE).getAttribute(ATTRIBUTE_NAME).isPresent(),
 					"attribute `" + ATTRIBUTE_NAME + "` must be present on `" + ENTITY_TYPE + "`"
 				);
 				assertEquals(expectedVersion, session.getCatalogSchema().version());

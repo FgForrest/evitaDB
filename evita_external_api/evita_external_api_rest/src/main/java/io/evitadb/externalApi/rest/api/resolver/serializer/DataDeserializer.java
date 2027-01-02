@@ -203,8 +203,15 @@ public class DataDeserializer {
 			return null;
 		} else if (schema.getAnyOf() != null) {
 			for (final Schema<?> possibleSchema : schema.getAnyOf()) {
+				// an alternative may be a reference to a registered object, which has to be followed first
+				final Schema<?> targetSchema = SchemaUtils.getTargetSchemaFromRefOrOneOf(possibleSchema, this.openApi);
+				if (OpenApiConstants.TYPE_BOOLEAN.equals(targetSchema.getType()) && !jsonNode.isBoolean()) {
+					// the value conversion would read any other scalar as `false`, so a boolean alternative takes
+					// a JSON boolean only - otherwise a value meant for another alternative would be silently lost
+					continue;
+				}
 				try {
-					return deserializeTree(possibleSchema, jsonNode);
+					return deserializeTree(targetSchema, jsonNode);
 				} catch (RestInvalidArgumentException e) {
 					// not the schema the input data used, lets try another one
 				}

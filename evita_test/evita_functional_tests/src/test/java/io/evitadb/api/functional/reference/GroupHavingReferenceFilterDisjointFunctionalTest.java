@@ -24,6 +24,7 @@
 package io.evitadb.api.functional.reference;
 
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.query.Query;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
@@ -73,7 +74,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * group entities into [10_001, 10_005] and referenced entities into [20_001, 20_010].
  *
  * Tests share a single read-only dataset built once via the
- * {@link io.evitadb.test.annotation.DataSet} fixture; no per-test catalog rebuild.
+ * {@link DataSet} fixture; no per-test catalog rebuild.
  *
  * Tests are organised in nested groups by query shape:
  * - {@link PureGroupHaving}: groupHaving as the sole reference-side filter
@@ -645,7 +646,7 @@ public class GroupHavingReferenceFilterDisjointFunctionalTest {
 	 */
 	@Nonnull
 	private static List<Integer> queryProductPks(
-		@Nonnull Evita evita, @Nonnull io.evitadb.api.query.Query queryToRun
+		@Nonnull Evita evita, @Nonnull Query queryToRun
 	) {
 		return evita.queryCatalog(
 			TEST_CATALOG,
@@ -694,7 +695,7 @@ public class GroupHavingReferenceFilterDisjointFunctionalTest {
 	 */
 	@Nonnull
 	private static Map<Integer, Set<Integer>> queryProductReferences(
-		@Nonnull Evita evita, @Nonnull io.evitadb.api.query.Query queryToRun
+		@Nonnull Evita evita, @Nonnull Query queryToRun
 	) {
 		return evita.queryCatalog(
 			TEST_CATALOG,

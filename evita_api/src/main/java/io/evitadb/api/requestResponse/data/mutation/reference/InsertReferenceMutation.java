@@ -41,6 +41,7 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuil
 import io.evitadb.api.requestResponse.schema.EvolutionMode;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaEditor;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.utils.Assert;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -64,15 +65,15 @@ public final class InsertReferenceMutation extends ReferenceMutation<ComparableR
 	@Serial private static final long serialVersionUID = 246683161519656910L;
 
 	/**
-	 * Contains information about reference cardinality. This value is usually NULL except the case when the reference
-	 * is created for the first time and {@link io.evitadb.api.requestResponse.schema.EvolutionMode#ADDING_REFERENCES} is allowed.
+	 * Cardinality supplied when creating an implicit reference or requesting a wider cardinality.
+	 * A null value uses the declared cardinality.
 	 */
 	@Getter
 	@Nullable
 	private final Cardinality referenceCardinality;
 	/**
 	 * Contains information about target entity type. This value is usually NULL except the case when the reference
-	 * is created for the first time and {@link io.evitadb.api.requestResponse.schema.EvolutionMode#ADDING_REFERENCES} is allowed.
+	 * is created for the first time and {@link EvolutionMode#ADDING_REFERENCES} is allowed.
 	 */
 	@Getter
 	@Nullable
@@ -166,38 +167,31 @@ public final class InsertReferenceMutation extends ReferenceMutation<ComparableR
 					)
 				);
 			}
-			if (this.referenceCardinality != null) {
-				final boolean cardinalitySame = this.referenceCardinality.equals(referenceSchema.getCardinality());
-				if (cardinalitySame) {
-					// everything is fine
-				} else if (entitySchemaBuilder.allows(EvolutionMode.UPDATING_REFERENCE_CARDINALITY)) {
-					final boolean currentDoesntAllowDuplicates = referenceSchema.getCardinality().allowsDuplicates();
-					final boolean bothAllowDuplicates = this.referenceCardinality.allowsDuplicates() == currentDoesntAllowDuplicates;
-					if (
-						referenceSchema.getCardinality().getMin() >= this.referenceCardinality.getMin() &&
-						referenceSchema.getCardinality().getMax() <= this.referenceCardinality.getMax() &&
-						(!currentDoesntAllowDuplicates || bothAllowDuplicates)
-					) {
-						// we can change the cardinality only in towards less restrictive one
-						if (referenceSchema.isReferencedEntityTypeManaged()) {
-							entitySchemaBuilder.withReferenceToEntity(
-								referenceSchema.getName(),
-								referenceSchema.getReferencedEntityType(),
-								this.referenceCardinality
-							);
-						} else {
-							entitySchemaBuilder.withReferenceTo(
-								referenceSchema.getName(),
-								referenceSchema.getReferencedEntityType(),
-								this.referenceCardinality
-							);
-						}
+			// A reflected reference keeps its inherited or explicitly declared cardinality on every insert.
+			if (this.referenceCardinality != null && this.referenceCardinality != referenceSchema.getCardinality() &&
+				!(referenceSchema instanceof ReflectedReferenceSchemaContract) &&
+				entitySchemaBuilder.allows(EvolutionMode.UPDATING_REFERENCE_CARDINALITY)) {
+				if (this.referenceCardinality.isWiderThan(referenceSchema.getCardinality())) {
+					if (referenceSchema.isReferencedEntityTypeManaged()) {
+						entitySchemaBuilder.withReferenceToEntity(
+							referenceSchema.getName(),
+							referenceSchema.getReferencedEntityType(),
+							this.referenceCardinality
+						);
 					} else {
-						throw new InvalidMutationException(
-							"Entity `" + entitySchemaBuilder.getName() + "` has got the reference of type `" + this.referenceKey.referenceName() +
-								"` already linked to cardinality `" + referenceSchema.getCardinality() + "`, but passed mutation declares cardinality `" + this.referenceCardinality + "`."
+						entitySchemaBuilder.withReferenceTo(
+							referenceSchema.getName(),
+							referenceSchema.getReferencedEntityType(),
+							this.referenceCardinality
 						);
 					}
+				} else {
+					throw new InvalidMutationException(
+						"Entity `" + entitySchemaBuilder.getName() + "` has got the reference of type `" +
+							this.referenceKey.referenceName() + "` already linked to cardinality `" +
+							referenceSchema.getCardinality() + "`, but passed mutation declares cardinality `" +
+							this.referenceCardinality + "`."
+					);
 				}
 			}
 		}
@@ -248,7 +242,7 @@ public final class InsertReferenceMutation extends ReferenceMutation<ComparableR
 	@Nonnull
 	public InsertReferenceMutation withCardinality(@Nonnull Cardinality newCardinality) {
 		return new InsertReferenceMutation(
-			this.referenceKey, newCardinality, this.referencedEntityType
+			this.referenceKey, newCardinality, this.referencedEntityType, this.decisiveTimestamp
 		);
 	}
 
@@ -267,7 +261,7 @@ public final class InsertReferenceMutation extends ReferenceMutation<ComparableR
 		@Nonnull Cardinality cardinality
 	) {
 		return new InsertReferenceMutation(
-			this.referenceKey, cardinality, referencedEntityType
+			this.referenceKey, cardinality, referencedEntityType, this.decisiveTimestamp
 		);
 	}
 

@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 
 import org.junit.jupiter.api.DisplayName;
@@ -453,7 +454,7 @@ public class RoaringArrayTest {
 				try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
 					target.deserialize(in);
 				} catch (final IOException e) {
-					throw new java.io.UncheckedIOException(e);
+					throw new UncheckedIOException(e);
 				}
 			});
 			assertEquals(source, target);
@@ -477,7 +478,7 @@ public class RoaringArrayTest {
 				try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
 					target.deserialize(in, null);
 				} catch (final IOException e) {
-					throw new java.io.UncheckedIOException(e);
+					throw new UncheckedIOException(e);
 				}
 			});
 			assertEquals(source, target);

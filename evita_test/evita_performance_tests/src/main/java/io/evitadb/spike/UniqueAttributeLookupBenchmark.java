@@ -68,6 +68,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import static io.evitadb.api.query.QueryConstraints.*;
 
@@ -498,7 +499,7 @@ public class UniqueAttributeLookupBenchmark {
 		@Nonnull String entityType,
 		@Nonnull String attribute,
 		@Nullable Locale locale,
-		@Nonnull java.util.function.Consumer<SealedEntity> consumer
+		@Nonnull Consumer<SealedEntity> consumer
 	) {
 		int visited = 0;
 		for (int pageNumber = 1; ; pageNumber++) {

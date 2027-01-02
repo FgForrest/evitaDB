@@ -25,6 +25,7 @@ package io.evitadb.spike;
 
 import io.evitadb.dataType.array.CompositeObjectArray;
 import lombok.Data;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.*;
 import org.openjdk.jmh.infra.Blackhole;
 
@@ -32,7 +33,7 @@ import java.util.LinkedList;
 import java.util.concurrent.TimeUnit;
 
 /**
- * This performance test compares {@link CompositeObjectArray} with {@link java.util.LinkedList}
+ * This performance test compares {@link CompositeObjectArray} with {@link LinkedList}
  * performance.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
@@ -40,7 +41,7 @@ import java.util.concurrent.TimeUnit;
 public class CompositeObjectArrayOrLinkedList {
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/**

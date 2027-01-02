@@ -30,6 +30,7 @@ import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.query.require.EmptyHierarchicalEntityBehaviour;
+import io.evitadb.api.query.require.HierarchyStatistics;
 import io.evitadb.api.query.require.StatisticsBase;
 import io.evitadb.api.query.require.StatisticsType;
 import io.evitadb.api.requestResponse.EvitaResponse;
@@ -3160,8 +3161,8 @@ public abstract class AbstractReferencingEntityByHierarchyFunctionalTest extends
 									"megaMenu",
 									entityFetch(attributeContent()),
 									stopAt(level(3)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)

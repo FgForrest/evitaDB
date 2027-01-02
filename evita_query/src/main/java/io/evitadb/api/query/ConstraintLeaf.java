@@ -47,7 +47,7 @@ import java.io.Serializable;
  * **Structural Constraint**
  *
  * The defining characteristic of leaf constraints is that they **cannot contain child constraints**. Any attempt
- * to pass a `Constraint` instance as an argument will trigger an {@link io.evitadb.exception.EvitaInvalidUsageException}
+ * to pass a `Constraint` instance as an argument will trigger an {@link EvitaInvalidUsageException}
  * during construction. This enforcement happens in {@link #rejectConstraintArguments(Serializable[])} which is
  * called by all constructors.
  *
@@ -105,7 +105,7 @@ public abstract class ConstraintLeaf<T extends Constraint<T>> extends BaseConstr
 	 *
 	 * @param name the explicit constraint name; if null, the default name (derived from class name) is used
 	 * @param arguments the constraint arguments (must be scalar values, not constraints)
-	 * @throws io.evitadb.exception.EvitaInvalidUsageException if any argument is a Constraint instance
+	 * @throws EvitaInvalidUsageException if any argument is a Constraint instance
 	 */
 	protected ConstraintLeaf(@Nonnull String name, @Nonnull Serializable... arguments) {
 		super(name, arguments);
@@ -116,7 +116,7 @@ public abstract class ConstraintLeaf<T extends Constraint<T>> extends BaseConstr
 	 * Constructs a leaf constraint with the default name (derived from the class name) and the specified arguments.
 	 *
 	 * @param arguments the constraint arguments (must be scalar values, not constraints)
-	 * @throws io.evitadb.exception.EvitaInvalidUsageException if any argument is a Constraint instance
+	 * @throws EvitaInvalidUsageException if any argument is a Constraint instance
 	 */
 	protected ConstraintLeaf(@Nonnull Serializable... arguments) {
 		super(arguments);

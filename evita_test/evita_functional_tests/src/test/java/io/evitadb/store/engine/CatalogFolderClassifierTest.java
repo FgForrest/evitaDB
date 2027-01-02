@@ -85,7 +85,7 @@ class CatalogFolderClassifierTest {
 		return new EngineState<>(
 			1, 1L, OffsetDateTime.parse("2026-01-01T00:00:00Z"), null,
 			new String[0], new String[0], new String[0], new String[0],
-			bindings, retired, EngineState.NO_GENERATION_PEAKS
+			bindings, retired
 		);
 	}
 

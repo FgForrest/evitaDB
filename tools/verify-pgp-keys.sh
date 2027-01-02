@@ -135,11 +135,16 @@ normalize_fingerprint() {
 
 # Run Maven pgpverify, capture output. Return 0 if clean, 1 if failures.
 run_pgpverify() {
-	log_info "Running: mvn org.simplify4u.plugins:pgpverify-maven-plugin:check"
+	# `evita_long_running_tests` is excluded exactly as in the "PGP Keys Check" step of ci-master.yml: it depends on
+	# the test-jar of `evita_functional_tests`, which a bare goal invocation never packages, so dependency resolution
+	# would fail for it and the whole run would read as a Maven failure. Excluding it the same way keeps this script
+	# and CI Master checking the same set of dependencies.
+	log_info "Running: mvn org.simplify4u.plugins:pgpverify-maven-plugin:check -pl '!:evita_long_running_tests'"
 
 	local output
 	local exit_code=0
-	output=$(cd "$PROJECT_ROOT" && mvn org.simplify4u.plugins:pgpverify-maven-plugin:check 2>&1) || exit_code=$?
+	output=$(cd "$PROJECT_ROOT" && \
+		mvn org.simplify4u.plugins:pgpverify-maven-plugin:check -pl '!:evita_long_running_tests' 2>&1) || exit_code=$?
 
 	PGPVERIFY_OUTPUT="$output"
 

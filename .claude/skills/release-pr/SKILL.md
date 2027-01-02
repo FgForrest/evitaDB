@@ -1,6 +1,7 @@
 ---
 name: release-pr
-description: Prepare or update a release PR from dev to master with auto-generated release notes
+disable-model-invocation: true
+description: "Prepare or update a release PR from dev to master with auto-generated release notes"
 allowed-tools: Read, Edit, Grep, WebFetch, AskUserQuestion, Agent, Bash(git *), Bash(grep *), Bash(mvn *), Bash(./tools/verify-pgp-keys.sh *), Bash(./tools/list-issues.sh *), Bash(./tools/list-commits.sh *), Bash(gh pr list --repo FgForrest/evitaDB *), Bash(gh pr create --repo FgForrest/evitaDB *), Bash(gh pr edit *), Bash(gh api --method POST /repos/FgForrest/evitaDB/pulls/*)
 ---
 
@@ -57,7 +58,7 @@ For each group in the script output, present a summary table:
 #### P3: Apply validated keys
 
 **For `[PASS]` entries** (cross-reference succeeded AND/OR key exists on a keyserver):
-- Ask the user for confirmation using AskUserQuestion before applying changes.
+- Ask the user for confirmation in the current session before applying changes.
 - If confirmed, run:
   ```shell
   ./tools/verify-pgp-keys.sh --fix
@@ -95,7 +96,7 @@ This check is purely informational and must **never** block the release. If the 
 
 Both checks below are slow (a long-running test / a static-analysis audit) — ask before running either. Skipping is a valid choice; note whatever was skipped in the final report (Step 7).
 
-1. **Data backward compatibility.** **Ask the user via AskUserQuestion before doing anything else here** — whether to run `EvitaBackwardCompatibilityTest` now.
+1. **Data backward compatibility.** **Ask the user in the current session before doing anything else here** — whether to run `EvitaBackwardCompatibilityTest` now.
    - If yes, run:
      ```shell
      mvn -pl evita_test/evita_long_running_tests test -P longRunning -Dtest=EvitaBackwardCompatibilityTest
@@ -103,9 +104,9 @@ Both checks below are slow (a long-running test / a static-analysis audit) — a
      If it fails, **stop** and report the failure to the user — a backward-compatibility regression should not ship silently in a release PR. Let the user decide how to proceed.
    - If no, record it as skipped and continue.
 
-2. **Kryo serialization backward compatibility.** **Ask the user via AskUserQuestion before launching anything** — whether to run the `kryo-bwc-audit` skill now, as a separate sub-agent so it doesn't clutter this session's context. Do not launch the sub-agent speculatively or by default; the question must be asked and answered first.
-   - If yes, launch it with the Agent tool (e.g. `general-purpose`), instructing the agent to invoke the `kryo-bwc-audit` skill against the current branch and return its findings table and verdict summary.
-   - Relay the agent's summary to the user. If it reports any blocking (`***`) findings, flag them clearly and let the user decide how to proceed — do not silently continue to PR creation.
+2. **Kryo serialization backward compatibility.** **Ask the user in the current session before launching anything** — whether to run the `kryo-bwc-audit` skill now, in the current session or via an available review agent. Wait for the operator's answer before starting the audit.
+   - If yes, follow the `kryo-bwc-audit` skill against the current branch and collect its findings table and verdict summary.
+   - Relay the audit summary to the user. If it reports any blocking (`***`) findings, flag them clearly and let the user decide how to proceed — do not silently continue to PR creation.
    - If no, record it as skipped and continue.
 
 Proceed to Step 1.
@@ -128,7 +129,7 @@ Run `git branch --show-current` and verify the result is `dev`. If not, stop and
 1. Read the root `pom.xml` and extract the version from the first `<version>` tag.
 2. Strip the `-SNAPSHOT` suffix if present (e.g. `2026.1-SNAPSHOT` becomes `2026.1`).
 3. Format the PR title as `Release {version}` (e.g. `Release 2026.1`).
-4. **Ask the user to confirm** the version using AskUserQuestion before proceeding.
+4. **Ask the user to confirm** the version in the current session before proceeding.
 
 ### Step 4: Determine base version for dependency comparison
 
@@ -154,7 +155,7 @@ Where `{version}` is the milestone title from Step 3 (e.g. `2026.1`) and `{base_
 
 Then **aggregate** the two outputs into a single release notes body following these rules:
 
-1. **Issues from `list-issues.sh` are authoritative** — they have proper issue numbers and milestone categorization. Always include all of them.
+1. **Issues from `list-issues.sh` are authoritative** — they have proper issue numbers and milestone categorization. Always include all of them, each with its reference kept byte-for-byte, the `[upgrade note](URL)` link of a breaking change included.
 2. **Commits from `list-commits.sh` supplement** — include commit entries that represent meaningful user-facing features or bug fixes not already covered by an issue entry. Match by description similarity to avoid duplicates.
 3. **Filter out non-user-facing items** from the commits list:
    - CI/CD fixes (GitHub Actions, Docker workflows)

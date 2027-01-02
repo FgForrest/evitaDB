@@ -29,6 +29,9 @@ import io.evitadb.index.result.CardinalityChange;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.util.Map;
+
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -70,7 +73,7 @@ class AttributeCardinalityIndexTest {
 			final AttributeCardinalityKey key = new AttributeCardinalityKey(1, "test");
 			final AttributeCardinalityIndex index = new AttributeCardinalityIndex(
 				String.class,
-				java.util.Map.of(key, 2)
+				Map.of(key, 2)
 			);
 			assertFalse(index.isEmpty());
 			assertEquals(2, index.getCardinalities().get(key));
@@ -196,8 +199,8 @@ class AttributeCardinalityIndexTest {
 		@DisplayName("should return null storage part when not dirty")
 		void shouldReturnNullWhenNotDirty() {
 			final AttributeCardinalityIndex index = new AttributeCardinalityIndex(String.class);
-			final io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey key =
-				new io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey(null, "test", null);
+			final AttributeIndexKey key =
+				new AttributeIndexKey(null, "test", null);
 			assertNull(index.createStoragePart(1, key));
 		}
 
@@ -206,8 +209,8 @@ class AttributeCardinalityIndexTest {
 		void shouldReturnStoragePartAfterAdd() {
 			final AttributeCardinalityIndex index = new AttributeCardinalityIndex(String.class);
 			index.addRecord("value", 1);
-			final io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey key =
-				new io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey(null, "test", null);
+			final AttributeIndexKey key =
+				new AttributeIndexKey(null, "test", null);
 			assertNotNull(index.createStoragePart(1, key));
 		}
 
@@ -217,8 +220,8 @@ class AttributeCardinalityIndexTest {
 			final AttributeCardinalityIndex index = new AttributeCardinalityIndex(String.class);
 			index.addRecord("value", 1);
 			index.removeRecord("value", 1);
-			final io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey key =
-				new io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey(null, "test", null);
+			final AttributeIndexKey key =
+				new AttributeIndexKey(null, "test", null);
 			assertNotNull(index.createStoragePart(1, key));
 		}
 
@@ -228,8 +231,8 @@ class AttributeCardinalityIndexTest {
 			final AttributeCardinalityIndex index = new AttributeCardinalityIndex(String.class);
 			index.addRecord("value", 1);
 			index.resetDirty();
-			final io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey key =
-				new io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey(null, "test", null);
+			final AttributeIndexKey key =
+				new AttributeIndexKey(null, "test", null);
 			assertNull(index.createStoragePart(1, key));
 		}
 	}
@@ -380,8 +383,8 @@ class AttributeCardinalityIndexTest {
 				(original, committed) -> {
 					assertNull(committed);
 					// dirty flag should be rolled back too
-					final io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey key =
-						new io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey(null, "test", null);
+					final AttributeIndexKey key =
+						new AttributeIndexKey(null, "test", null);
 					assertNull(index.createStoragePart(1, key));
 				}
 			);

@@ -31,6 +31,7 @@ import com.linecorp.armeria.common.websocket.WebSocketFrameType;
 import com.linecorp.armeria.common.websocket.WebSocketWriter;
 import io.evitadb.test.tester.GraphQLTester.Request;
 import io.restassured.http.Header;
+import io.restassured.http.Headers;
 import io.restassured.response.ValidatableResponse;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -311,7 +312,7 @@ public class GraphQLTester extends JsonExternalApiTester<Request> implements Aut
 
 		return given()
 				.relaxedHTTPSValidation()
-				.headers(new io.restassured.http.Headers(new ArrayList<>(request.getHeaders().values())))
+				.headers(new Headers(new ArrayList<>(request.getHeaders().values())))
 				.body(body)
 				.log()
 				.ifValidationFails().

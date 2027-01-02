@@ -1,7 +1,7 @@
 ---
 title: Route release cuts through workflow_dispatch on the release_* branch, not workflow_run from master
 date: 2026-08-02
-updated: 2026-09-15 21:45
+updated: 2026-12-14 16:20
 status: superseded
 kind: infrastructure
 issues: [1359, 1362]
@@ -9,7 +9,7 @@ prs: []
 areas: [.github/workflows]
 supersedes: []
 superseded-by: [2026-09-15-release-branch-pushes-as-a-github-app]
-relates: []
+relates: [2026-12-14-dispatch-ci-release-for-a-new-release-branch]
 ---
 
 # Route release cuts through workflow_dispatch on the release_* branch, not workflow_run from master

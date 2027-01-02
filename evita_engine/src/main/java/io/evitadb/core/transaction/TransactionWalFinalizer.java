@@ -26,6 +26,7 @@ package io.evitadb.core.transaction;
 import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.CommitProgressRecord;
 import io.evitadb.api.TransactionContract;
+import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.core.catalog.Catalog;
@@ -125,9 +126,11 @@ public class TransactionWalFinalizer implements TransactionHandler {
 	@Override
 	public void commit(@Nonnull TransactionalLayerMaintainer transactionalLayer) {
 		try {
-			// pre-commit (pre-WAL): re-derive the invariants for every dirty scope this transaction registered, while
-			// the isolated diff layers are still live and BEFORE any mutation reaches the shared WAL. A rejection here
-			// leaves the shared WAL verifiably without this transaction, so the client can recover.
+			// pre-commit (pre-WAL): refuse a schema change that adds a reflection chain, then re-derive the invariants
+			// for every dirty scope this transaction registered, while the isolated diff layers are still live and
+			// BEFORE any mutation reaches the shared WAL. A rejection here leaves the shared WAL verifiably without
+			// this transaction, so the client can recover.
+			this.catalog.validateReflectionChains(transactionalLayer);
 			transactionalLayer.validateDirtyScopesBeforeCommit();
 		} catch (Throwable ex) {
 			// a raw throw would hang the commit future (nothing between here and the client completes it on an
@@ -142,8 +145,10 @@ public class TransactionWalFinalizer implements TransactionHandler {
 					this.walPersistenceService.close();
 					this.walPersistenceService = null;
 				}
+				// a reflection-chain refusal rejects the client's own schema change and reaches the client as is: the
+				// rollback below reports a failed integrity validation, which would misdescribe it
 				this.commitProgress.completeExceptionally(
-					new RollbackException(
+					ex instanceof InvalidSchemaMutationException ? ex : new RollbackException(
 						"Transaction changes have been rolled back: a transactional data structure failed pre-commit " +
 							"integrity validation; the change was not written to the write-ahead log.",
 						ex

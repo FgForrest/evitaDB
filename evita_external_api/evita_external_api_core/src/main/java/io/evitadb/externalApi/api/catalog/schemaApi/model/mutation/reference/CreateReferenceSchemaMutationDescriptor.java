@@ -41,7 +41,7 @@ import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescript
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nullable;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation}.
+ * Descriptor representing {@link CreateReferenceSchemaMutation}.
  *
  * Note: this descriptor has static structure.
  *
@@ -115,17 +115,17 @@ public interface CreateReferenceSchemaMutationDescriptor extends ReferenceSchema
 			allowing to filter by `reference_{reference name}_having` filtering constraints and sorted by
 			`reference_{reference name}_property` constraints. Index is also required when reference is `faceted` -
 			but it has to be indexed in the same scope as faceted.
-			
+
 			Do not mark reference as indexed unless you know that you'll need to filter/sort entities by this reference.
 			Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
 			the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
 			alongside other references and is available by calling entity reference methods.
-			
+
 			The index type determines the level of indexing optimization applied to improve query performance when
 			filtering by reference constraints. The index type affects both memory/disk usage and query performance.
 			Maintaining partitioned indexes provides better query performance at the cost of increased storage
 			requirements and maintenance overhead.
-			
+
 			Returns array of scopes and their corresponding reference index types in which this reference is indexed.
 			""")
 		.type(nonNullListRef(ScopedReferenceIndexTypeDescriptor.THIS))
@@ -153,7 +153,7 @@ public interface CreateReferenceSchemaMutationDescriptor extends ReferenceSchema
 		.description("""
 			Whether the statistics data for this reference should be maintained and this allowing to get
 			`referenceSummary` for this reference or use filtering query.
-			
+
 			Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
 			occupies (memory/disk) space in the form of index.
 			Reference that was marked as faceted is called Facet.

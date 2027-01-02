@@ -38,7 +38,7 @@ import javax.annotation.Nonnull;
  * - `index` — zero-based ordinal of the conflict key within its transaction's conflict key set,
  *   distinguishing multiple keys registered under the same catalog version.
  * - `conflictKey` — logical key describing the affected entity or resource as defined by
- *   {@link io.evitadb.api.requestResponse.mutation.conflict.ConflictKey ConflictKey}.
+ *   {@link ConflictKey ConflictKey}.
  *
  * The conflict-resolution stage compares a committing transaction's snapshot version against these
  * commit versions: only keys with `version` greater than the snapshot belong to concurrent

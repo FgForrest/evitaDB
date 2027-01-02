@@ -34,7 +34,7 @@ import java.util.UUID;
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nonNull;
 
 /**
- * Descriptor representing the {@link io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation}
+ * Descriptor representing the {@link TransactionMutation}
  *
  * Note: this descriptor has static structure.
  *

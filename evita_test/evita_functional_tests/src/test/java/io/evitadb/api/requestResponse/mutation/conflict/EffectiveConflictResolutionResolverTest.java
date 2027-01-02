@@ -29,6 +29,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nullable;
 import java.util.EnumSet;
 import java.util.Optional;
 
@@ -61,7 +62,7 @@ class EffectiveConflictResolutionResolverTest {
 	 * Builds a catalog schema mock whose {@link CatalogSchemaContract#getConflictResolution()} returns the
 	 * given (possibly empty) resolution.
 	 */
-	private static CatalogSchemaContract catalogWith(@javax.annotation.Nullable ConflictResolution resolution) {
+	private static CatalogSchemaContract catalogWith(@Nullable ConflictResolution resolution) {
 		final CatalogSchemaContract catalog = mock(CatalogSchemaContract.class);
 		when(catalog.getConflictResolution()).thenReturn(Optional.ofNullable(resolution));
 		return catalog;
@@ -71,7 +72,7 @@ class EffectiveConflictResolutionResolverTest {
 	 * Builds an entity schema mock whose {@link EntitySchemaContract#getConflictResolution()} returns the
 	 * given (possibly empty) resolution.
 	 */
-	private static EntitySchemaContract entityWith(@javax.annotation.Nullable ConflictResolution resolution) {
+	private static EntitySchemaContract entityWith(@Nullable ConflictResolution resolution) {
 		final EntitySchemaContract entity = mock(EntitySchemaContract.class);
 		when(entity.getConflictResolution()).thenReturn(Optional.ofNullable(resolution));
 		return entity;

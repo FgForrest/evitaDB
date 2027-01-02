@@ -24,6 +24,7 @@
 package io.evitadb.index;
 
 import io.evitadb.api.index.EntityIndexType;
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.component.AttributeCardinalityIndexMapComponent;
@@ -136,7 +137,7 @@ class EntityIndexReloadPlanSymmetryTest {
 		final EntityIndexKey key = new EntityIndexKey(
 			EntityIndexType.REFERENCED_ENTITY, Scope.LIVE,
 			new RepresentativeReferenceKey(
-				new io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey(REFERENCE_NAME, 1)
+				new ReferenceKey(REFERENCE_NAME, 1)
 			)
 		);
 		final ReducedEntityIndex index = new ReducedEntityIndex(INDEX_PK, ENTITY_TYPE, key);
@@ -149,7 +150,7 @@ class EntityIndexReloadPlanSymmetryTest {
 		final EntityIndexKey key = new EntityIndexKey(
 			EntityIndexType.REFERENCED_GROUP_ENTITY, Scope.LIVE,
 			new RepresentativeReferenceKey(
-				new io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey(REFERENCE_NAME, 1)
+				new ReferenceKey(REFERENCE_NAME, 1)
 			)
 		);
 		final ReducedGroupEntityIndex index = new ReducedGroupEntityIndex(INDEX_PK, ENTITY_TYPE, key);

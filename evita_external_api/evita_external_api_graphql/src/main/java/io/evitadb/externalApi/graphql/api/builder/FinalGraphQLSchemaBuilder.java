@@ -28,8 +28,8 @@ import graphql.schema.GraphQLSchema;
 import javax.annotation.Nonnull;
 
 /**
- * Builds whole final {@link graphql.schema.GraphQLSchema}. Actual building of parts of GraphQL schema can be delegated
- * to {@link PartialGraphQLSchemaBuilder}s but this builder must result in {@link graphql.schema.GraphQLSchema} instance.
+ * Builds whole final {@link GraphQLSchema}. Actual building of parts of GraphQL schema can be delegated
+ * to {@link PartialGraphQLSchemaBuilder}s but this builder must result in {@link GraphQLSchema} instance.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023
  */

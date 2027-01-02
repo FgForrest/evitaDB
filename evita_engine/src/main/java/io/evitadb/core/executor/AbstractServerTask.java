@@ -83,7 +83,9 @@ abstract class AbstractServerTask<S, T> implements ServerTask<S, T>, Interruptib
 	 */
 	@Nullable private volatile Future<?> executionHandle;
 
-	protected AbstractServerTask(@Nonnull String taskType, @Nonnull String taskName, @Nonnull S settings, @Nonnull TaskTrait... traits) {
+	protected AbstractServerTask(
+		@Nonnull String taskType, @Nonnull String taskName, @Nullable S settings, @Nonnull TaskTrait... traits
+	) {
 		this.taskType = taskType;
 		this.future = new ServerTaskCompletableFuture<>();
 		this.status = new AtomicReference<>(

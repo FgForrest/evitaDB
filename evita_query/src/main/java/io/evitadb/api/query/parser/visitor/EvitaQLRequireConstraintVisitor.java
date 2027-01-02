@@ -116,8 +116,6 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	protected final EvitaQLValueTokenVisitor facetGroupRelationLevelValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(FacetGroupRelationLevel.class);
 	protected final EvitaQLValueTokenVisitor facetRelationTypeValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(FacetRelationType.class);
 	protected final EvitaQLValueTokenVisitor queryPriceModeValueTokenVisitor = EvitaQLValueTokenVisitor.withAllowedTypes(QueryPriceMode.class);
-	protected final EvitaQLValueTokenVisitor queryTelemetryContentValueTokenVisitor =
-		EvitaQLValueTokenVisitor.withAllowedTypes(QueryTelemetryContent.class);
 	protected final EvitaQLValueTokenVisitor statisticsArgValueTokenVisitor =
 		EvitaQLValueTokenVisitor.withAllowedTypes(
 			StatisticsBase.class, StatisticsType.class, StatisticsType[].class, Iterable.class
@@ -2230,11 +2228,17 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 				// `queryTelemetry()` - timings only, and the overwhelmingly common form
 				QueryConstraints.queryTelemetry() :
 				QueryConstraints.queryTelemetry(
-					ctx.args.value
-						.accept(this.queryTelemetryContentValueTokenVisitor)
-						.asEnum(QueryTelemetryContent.class)
+					ctx.args.requirements
+						.stream()
+						.map(c -> visitChildConstraint(c, QueryTelemetryRequireConstraint.class))
+						.toArray(QueryTelemetryRequireConstraint[]::new)
 				)
 		);
+	}
+
+	@Override
+	public RequireConstraint visitQueryTelemetryPlanConstraint(QueryTelemetryPlanConstraintContext ctx) {
+		return parse(ctx, QueryConstraints::plan);
 	}
 
 	/**

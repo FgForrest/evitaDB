@@ -41,7 +41,7 @@ import static io.evitadb.externalApi.api.model.TypePropertyDataTypeDescriptor.nu
  * a recursive `steps` field would force every client to write a selection set as deep as the deepest query it ever
  * expects to profile, silently truncating anything deeper. The tree is therefore emitted as a pre-order list of
  * nodes carrying {@link #LEVEL}, which is the same trade
- * {@link io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.LevelInfoDescriptor} already makes for
+ * {@link LevelInfoDescriptor} already makes for
  * the hierarchy extra result, and the shape a flame chart consumes directly.
  *
  * Every property except {@link #LEVEL} and {@link #STEPS_COUNT} is reused verbatim from
@@ -83,14 +83,16 @@ public interface QueryTelemetryNodeDescriptor {
 	/**
 	 * The formula plan for this step. It is a list rather than a single object because the plan is flattened too,
 	 * for the same reason this object is - it is a structure of unbounded depth, and in GraphQL the client picks
-	 * the selection depth. Null, not empty, when no plan was requested.
+	 * the selection depth. Null, not empty, when no plan was requested - and selecting this field is not a request:
+	 * the plan is asked for through {@link QueryTelemetryHeaderDescriptor#REQUIREMENTS}, as in every other API.
 	 */
 	PropertyDescriptor PLAN = PropertyDescriptor.builder()
 		.name("plan")
 		.description("""
 			Structure of the formula the query engine built for this step, returned as a pre-order list of nodes -
 			use `level` to reconstruct the nesting and `refTo` to resolve shared sub-formulas. Present only when the
-			query asked for it with `queryTelemetry(PLAN)`, and then only on the steps that own a formula.
+			plan is requested through the `requirements` argument of the `queryTelemetry` field, and then only on the
+			steps that own a formula.
 			""")
 		.type(nullableListRef(() -> FormulaPlanNodeDescriptor.THIS))
 		.build();

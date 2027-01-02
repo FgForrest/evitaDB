@@ -122,6 +122,7 @@ public class GraphQLRouter implements HttpService, WebSocketHandler {
 				new AtomicReference<>(systemApi)
 			)
 		);
+		registerSystemFileRoutes(apiRouter);
 		this.delegateRouter.addPrefixPath(SYSTEM_PATH.toString(), apiRouter.build());
 
 		this.systemApiRegistered = true;
@@ -232,6 +233,41 @@ public class GraphQLRouter implements HttpService, WebSocketHandler {
 			registeredApi.path().toString(),
 			corsEndpoint.toHandler()
 		);
+	}
+
+	/**
+	 * Registers the plain HTTP routes next to the GraphQL system endpoint that transfer binary data, which GraphQL
+	 * cannot: the download of a file of the export storage and the chunked upload of a backup archive. They follow the
+	 * same contract as their REST counterparts and share their logic.
+	 *
+	 * @param apiRouter router of the system API
+	 */
+	private void registerSystemFileRoutes(@Nonnull EndpointRoutingService.Builder apiRouter) {
+		final CorsEndpoint downloadCorsEndpoint = new CorsEndpoint(this.headers);
+		downloadCorsEndpoint.addMetadata(Set.of(HttpMethod.GET), false, false);
+		final String downloadPath = "/files/{" + GraphQLFileDownloadHandler.FILE_ID_PARAMETER + "}/content";
+		apiRouter.add(
+			HttpMethod.GET,
+			downloadPath,
+			CorsService.standaloneFilter(
+				new GraphQLFileDownloadHandler(this.evita)
+					.decorate(service -> new GraphQLExceptionHandler(this.objectMapper, service))
+			)
+		);
+		apiRouter.add(HttpMethod.OPTIONS, downloadPath, downloadCorsEndpoint.toHandler());
+
+		final CorsEndpoint uploadCorsEndpoint = new CorsEndpoint(this.headers);
+		uploadCorsEndpoint.addMetadata(Set.of(HttpMethod.POST), true, true);
+		final String uploadPath = "/catalogs-async/restore-upload";
+		apiRouter.add(
+			HttpMethod.POST,
+			uploadPath,
+			CorsService.standaloneFilter(
+				new GraphQLRestoreUploadHandler(this.evita, this.objectMapper)
+					.decorate(service -> new GraphQLExceptionHandler(this.objectMapper, service))
+			)
+		);
+		apiRouter.add(HttpMethod.OPTIONS, uploadPath, uploadCorsEndpoint.toHandler());
 	}
 
 	/**

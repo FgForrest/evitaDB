@@ -45,7 +45,7 @@ import static graphql.schema.GraphQLNonNull.nonNull;
 import static graphql.schema.GraphQLTypeReference.typeRef;
 
 /**
- * Builds objects from {@link io.evitadb.externalApi.api.catalog.dataApi.model.entity.reference.EntityReferencePageDescriptor}
+ * Builds objects from {@link EntityReferencePageDescriptor}
  * for a specific entity type.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026

@@ -73,17 +73,14 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
- * A shared publisher implementation for Change Data Capture (CDC) functionality that efficiently distributes
- * catalog change events to multiple subscribers. This class implements the reactive streams pattern through
- * the {@link Flow.Publisher} interface.
+ * A shared Change Data Capture (CDC) publisher for system events using the reactive streams
+ * {@link Flow.Publisher} interface.
  *
- * The publisher maintains a ring buffer of recent changes in memory for efficient access and falls back to
- * reading from the Write-Ahead Log (WAL) when requested changes are no longer in the buffer. It uses a shared
- * predicate to filter mutations that are relevant to the subscribers based on the provided criteria.
- *
- * This implementation optimizes memory usage by tracking the number of subscribers for each catalog version,
- * allowing it to clean up data that is no longer needed. It also provides thread-safe access to the change
- * catalog captures.
+ * The publisher keeps recent engine mutations in a ring buffer and reads the write-ahead log (WAL)
+ * when the requested captures have left the buffer. The cleaner uses per-version subscriber counts to
+ * release visible captures older than the lowest engine version any subscriber still tracks. A fill trims too:
+ * when it finds a zero count at the lowest version, it drops that count and releases the visible captures before
+ * the next counted version.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
@@ -106,8 +103,8 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	private final AtomicBoolean closed = new AtomicBoolean(false);
 
 	/**
-	 * Lock for synchronizing close and subscription operations. This ensures that no new subscriptions
-	 * are added when publisher is closed.
+	 * Serializes registration with publisher retirement and the ring-buffer trims - the cleaner's and the one at the
+	 * end of a fill.
 	 */
 	private final ReentrantLock lock = new ReentrantLock();
 
@@ -193,7 +190,7 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	 *
 	 * @param evita 			  the evita instance that this publisher is associated with
 	 * @param cdcExecutor          the executor service for handling CDC operations asynchronously
-	 * @param bufferSize           the size of the ring buffer for storing recent changes
+	 * @param bufferSize           the size of the ring buffer for storing recent changes, at least 2
 	 * @param subscriberBufferSize the size of the buffer for each subscriber
 	 */
 	public ChangeSystemCaptureSharedPublisher(
@@ -267,35 +264,18 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	/**
 	 * Releases every subscription that has already terminated but whose registration is still held here.
 	 *
-	 * A terminated subscription normally releases itself, but it does so by handing the work to the capture
-	 * executor, which refuses the submission both at shutdown and when its bounded queue is full. `finished` is
-	 * set by then, so nothing else ever runs for that subscription to retry: the entry stays in
-	 * {@link #subscribers} for the lifetime of the process, {@link #versionSubscribersCount} keeps its tracked
-	 * version, and the ring buffer can never be trimmed past it.
+	 * A terminal callback normally hands its release to the capture executor. If the executor refuses the task,
+	 * this sweep releases the registration after delivery. Until then the subscription pins its tracked version
+	 * in the ring buffer. The observer schedules the sweep independently of the capture executor.
 	 *
-	 * This sweep is the guarantee behind that best-effort path. It is driven by the observer's periodic cleaner,
-	 * which runs on the scheduler - a ScheduledThreadPoolExecutor with an unbounded delay queue - so it cannot be
-	 * starved by the very saturation that causes the leak. It also runs off the delivery path, holding no
-	 * subscription lock - so unlike an inline release from a terminal signal it cannot reach this publisher's
-	 * lock from under one.
-	 *
-	 * Each release routes back through {@link #unsubscribe(UUID)}, so there is one implementation of the
-	 * bookkeeping rather than a second copy that can drift from it. That also means {@link
-	 * #checkSubscribersLeft()} runs once per released subscription; the caller still has to invoke it
-	 * explicitly afterwards, because a publisher whose map was already empty releases nothing here.
+	 * Each release routes through {@link #unsubscribe(UUID)} and invokes {@link #checkSubscribersLeft()}.
+	 * The observer also checks explicitly to cover a tick that releases nothing.
 	 */
 	public void cleanFinishedSubscriptions() {
 		for (Entry<UUID, DefaultChangeCaptureSubscription<ChangeSystemCapture>> entry : this.subscribers.entrySet()) {
 			final UUID theSubscriptionId = entry.getKey();
 			try {
-				// The map is the authority, not the subscription's own flag. `releaseIfTerminated` reports that
-				// the subscription has terminated, not that this call was the one that released it - a release
-				// that ran earlier, or that this call just performed, has already unsubscribed through
-				// `onCancellation`. Re-checking the map is what keeps this from calling `unsubscribe` a second
-				// time for an entry that is already gone.
-				if (entry.getValue().releaseIfTerminated() && this.subscribers.containsKey(theSubscriptionId)) {
-					unsubscribe(theSubscriptionId);
-				}
+				entry.getValue().releaseIfTerminated();
 			} catch (Throwable releaseException) {
 				// one entry must not end the sweep. An escape would skip every later subscription and, through
 				// the observer's `removeIf`, every later publisher - and the cleaner driving this is scheduled
@@ -310,7 +290,7 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	}
 
 	/**
-	 * Trims the ring buffer down to the oldest version any subscriber still needs.
+	 * Releases visible captures older than any remaining subscriber needs.
 	 *
 	 * Deliberately does NOT retire the publisher when the last subscriber leaves, which is where this differs
 	 * from its catalog counterpart. This one is a singleton: {@link SystemChangeObserver} builds it once in its
@@ -448,7 +428,8 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 			subscriber,
 			new WalPointerWithContent(version + 1, 0, ChangeCaptureContent.BODY),
 			event -> false,
-			capture -> true
+			capture -> true,
+			subscription -> {}
 		);
 	}
 
@@ -483,14 +464,11 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	}
 
 	/**
-	 * Unsubscribes a subscriber identified by the given subscription ID.
-	 * If the subscription exists, it cancels the subscription, removes it
-	 * from the internal subscribers map, and adjusts the corresponding
-	 * version subscriber count. Returns whether the operation was successful.
+	 * Unsubscribes a subscriber and returns its tracked version. If a terminal signal already won, its
+	 * delivery releases the registration after invoking the subscriber.
 	 *
 	 * @param subscriptionId the unique identifier of the subscription to be unsubscribed
-	 * @return {@code true} if the subscription was successfully found and unsubscribed;
-	 * {@code false} if no subscription exists for the given ID
+	 * @return whether the subscription was found
 	 */
 	public boolean unsubscribe(@Nonnull UUID subscriptionId) {
 		// The lookup stays a `get`, and only the caller that wins the later `remove` does the accounting. This
@@ -509,6 +487,10 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 		final DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription = this.subscribers.get(subscriptionId);
 		if (subscription != null) {
 			subscription.cancel();
+			if (!subscription.isRegistrationReleasing()) {
+				// A terminal signal already won. Its release will come back through this method.
+				return true;
+			}
 			// Only the caller that actually removes the mapping does the accounting. `cancel()` above releases
 			// inline and the release calls back into this method, so on the ordinary disconnect path the
 			// re-entrant call removes the entry and accounts for it; `remove` returning null here says it
@@ -557,15 +539,10 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 		} finally {
 			this.lock.unlock();
 		}
-		// Cancelling happens outside the lock on purpose, so this publisher never holds its own lock while
-		// entering a subscription. The reverse direction does occur: a terminal signal raised under a
-		// subscription's delivery lock reaches `unsubscribe` and from there `checkSubscribersLeft()`, which takes
-		// this lock. That only happens when the capture executor runs the release inline - which the
-		// `ImmediateExecutorService` the functional suite boots with does, on every release - because
-		// `releaseRegistrationLater()` otherwise hands it to another thread. Keeping the cancel loop outside the
-		// lock means the two directions never both exist, whichever executor is installed.
+		// Cancelling or releasing a finished registration can invoke subscriber code and re-enter this publisher,
+		// so it happens outside the lock.
 		for (DefaultChangeCaptureSubscription<ChangeSystemCapture> subscription : subscriptionsToCancel) {
-			subscription.cancel();
+			subscription.cancelOnPublisherClose();
 		}
 	}
 
@@ -629,7 +606,7 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	 * Subscribes to receive change catalog captures starting from the specified WAL pointer.
 	 * This method creates a new subscription with a unique ID and registers it in the subscribers map.
 	 *
-	 * @param subscriber        the subscriber that will receive the change catalog captures
+	 * @param subscriber        the subscriber receiving system captures
 	 * @param specification     the WAL pointer and content specification indicating where to start
 	 *                          capturing changes
 	 * @param hostEventFilter   the per-subscriber predicate deciding whether a given
@@ -641,6 +618,8 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	 *                          being offered to the subscriber's queue. Used to honor an
 	 *                          HOST-only criteria selection (where no engine mutation
 	 *                          should land at the subscriber).
+	 * @param onRegistered      receives the installed subscription outside the lock and before activation
+	 * @return the activated subscription
 	 * @throws InstanceTerminatedException if the publisher is closed
 	 */
 	@Nonnull
@@ -648,7 +627,8 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 		@Nonnull Subscriber<? super ChangeSystemCapture> subscriber,
 		@Nonnull WalPointerWithContent specification,
 		@Nonnull Predicate<HostSystemEvent> hostEventFilter,
-		@Nonnull Predicate<ChangeSystemCapture> mutationFilter
+		@Nonnull Predicate<ChangeSystemCapture> mutationFilter,
+		@Nonnull Consumer<DefaultChangeCaptureSubscription<ChangeSystemCapture>> onRegistered
 	) {
 		assertActive();
 		UUID subscriberId;
@@ -661,10 +641,8 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 		// between `assertActive()` above and the insertion below, after which `processMutation` never reaches the
 		// new subscription and a client waits forever on a subscribe call that reported success.
 		//
-		// Nothing inside the mapping function calls user code or takes a subscription's delivery lock, and
-		// `activate()` is deliberately left outside this block, so holding the lock here adds no
-		// publisher -> subscription edge. The retraction below reaches only the subscription's accounting lock,
-		// which is a leaf.
+		// The mapping function and retraction leave subscriber callbacks to activation outside this lock.
+		// Retraction releases the version under the subscription's accounting lock, which guards no I/O.
 		this.lock.lock();
 		try {
 			// Keep trying until we successfully create a subscription with a unique ID
@@ -714,22 +692,9 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 			this.lock.unlock();
 		}
 
-		// Hand the subscription to the subscriber only now that its entry is published - see
-		// DefaultChangeCaptureSubscription#activate(). Calling `onSubscribe` from the constructor ran subscriber
-		// code inside the `computeIfAbsent` above, so a throw escaped it with the version slot already
-		// incremented and both per-subscriber filters installed, yet no entry installed for the periodic sweep
-		// to ever find. Rolling back through `unsubscribe` keeps one implementation of that bookkeeping rather
-		// than a second copy here, and closing the subscriber's transport is right when `onSubscribe` threw.
-		try {
-			subscription.activate();
-		} catch (Throwable activationException) {
-			try {
-				unsubscribe(subscriberId);
-			} catch (Throwable rollbackException) {
-				activationException.addSuppressed(rollbackException);
-			}
-			throw activationException;
-		}
+		// Give the facade a chance to cancel before activation calls the subscriber.
+		onRegistered.accept(subscription);
+		subscription.activate();
 
 		return subscription;
 	}
@@ -854,41 +819,60 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	}
 
 	/**
-	 * Clears unused data from the ring buffer and updates subscription statistics.
-	 *
-	 * This method ensures memory efficiency by removing old data from the ring buffer
-	 * or cleaning up outdated entries in the subscription version counts. The operation
-	 * determines whether there is unnecessary data in the ring buffer by comparing the
-	 * lowest available catalog version recorded in the ring buffer with the lowest catalog
-	 * version still actively used by subscribers. If data in the ring buffer is no longer
-	 * needed by any subscriber, it is cleared. If all necessary data in the ring buffer is
-	 * still being actively used, the subscription statistics of versions no subscriber tracks any more are
-	 * removed - the counts of subscribers lagging behind the ring buffer are kept, because they are what the
-	 * lagging-subscriber metric reports.
-	 *
-	 * Thread safety is ensured through the encapsulating context of this method's usage, so
-	 * it is assumed that this method runs in a controlled synchronized context or with
-	 * appropriate locks.
+	 * Sweeps zero counts behind the ring while keeping the counts that report lagging WAL readers.
+	 * Releases visible captures before the first version with a positive count, skipping stale zero counts.
+	 * If no version has a positive count, releases all visible captures.
 	 */
 	private void clearUnusedDataInRingBuffer() {
-		// clear unused data from the ring buffer / statistics
-		final long lowestAvailableCatalogVersion = this.lastCaptures.getEffectiveStartCatalogVersion();
-		// firstEntry() returns null on an empty map atomically, unlike firstKey() which throws
-		// NoSuchElementException
-		final Entry<Long, Integer> lowestUsedEntry = this.versionSubscribersCount.firstEntry();
-		if (lowestUsedEntry != null) {
-			// if the lowest available catalog version is lower than the lowest used catalog version
-			if (lowestAvailableCatalogVersion < lowestUsedEntry.getKey()) {
-				// it means that we keep unnecessary data in the ring buffer and we may strip it
-				this.lastCaptures.clearAllUntil(lowestAvailableCatalogVersion);
-			} else {
-				// otherwise we may sweep the statistics of versions nobody tracks any more - but only those: a
-				// count above zero belongs to a subscriber that lags behind the ring buffer and is reading the WAL,
-				// which is exactly what `getLaggingSubscribersCount` has to report
-				for (Long version : this.versionSubscribersCount.headMap(lowestAvailableCatalogVersion).keySet()) {
-					this.versionSubscribersCount.remove(version, 0);
+		this.lock.lock();
+		try {
+			final long lowestAvailableVersion = this.lastCaptures.getEffectiveStartCatalogVersion();
+			for (final Long version : this.versionSubscribersCount.headMap(lowestAvailableVersion).keySet()) {
+				this.versionSubscribersCount.remove(version, 0);
+			}
+			long lowestTrackedVersion = Long.MAX_VALUE;
+			for (final Entry<Long, Integer> entry : this.versionSubscribersCount.entrySet()) {
+				if (entry.getValue() > 0) {
+					lowestTrackedVersion = entry.getKey();
+					break;
 				}
 			}
+			// Captures can already be in the buffer before their version is visible.
+			final long firstUnpublishedVersion = this.lastCaptures.getEffectiveLastCatalogVersion() + 1L;
+			final long trimBeforeVersion = Math.min(lowestTrackedVersion, firstUnpublishedVersion);
+			if (trimBeforeVersion > lowestAvailableVersion) {
+				this.lastCaptures.clearAllUntil(trimBeforeVersion);
+			}
+		} finally {
+			this.lock.unlock();
+		}
+	}
+
+	/**
+	 * Removes the lowest version's count if it is still zero, then trims the ring buffer up to the next version that
+	 * has a count or the first unpublished version, whichever is lower.
+	 *
+	 * @param firstEntry the lowest entry of {@link #versionSubscribersCount} as a fill read it without the lock, with
+	 *                   a zero count
+	 */
+	private void releaseStaleFirstVersion(@Nonnull Entry<Long, Integer> firstEntry) {
+		// A registration installs its count under this lock, so it cannot land between choosing the boundary
+		// and trimming up to it. Moves stay outside the lock and can raise this count again, so remove only
+		// a count that still equals zero.
+		this.lock.lock();
+		try {
+			if (this.versionSubscribersCount.remove(firstEntry.getKey(), 0)) {
+				final Entry<Long, Integer> nextEntry = this.versionSubscribersCount.firstEntry();
+				// Captures can already be in the buffer before their version is visible.
+				final long firstUnpublishedVersion = this.lastCaptures.getEffectiveLastCatalogVersion() + 1L;
+				final long trimBeforeVersion = nextEntry == null ?
+					firstUnpublishedVersion : Math.min(nextEntry.getKey(), firstUnpublishedVersion);
+				if (trimBeforeVersion > this.lastCaptures.getEffectiveStartCatalogVersion()) {
+					this.lastCaptures.clearAllUntil(trimBeforeVersion);
+				}
+			}
+		} finally {
+			this.lock.unlock();
 		}
 	}
 
@@ -906,8 +890,13 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	 * subscription continue after it (see {@link DefaultChangeCaptureSubscription#markExaminedThrough(long)}), so
 	 * filtered traffic neither stalls the subscriber nor leaves it re-reading the same stretch of history.
 	 *
+	 * After updating the subscription's tracked version, the fill removes a zero count it finds at the lowest version
+	 * and trims the ring buffer up to the next counted version, never past the first unpublished one - see
+	 * {@link #releaseStaleFirstVersion(Entry)}. The publisher lock is taken only when that count reads zero.
+	 *
 	 * @param walPointer            the WAL pointer indicating where to start filling from
-	 * @param changeCatalogCaptures the queue to fill with change catalog captures
+	 * @param subscription          the subscription whose queue is filled and whose tracked version moves
+	 * @param changeCatalogCaptures the queue to fill with system change captures
 	 */
 	private void fillBuffer(
 		@Nonnull WalPointer walPointer,
@@ -966,48 +955,39 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 					this::moveTrackedVersionsInCache
 				),
 				() -> {
-					// Decrement the subscriber count for the previous version
+					// nothing was copied because the fill started past the newest version it could examine - the
+					// subscriber continues from that position, so its version is the oldest one the subscriber still
+					// needs, and the ring buffer must not be trimmed past it before its captures are offered
 					subscription.setTrackedVersion(
-						walPointer.version() + 1,
+						walPointer.version(),
 						this::moveTrackedVersionsInCache
 					);
 				}
 			);
 		}
 
-		// clear the ring buffer if the first entry has no subscribers
 		final Entry<Long, Integer> firstEntry = this.versionSubscribersCount.firstEntry();
 		if (firstEntry != null && firstEntry.getValue() == 0) {
-			// If the first entry has no subscribers, we can clear it
-			this.versionSubscribersCount.remove(firstEntry.getKey());
-			// and clear the ring buffer as well
-			if (this.versionSubscribersCount.isEmpty()) {
-				this.lastCaptures.clearAll();
-			} else {
-				this.lastCaptures.clearAllUntil(this.versionSubscribersCount.firstKey());
-			}
+			releaseStaleFirstVersion(firstEntry);
 		}
 	}
 
 	/**
-	 * Updates the subscription version counts by decrementing the count for the previous version
-	 * and incrementing the count for the next version. If the subscriber count for the previous
-	 * version reaches zero, it is removed from the version subscription count map.
+	 * Moves the subscriber count forward, leaving a zero count for cleanup if this was the last subscriber
+	 * at the previous version.
 	 *
 	 * @param previousVersion the catalog version from which a subscriber is moving; must be a positive long value
 	 * @param nextVersion     the catalog version to which a subscriber is moving; must be a positive long value
 	 */
 	private void moveTrackedVersionsInCache(long previousVersion, long nextVersion) {
-		// Decrement the subscriber count for the previous version
-		// If this was the last subscriber for this version, remove it from the map
-		this.versionSubscribersCount.compute(
-			previousVersion,
-			(version, count) -> count == null ? null : count - 1
-		);
-		// Increment the subscriber count for the new version
+		// Publish the new count first so the cleaner's ascending scan can follow a subscriber moving forward.
 		this.versionSubscribersCount.compute(
 			nextVersion,
 			(version, count) -> count == null ? 1 : count + 1
+		);
+		this.versionSubscribersCount.compute(
+			previousVersion,
+			(version, count) -> count == null ? null : count - 1
 		);
 	}
 

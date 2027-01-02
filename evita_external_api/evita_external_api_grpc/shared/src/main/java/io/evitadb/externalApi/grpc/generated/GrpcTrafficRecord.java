@@ -360,7 +360,8 @@ private static final long serialVersionUID = 0L;
   public static final int MUTATION_FIELD_NUMBER = 101;
   /**
    * <pre>
-   * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+   * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+   * was executed.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -372,7 +373,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+   * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+   * was executed.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -387,7 +389,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+   * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+   * was executed.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -2420,7 +2423,8 @@ private static final long serialVersionUID = 0L;
         io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer, io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer.Builder, io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainerOrBuilder> mutationBuilder_;
     /**
      * <pre>
-     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+     * was executed.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -2432,7 +2436,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+     * was executed.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -2454,7 +2459,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+     * was executed.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -2474,7 +2480,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+     * was executed.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -2492,7 +2499,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+     * was executed.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -2519,7 +2527,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+     * was executed.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -2542,7 +2551,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+     * was executed.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -2552,7 +2562,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+     * was executed.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -2570,7 +2581,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+     * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+     * was executed.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>

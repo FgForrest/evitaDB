@@ -378,6 +378,80 @@ class EngineMutationProgressRegistryTest {
 		}
 	}
 
+	@Nested
+	@DisplayName("Polling the status")
+	class PollingTest {
+
+		@Test
+		@DisplayName("should report the current percentage of a running operation")
+		void shouldReportTheCurrentPercentageOfARunningOperation() {
+			final UUID id = UUID.randomUUID();
+			final ProgressRecord<CommitVersions> progress = register(id);
+			progress.updatePercentCompleted(42);
+
+			final EngineMutationProgressStatus status = EngineMutationProgressRegistryTest.this.registry.getStatus(id)
+				.orElseThrow();
+			assertEquals(Status.RUNNING, status.status());
+			assertEquals(42, status.percentCompleted());
+			assertFalse(status.finished());
+		}
+
+		@Test
+		@DisplayName("should report the outcome of a finished operation with its versions")
+		void shouldReportTheOutcomeOfAFinishedOperation() {
+			final UUID id = UUID.randomUUID();
+			register(id);
+			EngineMutationProgressRegistryTest.this.registry.complete(id, new CommitVersions(7L, 2), null);
+
+			final EngineMutationProgressStatus status = EngineMutationProgressRegistryTest.this.registry.getStatus(id)
+				.orElseThrow();
+			assertEquals(Status.SUCCEEDED, status.status());
+			assertEquals(7L, status.catalogVersion());
+			assertEquals(2, status.catalogSchemaVersion());
+		}
+
+		@Test
+		@DisplayName("should report a failed operation with the error code and public message only")
+		void shouldReportAFailedOperationWithThePublicPartOnly() {
+			final UUID id = UUID.randomUUID();
+			register(id);
+			final CatalogNotFoundException failure = new CatalogNotFoundException("missing");
+			EngineMutationProgressRegistryTest.this.registry.complete(id, null, new CompletionException(failure));
+
+			final EngineMutationProgressStatus status = EngineMutationProgressRegistryTest.this.registry.getStatus(id)
+				.orElseThrow();
+			assertEquals(Status.FAILED, status.status());
+			assertEquals(failure.getErrorCode(), status.errorCode());
+			assertEquals(failure.getPublicMessage(), status.publicMessage());
+		}
+
+		@Test
+		@DisplayName("should report nothing for an unknown id or after the registry was closed")
+		void shouldReportNothingForAnUnknownIdOrAfterClose() {
+			assertTrue(EngineMutationProgressRegistryTest.this.registry.getStatus(UUID.randomUUID()).isEmpty());
+
+			final UUID id = UUID.randomUUID();
+			register(id);
+			EngineMutationProgressRegistryTest.this.registry.close();
+			assertTrue(EngineMutationProgressRegistryTest.this.registry.getStatus(id).isEmpty());
+		}
+
+		@Test
+		@DisplayName("should forget a finished outcome after the retention even when it is read meanwhile")
+		void shouldForgetAFinishedOutcomeAfterTheRetentionEvenWhenRead() {
+			final UUID id = UUID.randomUUID();
+			register(id);
+			EngineMutationProgressRegistryTest.this.registry.complete(id, null, null);
+
+			advance(RETENTION_SECONDS - 1);
+			// reading must not extend the retention
+			assertTrue(EngineMutationProgressRegistryTest.this.registry.getStatus(id).isPresent());
+			advance(2);
+
+			assertTrue(EngineMutationProgressRegistryTest.this.registry.getStatus(id).isEmpty());
+		}
+	}
+
 	/**
 	 * Creates a registry with inline delivery and the fake ticker.
 	 */

@@ -93,10 +93,6 @@ public class EntityFetchRequireResolver {
 		GraphQLEntityDescriptor.PRICE_FOR_SALE_MAX.name(),
 		GraphQLEntityDescriptor.ALL_PRICES_FOR_SALE.name()
 	);
-	private static final Set<String> CUSTOM_PRICE_FIELDS = Set.of(
-		GraphQLEntityDescriptor.PRICE.name(), // TOBEDONE #538: deprecated, remove
-		EntityDescriptor.PRICES.name()
-	);
 
 	@Nonnull private final Function<String, EntitySchemaContract> entitySchemaFetcher;
 	@Nonnull private final FilterConstraintResolver filterConstraintResolver;
@@ -239,9 +235,10 @@ public class EntityFetchRequireResolver {
 	}
 
 	private static boolean needsPrices(@Nonnull SelectionSetAggregator selectionSetAggregator) {
-		return selectionSetAggregator.containsImmediate(GraphQLEntityDescriptor.PRICE.name() + "*") ||
+		return selectionSetAggregator.containsImmediate(EntityDescriptor.PRICES.name()) ||
+			selectionSetAggregator.containsImmediate(EntityDescriptor.PRICE_INNER_RECORD_HANDLING.name()) ||
 			selectionSetAggregator.containsImmediate(EntityDescriptor.MULTIPLE_PRICES_FOR_SALE_AVAILABLE.name()) ||
-			selectionSetAggregator.containsImmediate(GraphQLEntityDescriptor.ALL_PRICES_FOR_SALE.name());
+			PRICE_FOR_SALE_FIELDS.stream().anyMatch(selectionSetAggregator::containsImmediate);
 	}
 
 	private static boolean needsReferences(@Nonnull SelectionSetAggregator selectionSetAggregator, @Nonnull EntitySchemaContract currentEntitySchema) {
@@ -427,16 +424,13 @@ public class EntityFetchRequireResolver {
 			return Optional.empty();
 		}
 
-		if (isCustomPriceFieldPresent(selectionSetAggregator) || isCustomPriceForSaleFieldPresent(selectionSetAggregator)) {
+		if (selectionSetAggregator.containsImmediate(EntityDescriptor.PRICES.name()) ||
+			isCustomPriceForSaleFieldPresent(selectionSetAggregator)) {
 			return Optional.of(priceContentAll());
 		} else {
 			//noinspection DataFlowIssue
 			return Optional.of(priceContent(PriceContentMode.RESPECTING_FILTER));
 		}
-	}
-
-	private static boolean isCustomPriceFieldPresent(@Nonnull SelectionSetAggregator selectionSetAggregator) {
-		return !selectionSetAggregator.getImmediateFields(CUSTOM_PRICE_FIELDS).isEmpty();
 	}
 
 	private static boolean isCustomPriceForSaleFieldPresent(@Nonnull SelectionSetAggregator selectionSetAggregator) {

@@ -14,6 +14,9 @@ import "google/protobuf/wrappers.proto";
 // This type represents a reference to any Evita entity and that is returned by default for all
 // queries that don't require loading additional data.
 message GrpcEntityReference {
+  reserved 3;
+  reserved "version";
+
   // Type of entity.
   // Entity type is main sharding key - all data of entities with same type are stored in separated collections. Within the
   // entity type entity is uniquely represented by primary key.
@@ -21,17 +24,16 @@ message GrpcEntityReference {
   // Unique Integer positive number representing the entity. Can be used for fast lookup for
   // entity (entities). Primary key must be unique within the same entity type.
   int32 primaryKey = 2;
-  // Deprecated since 2024.10 - value is deprecated, it was available only for entity references
-  // used in entity body, in other use-cases it was left as zero - which was a mistake in the design.
-  // in order to get the entity version you need to fetch the entity itself (with entity body).
-  int32 version = 3 [deprecated = true];
-  // Contains version of this reference and gets increased with any entity type update. Allows to execute
-  // optimistic locking i.e. avoiding parallel modifications.
+  // Version supplied for references in an entity body. Unset when the reference carries only identity.
+  // Fetch the entity body to obtain the referenced entity's own version.
   google.protobuf.Int32Value referenceVersion = 4;
 }
 
 // Entity reference which contains information about parent entity.
 message GrpcEntityReferenceWithParent {
+  reserved 3;
+  reserved "version";
+
   // Type of entity.
   // Entity type is main sharding key - all data of entities with same type are stored in separated collections. Within the
   // entity type entity is uniquely represented by primary key.
@@ -39,12 +41,6 @@ message GrpcEntityReferenceWithParent {
   // Unique Integer positive number representing the entity. Can be used for fast lookup for
   // entity (entities). Primary key must be unique within the same entity type.
   int32 primaryKey = 2;
-  // Contains version of this entity and gets increased with any entity type update. Allows to execute
-  // optimistic locking i.e. avoiding parallel modifications.
-  // Deprecated since 2024.10 - value is deprecated, it was never available in the first place - it
-  // was a mistake in the design.
-  // in order to get the entity version you need to fetch the entity itself (with entity body).
-  int32 version = 3 [deprecated = true];
   // Recursive pointer to parent entity.
   //
   // When the ancestor above this one carries a requested body, this field still holds that ancestor - reduced to

@@ -163,7 +163,7 @@ public class GrpcReferenceSummaryBuilderTest {
 		);
 
 		final Builder extraResults = GrpcExtraResults.newBuilder();
-		GrpcReferenceSummaryBuilder.buildReferenceSummary(extraResults, referenceSummary, null);
+		GrpcReferenceSummaryBuilder.buildReferenceSummary(extraResults, referenceSummary);
 
 		GrpcAssertions.assertReferenceSummary(referenceSummary, extraResults.getReferenceGroupStatisticsList());
 	}
@@ -257,7 +257,7 @@ public class GrpcReferenceSummaryBuilderTest {
 		);
 
 		final Builder extraResults = GrpcExtraResults.newBuilder();
-		GrpcReferenceSummaryBuilder.buildReferenceSummary(extraResults, facetSummary, null);
+		GrpcReferenceSummaryBuilder.buildReferenceSummary(extraResults, facetSummary);
 
 		GrpcAssertions.assertFacetSummary(facetSummary, extraResults.getFacetGroupStatisticsList());
 	}

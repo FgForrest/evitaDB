@@ -59,7 +59,9 @@ public class RestProviderRegistrar implements ExternalApiProviderRegistrar<RestO
 		@Nonnull ApiOptions apiOptions,
 		@Nonnull RestOptions restConfiguration
 	) {
-		final RestManager restManager = new RestManager(evita, apiOptions.headers(), restConfiguration);
+		final RestManager restManager = new RestManager(
+			evita, apiOptions.headers(), restConfiguration, externalApiServer.getTaskStatusWatcher()
+		);
 		return new RestProvider(restConfiguration, restManager, apiOptions.requestTimeoutInMillis());
 	}
 }

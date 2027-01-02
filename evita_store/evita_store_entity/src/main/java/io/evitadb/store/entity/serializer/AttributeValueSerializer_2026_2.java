@@ -41,7 +41,7 @@ import java.time.OffsetDateTime;
 import java.util.function.UnaryOperator;
 
 /**
- * This {@link Serializer} reads {@link AttributeValue} written by release 2026.2 and earlier. The binary layout is
+ * This {@link Serializer} reads {@link AttributeValue} written by releases 2026.1 and 2026.2. The binary layout is
  * identical to {@link AttributeValueSerializer}; the only difference is that an {@link OffsetDateTime} or
  * {@link LocalDateTime} value (scalar or array) lying beyond the window of moments evitaDB can index is clamped to the
  * window edge as it is read.
@@ -52,15 +52,7 @@ import java.util.function.UnaryOperator;
  * entity and reference bodies, so a later removal, deletion or schema change presents the indexes with the very key
  * they hold. Values inside the window are returned untouched, and nothing is truncated.
  *
- * The reader cannot be retired as long as a body written by those releases may exist: compaction copies records
- * that were not updated byte for byte, so such a body keeps its old version until its entity is next written.
- *
- * @deprecated kept for backward compatibility; can be removed once no catalog holds an entity body written before
- *             2026.3 - which upgrading to protocol 9 does NOT establish. `Migration_2026_3` rewrites no entity body,
- *             so every body 2026.2 wrote keeps this vintage's `serialVersionUID` and stays readable only through this
- *             class until its entity is next written. This reader therefore outlives the migration rather than
- *             leaving with it. It only reads: `SerialVersionBasedSerializer` writes every value with
- *             {@link AttributeValueSerializer}.
+ * @deprecated evitaDB 2026.1 and 2026.2 wrote this format. Remove this reader when 2026.2 support ends.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @Deprecated(since = "2026.3", forRemoval = true)

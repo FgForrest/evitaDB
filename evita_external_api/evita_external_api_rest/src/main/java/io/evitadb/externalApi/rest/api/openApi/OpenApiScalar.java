@@ -149,7 +149,7 @@ public class OpenApiScalar implements OpenApiSimpleType {
 	}
 
 	/**
-	 * Creates schema for {@link io.evitadb.dataType.Range} and its descendants.<br/>
+	 * Creates schema for {@link Range} and its descendants.<br/>
 	 * Any range is represented by array of two items.
 	 * @param schema will be used as type of range items.
 	 */
@@ -202,7 +202,7 @@ public class OpenApiScalar implements OpenApiSimpleType {
 	}
 
 	/**
-	 * Creates schema for {@link java.util.Locale}. Value must be string formatted as language tag.
+	 * Creates schema for {@link Locale}. Value must be string formatted as language tag.
 	 */
 	@Nonnull
 	private static Schema<?> createLocaleSchema() {
@@ -233,7 +233,7 @@ public class OpenApiScalar implements OpenApiSimpleType {
 	}
 
 	/**
-	 * Creates schema for {@link java.time.LocalDateTime}
+	 * Creates schema for {@link LocalDateTime}
 	 */
 	@Nonnull
 	private static Schema<?> createLocalDateTimeSchema() {
@@ -245,7 +245,7 @@ public class OpenApiScalar implements OpenApiSimpleType {
 	}
 
 	/**
-	 * Creates schema for {@link java.time.LocalDate}
+	 * Creates schema for {@link LocalDate}
 	 */
 	@Nonnull
 	private static Schema<?> createLocalDateSchema() {
@@ -257,7 +257,7 @@ public class OpenApiScalar implements OpenApiSimpleType {
 	}
 
 	/**
-	 * Creates schema for {@link java.time.LocalTime}
+	 * Creates schema for {@link LocalTime}
 	 */
 	@Nonnull
 	private static Schema<?> createLocalTimeSchema() {
@@ -283,7 +283,7 @@ public class OpenApiScalar implements OpenApiSimpleType {
 
 
 	/**
-	 * Creates schema for {@link java.util.Currency}
+	 * Creates schema for {@link Currency}
 	 */
 	@Nonnull
 	private static Schema<?> createCurrencySchema() {

@@ -26,6 +26,7 @@ package io.evitadb.spike;
 import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
+import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.AndFormula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.entity.EntityPrimaryKeyRangeFormula;
@@ -51,6 +52,7 @@ import io.evitadb.spike.mock.InnerRecordIdsWithPriceRecordsRecordState;
 import io.evitadb.spike.mock.IntegerBitmapState;
 import io.evitadb.spike.mock.PriceBucketRecordState;
 import io.evitadb.spike.mock.PriceIdsWithPriceRecordsRecordState;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -117,7 +119,7 @@ import java.util.concurrent.TimeUnit;
 public class FormulaCostMeasurement {
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/**
@@ -128,7 +130,6 @@ public class FormulaCostMeasurement {
 	public void andFormulaInteger(IntegerBitmapState bitmapDataSet, Blackhole blackhole) {
 		blackhole.consume(
 			new AndFormula(
-				new long[]{1L},
 				bitmapDataSet.getBitmapA(),
 				bitmapDataSet.getBitmapB()
 			).compute()
@@ -143,7 +144,6 @@ public class FormulaCostMeasurement {
 	public void orFormulaInteger(IntegerBitmapState bitmapDataSet, Blackhole blackhole) {
 		blackhole.consume(
 			new OrFormula(
-				new long[]{1L},
 				bitmapDataSet.getBitmapA(),
 				bitmapDataSet.getBitmapB()
 			).compute()
@@ -331,8 +331,10 @@ public class FormulaCostMeasurement {
 			40, HistogramBehavior.STANDARD,
 			2, QueryPriceMode.WITH_TAX,
 			bucketDataSet.getFormulaA(),
-			bucketDataSet.getFormulaB(),
-			bucketDataSet.getFilteredPriceRecordAccessors()
+			new OrFormula(
+				(Formula) bucketDataSet.getFilteredPriceRecordAccessors().get(0),
+				(Formula) bucketDataSet.getFilteredPriceRecordAccessors().get(1)
+			)
 		);
 		blackhole.consume(testedFormula.compute());
 	}

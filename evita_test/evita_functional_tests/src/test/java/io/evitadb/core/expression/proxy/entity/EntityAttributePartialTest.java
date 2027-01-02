@@ -26,6 +26,7 @@ package io.evitadb.core.expression.proxy.entity;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
 import io.evitadb.api.requestResponse.data.EntityContract;
+import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntityAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.core.expression.proxy.CatchAllPartial;
@@ -119,8 +120,8 @@ class EntityAttributePartialTest {
 		}
 		// Use upsertAttribute to populate the sorted array
 		for (final AttributeValue value : values) {
-			final io.evitadb.api.requestResponse.schema.AttributeSchemaContract attrSchemaMock =
-				mock(io.evitadb.api.requestResponse.schema.AttributeSchemaContract.class);
+			final AttributeSchemaContract attrSchemaMock =
+				mock(AttributeSchemaContract.class);
 			doReturn(String.class).when(attrSchemaMock).getType();
 			when(attrSchemaMock.getIndexedDecimalPlaces()).thenReturn(0);
 			part.upsertAttribute(value.key(), attrSchemaMock, existing -> value);
@@ -390,8 +391,8 @@ class EntityAttributePartialTest {
 	private static AttributesStoragePart createAttributesPartWithTypes(@Nonnull AttributeEntry... entries) {
 		final AttributesStoragePart part = new AttributesStoragePart(ENTITY_PK);
 		for (final AttributeEntry entry : entries) {
-			final io.evitadb.api.requestResponse.schema.AttributeSchemaContract attrSchemaMock =
-				mock(io.evitadb.api.requestResponse.schema.AttributeSchemaContract.class);
+			final AttributeSchemaContract attrSchemaMock =
+				mock(AttributeSchemaContract.class);
 			doReturn(entry.type()).when(attrSchemaMock).getType();
 			when(attrSchemaMock.getIndexedDecimalPlaces()).thenReturn(0);
 			final AttributeKey key = new AttributeKey(entry.name());

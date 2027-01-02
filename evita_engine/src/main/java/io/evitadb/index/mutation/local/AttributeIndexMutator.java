@@ -88,7 +88,7 @@ import java.util.function.Supplier;
  * - **Sort index** — supports ordered result sets on a single attribute
  * - **Sort compound index** — supports ordered result sets on multiple attributes combined into one key
  * - **Catalog-level global unique index** — enforces cross-entity-type uniqueness for
- *   {@link io.evitadb.api.requestResponse.schema.dto.GlobalAttributeSchema} attributes marked as globally unique
+ *   {@link GlobalAttributeSchema} attributes marked as globally unique
  *
  * ## Write targets
  *
@@ -133,7 +133,7 @@ public interface AttributeIndexMutator {
 	 * - **Filter index** — if the attribute is filterable in scope: removes the old value and inserts the new one.
 	 * - **Sort index** — if the attribute is sortable in scope: removes the old sort entry and inserts a new one.
 	 * - **Catalog global unique index** — when `updateGlobalIndex` is `true` and the attribute is an instance of
-	 *   {@link io.evitadb.api.requestResponse.schema.dto.GlobalAttributeSchema} that is globally unique in scope,
+	 *   {@link GlobalAttributeSchema} that is globally unique in scope,
 	 *   the catalog-level unique constraint is also maintained.
 	 * - **Sortable attribute compounds** — when `updateCompounds` is `true`, every compound sort schema that
 	 *   references this attribute is updated: its old compound key is removed and a new one is built using the
@@ -147,7 +147,7 @@ public interface AttributeIndexMutator {
 	 * @param executor                the executor that owns the target indexes and provides schema / primary-key context
 	 * @param referenceSchema         the reference schema when the attribute belongs to a reference, `null` for entity
 	 *                                attributes
-	 * @param attributeSchemaProvider supplies the {@link io.evitadb.api.requestResponse.schema.AttributeSchemaContract}
+	 * @param attributeSchemaProvider supplies the {@link AttributeSchemaContract}
 	 *                                for the attribute being upserted, as well as compound schemas that reference it
 	 * @param existingValueSupplier   provides the attribute's current (pre-mutation) value; used to remove the old
 	 *                                entry from each index before inserting the new one
@@ -293,7 +293,7 @@ public interface AttributeIndexMutator {
 	 * - **Filter index** — if the attribute is filterable in scope, the existing filter entry is removed.
 	 * - **Sort index** — if the attribute is sortable in scope, the existing sort entry is removed.
 	 * - **Catalog global unique index** — when `updateGlobalIndex` is `true` and the attribute is a globally-unique
-	 *   {@link io.evitadb.api.requestResponse.schema.dto.GlobalAttributeSchema}, the catalog-level entry is removed.
+	 *   {@link GlobalAttributeSchema}, the catalog-level entry is removed.
 	 * - **Sortable attribute compounds** — when `updateCompounds` is `true`, every compound sort schema that references
 	 *   this attribute is updated: its old compound key is removed and, if remaining component values are all non-null,
 	 *   a new compound key is inserted without the removed attribute (treated as `null`).
@@ -303,7 +303,7 @@ public interface AttributeIndexMutator {
 	 * @param executor                the executor that owns the target indexes and provides schema / primary-key context
 	 * @param referenceSchema         the reference schema when the attribute belongs to a reference, `null` for entity
 	 *                                attributes
-	 * @param attributeSchemaProvider supplies the {@link io.evitadb.api.requestResponse.schema.AttributeSchemaContract}
+	 * @param attributeSchemaProvider supplies the {@link AttributeSchemaContract}
 	 *                                for the attribute being removed, as well as compound schemas that reference it
 	 * @param existingValueSupplier   provides the attribute's current (pre-mutation) value; the value is mandatory —
 	 *                                its absence causes an internal error because removal of a non-existent value
@@ -423,7 +423,7 @@ public interface AttributeIndexMutator {
 	 * - **Filter index** — old value removed, new value inserted.
 	 * - **Sort index** — old value removed, new value inserted.
 	 * - **Catalog global unique index** — when `updateGlobalIndex` is `true` and the attribute is a globally-unique
-	 *   {@link io.evitadb.api.requestResponse.schema.dto.GlobalAttributeSchema}, the catalog-level entry of the old
+	 *   {@link GlobalAttributeSchema}, the catalog-level entry of the old
 	 *   value is replaced by the new value, exactly as `executeAttributeUpsert` replaces it.
 	 * - **Sortable attribute compounds** — all compound sort schemas that reference this attribute are rebuilt
 	 *   with the new attribute value. Unlike `executeAttributeUpsert`, compound updates are always performed
@@ -432,7 +432,7 @@ public interface AttributeIndexMutator {
 	 * @param executor                the executor that owns the target indexes and provides schema / primary-key context
 	 * @param referenceSchema         the reference schema when the attribute belongs to a reference, `null` for entity
 	 *                                attributes
-	 * @param attributeSchemaProvider supplies the {@link io.evitadb.api.requestResponse.schema.AttributeSchemaContract}
+	 * @param attributeSchemaProvider supplies the {@link AttributeSchemaContract}
 	 *                                for the attribute being modified, as well as compound schemas that reference it
 	 * @param existingValueSupplier   provides the attribute's current (pre-mutation) value; the value is mandatory —
 	 *                                its absence causes an internal error

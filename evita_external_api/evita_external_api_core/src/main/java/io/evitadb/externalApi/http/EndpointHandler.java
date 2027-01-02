@@ -24,6 +24,7 @@
 package io.evitadb.externalApi.http;
 
 import com.esotericsoftware.kryo.util.Pool;
+import com.linecorp.armeria.common.ContentDisposition;
 import com.linecorp.armeria.common.HttpData;
 import com.linecorp.armeria.common.HttpHeaderNames;
 import com.linecorp.armeria.common.HttpMethod;
@@ -33,12 +34,15 @@ import com.linecorp.armeria.common.HttpResponseWriter;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.MediaType;
 import com.linecorp.armeria.common.ResponseHeaders;
+import com.linecorp.armeria.common.ResponseHeadersBuilder;
 import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.externalApi.exception.ExternalApiInternalError;
 import io.evitadb.externalApi.exception.ExternalApiInvalidUsageException;
 import io.evitadb.externalApi.exception.HttpExchangeException;
+import io.evitadb.externalApi.utils.RequestTimeoutUtil;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.IOUtils;
 import io.netty.channel.EventLoop;
 import lombok.extern.slf4j.Slf4j;
 
@@ -70,6 +74,10 @@ import static java.util.Optional.ofNullable;
 @Slf4j
 public abstract class EndpointHandler<C extends EndpointExecutionContext> implements HttpService {
 	private static final int STREAM_CHUNK_SIZE = 8192;
+	/**
+	 * Size of a block of a streamed file response (bytes).
+	 */
+	private static final int FILE_STREAM_BLOCK_SIZE = 65_536;
 	private static final String CONTENT_TYPE_CHARSET = "; charset=UTF-8";
 	private static final Pool<byte[]> BYTE_ARRAY_POOL = new Pool<>(true, true) {
 		@Override
@@ -96,9 +104,16 @@ public abstract class EndpointHandler<C extends EndpointExecutionContext> implem
 		// onSubscribe() was delayed until the future completed, meaning the cancellation scheduler
 		// never started during actual request processing.
 		final HttpResponseWriter responseWriter = HttpResponse.streaming();
+		// a response that is aborted - the request timed out or was cancelled before it was written, or its transfer
+		// failed - never reached the client, so whatever the request started in the background must not go on
+		responseWriter.whenComplete().whenComplete((ignored, throwable) -> {
+			if (throwable != null) {
+				executionContext.notifyResponseUndelivered();
+			}
+		});
 
 		doHandleRequest(executionContext)
-			.thenAccept(response -> {
+			.thenCompose(response -> {
 				try {
 					afterRequestHandled(executionContext, response);
 
@@ -119,18 +134,24 @@ public abstract class EndpointHandler<C extends EndpointExecutionContext> implem
 							writeResponse(executionContext, responseWriter, result, ctx.eventLoop());
 						}
 					} else if (response instanceof AcceptedEndpointResponse acceptedResponse) {
-						responseWriter.write(
-							ResponseHeaders.of(
-								HttpStatus.ACCEPTED,
+						final ResponseHeadersBuilder headers = ResponseHeaders.builder(HttpStatus.ACCEPTED)
+							.add(
 								HttpHeaderNames.CONTENT_TYPE,
 								executionContext.preferredResponseContentType() + CONTENT_TYPE_CHARSET
-							)
-						);
+							);
+						acceptedResponse.headers().forEach(headers::add);
+						responseWriter.write(headers.build());
 						writeResponse(executionContext, responseWriter, acceptedResponse.result(), ctx.eventLoop());
+					} else if (response instanceof StreamedFileEndpointResponse fileResponse) {
+						return streamFile(ctx, responseWriter, fileResponse);
 					} else {
 						throw createInternalError("Unsupported response `" + response.getClass().getName() + "`.");
 					}
+					return CompletableFuture.<Void>completedFuture(null);
 				} catch (Exception e) {
+					if (response instanceof StreamedFileEndpointResponse fileResponse) {
+						IOUtils.closeQuietly(fileResponse.inputStream()::close);
+					}
 					executionContext.notifyError(e);
 					throw e;
 				}
@@ -150,6 +171,130 @@ public abstract class EndpointHandler<C extends EndpointExecutionContext> implem
 			});
 
 		return responseWriter;
+	}
+
+	/**
+	 * Streams the file of the response to the client with backpressure: the next block is read only once the
+	 * previous one was consumed, and reading happens on the blocking task executor, because the stream may be backed
+	 * by object storage.
+	 *
+	 * The request timeout of the HTTP APIs bounds the whole request, which a download of a large file over a slow
+	 * link would exceed while making perfect progress. The timeout is therefore re-armed after every block to
+	 * {@link RequestTimeoutUtil#DEFAULT_STREAMING_REQUEST_TIMEOUT_IN_MILLIS} from now - a bound on a stalled
+	 * transfer, not on a slow one.
+	 *
+	 * @param ctx            context of the request
+	 * @param responseWriter writer of the response
+	 * @param response       the file to stream
+	 * @return future completed once the transfer ended - successfully, with an error, or by the client leaving
+	 */
+	@Nonnull
+	private static CompletableFuture<Void> streamFile(
+		@Nonnull ServiceRequestContext ctx,
+		@Nonnull HttpResponseWriter responseWriter,
+		@Nonnull StreamedFileEndpointResponse response
+	) {
+		final CompletableFuture<Void> transferred = new CompletableFuture<>();
+		final InputStream inputStream = response.inputStream();
+		final long budget = RequestTimeoutUtil.resolveStreamingBudgetMillis(
+			ctx, RequestTimeoutUtil.DEFAULT_STREAMING_REQUEST_TIMEOUT_IN_MILLIS
+		);
+		// whatever ends the response - the last block, a failure, the client leaving - releases the file; closing may
+		// block on object storage, so it never runs on the event loop that completes the writer
+		responseWriter.whenComplete().whenCompleteAsync(
+			(ignored, throwable) -> {
+				IOUtils.closeQuietly(inputStream::close);
+				transferred.complete(null);
+			},
+			ctx.blockingTaskExecutor()
+		);
+
+		final boolean headersWritten = responseWriter.tryWrite(
+			ResponseHeaders.builder(HttpStatus.OK)
+				.contentType(MediaType.parse(response.contentType()))
+				.contentLength(response.contentLength())
+				.set(
+					HttpHeaderNames.CONTENT_DISPOSITION,
+					// the plain (quoted and escaped) form, which every client including `curl -J` understands
+					ContentDisposition.builder("attachment")
+						.filename(response.fileName())
+						.build()
+						.asHeaderValue()
+				)
+				.build()
+		);
+		if (headersWritten) {
+			RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(ctx, budget);
+			ctx.blockingTaskExecutor().execute(() -> streamNextBlock(ctx, responseWriter, inputStream, budget));
+		}
+		return transferred;
+	}
+
+	/**
+	 * Reads one block of the file and writes it, then schedules the next block once the written one is consumed.
+	 *
+	 * @param ctx            context of the request
+	 * @param responseWriter writer of the response
+	 * @param inputStream    stream of the file
+	 * @param budget         stall budget to re-arm the request timeout to (milliseconds)
+	 */
+	private static void streamNextBlock(
+		@Nonnull ServiceRequestContext ctx,
+		@Nonnull HttpResponseWriter responseWriter,
+		@Nonnull InputStream inputStream,
+		long budget
+	) {
+		if (!responseWriter.isOpen()) {
+			return;
+		}
+		try {
+			final byte[] buffer = new byte[FILE_STREAM_BLOCK_SIZE];
+			final int read = inputStream.readNBytes(buffer, 0, buffer.length);
+			if (read <= 0) {
+				responseWriter.close();
+				return;
+			}
+			if (!responseWriter.tryWrite(HttpData.wrap(buffer, 0, read))) {
+				// the client left - the completion hook releases the stream
+				return;
+			}
+			RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(ctx, budget);
+			responseWriter.whenConsumed()
+				.thenRunAsync(
+					() -> streamNextBlock(ctx, responseWriter, inputStream, budget),
+					ctx.blockingTaskExecutor()
+				);
+		} catch (IOException | RuntimeException e) {
+			if (responseWriter.isOpen()) {
+				log.error("Failed to stream a file to the client, the response was cut short.", e);
+				responseWriter.close(e);
+			} else {
+				// the client left or the transfer stalled and the stream was closed under the read - routine
+				log.debug("Streaming a file ended because the response was closed: {}", e.getMessage());
+			}
+		}
+	}
+
+	/**
+	 * Reads request body into raw bytes. The body is aggregated in memory, so this is meant for bodies bounded by
+	 * `api.maxEntitySizeInBytes` - such as a chunk of an upload.
+	 *
+	 * @param executionContext context of the request
+	 * @return future with the body
+	 */
+	@Nonnull
+	protected CompletableFuture<byte[]> readRawRequestBodyBytes(@Nonnull C executionContext) {
+		Assert.isPremiseValid(
+			!getSupportedRequestContentTypes().isEmpty(),
+			() -> createInternalError("Handler doesn't support reading of request body.")
+		);
+		return executionContext.httpRequest()
+			.aggregate()
+			.thenApply(r -> {
+				try (HttpData data = r.content()) {
+					return data.array();
+				}
+			});
 	}
 
 	/**

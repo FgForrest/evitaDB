@@ -201,7 +201,7 @@ public class GetEntityDataFetcher implements DataFetcher<DataFetcherResult<Entit
 
 		 filterConstraints.add(scope(arguments.scopes()));
 
-		return filterBy(filterConstraints.toArray(FilterConstraint[]::new));
+		return new FilterBy(filterConstraints.toArray(FilterConstraint[]::new));
 	}
 
     @Nonnull
@@ -217,7 +217,7 @@ public class GetEntityDataFetcher implements DataFetcher<DataFetcherResult<Entit
 
 		requireConstraints.add(priceType(arguments.priceType()));
 
-	    return require(requireConstraints.toArray(RequireConstraint[]::new));
+		return new Require(requireConstraints.toArray(RequireConstraint[]::new));
     }
 
     @Nonnull

@@ -6,7 +6,7 @@
  *             |  __/\ V /| | || (_| | |_| | |_) |
  *              \___| \_/ |_|\__\__,_|____/|____/
  *
- *   Copyright (c) 2023-2025
+ *   Copyright (c) 2023-2026
  *
  *   Licensed under the Business Source License, Version 1.1 (the "License");
  *   you may not use this file except in compliance with the License.
@@ -29,11 +29,15 @@ import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.LongNumberRange;
+import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.Range;
+import io.evitadb.dataType.ReferencedEntityPredecessor;
 import io.evitadb.dataType.ShortNumberRange;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import io.evitadb.externalApi.dataType.Any;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.NumberUtils;
 import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
@@ -96,31 +100,51 @@ public class Input {
 		return (T) this.context.get(key);
 	}
 
+	/**
+	 * Reads the whole mutation value without converting it.
+	 *
+	 * @param <T> expected type of the raw input
+	 * @return the supplied value, or an empty optional for a null input
+	 */
 	@Nonnull
+	@SuppressWarnings("unchecked")
 	public <T> Optional<T> getOptionalValue() {
-		//noinspection unchecked
-		return Optional.ofNullable(this.inputMutationObject)
-			.map(it -> (T) it);
+		return Optional.ofNullable((T) this.inputMutationObject);
 	}
 
+	/**
+	 * Converts the whole mutation value to the requested type when present.
+	 *
+	 * @param targetType type to convert the input to
+	 * @param <T> type of the converted value
+	 * @return the converted value, or an empty optional for a null input
+	 */
 	@Nonnull
 	public <T extends Serializable> Optional<T> getOptionalValue(@Nonnull Class<T> targetType) {
-		return Optional.ofNullable(this.inputMutationObject)
-			.map(it -> toTargetType(it, targetType));
+		return getOptionalValue().map(value -> toTargetType(value, targetType));
 	}
 
+	/**
+	 * Reads the whole mutation value and rejects a null input.
+	 *
+	 * @param <T> expected type of the raw input
+	 * @return the supplied value
+	 */
 	@Nonnull
 	public <T> T getRequiredValue() {
-		assertMutationObjectNonNull();
-		//noinspection unchecked,DataFlowIssue
-		return (T) this.inputMutationObject;
+		return this.<T>getOptionalValue().orElseThrow(this::missingMutationObject);
 	}
 
+	/**
+	 * Converts the whole mutation value and rejects a null input.
+	 *
+	 * @param targetType type to convert the input to
+	 * @param <T> type of the converted value
+	 * @return the converted value
+	 */
 	@Nonnull
 	public <T extends Serializable> T getRequiredValue(@Nonnull Class<T> targetType) {
-		assertMutationObjectNonNull();
-		//noinspection DataFlowIssue
-		return toTargetType(this.inputMutationObject, targetType);
+		return getOptionalValue(targetType).orElseThrow(this::missingMutationObject);
 	}
 
 	/**
@@ -322,11 +346,35 @@ public class Input {
 		} else if (targetType.isArray() && !rawPropertyValue.getClass().isArray()) {
 			final Class<? extends Serializable> componentType = (Class<? extends Serializable>) targetType.getComponentType();
 			return (T) toArrayOfSpecificType(propertyName, rawPropertyValue, componentType);
+		} else if (Predecessor.class.equals(targetType) || ReferencedEntityPredecessor.class.equals(targetType)) {
+			final int predecessorPk = toTargetType(propertyName, rawPropertyValue, Integer.class);
+			return targetType.cast(Predecessor.class.equals(targetType)
+				? new Predecessor(predecessorPk)
+				: new ReferencedEntityPredecessor(predecessorPk));
 		} else {
 			// cannot be null, if value is not nullable on input
 			//noinspection DataFlowIssue
-			return EvitaDataTypes.toTargetType((Serializable) rawPropertyValue, targetType);
+			return EvitaDataTypes.toTargetType(
+				targetType == Integer.class || targetType == int.class ?
+					normalizeIntegerInput((Serializable) rawPropertyValue) : (Serializable) rawPropertyValue,
+				targetType
+			);
 		}
+	}
+
+	/**
+	 * JSON can represent an integer with a decimal point. Pass it to the same exact conversion as other numbers.
+	 *
+	 * @param value decoded input, or null for an open range bound
+	 * @return the decimal representation of a finite floating-point value, or the input itself
+	 */
+	@Nullable
+	private static Serializable normalizeIntegerInput(@Nullable Serializable value) {
+		if ((value instanceof Double number && Double.isFinite(number)) ||
+			(value instanceof Float floatingPoint && Float.isFinite(floatingPoint))) {
+			return NumberUtils.convertToBigDecimal((Number) value);
+		}
+		return value;
 	}
 
 	@Nonnull
@@ -341,8 +389,15 @@ public class Input {
 			return (E) rawProperty;
 		}
 		if (rawProperty instanceof String s) {
-			//noinspection unchecked
-			return Enum.valueOf((Class<E>) targetType, s);
+			try {
+				//noinspection unchecked
+				return Enum.valueOf((Class<E>) targetType, s);
+			} catch (IllegalArgumentException ex) {
+				throw this.exceptionFactory.createInvalidArgumentException(
+					"Unknown value `" + s + "` of property `" + propertyName + "` in mutation `" +
+						this.mutationName + "`."
+				);
+			}
 		}
 		throw this.exceptionFactory.createInvalidArgumentException("Unsupported data type for property `" + propertyName + "`.");
 	}
@@ -399,8 +454,12 @@ public class Input {
 				throw this.exceptionFactory.createInvalidArgumentException("Long range can never be created with both bounds null!");
 			}
 		} else if (targetType.equals(IntegerNumberRange.class)) {
-			final Integer from = EvitaDataTypes.toTargetType((Serializable) tuple.get(0), Integer.class);
-			final Integer to = EvitaDataTypes.toTargetType((Serializable) tuple.get(1), Integer.class);
+			final Integer from = EvitaDataTypes.toTargetType(
+				normalizeIntegerInput((Serializable) tuple.get(0)), Integer.class
+			);
+			final Integer to = EvitaDataTypes.toTargetType(
+				normalizeIntegerInput((Serializable) tuple.get(1)), Integer.class
+			);
 			if (from != null && to != null) {
 				return (T) IntegerNumberRange.between(from, to);
 			} else if (from != null) {
@@ -454,23 +513,33 @@ public class Input {
 		);
 		final Collection<Object> array = (Collection<Object>) rawProperty;
 		return array.stream()
-			.map(it -> toTargetType(propertyName, it, componentType))
+			.map(it -> {
+				Assert.isTrue(
+					it != null,
+					() -> this.exceptionFactory.createInvalidArgumentException(
+						"Property `" + propertyName + "` of mutation `" + this.mutationName + "` contains a null."
+					)
+				);
+				return toTargetType(propertyName, it, componentType);
+			})
 			.toArray(size -> (T[]) Array.newInstance(componentType, size));
 	}
 
-	private void assertMutationObjectNonNull() {
-		Assert.isTrue(
-			this.inputMutationObject != null,
-			() -> this.exceptionFactory.createInvalidArgumentException("Expected non-null mutation object.")
-		);
+	/**
+	 * @return the API-specific error for a missing mutation value
+	 */
+	@Nonnull
+	private EvitaInvalidUsageException missingMutationObject() {
+		return this.exceptionFactory.createInvalidArgumentException("Expected non-null mutation object.");
 	}
 
 	private void assertMutationObjectIsObject() {
-		assertMutationObjectNonNull();
-		//noinspection DataFlowIssue
-		Assert.isPremiseValid(
+		Assert.isTrue(this.inputMutationObject != null, this::missingMutationObject);
+		Assert.isTrue(
 			this.inputMutationObject instanceof Map<?, ?>,
-			() -> this.exceptionFactory.createInternalError("Expected map for mutation but found `" + this.inputMutationObject.getClass().getName() + "`.")
+			() -> this.exceptionFactory.createInvalidArgumentException(
+				"Mutation `" + this.mutationName + "` is expected to be an object."
+			)
 		);
 	}
 

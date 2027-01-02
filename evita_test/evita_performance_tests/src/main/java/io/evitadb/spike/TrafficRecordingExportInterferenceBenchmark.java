@@ -24,10 +24,12 @@
 package io.evitadb.spike;
 
 import io.evitadb.api.query.Query;
+import io.evitadb.api.traffic.TrafficRecordingExporter.ExportSummary;
 import io.evitadb.api.traffic.TrafficRecordingExporter.ExportedSessionConsumer;
 import io.evitadb.api.traffic.TrafficRecordingExporter.SessionByteSource;
 import io.evitadb.store.traffic.OffHeapTrafficRecorder;
 import io.evitadb.utils.FileUtils;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -158,7 +160,7 @@ public class TrafficRecordingExportInterferenceBenchmark {
 			(sequenceOrder, byteSource) -> byteSource.copyTo(OutputStream.nullOutputStream());
 		while (this.exportRunning) {
 			try {
-				final io.evitadb.api.traffic.TrafficRecordingExporter.ExportSummary summary =
+				final ExportSummary summary =
 					this.recorder.exportTrafficRecording(discardingConsumer, (processed, total) -> { });
 				this.lastExportedSessions = summary.exportedSessionCount();
 				this.lastSkippedSessions = summary.skippedSessionCount();
@@ -254,6 +256,6 @@ public class TrafficRecordingExportInterferenceBenchmark {
 	}
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 }

@@ -41,8 +41,8 @@ import java.util.Locale;
  * form (computed at most once per distinct hot value, then reused) and are compared as unsigned
  * bytes, which yields exactly the same total order as {@link Collator#compare(String, String)} for
  * that locale at a fraction of the CPU and allocation cost. This path dominates localized-attribute
- * index maintenance, because both hot B+ tree implementations (the front-coded bucket columns and
- * the sort index's order-statistic tree) funnel every ordering decision through this class.
+ * index maintenance, because the value columns of the inverted index's bucket tree funnel every
+ * ordering decision through this class.
  *
  * When constructed with an explicit {@link Collator} (custom strength, decomposition or rules), the
  * comparator delegates directly to {@link Collator#compare(String, String)} - the shared cache

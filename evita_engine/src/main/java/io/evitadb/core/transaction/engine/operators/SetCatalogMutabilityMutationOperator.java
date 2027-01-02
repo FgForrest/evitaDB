@@ -25,6 +25,7 @@ package io.evitadb.core.transaction.engine.operators;
 
 
 import io.evitadb.api.CatalogContract;
+import io.evitadb.api.CatalogState;
 import io.evitadb.api.requestResponse.progress.ProgressingFuture;
 import io.evitadb.api.requestResponse.schema.mutation.engine.SetCatalogMutabilityMutation;
 import io.evitadb.core.Evita;
@@ -35,6 +36,7 @@ import io.evitadb.core.transaction.engine.AbstractEngineStateUpdater;
 import io.evitadb.core.transaction.engine.EngineStateUpdater;
 
 import javax.annotation.Nonnull;
+import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -67,74 +69,35 @@ public class SetCatalogMutabilityMutationOperator
 		@Nonnull Consumer<EngineStateUpdater> completionEngineStateUpdater
 	) {
 		final String catalogName = mutation.getCatalogName();
-		if (mutation.isMutable()) {
-			return new ProgressingFuture<>(
-				0,
-				(progressingFuture) -> {
-					final CatalogContract catalogContract = evita.getCatalogInstanceOrThrowException(catalogName);
-					if (catalogContract instanceof Catalog theCatalog) {
-						completionEngineStateUpdater.accept(
-							new AbstractEngineStateUpdater(transactionId, mutation) {
-								@Override
-								public ExpandedEngineState apply(long version, @Nonnull ExpandedEngineState expandedEngineState) {
-									theCatalog.setReadOnly(false);
-									return ExpandedEngineState
-										.builder(expandedEngineState)
-										.withVersion(version)
-										.withoutReadOnlyCatalog(theCatalog)
-										.build();
-								}
-							}
-						);
-					} else {
-						throw ((UnusableCatalog) catalogContract).getRepresentativeException();
-					}
-					return null;
+		return new ProgressingFuture<>(
+			0,
+			progressingFuture -> {
+				final CatalogContract catalog = evita.getCatalogInstanceOrThrowException(catalogName);
+				if (catalog instanceof UnusableCatalog unusable && catalog.getCatalogState() != CatalogState.INACTIVE) {
+					throw unusable.getRepresentativeException();
 				}
-			);
-		} else {
-			return new ProgressingFuture<>(
-				0,
-				(progressingFuture) -> {
-					final CatalogContract catalogContract = evita.getCatalogInstanceOrThrowException(catalogName);
-					if (catalogContract instanceof Catalog theCatalog) {
-						completionEngineStateUpdater.accept(
-							new AbstractEngineStateUpdater(transactionId, mutation) {
-								@Override
-								public ExpandedEngineState apply(long version, @Nonnull ExpandedEngineState expandedEngineState) {
-									theCatalog.setReadOnly(true);
-									return ExpandedEngineState
-										.builder(expandedEngineState)
-										.withVersion(version)
-										.withReadOnlyCatalog(theCatalog)
-										.build();
-								}
-							}
-						);
-					} else {
-						throw ((UnusableCatalog) catalogContract).getRepresentativeException();
+				completionEngineStateUpdater.accept(
+					new AbstractEngineStateUpdater(transactionId, mutation) {
+						@Override
+						public ExpandedEngineState apply(long version, @Nonnull ExpandedEngineState state) {
+							return updateMutability(catalog, mutation.isMutable(), version, state);
+						}
 					}
-					return null;
-				}
-			);
-		}
+				);
+				return null;
+			}
+		);
 	}
 
 	/**
-	 * The completion phase of `SetCatalogMutabilityMutation` toggles the read-only flag on the live `Catalog`
-	 * instance and updates the `readOnlyCatalogs` set in engine state. Both steps are idempotent: calling
-	 * `setReadOnly(true/false)` a second time is a no-op, and the `ExpandedEngineState.Builder` tolerates adding /
-	 * removing a catalog name from the set when it is already present / absent. Safe to replay.
+	 * Replays the persisted mutability. An inactive catalog or an active catalog awaiting startup load takes
+	 * its flag from engine state when it is loaded. A live catalog can repeat the in-memory toggle safely.
 	 *
-	 * The `theCatalog.setReadOnly(...)` call is the canonical example of the *idempotent in-memory toggle on an
-	 * already-open Catalog instance* allowed by the `replayCompletionState` contract: it neither opens nor closes
-	 * a lifecycle resource and is a no-op when re-applied, but it is also the only way to make the live in-memory
-	 * Catalog consistent with the replayed engine-state snapshot (the original work phase flipped the flag before
-	 * the crash, so without this toggle the live instance would diverge from the rebuilt state).
-	 *
-	 * If the catalog referenced by the mutation is not present as a live `Catalog` at replay time (e.g., it is still
-	 * loading asynchronously), we return `Optional.empty()` so the transaction manager wedges rather than applying
-	 * an inconsistent snapshot.
+	 * @param mutation the recorded mutability change
+	 * @param targetVersion the version to publish
+	 * @param currentState the engine state preceding the change
+	 * @param evita the engine carrying out replay
+	 * @return the updated state, or empty if the catalog is missing or cannot be loaded
 	 */
 	@Nonnull
 	@Override
@@ -144,25 +107,33 @@ public class SetCatalogMutabilityMutationOperator
 		@Nonnull ExpandedEngineState currentState,
 		@Nonnull Evita evita
 	) {
-		final String catalogName = mutation.getCatalogName();
-		final CatalogContract catalogContract = currentState.getCatalog(catalogName).orElse(null);
-		if (!(catalogContract instanceof Catalog theCatalog)) {
-			// Forward-replay is not safe when the catalog is not yet a live instance — wedge.
+		final CatalogContract catalog = currentState.getCatalog(mutation.getCatalogName()).orElse(null);
+		if (catalog == null || (!(catalog instanceof Catalog) && catalog.getCatalogState() != CatalogState.INACTIVE &&
+			!(catalog.getCatalogState() == CatalogState.BEING_ACTIVATED &&
+				Arrays.binarySearch(currentState.engineState().activeCatalogs(), mutation.getCatalogName()) >= 0))) {
 			return Optional.empty();
 		}
-		// Idempotent in-memory toggle on the already-open Catalog instance — the only way to make the
-		// live in-memory representation consistent with the replayed snapshot. Allowed by the
-		// `replayCompletionState` contract (see `EngineMutationOperator#replayCompletionState`).
-		theCatalog.setReadOnly(!mutation.isMutable());
-		final ExpandedEngineState.Builder builder = ExpandedEngineState
-			.builder(currentState)
-			.withVersion(targetVersion);
-		if (mutation.isMutable()) {
-			builder.withoutReadOnlyCatalog(theCatalog);
-		} else {
-			builder.withReadOnlyCatalog(theCatalog);
+		return Optional.of(updateMutability(catalog, mutation.isMutable(), targetVersion, currentState));
+	}
+
+	/**
+	 * Applies the same read-only flag to the staged engine state and any loaded catalog.
+	 *
+	 * @param catalog the live catalog or its placeholder before loading
+	 * @param mutable whether write sessions should be allowed
+	 * @param version the version to publish
+	 * @param state the engine state preceding the change
+	 * @return the staged engine state carrying the requested flag
+	 */
+	@Nonnull
+	private static ExpandedEngineState updateMutability(
+		@Nonnull CatalogContract catalog, boolean mutable, long version, @Nonnull ExpandedEngineState state
+	) {
+		if (catalog instanceof Catalog liveCatalog) {
+			liveCatalog.setReadOnly(!mutable);
 		}
-		return Optional.of(builder.build());
+		final ExpandedEngineState.Builder builder = ExpandedEngineState.builder(state).withVersion(version);
+		return (mutable ? builder.withoutReadOnlyCatalog(catalog) : builder.withReadOnlyCatalog(catalog)).build();
 	}
 
 }

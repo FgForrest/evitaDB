@@ -406,11 +406,11 @@ public class EntityRecordProxyingFunctionalTest extends AbstractEntityProxyingFu
 			evitaSession.getEntitySchema(ProductRecord.class)
 		);
 
-		assertNotNull(evitaSession.getEntitySchemaOrThrow(Entities.PRODUCT));
-		assertNotNull(evitaSession.getEntitySchemaOrThrow(ProductRecord.class));
+		assertNotNull(evitaSession.getEntitySchemaOrThrowException(Entities.PRODUCT));
+		assertNotNull(evitaSession.getEntitySchemaOrThrowException(ProductRecord.class));
 		assertEquals(
-			evitaSession.getEntitySchemaOrThrow(Entities.PRODUCT),
-			evitaSession.getEntitySchemaOrThrow(ProductRecord.class)
+			evitaSession.getEntitySchemaOrThrowException(Entities.PRODUCT),
+			evitaSession.getEntitySchemaOrThrowException(ProductRecord.class)
 		);
 	}
 

@@ -32,6 +32,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -172,7 +174,7 @@ class SortableAttributeCompoundSchemaTest {
 				EntitySortableAttributeCompoundSchema._internalBuild(
 					"myCompound", variants,
 					null, null,
-					(java.util.Set<Scope>) null,
+					(Set<Scope>) null,
 					ELEMENTS
 				);
 

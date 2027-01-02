@@ -24,6 +24,7 @@
 package io.evitadb.utils;
 
 import io.evitadb.exception.InvalidHostDefinitionException;
+import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.ConnectionPool;
@@ -46,6 +47,7 @@ import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.security.KeyManagementException;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.Arrays;
 import java.util.Map;
@@ -231,7 +233,7 @@ public class NetworkUtils {
 		try {
 			// Get a new SSL context
 			final SSLContext sc = SSLContext.getInstance("TLSv1.3");
-			sc.init(null, new TrustManager[]{TrustAllX509TrustManager.INSTANCE}, new java.security.SecureRandom());
+			sc.init(null, new TrustManager[]{TrustAllX509TrustManager.INSTANCE}, new SecureRandom());
 
 			return HTTP_CLIENT.computeIfAbsent(
 				timeoutInMillis,
@@ -255,7 +257,7 @@ public class NetworkUtils {
 	 * This trust manager is meant to be used only by this class to enable trust of all certificates. It's unsafe so
 	 * it should be used only for fetching the data from local HTTP servers that are in the same network (trusted zone).
 	 */
-	@NoArgsConstructor(access = lombok.AccessLevel.PRIVATE)
+	@NoArgsConstructor(access = AccessLevel.PRIVATE)
 	private static class TrustAllX509TrustManager implements X509TrustManager {
 		public static final TrustAllX509TrustManager INSTANCE = new TrustAllX509TrustManager();
 

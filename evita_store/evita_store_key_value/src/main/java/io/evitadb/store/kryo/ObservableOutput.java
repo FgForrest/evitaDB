@@ -328,12 +328,12 @@ public class ObservableOutput<T extends OutputStream> extends Output {
 	 * Record is marked as finished and can be safely written to the output stream (disk).
 	 *
 	 * @param controlByte the control byte to be written along with the record
-	 * @param theDeflater the Deflater instance to use for compression, or null to disable compression
+	 * @param theDeflater this output's deflater, or null to disable compression
 	 * @return physical file location of the completed frame
 	 * @throws KryoException if the frame cannot be completed or appended
 	 */
 	@Nonnull
-	public FileLocation markEndInternal(byte controlByte, @Nullable Deflater theDeflater) {
+	private FileLocation markEndInternal(byte controlByte, @Nullable Deflater theDeflater) {
 		try {
 			Assert.isPremiseValid(this.payloadStartPosition != -1, "Payload start position must be initialized!");
 			this.writingTail = true;

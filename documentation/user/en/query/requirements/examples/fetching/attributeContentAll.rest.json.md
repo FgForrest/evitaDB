@@ -15,7 +15,7 @@
           "changed" : "2024-02-25T14:35:38+01:00",
           "code" : "samsung",
           "order" : -1,
-          "published" : "2026-07-27T10:31:51.693+02:00",
+          "published" : "2026-12-14T16:02:59.56+01:00",
           "status" : "ACTIVE",
           "visibility" : "VISIBLE"
         }

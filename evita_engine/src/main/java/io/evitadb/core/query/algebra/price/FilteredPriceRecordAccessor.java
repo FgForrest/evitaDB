@@ -73,7 +73,7 @@ public interface FilteredPriceRecordAccessor {
 	 *
 	 * **Contract**: any implementation that overrides this method MUST return a
 	 * `ResolvedFilteredPriceRecords`. Downstream consumers (notably
-	 * {@link io.evitadb.core.query.algebra.price.filteredPriceRecords.FilteredPriceRecords#mergePerInnerRecordHistogramRecords})
+	 * {@link FilteredPriceRecords#mergePerInnerRecordHistogramRecords})
 	 * assume the per-inner-record records are eagerly available so the histogram baseline can be assembled
 	 * without re-running a price lookup against an index. Returning a lazy or non-resolved variant raises
 	 * a {@link io.evitadb.exception.GenericEvitaInternalError} at merge time.
@@ -100,8 +100,6 @@ public interface FilteredPriceRecordAccessor {
 	 * - `LowestPriceTerminationFormula` returns `true` exactly when its `collectPerInnerRecordPrices`
 	 *   flag was set at construction (by the filter planner when histogram is requested AND the LP is
 	 *   built outside `userFilter` scope).
-	 * - `FlattenedFormulaWithFilteredPricesForHistogram` (the cached form of the above) always returns
-	 *   `true`.
 	 * - Wrapper accessors (e.g. `SelectionFormula`) propagate the capability from their inner
 	 *   accessors so the per-inner-record granularity survives prefetch wiring inserting a wrapper
 	 *   between the histogram and the histogram-aware termination formula.

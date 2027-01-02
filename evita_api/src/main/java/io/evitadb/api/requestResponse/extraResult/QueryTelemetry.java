@@ -131,8 +131,8 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 	@Nullable private long[] metrics;
 	/**
 	 * Structure of the formula this phase built or ran, recorded only when the query asked for it with
-	 * {@link io.evitadb.api.query.require.QueryTelemetryContent#PLAN} - `null` on every phase otherwise, which is
-	 * every phase of every query by default.
+	 * {@link io.evitadb.api.query.require.QueryTelemetryPlan} - `null` on every phase otherwise, which is every
+	 * phase of every query by default.
 	 *
 	 * Where {@link #metrics} says how much and {@link #spentTime} says how long, this says *what the engine was
 	 * actually doing*. It is attached to the phases that own a formula: each `PLANNING_FILTER_ALTERNATIVE` carries
@@ -387,7 +387,7 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 
 	/**
 	 * Returns true when a formula plan was recorded on this step, which happens only for a query that asked for it
-	 * with {@link io.evitadb.api.query.require.QueryTelemetryContent#PLAN}.
+	 * with {@link io.evitadb.api.query.require.QueryTelemetryPlan}.
 	 *
 	 * @return true when this step carries a formula plan
 	 */

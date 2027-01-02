@@ -1,7 +1,7 @@
 ---
 name: openapi-breaking-changes
-description: Analyze OpenAPI (REST) breaking changes between the public evitaDB demo server schema and the current local branch's schema. Builds the project, boots the local server, runs openapi-diff via `tools/diff-openapi-schemas.sh`, and writes a prose summary of breaking changes and their client-facing implications. If the user provides a path to a downstream project that generates a REST client from evitaDB's OpenAPI schema, the summary is tailored to that project specifically (TypeScript-heavy by default). Read-only: never modifies project code.
-allowed-tools: Read, Grep, Glob, AskUserQuestion, Bash(mvn *), Bash(bash *), Bash(./tools/diff-openapi-schemas.sh *), Bash(tools/diff-openapi-schemas.sh *), Bash(./evita_server/run-server.sh *), Bash(evita_server/run-server.sh *), Bash(curl *), Bash(pkill *), Bash(kill *), Bash(lsof *), Bash(cat *), Bash(wc *), Bash(ls *), Bash(test *), Bash(sleep *), Bash(jps *), Bash(pgrep *)
+description: "Analyze OpenAPI (REST) breaking changes between the public evitaDB demo server schema and the current local branch's schema. Builds the project, boots the local server, runs openapi-diff via `tools/diff-openapi-schemas.sh`, and writes a prose summary of breaking changes and their client-facing implications. If the user provides a path to a downstream project that generates a REST client from evitaDB's OpenAPI schema, the summary is tailored to that project specifically (TypeScript-heavy by default). Read-only: never modifies project code."
+allowed-tools: Read, Grep, Glob, AskUserQuestion, Bash(mvn *), Bash(bash tools/compare-local-schemas.sh *), Bash(bash tools/diff-openapi-schemas.sh *), Bash(cat *), Bash(wc *), Bash(ls *)
 ---
 
 # OpenAPI Breaking Changes Analysis
@@ -41,12 +41,11 @@ from the published OpenAPI schema.
 
 ## Inputs (ask up front if not given)
 
-Before starting the workflow, use `AskUserQuestion` to collect anything
-the user did not supply explicitly:
+Use these inputs if supplied. Apply the defaults for optional inputs:
 
 1. **Client project path (optional)** — absolute path to a downstream
    project that generates a REST client from the evitaDB OpenAPI
-   schema. If provided, the summary in Step 5 is tailored to that
+   schema. If provided, the summary in Step 3 is tailored to that
    project. If not, the summary discusses general TypeScript-client
    implications.
 2. **Original schema URL override (optional)** — default
@@ -63,8 +62,7 @@ default (`openapi-schema-diff.txt` at the project root).
 
 ## Workflow
 
-Execute the steps **in order**. On any failure, stop, clean up any server
-you started (Step 6), and report to the user.
+Execute the steps in order. Report build or comparison failures and the server log path if one was produced.
 
 ### Step 1: Build the project
 
@@ -85,53 +83,21 @@ failing module — do not attempt fixes.
 Skip this step only if the user explicitly confirmed the jar is already
 fresh.
 
-### Step 2: Start the local server in the background
+### Step 2: Run the comparison
 
-The server script expects to be executed from the `evita_server/`
-directory (paths inside the script are relative).
-
-```shell
-cd evita_server && bash ./run-server.sh
-```
-
-Run this with `run_in_background: true` via the `Bash` tool. Capture the
-background shell id — you will need it in Step 6 to stop the server.
-
-### Step 3: Wait until the server is ready
-
-Poll the local REST endpoint until it responds with a non-empty body.
-The schema download inside the diff script uses `-k` / `--insecure`, so
-the self-signed TLS certificate is expected and tolerated.
+Run this from the checkout being compared. Ensure its configured server ports and storage are available.
+Keep server startup, comparison and shutdown in this one command. Readiness can take up to 120 seconds,
+and downloading the Docker image and comparing schemas take additional time. Run it as a managed
+background job and wait for its result when available. For a foreground Claude Code Bash call, set
+`timeout: 600000` (10 minutes).
 
 ```shell
-# Poll for up to ~120s. The server takes noticeable time to warm up,
-# especially the first run after a clean build.
-for i in $(seq 1 60); do
-    if curl --silent --show-error --fail-with-body --insecure \
-            --header 'Accept: application/json' \
-            --output /dev/null \
-            "https://localhost:5555/rest/evita"; then
-        echo "server is up"
-        break
-    fi
-    sleep 2
-done
+bash tools/compare-local-schemas.sh openapi
 ```
 
-If the loop exits without a successful probe, stop the server (Step 6),
-dump the tail of its stdout/stderr for context, and report. Common
-causes: port 5555 occupied, missing data directory, previous server
-still running. Do not attempt to kill unrelated processes blindly —
-report what is bound to the port (`lsof -i :5555`) and let the user
-decide.
-
-### Step 4: Run the schema diff
-
-From the repository root:
-
-```shell
-./tools/diff-openapi-schemas.sh
-```
+Pass `--original URL` to override the baseline. If the user supplies an existing server, verify it is serving
+this checkout's intended build, then use `bash tools/diff-openapi-schemas.sh --new URL` directly.
+The direct comparison leaves the existing server running.
 
 The script:
 
@@ -151,7 +117,7 @@ Requirements the script checks for: `curl`, `docker`. If Docker is not
 running, the user will see a Docker daemon error — surface that
 verbatim.
 
-### Step 5: Analyze and summarize
+### Step 3: Analyze and summarize
 
 Read `openapi-schema-diff.txt` in full. Its format is
 `openapitools/openapi-diff`'s text report, typically organized into:
@@ -254,25 +220,9 @@ Then sections in this order, omitting any that are empty:
 Keep the full raw diff file on disk at `openapi-schema-diff.txt` and
 reference it at the end ("full machine-readable diff: ...").
 
-### Step 6: Stop the server
-
-Always stop the background server before returning to the user, even if
-an earlier step failed.
-
-```shell
-# Preferred: kill the shell you started the server in (by background id)
-# Fallback: kill the java process holding the debug agent on *:8005,
-# which is unique to this script.
-pkill -f 'evita-server.jar' || true
-```
-
-Confirm the port is free afterward (`lsof -i :5555` returns nothing) and
-note it in the final output. If the server refuses to die, report the
-PID to the user — do not escalate to `kill -9` without their say-so.
-
 ## Output
 
-The only artifact this skill writes to disk is the diff file produced by
+The artifact for the user is the diff file produced by
 `diff-openapi-schemas.sh` itself (`openapi-schema-diff.txt`). The human
 summary goes into the chat. Do not create additional files unless the
 user asks.

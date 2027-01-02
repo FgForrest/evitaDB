@@ -281,8 +281,7 @@ class SortResolutionStrategiesTest {
 	}
 
 	/**
-	 * Builds a {@link QueryExecutionContext} whose planning context returns `currentStep` from `getCurrentStep()` - the
-	 * telemetry-collection probe used by {@link SortResolutionStrategies#newStrategyTally} / `report`.
+	 * Builds a {@link QueryExecutionContext} that returns `currentStep` for telemetry annotations.
 	 *
 	 * A real {@link QueryTelemetry} is handed over rather than a mock, because the assertions read the arguments and
 	 * child steps the production code writes into it - mocking those away would leave nothing to assert on.
@@ -292,10 +291,8 @@ class SortResolutionStrategiesTest {
 	 */
 	@Nonnull
 	private static QueryExecutionContext contextWithCurrentStep(@Nullable QueryTelemetry currentStep) {
-		final QueryPlanningContext planningContext = Mockito.mock(QueryPlanningContext.class);
-		when(planningContext.getCurrentStep()).thenReturn(currentStep);
 		final QueryExecutionContext queryContext = Mockito.mock(QueryExecutionContext.class);
-		when(queryContext.getQueryContext()).thenReturn(planningContext);
+		when(queryContext.getCurrentTelemetryStep()).thenReturn(currentStep);
 		return queryContext;
 	}
 

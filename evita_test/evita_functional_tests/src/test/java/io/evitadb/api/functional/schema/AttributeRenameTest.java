@@ -531,6 +531,11 @@ class AttributeRenameTest implements EvitaTestSupport {
 		assertEquals(Set.of(ATTRIBUTE_CODE, ATTRIBUTE_LABEL, ATTRIBUTE_ORDER), attributesOf(productSchema()));
 	}
 
+	/**
+	 * Verifies the warnings for renaming a local, reference and global attribute over stored entities.
+	 *
+	 * @throws AssertionError when the rename warnings differ from the expected warnings
+	 */
 	@DisplayName("warn that the values of stored entities stay under the old name")
 	@Test
 	void shouldWarnThatValuesOfStoredEntitiesStayUnderOldName() {
@@ -544,6 +549,7 @@ class AttributeRenameTest implements EvitaTestSupport {
 		);
 
 		final List<String> warnings = captureWarnings(
+			WARNING_PREFIX,
 			() -> {
 				renameInProduct(new ModifyAttributeSchemaNameMutation(ATTRIBUTE_LABEL, ATTRIBUTE_TITLE));
 				renameInProduct(
@@ -565,10 +571,16 @@ class AttributeRenameTest implements EvitaTestSupport {
 		);
 	}
 
+	/**
+	 * Verifies that attribute renames over an empty collection do not log a warning.
+	 *
+	 * @throws AssertionError when the rename warnings differ from the expected warnings
+	 */
 	@DisplayName("not warn over a collection without entities")
 	@Test
 	void shouldNotWarnOverCollectionWithoutEntities() {
 		final List<String> warnings = captureWarnings(
+			WARNING_PREFIX,
 			() -> {
 				renameInProduct(new ModifyAttributeSchemaNameMutation(ATTRIBUTE_LABEL, ATTRIBUTE_TITLE));
 				renameGlobal(ATTRIBUTE_CODE, ATTRIBUTE_EAN);
@@ -578,6 +590,11 @@ class AttributeRenameTest implements EvitaTestSupport {
 		assertEquals(List.of(), warnings);
 	}
 
+	/**
+	 * Verifies that keeping the old name of an attribute over stored entities does not log a warning.
+	 *
+	 * @throws AssertionError when the rename warnings differ from the expected warnings
+	 */
 	@DisplayName("not warn about a rename to the name the attribute already has")
 	@Test
 	void shouldNotWarnAboutRenameToTheSameName() {
@@ -591,6 +608,7 @@ class AttributeRenameTest implements EvitaTestSupport {
 		);
 
 		final List<String> warnings = captureWarnings(
+			WARNING_PREFIX,
 			() -> renameInProduct(new ModifyAttributeSchemaNameMutation(ATTRIBUTE_LABEL, ATTRIBUTE_LABEL))
 		);
 
@@ -761,21 +779,28 @@ class AttributeRenameTest implements EvitaTestSupport {
 
 	/**
 	 * Runs the action and returns the part of each rename warning the entity collection logged meanwhile that names the
-	 * attribute, the entity and the new name - the advice that follows may be reworded.
+	 * classifier, the entity and the new name.
 	 *
+	 * @param warningPrefix the prefix identifying the kind of rename
 	 * @param action the action to run
 	 * @return the captured warnings, in the order they were logged
+	 * @throws AssertionError when the logger cannot be observed through Logback
 	 */
 	@Nonnull
-	private static List<String> captureWarnings(@Nonnull Runnable action) {
+	static List<String> captureWarnings(@Nonnull String warningPrefix, @Nonnull Runnable action) {
 		final List<String> warnings = new ArrayList<>();
 		final ReentrantLock warningsLock = new ReentrantLock();
 		final ListAppender<ILoggingEvent> appender = new ListAppender<>() {
+			/**
+			 * Records a warning when it identifies a rename of the requested kind.
+			 *
+			 * @param eventObject the log event
+			 */
 			@Override
-			protected void append(ILoggingEvent eventObject) {
+			protected void append(@Nonnull ILoggingEvent eventObject) {
 				final String message = eventObject.getFormattedMessage();
 				final int renamedTo = message.indexOf(RENAMED_TO);
-				if (eventObject.getLevel() == Level.WARN && message.startsWith(WARNING_PREFIX) && renamedTo > 0) {
+				if (eventObject.getLevel() == Level.WARN && message.startsWith(warningPrefix) && renamedTo > 0) {
 					warningsLock.lock();
 					try {
 						warnings.add(message.substring(0, message.indexOf('`', renamedTo + RENAMED_TO.length()) + 1));

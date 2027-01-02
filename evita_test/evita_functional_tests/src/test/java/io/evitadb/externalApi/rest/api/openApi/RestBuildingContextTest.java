@@ -33,6 +33,8 @@ import io.evitadb.externalApi.rest.api.model.ObjectDescriptorToOpenApiObjectTran
 import io.evitadb.externalApi.rest.api.model.PropertyDescriptorToOpenApiPropertyTransformer;
 import io.evitadb.externalApi.rest.api.model.PropertyDataTypeDescriptorToOpenApiTypeTransformer;
 import io.evitadb.externalApi.rest.api.model.PropertyDescriptorToOpenApiOperationPathParameterTransformer;
+import io.evitadb.externalApi.rest.api.model.PropertyDescriptorToOpenApiOperationQueryParameterTransformer;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.externalApi.rest.api.system.builder.SystemEndpointBuilder;
 import io.evitadb.externalApi.rest.api.system.builder.SystemRestBuildingContext;
 import io.evitadb.externalApi.rest.configuration.RestOptions;
@@ -128,9 +130,14 @@ class RestBuildingContextTest {
 			final RestBuildingContext context;
 			if ("system".equals(documentName)) {
 				final SystemRestBuildingContext systemContext = new SystemRestBuildingContext(options, headers, evita);
+				final PropertyDataTypeDescriptorToOpenApiTypeTransformer typeTransformer =
+					new PropertyDataTypeDescriptorToOpenApiTypeTransformer(systemContext);
 				systemContext.registerEndpoint(new SystemEndpointBuilder(
-					new PropertyDescriptorToOpenApiOperationPathParameterTransformer(
-						new PropertyDataTypeDescriptorToOpenApiTypeTransformer(systemContext)
+					new PropertyDescriptorToOpenApiOperationPathParameterTransformer(typeTransformer),
+					new PropertyDescriptorToOpenApiOperationQueryParameterTransformer(typeTransformer),
+					new TaskStatusWatcher(
+						evita.management(), evita.getServiceExecutor(), Runnable::run,
+						TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
 					)
 				).buildOpenApiSpecificationEndpoint());
 				context = systemContext;

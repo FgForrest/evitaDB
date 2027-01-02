@@ -591,7 +591,8 @@ public class Entity implements SealedEntity {
 			mergedReferenceNames,
 			possibleEntity
 				.map(it -> it.references.getReferenceChunkTransformer())
-				.orElse(DEFAULT_CHUNK_TRANSFORMER)
+				.orElse(DEFAULT_CHUNK_TRANSFORMER),
+			true
 		);
 	}
 

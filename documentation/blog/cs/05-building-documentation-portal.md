@@ -1,11 +1,12 @@
 ---
 title: Vytvoření vývojářsky přívětivého portálu s dokumentací pomocí Next.js a MDX
 perex: Jako vývojář chápu důležitost aktuální dokumentace. Vytvořit portál s dokumentací, který je snadné udržovat a aktualizovat, však může být výzva. Pevně věřím, že když mohou vývojáři psát a publikovat dokumentaci snadno a rychle, motivuje je to věnovat čas zaznamenání klíčových informací. Právě proto jsem se pustil do výzvy vytvořit nový portál s dokumentací pro vývojáře na evitadb.io.
+category: tooling
 date: '04.5.2023'
 author: Miro Alt
 motive: ../en/assets/images/05-building-documentation-portal.png
 proofreading: done
-commit: '0f7ffc51ec069d682dfb02196b403a93893733c4'
+commit: '5d364c31e78116ab2c31b2767329016e6aff8045'
 ---
 Mým cílem bylo vytvořit portál s dokumentací, který je snadno udržovatelný a aktualizovatelný, přičemž dokumentační soubory jsou uloženy co nejblíže ke kódu a je možné je verzovat v rámci životního cyklu merge-requestů. Bezproblémová integrace byla pro mě klíčová, a proto jsem zajistil, aby náš portál s dokumentací podporoval zdrojové soubory z různých repozitářů pomocí GitLab API. A samozřejmě jsem potřeboval zajistit, aby se čistý Markdown správně zobrazoval jak na GitLabu, tak na GitHubu.
 

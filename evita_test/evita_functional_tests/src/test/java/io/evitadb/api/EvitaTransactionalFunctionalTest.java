@@ -94,6 +94,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mockito;
 
@@ -103,6 +105,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -683,7 +686,7 @@ public class EvitaTransactionalFunctionalTest implements EvitaTestSupport {
 	 * @param entityType  the entity type to search for (e.g., "Product")
 	 * @return the minimum index found
 	 * @throws IOException                      when the directory cannot be read
-	 * @throws java.util.NoSuchElementException if no files are found for the given entity type
+	 * @throws NoSuchElementException if no files are found for the given entity type
 	 */
 	private static int firstIndexOfCollectionDataFile(
 		@Nonnull Path catalogPath, @Nonnull String entityType) throws IOException {
@@ -873,7 +876,7 @@ public class EvitaTransactionalFunctionalTest implements EvitaTestSupport {
 			final long originalSize = Files.size(walFile);
 			// append gibberish bytes to the end of the WAL file
 			final byte[] gibberish = new byte[]{(byte) 0xDE, (byte) 0xAD, (byte) 0xBE, (byte) 0xEF, 0x01, 0x02, 0x03};
-			Files.write(walFile, gibberish, java.nio.file.StandardOpenOption.APPEND);
+			Files.write(walFile, gibberish, StandardOpenOption.APPEND);
 			final long corruptedSize = Files.size(walFile);
 			assertTrue(corruptedSize > originalSize, "WAL file size should increase after appending gibberish");
 
@@ -1508,6 +1511,57 @@ public class EvitaTransactionalFunctionalTest implements EvitaTestSupport {
 					.upsertVia(followUpSession);
 			}
 		);
+	}
+
+	/**
+	 * Exercises the catalog policy declared on a single collection under an entity-scoped catalog.
+	 *
+	 * @param operation pending write in the collection declaring the policy
+	 * @param evita the live catalog fixture
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = {"sameEntity", "otherCollection", "remove", "scope"})
+	@UseDataSet(value = TRANSACTIONAL_DATA_SET, destroyAfterTest = true)
+	@DisplayName("A collection declaring CATALOG conflicts with writes anywhere in the catalog")
+	void shouldRefuseWriteWhenCollectionDeclaresCatalogPolicy(@Nonnull String operation, @Nonnull EvitaContract evita) {
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.getCatalogSchema().openForWrite()
+				.withConflictResolution(new ConflictResolution(ConflictPolicy.ENTITY)).updateVia(session);
+			session.defineEntitySchema("policyOwner").withoutGeneratedPrimaryKey()
+				.withConflictResolution(new ConflictResolution(ConflictPolicy.CATALOG))
+				.withAttribute("label", String.class).updateVia(session);
+			session.defineEntitySchema("policyPeer").withoutGeneratedPrimaryKey().updateVia(session);
+			session.createNewEntity("policyOwner", 1).setAttribute("label", "base").upsertVia(session);
+		});
+		final EvitaSessionContract older = evita.createReadWriteSession(TEST_CATALOG);
+		try {
+			switch (operation) {
+				case "sameEntity", "otherCollection" -> older.getEntity("policyOwner", 1, entityFetchAllContent())
+					.orElseThrow().openForWrite().setAttribute("label", "older").upsertVia(older);
+				case "remove" -> assertTrue(older.deleteEntity("policyOwner", 1));
+				case "scope" -> older.getEntity("policyOwner", 1, entityFetchAllContent())
+					.orElseThrow().openForWrite().setScope(Scope.ARCHIVED).upsertVia(older);
+				default -> throw new AssertionError(operation);
+			}
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				if ("sameEntity".equals(operation)) {
+					session.getEntity("policyOwner", 1, entityFetchAllContent())
+						.orElseThrow().openForWrite().setAttribute("label", "winner").upsertVia(session);
+				} else {
+					session.createNewEntity("policyPeer", 1).upsertVia(session);
+				}
+			});
+			assertThrows(ConflictingCatalogMutationException.class, older::close);
+		} finally {
+			if (older.isActive()) {
+				older.setRollbackOnly();
+				assertThrows(RollbackException.class, older::close);
+			}
+		}
+		evita.queryCatalog(TEST_CATALOG, session -> {
+			assertEquals("sameEntity".equals(operation) ? "winner" : "base",
+				session.getEntity("policyOwner", 1, entityFetchAllContent()).orElseThrow().getAttribute("label"));
+		});
 	}
 
 	@DisplayName("When the catalog schema declares an ENTITY conflict policy, it overrides a NONE engine default and concurrent writes to the same product conflict.")

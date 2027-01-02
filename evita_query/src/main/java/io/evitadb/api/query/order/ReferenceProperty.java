@@ -131,7 +131,7 @@ import java.util.stream.Collectors;
  *   you need to control the traversal order of the category tree (or any other hierarchy).
  *
  * If both are supplied simultaneously, {@link #getReferenceOrderingSpecification()} throws
- * {@link io.evitadb.exception.EvitaInvalidUsageException} because the strategies are mutually exclusive.
+ * {@link EvitaInvalidUsageException} because the strategies are mutually exclusive.
  *
  * @see ReferenceOrderingSpecification
  * @see TraverseByEntityProperty
@@ -191,7 +191,7 @@ public class ReferenceProperty extends AbstractOrderConstraintContainer
 	 * non-hierarchical references; closest-to-root hierarchy node for hierarchical references).
 	 *
 	 * @return empty if no ordering specification was provided; the single specification otherwise
-	 * @throws io.evitadb.exception.EvitaInvalidUsageException if more than one {@link ReferenceOrderingSpecification}
+	 * @throws EvitaInvalidUsageException if more than one {@link ReferenceOrderingSpecification}
 	 *     child is present, because the two strategies are mutually exclusive
 	 */
 	@Nonnull

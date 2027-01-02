@@ -67,8 +67,7 @@ import java.util.Objects;
  * The owner-`PAGED` root and the view-slim part carry no cardinality section; they are read exactly as the current
  * serializer reads them.
  *
- * @deprecated retained while any sort part carries the released UID. Upgrading to protocol 9 does not establish
- * that every part was rewritten: already-correct parts retain their released UID until a later flush.
+ * @deprecated evitaDB 2026.2 wrote this format. Remove this reader when 2026.2 support ends.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @Deprecated(since = "2026.3", forRemoval = true)

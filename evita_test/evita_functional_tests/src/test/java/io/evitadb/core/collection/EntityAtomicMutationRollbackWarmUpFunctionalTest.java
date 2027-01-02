@@ -954,7 +954,7 @@ class EntityAtomicMutationRollbackWarmUpFunctionalTest implements EvitaTestSuppo
 		 *
 		 * The `terminate()` below is NOT the only terminator in play: raising the barrier schedules an asynchronous
 		 * deactivation which terminates the very same instance. That is exactly why `Catalog#terminate` has to honour
-		 * the idempotence {@link io.evitadb.api.CatalogContract#terminate()} promises - whichever call arrives second
+		 * the idempotence {@link CatalogContract#terminate()} promises - whichever call arrives second
 		 * returns once the first has finished, so this assertion observes a COMPLETED termination either way. Before
 		 * that was true this test failed intermittently with `Catalog is already terminated!`, on scheduler latency
 		 * alone.

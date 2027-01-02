@@ -54,7 +54,6 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.index.UniqueIndexLe
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.UniqueIndexStoragePart;
 import io.evitadb.spi.store.engine.CatalogFolderOperations;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
-import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.catalog.model.CatalogBootstrap;
 import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.store.model.header.EntityCollectionFileHeader;
@@ -368,6 +367,7 @@ class Migration_2026_3_UniqueUpgradeRoundTripTest implements EvitaTestSupport {
 				try {
 					Migration_2026_3.upgradeFromStorageProtocolVersion_6_to_9(
 						catalogParts.getCatalogHeader(catalogVersion),
+						6,
 						catalogParts,
 						collectionHeader -> {
 							if (ending == Ending.OPEN_FAILED && opened.size() == 1) {

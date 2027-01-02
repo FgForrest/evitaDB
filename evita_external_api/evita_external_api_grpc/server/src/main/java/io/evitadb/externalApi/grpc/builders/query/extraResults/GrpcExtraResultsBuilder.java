@@ -33,17 +33,11 @@ import io.evitadb.api.requestResponse.extraResult.PriceHistogram;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.externalApi.grpc.generated.GrpcExtraResults;
 import io.evitadb.externalApi.grpc.generated.GrpcHistogram;
-import io.evitadb.utils.VersionUtils.SemVer;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
 import java.util.Map;
-import java.util.function.Supplier;
-
-import static io.evitadb.externalApi.grpc.services.interceptors.ServerSessionInterceptor.getClientVersion;
 
 /**
  * This class is used for building {@link GrpcExtraResults} containing all of requested results in gRPC message types.
@@ -66,52 +60,28 @@ public class GrpcExtraResultsBuilder {
 	public static <T extends EntityClassifier> GrpcExtraResults buildExtraResults(
 		@Nonnull EvitaResponse<T> evitaResponse
 	) {
-		final Supplier<SemVer> clientVersion = ClientVersionSupplier.INSTANCE;
 		final GrpcExtraResults.Builder extraResults = GrpcExtraResults.newBuilder();
 		evitaResponse.getExtraResultTypes().forEach(extraResultType -> {
 			final EvitaResponseExtraResult extraResult = evitaResponse.getExtraResult(extraResultType);
 			if (extraResult instanceof AttributeHistogram erHistogram) {
 				final Map<String, GrpcHistogram> attributeHistograms = GrpcHistogramBuilder.buildAttributeHistogram(
-					erHistogram,
-					clientVersion.get()
+					erHistogram
 				);
 				extraResults.putAllAttributeHistogram(attributeHistograms);
 			} else if (extraResult instanceof PriceHistogram erHistogram) {
-				extraResults.setPriceHistogram(GrpcHistogramBuilder.buildPriceHistogram(erHistogram, clientVersion.get()));
+				extraResults.setPriceHistogram(GrpcHistogramBuilder.buildPriceHistogram(erHistogram));
 			} else if (extraResult instanceof ReferenceSummary erReferenceSummary) {
 				// each DTO is serialized to the gRPC field matching its runtime type — FacetSummary
 				// (deprecated subclass) goes to facetGroupStatistics, plain ReferenceSummary goes to
 				// referenceGroupStatistics; in mixed-constraint queries both DTOs are present and both
 				// fields are populated independently
-				GrpcReferenceSummaryBuilder.buildReferenceSummary(extraResults, erReferenceSummary, clientVersion.get());
+				GrpcReferenceSummaryBuilder.buildReferenceSummary(extraResults, erReferenceSummary);
 			} else if (extraResult instanceof Hierarchy erHierarchy) {
-				GrpcHierarchyStatisticsBuilder.buildHierarchy(extraResults, erHierarchy, clientVersion.get());
+				GrpcHierarchyStatisticsBuilder.buildHierarchy(extraResults, erHierarchy);
 			} else if (extraResult instanceof QueryTelemetry erQueryTelemetry) {
 				extraResults.setQueryTelemetry(GrpcQueryTelemetryBuilder.buildQueryTelemetry(erQueryTelemetry));
 			}
 		});
 		return extraResults.build();
-	}
-
-	/**
-	 * A private implementation of the {@link Supplier} interface designed to supply the client version
-	 * as a {@link SemVer} object. This implementation is lazy-initialized, retrieving the client version
-	 * metadata only when requested for the first time.
-	 */
-	@RequiredArgsConstructor(access = AccessLevel.PRIVATE)
-	private static class ClientVersionSupplier implements Supplier<SemVer> {
-		public static final Supplier<SemVer> INSTANCE = new ClientVersionSupplier();
-		private boolean initialized = false;
-		@Nullable private SemVer clientVersion;
-
-		@Nullable
-		@Override
-		public SemVer get() {
-			if (!this.initialized) {
-				this.clientVersion = getClientVersion().orElse(null);
-				this.initialized = true;
-			}
-			return this.clientVersion;
-		}
 	}
 }

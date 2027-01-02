@@ -40,7 +40,8 @@ import java.io.Serializable;
 import java.util.Map;
 
 /**
- * Reads an {@link AttributeCardinalityIndex} written before its counter keys were canonicalized.
+ * Reads an {@link AttributeCardinalityIndex} written by releases 2026.1 and 2026.2, before its counter keys were
+ * canonicalized.
  *
  * Parts of this vintage store each key's value with `kryo.writeObject` and therefore read it back as the
  * index's DECLARED {@link AttributeCardinalityIndex#getValueType()} — the value is not self-describing. That
@@ -54,12 +55,7 @@ import java.util.Map;
  * migration, which owns the attribute schema and therefore the scale the normalizer needs; this reader
  * deliberately does not attempt it, having no access to either.
  *
- * @deprecated kept for backward compatibility; can be removed once no catalog holds a cardinality part written
- *             before 2026.3 — which upgrading to protocol 9 does NOT establish. `Migration_2026_3` rewrites only the
- *             parts whose keys change, so a counter that was already canonical (an `Integer`, `Boolean` or enum one,
- *             or an ASCII-only `String` one) keeps this vintage's `serialVersionUID` after the upgrade and stays
- *             readable only through this class until it is next flushed. This reader therefore outlives the
- *             migration rather than leaving with it.
+ * @deprecated evitaDB 2026.1 and 2026.2 wrote this format. Remove this reader when 2026.2 support ends.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @Deprecated(since = "2026.3", forRemoval = true)

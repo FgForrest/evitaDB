@@ -49,7 +49,8 @@ public class SetAttributeSchemaGloballyUniqueMutationConverter implements Schema
 
 	@Nonnull
 	public SetAttributeSchemaGloballyUniqueMutation convert(@Nonnull GrpcSetAttributeSchemaGloballyUniqueMutation mutation) {
-		final ScopedGlobalAttributeUniquenessType[] uniqueGloballyInScopes = toScopedGlobalAttributeUniquenessTypes(mutation.getUniqueGloballyInScopesList(), mutation.getUniqueGlobally());
+		final ScopedGlobalAttributeUniquenessType[] uniqueGloballyInScopes =
+			toScopedGlobalAttributeUniquenessTypes(mutation.getUniqueGloballyInScopesList());
 
 		return new SetAttributeSchemaGloballyUniqueMutation(
 			mutation.getName(),
@@ -61,7 +62,6 @@ public class SetAttributeSchemaGloballyUniqueMutationConverter implements Schema
 	public GrpcSetAttributeSchemaGloballyUniqueMutation convert(@Nonnull SetAttributeSchemaGloballyUniqueMutation mutation) {
 		return GrpcSetAttributeSchemaGloballyUniqueMutation.newBuilder()
 			.setName(mutation.getName())
-			.setUniqueGlobally(toGrpcGlobalAttributeUniquenessType(mutation.getUniqueGlobally()))
 			.addAllUniqueGloballyInScopes(
 				Arrays.stream(mutation.getUniqueGloballyInScopes())
 					.map(

@@ -33,6 +33,8 @@ import io.evitadb.api.query.visitor.FinderVisitor;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.StoredVersionNotSupportedException;
 import io.evitadb.performance.client.ClientDataFullDatabaseState;
 import io.evitadb.performance.generators.RandomQueryGenerator;
 import io.evitadb.store.query.QuerySerializationKryoConfigurer;
@@ -44,6 +46,7 @@ import org.openjdk.jmh.annotations.Level;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.TearDown;
 
+import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -51,6 +54,7 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.LinkedList;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static java.util.Optional.ofNullable;
 
@@ -64,7 +68,7 @@ public abstract class ClientSyntheticTestState extends ClientDataFullDatabaseSta
 	implements RandomQueryGenerator {
 
 	private static final int PRELOADED_QUERY_COUNT = 100_000;
-	private final Object monitor = new Object();
+	private final ReentrantLock queryReadLock = new ReentrantLock();
 
 	private Deque<Query> preloadedQueries = new ArrayDeque<>(64);
 	private Path inputFolder;
@@ -111,9 +115,18 @@ public abstract class ClientSyntheticTestState extends ClientDataFullDatabaseSta
 		}
 	}
 
+	/**
+	 * Reads a batch of queries, reopening the corpus when the end is reached.
+	 *
+	 * @param queryCount number of queries to read
+	 * @return the batch of exactly `queryCount` queries, wrapping around to the start of the corpus as needed
+	 * @throws EvitaInvalidUsageException when the corpus predates the versioned query format
+	 */
+	@Nonnull
 	private Deque<Query> fetchNewQueries(int queryCount) {
 		final LinkedList<Query> fetchedQueries = new LinkedList<>();
-		synchronized (this.monitor) {
+		this.queryReadLock.lock();
+		try {
 			for (int i = 0; i < queryCount; i++) {
 				Assert.isPremiseValid(this.kryo != null && this.input != null, "Kryo or input stream is not initialized properly.");
 				try {
@@ -127,6 +140,12 @@ public abstract class ClientSyntheticTestState extends ClientDataFullDatabaseSta
 				}
 				fetchedQueries.add(this.kryo.readObject(this.input, Query.class));
 			}
+		} catch (StoredVersionNotSupportedException ex) {
+			throw new EvitaInvalidUsageException(
+				"The queries.kryo corpus predates the versioned query format and must be regenerated.", ex
+			);
+		} finally {
+			this.queryReadLock.unlock();
 		}
 		return fetchedQueries;
 	}

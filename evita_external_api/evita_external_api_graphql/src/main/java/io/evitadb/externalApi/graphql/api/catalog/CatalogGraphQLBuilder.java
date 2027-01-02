@@ -66,7 +66,7 @@ public class CatalogGraphQLBuilder implements GraphQLBuilder {
             new OperationTracingInstrumentation(),
             new RequestMetricInstrumentation(this.catalog.getName()),
             new EvitaSessionManagingInstrumentation(this.evita, this.catalog.getName()),
-            new SourceQueryRecordingInstrumentation(this.objectMapper, this.evita.getConfiguration().server().trafficRecording())
+			new SourceQueryRecordingInstrumentation(this.objectMapper, this.evita, this.catalog.getName())
         );
         final EvitaDataFetcherExceptionHandler dataFetcherExceptionHandler = new EvitaDataFetcherExceptionHandler();
 

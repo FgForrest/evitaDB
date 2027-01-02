@@ -52,7 +52,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static io.evitadb.utils.CollectionUtils.createLinkedHashSet;
 
 /**
- * HTTP request handler for returning {@link graphql.schema.GraphQLSchema} as a DSL string using passed
+ * HTTP request handler for returning {@link GraphQLSchema} as a DSL string using passed
  * configured instance of {@link GraphQL}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. 2023

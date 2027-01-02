@@ -49,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
+@DisplayName("Incoming conflict scopes")
 @Tag(CONTRACT)
 @Tag(TRANSACTION)
 class IncomingConflictScopeTest {
@@ -131,6 +132,36 @@ class IncomingConflictScopeTest {
 		void shouldConflictEntityContainedByIncomingCollection() {
 			final IncomingConflictScope scope = scopeOf(new CollectionConflictKey(ENTITY));
 			assertTrue(scope.conflictsWithAbsolute(new EntityConflictKey(ENTITY, 1)));
+		}
+	}
+
+	/**
+	 * Checks that policy-based scopes never contain a cardinality claim.
+	 */
+	@Nested
+	@DisplayName("Reference cardinality matching")
+	class ReferenceCardinalityMatching {
+
+		/**
+		 * Exercises equal claims and both directions of comparison with ordinary policy keys.
+		 */
+		@Test
+		@DisplayName("Matches a cardinality claim by equality in either direction")
+		void shouldConflictOnlyWhenCardinalityClaimIsEqual() {
+			final ReferenceCardinalityConflictKey claim = new ReferenceCardinalityConflictKey(ENTITY, 1, "brand");
+			final IncomingConflictScope scope = scopeOf(claim);
+			assertTrue(scope.conflictsWithAbsolute(new ReferenceCardinalityConflictKey(ENTITY, 1, "brand")));
+			assertFalse(scope.conflictsWithAbsolute(new ReferenceCardinalityConflictKey(ENTITY, 1, "category")));
+			for (final ConflictKey ordinaryKey : Set.of(
+				new CatalogConflictKey(CATALOG),
+				new CollectionConflictKey(ENTITY),
+				new EntityConflictKey(ENTITY, 1),
+				new AttributeConflictKey(ENTITY, 1, "name"),
+				new ReferenceConflictKey(ENTITY, 1, "brand", 1)
+			)) {
+				assertFalse(scope.conflictsWithAbsolute(ordinaryKey));
+				assertFalse(scopeOf(ordinaryKey).conflictsWithAbsolute(claim));
+			}
 		}
 	}
 

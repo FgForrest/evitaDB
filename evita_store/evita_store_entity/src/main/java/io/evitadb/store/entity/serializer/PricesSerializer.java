@@ -31,6 +31,7 @@ import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.structure.Price;
 import io.evitadb.api.requestResponse.data.structure.Prices;
+import io.evitadb.spi.store.catalog.persistence.EntitySchemaContext;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -64,7 +65,7 @@ public class PricesSerializer extends Serializer<Prices> {
 		}
 
 		return new Prices(
-			io.evitadb.spi.store.catalog.persistence.EntitySchemaContext.getEntitySchema(),
+			EntitySchemaContext.getEntitySchema(),
 			version, prices, priceInnerRecordHandling
 		);
 	}

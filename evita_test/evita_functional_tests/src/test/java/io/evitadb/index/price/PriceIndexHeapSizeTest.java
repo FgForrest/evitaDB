@@ -81,7 +81,7 @@ class PriceIndexHeapSizeTest {
 	/**
 	 * Everything a per-combination index reaches but does not charge: the key the enclosing map owns and files it
 	 * under, the flush bookkeeping, and (for a reduced index) the scope enum constant the JVM owns — plus the
-	 * scaffolding of the two sub-structures it owns outright. A {@link io.evitadb.index.range.RangeIndex} excludes its
+	 * scaffolding of the two sub-structures it owns outright. A {@link RangeIndex} excludes its
 	 * own page bookkeeping and transactional wrapper, and an element-keyed tree its key extractor, so an index holding
 	 * them reaches those through it and must name them by the same nested paths its own test does.
 	 */

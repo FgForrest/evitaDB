@@ -198,7 +198,8 @@ public interface GrpcTrafficRecordOrBuilder extends
 
   /**
    * <pre>
-   * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+   * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+   * was executed.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -207,7 +208,8 @@ public interface GrpcTrafficRecordOrBuilder extends
   boolean hasMutation();
   /**
    * <pre>
-   * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+   * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+   * was executed.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>
@@ -216,7 +218,8 @@ public interface GrpcTrafficRecordOrBuilder extends
   io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer getMutation();
   /**
    * <pre>
-   * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity or schema mutation that was executed.
+   * Present when `type` is `TRAFFIC_RECORDING_MUTATION` - the entity, entity schema or catalog schema mutation that
+   * was executed.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer mutation = 101;</code>

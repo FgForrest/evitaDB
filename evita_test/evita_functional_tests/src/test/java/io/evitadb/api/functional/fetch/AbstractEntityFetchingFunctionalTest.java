@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Predicate;
@@ -180,9 +181,9 @@ abstract class AbstractEntityFetchingFunctionalTest extends AbstractHundredProdu
 	) {
 		final List<HierarchyItem> parentItems = categoryHierarchy.getParentItems(String.valueOf(theLeaf));
 		EntityReferenceWithParent workingNode = null;
-		final Integer start = java.util.Optional.ofNullable(level)
+		final Integer start = Optional.ofNullable(level)
 			.map(it -> it - 1)
-			.orElseGet(() -> java.util.Optional.ofNullable(distance).map(it -> parentItems.size() - it).orElse(0));
+			.orElseGet(() -> Optional.ofNullable(distance).map(it -> parentItems.size() - it).orElse(0));
 		for (int i = start; i < parentItems.size(); i++) {
 			HierarchyItem parentItem = parentItems.get(i);
 			workingNode = new EntityReferenceWithParent(
@@ -202,9 +203,9 @@ abstract class AbstractEntityFetchingFunctionalTest extends AbstractHundredProdu
 	) {
 		final List<HierarchyItem> parentItems = categoryHierarchy.getParentItems(String.valueOf(theLeaf));
 		EntityDecorator workingNode = null;
-		final Integer start = java.util.Optional.ofNullable(level)
+		final Integer start = Optional.ofNullable(level)
 			.map(it -> it - 1)
-			.orElseGet(() -> java.util.Optional.ofNullable(distance).map(it -> parentItems.size() - it).orElse(0));
+			.orElseGet(() -> Optional.ofNullable(distance).map(it -> parentItems.size() - it).orElse(0));
 		for (int i = start; i < parentItems.size(); i++) {
 			HierarchyItem parentItem = parentItems.get(i);
 			final EntityDecorator categoryDecorator = (EntityDecorator) categoryIndex.get(

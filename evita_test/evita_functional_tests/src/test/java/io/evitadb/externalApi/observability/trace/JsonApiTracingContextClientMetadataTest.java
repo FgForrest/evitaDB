@@ -32,6 +32,7 @@ import io.evitadb.api.observability.trace.DefaultTracingContext;
 import io.evitadb.api.observability.trace.TracingContext;
 import io.evitadb.api.query.head.Label;
 import io.evitadb.externalApi.configuration.HeaderOptions;
+import io.evitadb.externalApi.trace.ExternalApiTracingContextProvider;
 import io.evitadb.externalApi.utils.ExternalApiTracingContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +58,7 @@ import static io.evitadb.test.TestTags.OBSERVABILITY;
 import static io.evitadb.test.TestTags.OBSERVABILITY_API;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * Verifies that {@link JsonApiTracingContext} publishes the caller's identity and the start of the request being
@@ -84,15 +86,13 @@ class JsonApiTracingContextClientMetadataTest {
 	 * Builds the context under test with the documented default header names.
 	 *
 	 * `new HeaderOptions()` carries those defaults; the builder starts every list empty, which is what a context
-	 * nobody has configured reads - namely nothing at all.
+	 * created without header options reads - namely nothing at all.
 	 *
 	 * @return a configured context
 	 */
 	@Nonnull
 	private static JsonApiTracingContext newTracingContext() {
-		final JsonApiTracingContext tracingContext = new JsonApiTracingContext(DefaultTracingContext.INSTANCE);
-		tracingContext.configureHeaders(new HeaderOptions());
-		return tracingContext;
+		return new JsonApiTracingContext(DefaultTracingContext.INSTANCE).withHeaders(new HeaderOptions());
 	}
 
 	/**
@@ -195,6 +195,56 @@ class JsonApiTracingContextClientMetadataTest {
 			);
 
 			assertEquals("4242", inside.requestStart());
+		}
+	}
+
+	@Nested
+	@DisplayName("header configuration")
+	class HeaderConfiguration {
+
+		/**
+		 * Verifies that each provider result reads its own forwarded URI header after both lookups have completed.
+		 */
+		@Test
+		@DisplayName("reads the forwarded URI configured for each provider lookup")
+		void shouldKeepHeaderConfigurationPerProviderLookup() {
+			final ExternalApiTracingContext<HttpRequest> first = ExternalApiTracingContextProvider.getContext(
+				HttpRequest.class, HeaderOptions.builder().forwardedUri("X-First-Uri").build()
+			);
+			final ExternalApiTracingContext<HttpRequest> second = ExternalApiTracingContextProvider.getContext(
+				HttpRequest.class, HeaderOptions.builder().forwardedUri("X-Second-Uri").build()
+			);
+			final HttpRequest request = HttpRequest.of(
+				RequestHeaders.builder(HttpMethod.GET, "/")
+					.add("X-First-Uri", "/first")
+					.add("X-Second-Uri", "/second")
+					.build()
+			);
+
+			assertEquals("/first", first.executeWithinBlock("REST", request, ContextSnapshot::current).clientUri());
+			assertEquals("/second", second.executeWithinBlock("REST", request, ContextSnapshot::current).clientUri());
+		}
+
+		/**
+		 * Verifies that creating a configured context leaves the context it was created from reading no client URI.
+		 */
+		@Test
+		@DisplayName("leaves the context it creates a configured one from unchanged")
+		void shouldNotChangeReceiverWhenCreatingConfiguredContext() {
+			final JsonApiTracingContext receiver = new JsonApiTracingContext(DefaultTracingContext.INSTANCE);
+			final HttpRequest request = HttpRequest.of(
+				RequestHeaders.builder(HttpMethod.GET, "/").add("X-Uri", "/configured").build()
+			);
+
+			final JsonApiTracingContext configured = receiver.withHeaders(
+				HeaderOptions.builder().forwardedUri("X-Uri").build()
+			);
+
+			// the configured context reads the header, so the receiver's null cannot come from an unreadable one
+			assertEquals(
+				"/configured", configured.executeWithinBlock("REST", request, ContextSnapshot::current).clientUri()
+			);
+			assertNull(receiver.executeWithinBlock("REST", request, ContextSnapshot::current).clientUri());
 		}
 	}
 

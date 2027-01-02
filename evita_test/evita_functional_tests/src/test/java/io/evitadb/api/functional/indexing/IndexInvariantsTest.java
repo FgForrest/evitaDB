@@ -590,7 +590,7 @@ class IndexInvariantsTest implements EvitaTestSupport, IndexingTestSupport {
 
 					final EntityCollectionContract productCollection = getProductCollection();
 					final EntitySchemaContract productSchema =
-						session.getEntitySchemaOrThrow(Entities.PRODUCT);
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT);
 					final ReferenceSchemaContract categoryRef =
 						productSchema.getReference(Entities.CATEGORY).orElseThrow();
 					final AttributeSchemaContract priorityAttr =
@@ -1317,7 +1317,7 @@ class IndexInvariantsTest implements EvitaTestSupport, IndexingTestSupport {
 
 					// reference attribute (categoryPriority) - filter should exist
 					final EntitySchemaContract productSchema =
-						session.getEntitySchemaOrThrow(Entities.PRODUCT);
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT);
 					final ReferenceSchemaContract categoryRef =
 						productSchema.getReference(Entities.CATEGORY).orElseThrow();
 					final AttributeSchemaContract priorityAttr =
@@ -1411,7 +1411,7 @@ class IndexInvariantsTest implements EvitaTestSupport, IndexingTestSupport {
 
 					// reference attribute (categoryPriority) filter should exist
 					final EntitySchemaContract productSchema =
-						session.getEntitySchemaOrThrow(Entities.PRODUCT);
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT);
 					final ReferenceSchemaContract categoryRef =
 						productSchema.getReference(Entities.CATEGORY).orElseThrow();
 					final AttributeSchemaContract priorityAttr =

@@ -143,21 +143,30 @@ class ProxyUtilsResultWrapperTest {
 			);
 		}
 
+		/** Missing context is reported only by getters that declare it. */
 		@Test
-		@DisplayName("should rethrow RuntimeException even if not declared")
-		void shouldRethrowRuntimeExceptionEvenIfNotDeclared() {
+		@DisplayName("Returns null for missing context when a getter declares another exception")
+		void shouldReturnNullWhenMissingContextIsNotDeclared() {
 			final ResultWrapper wrapper = ProxyUtils.createOptionalWrapper(
 				getMethod("declaresIOException"), null
 			);
-			// ContextMissingException is a RuntimeException - it should be rethrown
-			// even though it's not in the declared exceptions list
-			assertThrows(
-				ContextMissingException.class,
-				() -> wrapper.wrap(() -> {
-					throw new ContextMissingException();
-				})
-			);
+			assertNull(wrapper.wrap(() -> {
+				throw new ContextMissingException();
+			}));
 		}
+
+		/** Unexpected runtime failures remain visible to the caller. */
+		@Test
+		@DisplayName("Propagates an undeclared runtime failure")
+		void shouldRethrowRuntimeFailureWhenItIsNotMissingContext() {
+			final ResultWrapper wrapper = ProxyUtils.createOptionalWrapper(
+				getMethod("declaresIOException"), null
+			);
+			assertThrows(IllegalStateException.class, () -> wrapper.wrap(() -> {
+				throw new IllegalStateException();
+			}));
+		}
+
 	}
 
 	@Nested

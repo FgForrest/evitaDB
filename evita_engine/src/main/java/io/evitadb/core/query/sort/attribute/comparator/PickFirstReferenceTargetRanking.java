@@ -26,6 +26,7 @@ package io.evitadb.core.query.sort.attribute.comparator;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
+import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.sort.EntityComparator;
 import io.evitadb.core.query.sort.reference.sorter.PickFirstReducedIndexResolver;
 import io.evitadb.index.bitmap.Bitmap;
@@ -57,13 +58,13 @@ public final class PickFirstReferenceTargetRanking {
 	 */
 	@Nonnull private final Comparator<ReferenceContract> referenceOrder;
 	/**
-	 * Rank of the targets of the entities being sorted, set by {@link #prepareForSelection(Bitmap)}.
+	 * Rank of the referenced targets in the current selection, assigned during selection preparation.
 	 */
 	@Nullable private IntUnaryOperator targetRank;
 
 	/**
 	 * Creates the ranking for the given reference and builds the {@link #referenceOrder()} comparator over it,
-	 * deferring to {@link #targetRank} for the actual ranks until {@link #prepareForSelection(Bitmap)} resolves
+	 * deferring to {@link #targetRank} for the actual ranks until selection preparation resolves
 	 * them.
 	 *
 	 * @param referenceSchema the schema of the reference being ordered
@@ -88,13 +89,14 @@ public final class PickFirstReferenceTargetRanking {
 
 	/**
 	 * Resolves the target rank for the given selection of owner entities, so that {@link #referenceOrder()} can
-	 * order the references of any of them. Mirrors {@link EntityComparator#prepareForSelection(Bitmap)} on the
-	 * owning comparator, which delegates to this method.
+	 * order the references of any of them. The owning comparator delegates here from
+	 * {@link EntityComparator#prepareForSelection(Bitmap, QueryExecutionContext)}.
 	 *
 	 * @param entityPrimaryKeys primary keys of the entities being sorted
+	 * @param context active sorting execution
 	 */
-	public void prepareForSelection(@Nonnull Bitmap entityPrimaryKeys) {
-		this.targetRank = this.indexResolver.getTargetRank(entityPrimaryKeys);
+	public void prepareForSelection(@Nonnull Bitmap entityPrimaryKeys, @Nonnull QueryExecutionContext context) {
+		this.targetRank = this.indexResolver.getTargetRank(entityPrimaryKeys, context);
 	}
 
 	/**

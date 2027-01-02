@@ -23,19 +23,23 @@
 
 package io.evitadb.api.proxy.impl.entityBuilder;
 
+import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.exception.EntityClassInvalidException;
 import io.evitadb.api.proxy.impl.SealedEntityProxyState;
+import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.annotation.Price;
 import io.evitadb.api.requestResponse.data.annotation.RemoveWhenExists;
-import io.evitadb.api.requestResponse.data.structure.InitialEntityBuilder;
+import io.evitadb.api.requestResponse.data.structure.ExistingEntityBuilder;
 import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EvolutionMode;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.EvitaDataTypes;
+import io.evitadb.utils.Assert;
+import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.NumberUtils;
 import io.evitadb.utils.ReflectionLookup;
 import one.edee.oss.proxycian.CurriedMethodContextInvocationHandler;
@@ -54,16 +58,18 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Currency;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 
+import static io.evitadb.api.proxy.impl.entityBuilder.EntityBuilderAdvice.editorMutation;
 import static java.util.Optional.empty;
 import static java.util.Optional.ofNullable;
 
@@ -111,17 +117,9 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 		@Nonnull Class<?> returnType,
 		@Nonnull Class<?> proxyClass
 	) {
-		if (returnType.equals(proxyClass)) {
-			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				theState.entityBuilder().setPriceInnerRecordHandling((PriceInnerRecordHandling) args[0]);
-				return proxy;
-			};
-		} else {
-			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				theState.entityBuilder().setPriceInnerRecordHandling((PriceInnerRecordHandling) args[0]);
-				return null;
-			};
-		}
+		return editorMutation(returnType == proxyClass, (args, state) ->
+			state.entityBuilder().setPriceInnerRecordHandling((PriceInnerRecordHandling) args[0])
+		);
 	}
 
 	/**
@@ -140,166 +138,77 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 		@Nonnull Price priceAnnotation
 	) {
 		return createPriceExtractor(method, proxyClass, priceAnnotation)
-			.map(priceExtractor -> {
-				final CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> invocationHandler;
-				if (returnType.equals(proxyClass)) {
-					invocationHandler = (proxy, theMethod, args, theState, invokeSuper) -> {
-						upsertPrice(priceExtractor, args, theState);
-						return proxy;
-					};
-				} else {
-					invocationHandler = (proxy, theMethod, args, theState, invokeSuper) -> {
-						upsertPrice(priceExtractor, args, theState);
-						return null;
-					};
-				}
-				return invocationHandler;
-			})
+			.map(extract -> editorMutation(returnType == proxyClass, (Object[] args, SealedEntityProxyState state) ->
+				state.entityBuilder().setPrice(extract.apply(args))
+			))
 			.orElse(null);
 	}
 
 	/**
-	 * Upserts the price for the given method in the proxy class.
+	 * Validates the element type once and adapts both supported containers to the same replacement operation.
 	 *
-	 * @param priceExtractor function that converts method arguments to constructor call of
-	 *                       {@link io.evitadb.api.requestResponse.data.structure.Price#Price(int, String, Currency, Integer, BigDecimal, BigDecimal, BigDecimal, DateTimeRange, boolean)}.
-	 * @param args           method arguments
-	 * @param theState       proxy state
+	 * @param method setter accepting an array or collection
+	 * @param proxyClass editor type for generic resolution and fluent setters
+	 * @param price annotation on the property
+	 * @return the handler, or null for a container of another element type
 	 */
-	private static void upsertPrice(
-		@Nonnull Function<Object[], PriceContract> priceExtractor,
-		@Nonnull Object[] args,
-		@Nonnull SealedEntityProxyState theState
-	) {
-		final PriceContract thePrice = priceExtractor.apply(args);
-		theState.entityBuilder().setPrice(thePrice);
-	}
-
-	/**
-	 * Creates invocation handler for setting all prices of the entity.
-	 *
-	 * @param method     method that is being classified
-	 * @param returnType method return type for recognizing builder pattern
-	 * @param proxyClass proxy class
-	 * @return invocation handler
-	 */
+	@SuppressWarnings({"rawtypes", "unchecked"})
 	@Nullable
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setPricesAsArray(
-		@Nonnull Method method,
-		@Nonnull Class<?> returnType,
-		@Nonnull Class<?> proxyClass,
-		@Nonnull Price priceAnnotation
+	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setPrices(
+		@Nonnull Method method, @Nonnull Class<?> proxyClass, @Nonnull Price price
 	) {
-		if (!priceAnnotation.priceList().isBlank()) {
+		if (!price.priceList().isBlank()) {
 			throw new EntityClassInvalidException(
 				proxyClass,
 				"Unable to set all prices via. method `" + method.toGenericString() + "` because the prices may " +
 					"contain different price lists, but the price list is fixed via. annotation."
 			);
 		}
-		if (PriceContract.class.isAssignableFrom(method.getParameterTypes()[0].getComponentType())) {
-			if (returnType.equals(proxyClass)) {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					upsertPricesAsArray(args, theState);
-					return proxy;
-				};
-			} else {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					upsertPricesAsArray(args, theState);
-					return null;
-				};
-			}
-		} else {
-			return null;
+		final boolean fluent = method.getReturnType() == proxyClass;
+		final Class<?> parameter = method.getParameterTypes()[0];
+		if (parameter.isArray()) {
+			return PriceContract.class.isAssignableFrom(parameter.getComponentType()) ?
+				editorMutation(fluent, (args, state) ->
+					replacePrices(state.entityBuilder(), Arrays.asList((PriceContract[]) args[0]))
+				) : null;
 		}
+		final List<GenericBundle> types = GenericsUtils.getGenericType(
+			proxyClass, method.getGenericParameterTypes()[0]
+		);
+		return !types.isEmpty() && PriceContract.class.isAssignableFrom(types.get(0).getResolvedType()) ?
+			editorMutation(fluent, (args, state) ->
+				replacePrices(state.entityBuilder(), (Collection<? extends PriceContract>) args[0])
+			) : null;
 	}
 
 	/**
-	 * Upserts prices as an array into the entity.
+	 * Replaces the prices, including changes made earlier by the same editor.
 	 *
-	 * @param args     an array of prices to be upserted
-	 * @param theState the state of the sealed entity proxy
+	 * @param builder the entity editor
+	 * @param prices prices to retain or set
 	 */
-	private static void upsertPricesAsArray(
-		@Nonnull Object[] args,
-		@Nonnull SealedEntityProxyState theState
+	private static void replacePrices(
+		@Nonnull EntityBuilder builder, @Nonnull Collection<? extends PriceContract> prices
 	) {
-		final EntityBuilder entityBuilder = theState.entityBuilder();
-		final boolean initialBuilder = entityBuilder instanceof InitialEntityBuilder;
-		if (initialBuilder) {
-			entityBuilder.removeAllPrices();
-		}
-		final Object[] thePrices = (Object[]) args[0];
-		for (Object thePrice : thePrices) {
-			entityBuilder.setPrice((PriceContract) thePrice);
-		}
-		if (!initialBuilder) {
-			entityBuilder.removeAllNonTouchedPrices();
-		}
-	}
-
-	/**
-	 * Creates invocation handler for setting all prices of the entity.
-	 *
-	 * @param method     method that is being classified
-	 * @param returnType method return type for recognizing builder pattern
-	 * @param proxyClass proxy class
-	 * @return invocation handler
-	 */
-	@SuppressWarnings("rawtypes")
-	@Nullable
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> setPricesAsCollection(
-		@Nonnull Method method,
-		@Nonnull Class<?> returnType,
-		@Nonnull Class<?> proxyClass,
-		@Nonnull Price priceAnnotation
-	) {
-		if (!priceAnnotation.priceList().isBlank()) {
-			throw new EntityClassInvalidException(
-				proxyClass,
-				"Unable to set all prices via. method `" + method.toGenericString() + "` because the prices may " +
-					"contain different price lists, but the price list is fixed via. annotation."
+		if (builder instanceof ExistingEntityBuilder existing) {
+			Assert.isTrue(
+				existing.getPricePredicate().getPriceContentMode() == PriceContentMode.ALL,
+				() -> new ContextMissingException("Prices must be fetched with `ALL` to replace them.")
 			);
-		}
-		final List<GenericBundle> genericType = GenericsUtils.getGenericType(proxyClass, method.getGenericParameterTypes()[0]);
-		if (!genericType.isEmpty() && PriceContract.class.isAssignableFrom(genericType.get(0).getResolvedType())) {
-			if (returnType.equals(proxyClass)) {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					upsertPricesAsCollection(args, theState);
-					return proxy;
-				};
-			} else {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					upsertPricesAsCollection(args, theState);
-					return null;
-				};
+			final Set<PriceKey> retainedKeys = CollectionUtils.createHashSet(prices.size());
+			for (PriceContract price : prices) {
+				retainedKeys.add(price.priceKey());
+			}
+			for (PriceContract existingPrice : builder.getPrices()) {
+				if (!retainedKeys.contains(existingPrice.priceKey())) {
+					builder.removePrice(existingPrice.priceKey());
+				}
 			}
 		} else {
-			return null;
+			builder.removeAllPrices();
 		}
-	}
-
-	/**
-	 * Upserts a collection of prices into the entity.
-	 *
-	 * @param args      the method arguments
-	 * @param theState  the state of the sealed entity proxy
-	 */
-	private static void upsertPricesAsCollection(
-		@Nonnull Object[] args,
-		@Nonnull SealedEntityProxyState theState
-	) {
-		final EntityBuilder entityBuilder = theState.entityBuilder();
-		final boolean initialBuilder = entityBuilder instanceof InitialEntityBuilder;
-		if (initialBuilder) {
-			entityBuilder.removeAllPrices();
-		} else {
-			entityBuilder.removeAllNonTouchedPrices();
-		}
-		@SuppressWarnings("unchecked")
-		final Collection<? extends PriceContract> thePrices = (Collection<? extends PriceContract>) args[0];
-		for (PriceContract thePrice : thePrices) {
-			entityBuilder.setPrice(thePrice);
+		for (PriceContract price : prices) {
+			builder.setPrice(price);
 		}
 	}
 
@@ -321,7 +230,11 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 		final Function<Object[], PriceContract> priceExtractor;
 		final int parameterCount = method.getParameterCount();
 		if (parameterCount == 1 && PriceContract.class.isAssignableFrom(method.getParameterTypes()[0])) {
-			priceExtractor = args -> (PriceContract) args[0];
+			priceExtractor = fixedPriceList.isBlank() ? args -> (PriceContract) args[0] : args -> {
+				final PriceContract price = (PriceContract) args[0];
+				checkPriceList(method, fixedPriceList, price.priceList());
+				return price;
+			};
 		} else if (parameterCount > 0) {
 			final List<RecognizedParameter> recognizedParameters = new ArrayList<>(9);
 			final Parameter[] methodParameters = method.getParameters();
@@ -358,15 +271,6 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 								"price list, but the price list is fixed via. annotation."
 						);
 					}
-				} else if (BigDecimal.class.isAssignableFrom(parameter.getType())) {
-					switch (parameter.getName()) {
-						case "taxRate" ->
-							recognizedParameters.add(new RecognizedParameter(5, args -> args[argumentIndex]));
-						case "priceWithoutTax" ->
-							recognizedParameters.add(new RecognizedParameter(4, args -> args[argumentIndex]));
-						case "priceWithTax" ->
-							recognizedParameters.add(new RecognizedParameter(6, args -> args[argumentIndex]));
-					}
 				} else if (Currency.class.isAssignableFrom(parameter.getType())) {
 					recognizedParameters.add(new RecognizedParameter(2, args -> args[argumentIndex]));
 				} else if (DateTimeRange.class.isAssignableFrom(parameter.getType())) {
@@ -378,16 +282,17 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 				}
 			}
 
-			final Set<Integer> recognizedParameterLocations = recognizedParameters.stream()
-				.map(RecognizedParameter::position)
-				.collect(Collectors.toSet());
-			if (!recognizedParameterLocations.contains(0)) {
+			final BitSet recognizedParameterLocations = new BitSet(9);
+			for (final RecognizedParameter parameter : recognizedParameters) {
+				recognizedParameterLocations.set(parameter.position());
+			}
+			if (!recognizedParameterLocations.get(0)) {
 				throw new EntityClassInvalidException(
 					proxyClass,
 					"Unable to create price record via. method `" + method.toGenericString() + "` because it doesn't contain price id."
 				);
 			}
-			if (!recognizedParameterLocations.contains(1)) {
+			if (!recognizedParameterLocations.get(1)) {
 				if (fixedPriceList.isBlank()) {
 					throw new EntityClassInvalidException(
 						proxyClass,
@@ -400,43 +305,43 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 					);
 				}
 			}
-			if (!recognizedParameterLocations.contains(2)) {
+			if (!recognizedParameterLocations.get(2)) {
 				throw new EntityClassInvalidException(
 					proxyClass,
 					"Unable to create price record via. method `" + method.toGenericString() + "` because it doesn't contain currency."
 				);
 			}
-			if (!recognizedParameterLocations.contains(3)) {
+			if (!recognizedParameterLocations.get(3)) {
 				// by default inner record id is NULL
 				recognizedParameters.add(
 					new RecognizedParameter(3, args -> null)
 				);
 			}
-			if (!recognizedParameterLocations.contains(4)) {
+			if (!recognizedParameterLocations.get(4)) {
 				throw new EntityClassInvalidException(
 					proxyClass,
 					"Unable to create price record via. method `" + method.toGenericString() + "` because it doesn't contain price without tax."
 				);
 			}
-			if (!recognizedParameterLocations.contains(5)) {
+			if (!recognizedParameterLocations.get(5)) {
 				throw new EntityClassInvalidException(
 					proxyClass,
 					"Unable to create price record via. method `" + method.toGenericString() + "` because it doesn't contain tax rate."
 				);
 			}
-			if (!recognizedParameterLocations.contains(6)) {
+			if (!recognizedParameterLocations.get(6)) {
 				throw new EntityClassInvalidException(
 					proxyClass,
 					"Unable to create price record via. method `" + method.toGenericString() + "` because it doesn't contain price with tax."
 				);
 			}
-			if (!recognizedParameterLocations.contains(7)) {
+			if (!recognizedParameterLocations.get(7)) {
 				// by default validity is NULL
 				recognizedParameters.add(
 					new RecognizedParameter(7, args -> null)
 				);
 			}
-			if (!recognizedParameterLocations.contains(8)) {
+			if (!recognizedParameterLocations.get(8)) {
 				// by default prices are indexed
 				recognizedParameters.add(
 					new RecognizedParameter(8, args -> true)
@@ -484,76 +389,46 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 		@Nonnull Class<?> proxyClass,
 		@Nonnull Price priceAnnotation
 	) {
-		return createPriceKeyExtractor(method, proxyClass, priceAnnotation)
-			.map(priceKeyExtractor -> {
-				final CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> invocationHandler;
-				if (returnType.equals(proxyClass)) {
-					invocationHandler = (proxy, theMethod, args, theState, invokeSuper) -> {
-						final PriceKey thePriceKey = priceKeyExtractor.apply(args);
-						theState.entityBuilder().removePrice(thePriceKey);
-						return proxy;
-					};
-				} else if (Number.class.isAssignableFrom(returnType)) {
-					invocationHandler = (proxy, theMethod, args, theState, invokeSuper) -> {
-						final PriceKey thePriceKey = priceKeyExtractor.apply(args);
-						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Optional<PriceContract> price = entityBuilder.getPrice(thePriceKey);
-						if (price.isPresent()) {
-							entityBuilder.removePrice(thePriceKey);
-							//noinspection rawtypes,unchecked
-							return EvitaDataTypes.toTargetType(thePriceKey.priceId(), (Class) returnType);
-						} else {
-							return null;
-						}
-					};
-				} else if (Boolean.class.equals(returnType) || boolean.class.equals(returnType)) {
-					invocationHandler = (proxy, theMethod, args, theState, invokeSuper) -> {
-						final PriceKey thePriceKey = priceKeyExtractor.apply(args);
-						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Optional<PriceContract> price = entityBuilder.getPrice(thePriceKey);
-						if (price.isPresent()) {
-							entityBuilder.removePrice(thePriceKey);
-							return true;
-						} else {
-							return false;
-						}
-					};
-				} else if (PriceKey.class.equals(returnType)) {
-					invocationHandler = (proxy, theMethod, args, theState, invokeSuper) -> {
-						final PriceKey thePriceKey = priceKeyExtractor.apply(args);
-						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Optional<PriceContract> price = entityBuilder.getPrice(thePriceKey);
-						if (price.isPresent()) {
-							entityBuilder.removePrice(thePriceKey);
-							return thePriceKey;
-						} else {
-							return null;
-						}
-					};
-				} else if (PriceContract.class.isAssignableFrom(returnType)) {
-					invocationHandler = (proxy, theMethod, args, theState, invokeSuper) -> {
-						final PriceKey thePriceKey = priceKeyExtractor.apply(args);
-						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Optional<PriceContract> removedPrice = entityBuilder.getPrice(thePriceKey);
-						if (removedPrice.isPresent()) {
-							entityBuilder.removePrice(thePriceKey);
-							return removedPrice.get();
-						} else {
-							return null;
-						}
-					};
-				} else if (void.class.equals(returnType)) {
-					invocationHandler = (proxy, theMethod, args, theState, invokeSuper) -> {
-						final PriceKey thePriceKey = priceKeyExtractor.apply(args);
-						theState.entityBuilder().removePrice(thePriceKey);
-						return null;
-					};
-				} else {
-					invocationHandler = null;
-				}
-				return invocationHandler;
-			})
+		final Function<Object[], PriceKey> extract = createPriceKeyExtractor(method, proxyClass, priceAnnotation)
 			.orElse(null);
+		if (extract == null) {
+			return null;
+		}
+		final boolean fluent = returnType == proxyClass;
+		if (fluent || returnType == void.class) {
+			// A partial fetch cannot establish absence. Let the builder record the removal in that case.
+			return editorMutation(fluent, (args, state) -> {
+				final PriceKey key = extract.apply(args);
+				final EntityBuilder builder = state.entityBuilder();
+				if ((builder instanceof ExistingEntityBuilder existing &&
+					existing.getPricePredicate().getPriceContentMode() != PriceContentMode.ALL) ||
+					builder.getPrice(key).isPresent()) {
+					builder.removePrice(key);
+				}
+			});
+		}
+		final boolean flag = returnType == Boolean.class || returnType == boolean.class;
+		final boolean number = Number.class.isAssignableFrom(returnType);
+		if (!flag && !number && returnType != PriceKey.class && !PriceContract.class.isAssignableFrom(returnType)) {
+			return null;
+		}
+		return (proxy, invoked, args, state, invokeSuper) -> {
+			final PriceKey key = extract.apply(args);
+			final EntityBuilder builder = state.entityBuilder();
+			final PriceContract price = builder.getPrice(key).orElse(null);
+			if (price == null) {
+				return flag ? Boolean.FALSE : null;
+			}
+			builder.removePrice(key);
+			if (flag) {
+				return true;
+			}
+			if (number) {
+				//noinspection rawtypes,unchecked
+				return EvitaDataTypes.toTargetType(key.priceId(), (Class) returnType);
+			}
+			return returnType == PriceKey.class ? key : price;
+		};
 	}
 
 	/**
@@ -566,127 +441,53 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 	@Nullable
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeAllPrices(
 		@Nonnull Class<?> returnType,
-		@Nonnull Class<?> itemType,
+		@Nullable Class<?> itemType,
 		@Nonnull Class<?> proxyClass,
 		@Nonnull Price priceAnnotation
 	) {
 		final String fixedPriceList = priceAnnotation.priceList();
-		if (fixedPriceList.isBlank()) {
-			if (returnType.equals(proxyClass)) {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					theState.entityBuilder().removeAllPrices();
-					return proxy;
-				};
-			} else if (Boolean.class.equals(returnType) || boolean.class.equals(returnType)) {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					final EntityBuilder entityBuilder = theState.entityBuilder();
-					final Collection<PriceContract> prices = entityBuilder.getPrices();
-					entityBuilder.removeAllPrices();
-					return !prices.isEmpty();
-				};
-			} else if (Collection.class.isAssignableFrom(returnType)) {
-				if (PriceContract.class.isAssignableFrom(itemType)) {
-					return (proxy, theMethod, args, theState, invokeSuper) -> {
-						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Collection<PriceContract> removedPrices = entityBuilder.getPrices();
-						entityBuilder.removeAllPrices();
-						return removedPrices;
-					};
-				} else if (NumberUtils.isIntConvertibleNumber(itemType)) {
-					return (proxy, theMethod, args, theState, invokeSuper) -> {
-						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Collection<PriceContract> removedPrices = entityBuilder.getPrices();
-						entityBuilder.removeAllPrices();
-						//noinspection rawtypes,unchecked
-						return removedPrices.stream()
-							.mapToInt(PriceContract::priceId)
-							.mapToObj(it -> EvitaDataTypes.toTargetType(it, (Class) itemType))
-							.toList();
-					};
-				} else if (PriceKey.class.equals(itemType)) {
-					return (proxy, theMethod, args, theState, invokeSuper) -> {
-						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Collection<PriceContract> removedPrices = entityBuilder.getPrices();
-						entityBuilder.removeAllPrices();
-						return removedPrices.stream().map(PriceContract::priceKey).toList();
-					};
-				} else {
-					return null;
-				}
-			} else if (returnType.isArray()) {
-				if (PriceContract.class.isAssignableFrom(itemType)) {
-					return (proxy, theMethod, args, theState, invokeSuper) -> {
-						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Collection<PriceContract> removedPrices = entityBuilder.getPrices();
-						entityBuilder.removeAllPrices();
-						return removedPrices.toArray(new PriceContract[0]);
-					};
-				} else if (NumberUtils.isIntConvertibleNumber(itemType)) {
-					return (proxy, theMethod, args, theState, invokeSuper) -> {
-						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Collection<PriceContract> removedPrices = entityBuilder.getPrices();
-						entityBuilder.removeAllPrices();
-						final Object result = Array.newInstance(itemType, removedPrices.size());
-						final Iterator<PriceContract> it = removedPrices.iterator();
-						int i = 0;
-						while (it.hasNext()) {
-							final PriceContract price = it.next();
-							//noinspection DataFlowIssue,unchecked,rawtypes
-							Array.set(
-								result, i++,
-								EvitaDataTypes.toTargetType(price.priceId(), (Class) itemType)
-							);
-						}
-						return result;
-					};
-				} else if (PriceKey.class.equals(itemType)) {
-					return (proxy, theMethod, args, theState, invokeSuper) -> {
-						final EntityBuilder entityBuilder = theState.entityBuilder();
-						final Collection<PriceContract> removedPrices = entityBuilder.getPrices();
-						entityBuilder.removeAllPrices();
-						return removedPrices.stream().map(PriceContract::priceKey).toArray(PriceKey[]::new);
-					};
-				} else {
-					return null;
-				}
-			} else if (returnType.equals(void.class)) {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					theState.entityBuilder().removeAllPrices();
-					return null;
-				};
-			} else {
-				return null;
-			}
-		} else {
-			return removeAllMatchingPrices(
-				returnType, itemType, proxyClass,
-				(args, priceContract) -> fixedPriceList.equals(priceContract.priceList())
-			);
-		}
+		return removeAllMatchingPrices(
+			returnType, itemType, proxyClass,
+			fixedPriceList.isBlank() ? null : (args, price) -> fixedPriceList.equals(price.priceList())
+		);
 	}
 
 	/**
-	 * Creates invocation handler for removing multiple existing prices by matching their currency or price list.
+	 * Creates an invocation handler for bulk price removal and validates boxed price IDs before scanning prices.
 	 *
-	 * @param method     method that is being classified
-	 * @param returnType method return type for recognizing builder pattern
+	 * @param method method that is being classified
+	 * @param returnType method return type for recognizing the builder pattern
+	 * @param itemType return element type when returning a collection or array
 	 * @param proxyClass proxy class
-	 * @return invocation handler
+	 * @param priceAnnotation annotation describing a fixed price list, if present
+	 * @return invocation handler, or null when the editor method signature is unsupported
 	 */
 	@Nullable
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeMultiplePrices(
 		@Nonnull Method method,
 		@Nonnull Class<?> returnType,
-		@Nonnull Class<?> itemType,
+		@Nullable Class<?> itemType,
 		@Nonnull Class<?> proxyClass,
 		@Nonnull Price priceAnnotation
 	) {
-		final BiPredicate<Object[], PriceContract> removalPredicate = createPredicateForArguments(method, priceAnnotation);
+		final BitSet boxedPriceIdParameters = new BitSet(method.getParameterCount());
+		final BiPredicate<Object[], PriceContract> removalPredicate =
+			createPredicateForArguments(method, priceAnnotation, boxedPriceIdParameters);
 		if (removalPredicate == null) {
 			return null;
-		} else {
-			return removeAllMatchingPrices(returnType, itemType, proxyClass, removalPredicate);
 		}
+		final CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removalHandler =
+			removeAllMatchingPrices(returnType, itemType, proxyClass, removalPredicate);
+		if (removalHandler == null || boxedPriceIdParameters.isEmpty()) {
+			return removalHandler;
+		}
+		return (proxy, theMethod, args, theState, invokeSuper) -> {
+			for (int index = boxedPriceIdParameters.nextSetBit(0); index >= 0;
+			     index = boxedPriceIdParameters.nextSetBit(index + 1)) {
+				Assert.notNull(args[index], "Price ID must not be null!");
+			}
+			return removalHandler.invoke(proxy, theMethod, args, theState, invokeSuper);
+		};
 	}
 
 	/**
@@ -694,151 +495,81 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 	 *
 	 * @param returnType       method return type for recognizing builder pattern
 	 * @param proxyClass       proxy class
-	 * @param removalPredicate the predicate that matches the prices to be removed
-	 * @return invocation handler
+	 * @param itemType array or collection element type, absent for scalar results
+	 * @param removalPredicate filter, or null to remove all prices
+	 * @return invocation handler, or null if the return type is unsupported
 	 */
-	@Nonnull
+	@Nullable
 	private static CurriedMethodContextInvocationHandler<Object, SealedEntityProxyState> removeAllMatchingPrices(
 		@Nonnull Class<?> returnType,
-		@Nonnull Class<?> itemType,
+		@Nullable Class<?> itemType,
 		@Nonnull Class<?> proxyClass,
-		@Nonnull BiPredicate<Object[], PriceContract> removalPredicate
+		@Nullable BiPredicate<Object[], PriceContract> removalPredicate
 	) {
-		if (returnType.equals(proxyClass)) {
-			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				final EntityBuilder entityBuilder = theState.entityBuilder();
-				final List<PriceContract> pricesToRemove = entityBuilder.getPrices()
-					.stream()
-					.filter(it -> removalPredicate.test(args, it))
-					.toList();
-				for (PriceContract priceContract : pricesToRemove) {
-					entityBuilder.removePrice(priceContract.priceKey());
-				}
-				return proxy;
-			};
-		} else if (Collection.class.isAssignableFrom(returnType)) {
-			if (PriceContract.class.isAssignableFrom(itemType)) {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					final EntityBuilder entityBuilder = theState.entityBuilder();
-					final List<PriceContract> pricesToRemove = entityBuilder.getPrices()
-						.stream()
-						.filter(it -> removalPredicate.test(args, it))
-						.toList();
-					for (PriceContract priceContract : pricesToRemove) {
-						entityBuilder.removePrice(priceContract.priceKey());
-					}
-					return pricesToRemove;
-				};
-			} else if (NumberUtils.isIntConvertibleNumber(itemType)) {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					final EntityBuilder entityBuilder = theState.entityBuilder();
-					final List<PriceKey> pricesToRemove = entityBuilder.getPrices()
-						.stream()
-						.filter(it -> removalPredicate.test(args, it))
-						.map(PriceContract::priceKey)
-						.toList();
-					for (PriceKey priceKey : pricesToRemove) {
-						entityBuilder.removePrice(priceKey);
-					}
-					//noinspection rawtypes,unchecked
-					return pricesToRemove.stream()
-						.map(it -> EvitaDataTypes.toTargetType(it.priceId(), (Class) itemType))
-						.toList();
-				};
-			} else if (PriceKey.class.equals(itemType)) {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					final EntityBuilder entityBuilder = theState.entityBuilder();
-					final List<PriceKey> pricesToRemove = entityBuilder.getPrices()
-						.stream()
-						.filter(it -> removalPredicate.test(args, it))
-						.map(PriceContract::priceKey)
-						.toList();
-					for (PriceKey priceKey : pricesToRemove) {
-						entityBuilder.removePrice(priceKey);
-					}
-					return pricesToRemove;
-				};
-			} else {
+		final boolean fluent = returnType == proxyClass;
+		final boolean flag = returnType == Boolean.class || returnType == boolean.class;
+		final boolean multi = returnType.isArray() || Collection.class.isAssignableFrom(returnType);
+		if (multi) {
+			if (itemType == null || !(PriceContract.class.isAssignableFrom(itemType) ||
+				itemType == PriceKey.class || NumberUtils.isIntConvertibleNumber(itemType))) {
 				return null;
 			}
-		} else if (returnType.isArray()) {
-			if (PriceContract.class.isAssignableFrom(itemType)) {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					final EntityBuilder entityBuilder = theState.entityBuilder();
-					final List<PriceContract> pricesToRemove = entityBuilder.getPrices()
-						.stream()
-						.filter(it -> removalPredicate.test(args, it))
-						.toList();
-					for (PriceContract priceContract : pricesToRemove) {
-						entityBuilder.removePrice(priceContract.priceKey());
-					}
-					return pricesToRemove.toArray(new PriceContract[0]);
-				};
-			} else if (NumberUtils.isIntConvertibleNumber(itemType)) {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					final EntityBuilder entityBuilder = theState.entityBuilder();
-					final List<PriceKey> pricesToRemove = entityBuilder.getPrices()
-						.stream()
-						.filter(it -> removalPredicate.test(args, it))
-						.map(PriceContract::priceKey)
-						.toList();
-					for (PriceKey priceKey : pricesToRemove) {
-						entityBuilder.removePrice(priceKey);
-					}
-					final Object result = Array.newInstance(itemType, pricesToRemove.size());
-					for (int i = 0; i < pricesToRemove.size(); i++) {
-						final PriceKey priceKey = pricesToRemove.get(i);
-						//noinspection DataFlowIssue,unchecked,rawtypes
-						Array.set(
-							result, i,
-							EvitaDataTypes.toTargetType(priceKey.priceId(), (Class) itemType)
-						);
-					}
-					return result;
-				};
-			} else if (PriceKey.class.equals(itemType)) {
-				return (proxy, theMethod, args, theState, invokeSuper) -> {
-					final EntityBuilder entityBuilder = theState.entityBuilder();
-					final List<PriceKey> pricesToRemove = entityBuilder.getPrices()
-						.stream()
-						.filter(it -> removalPredicate.test(args, it))
-						.map(PriceContract::priceKey)
-						.toList();
-					for (PriceKey priceKey : pricesToRemove) {
-						entityBuilder.removePrice(priceKey);
-					}
-					return pricesToRemove.toArray(new PriceKey[0]);
-				};
-			} else {
-				return null;
-			}
-		} else if (Boolean.class.equals(returnType) || boolean.class.equals(returnType)) {
-			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				final EntityBuilder entityBuilder = theState.entityBuilder();
-				final List<PriceContract> pricesToRemove = entityBuilder.getPrices()
-					.stream()
-					.filter(it -> removalPredicate.test(args, it))
-					.toList();
-				for (PriceContract priceContract : pricesToRemove) {
-					entityBuilder.removePrice(priceContract.priceKey());
-				}
-				return !pricesToRemove.isEmpty();
-			};
-		} else if (void.class.equals(returnType)) {
-			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				final EntityBuilder entityBuilder = theState.entityBuilder();
-				final List<PriceContract> pricesToRemove = entityBuilder.getPrices()
-					.stream()
-					.filter(it -> removalPredicate.test(args, it))
-					.toList();
-				for (PriceContract priceContract : pricesToRemove) {
-					entityBuilder.removePrice(priceContract.priceKey());
-				}
-				return null;
-			};
-		} else {
+		} else if (!fluent && !flag && returnType != void.class) {
 			return null;
 		}
+		return (proxy, method, args, state, invokeSuper) -> {
+			final EntityBuilder builder = state.entityBuilder();
+			if (removalPredicate == null && !multi) {
+				final boolean present = flag && !builder.getPrices().isEmpty();
+				builder.removeAllPrices();
+				return fluent ? proxy : flag ? present : null;
+			}
+			// Snapshot before mutating the builder, which may expose a live price collection.
+			final Collection<PriceContract> prices = builder.getPrices();
+			if (removalPredicate == null && returnType.isArray() && PriceContract.class.isAssignableFrom(itemType)) {
+				final PriceContract[] snapshot = prices.toArray(PriceContract[]::new);
+				builder.removeAllPrices();
+				return snapshot;
+			}
+			final List<PriceContract> removed;
+			if (removalPredicate == null) {
+				removed = new ArrayList<>(prices);
+				builder.removeAllPrices();
+			} else {
+				removed = new ArrayList<>(Math.min(prices.size(), 8));
+				for (final PriceContract price : prices) {
+					if (removalPredicate.test(args, price)) {
+						removed.add(price);
+					}
+				}
+				for (final PriceContract price : removed) {
+					builder.removePrice(price.priceKey());
+				}
+			}
+			if (!multi) {
+				return fluent ? proxy : flag ? !removed.isEmpty() : null;
+			}
+			if (PriceContract.class.isAssignableFrom(itemType)) {
+				if (returnType.isArray()) {
+					return removed.toArray(PriceContract[]::new);
+				}
+				return removalPredicate == null ? removed : Collections.unmodifiableList(removed);
+			}
+			final Object array = returnType.isArray() ? Array.newInstance(itemType, removed.size()) : null;
+			final List<Serializable> result = array == null ? new ArrayList<>(removed.size()) : null;
+			for (int i = 0; i < removed.size(); i++) {
+				final PriceContract price = removed.get(i);
+				@SuppressWarnings("unchecked")
+				final Serializable value = itemType == PriceKey.class ? price.priceKey() :
+					EvitaDataTypes.toTargetType(price.priceId(), (Class<? extends Serializable>) itemType);
+				if (array == null) {
+					result.add(value);
+				} else {
+					Array.set(array, i, value);
+				}
+			}
+			return array == null ? Collections.unmodifiableList(result) : array;
+		};
 	}
 
 	/**
@@ -877,7 +608,7 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 							recognizedParameters.add(new RecognizedParameter(0, args -> EvitaDataTypes.toTargetType((Serializable) args[argumentIndex], int.class)));
 					}
 				} else if (String.class.isAssignableFrom(parameter.getType())) {
-					if (parameter.getName().equals("currency")) {
+					if (parameter.getName().equals("currency") || parameter.getName().equals("currencyCode")) {
 						recognizedParameters.add(new RecognizedParameter(2, args -> Currency.getInstance((String) args[argumentIndex])));
 					} else if (fixedPriceList.isBlank()) {
 						recognizedParameters.add(new RecognizedParameter(1, args -> args[argumentIndex]));
@@ -897,13 +628,14 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 				}
 			}
 
-			final Set<Integer> recognizedParameterLocations = recognizedParameters.stream()
-				.map(RecognizedParameter::position)
-				.collect(Collectors.toSet());
-			if (!recognizedParameterLocations.contains(0)) {
+			final BitSet recognizedParameterLocations = new BitSet(9);
+			for (final RecognizedParameter parameter : recognizedParameters) {
+				recognizedParameterLocations.set(parameter.position());
+			}
+			if (!recognizedParameterLocations.get(0)) {
 				return empty();
 			}
-			if (!recognizedParameterLocations.contains(1)) {
+			if (!recognizedParameterLocations.get(1)) {
 				if (fixedPriceList.isBlank()) {
 					return empty();
 				} else {
@@ -913,7 +645,7 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 					);
 				}
 			}
-			if (!recognizedParameterLocations.contains(2)) {
+			if (!recognizedParameterLocations.get(2)) {
 				return empty();
 			}
 
@@ -940,19 +672,43 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 		} else {
 			priceKeyExtractor = null;
 		}
-		return ofNullable(priceKeyExtractor);
+		return ofNullable(priceKeyExtractor).map(extractor -> fixedPriceList.isBlank() ? extractor : args -> {
+			final PriceKey key = extractor.apply(args);
+			checkPriceList(method, fixedPriceList, key.priceList());
+			return key;
+		});
 	}
 
 	/**
-	 * Creates function that extracts price list and / or currency from method arguments (or both).
+	 * Checks that an explicit price belongs to the method's list.
+	 *
+	 * @param method the custom contract method
+	 * @param fixedPriceList the list selected by the method
+	 * @param actualPriceList the supplied price's list
+	 */
+	private static void checkPriceList(
+		@Nonnull Method method, @Nonnull String fixedPriceList, @Nonnull String actualPriceList
+	) {
+		Assert.isTrue(
+			fixedPriceList.equals(actualPriceList),
+			() -> "Method `" + method.getName() + "` accepts only prices of the price list `" + fixedPriceList +
+				"`, but the price belongs to `" + actualPriceList + "`!"
+		);
+	}
+
+	/**
+	 * Creates a predicate that matches prices against the arguments of a bulk removal method.
 	 *
 	 * @param method method that is being classified
-	 * @return function that extracts price list and / or currency from method arguments (or both)
+	 * @param priceAnnotation annotation describing a fixed price list, if present
+	 * @param boxedPriceIdParameters receives the positions of price ID parameters that can be null
+	 * @return predicate matching the specified price criteria, or null for unsupported parameters
 	 */
 	@Nullable
 	private static BiPredicate<Object[], PriceContract> createPredicateForArguments(
 		@Nonnull Method method,
-		@Nonnull Price priceAnnotation
+		@Nonnull Price priceAnnotation,
+		@Nonnull BitSet boxedPriceIdParameters
 	) {
 		final String fixedPriceList = priceAnnotation.priceList();
 		BiPredicate<Object[], PriceContract> removalPredicate = fixedPriceList.isBlank() ?
@@ -963,16 +719,22 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 			final int argumentIndex = i;
 			if (NumberUtils.isIntConvertibleNumber(parameter.getType())) {
 				switch (parameter.getName()) {
-					case "id" ->
-						removalPredicate = removalPredicate.and((args, price) -> price.priceId() == EvitaDataTypes.toTargetType((Serializable) args[argumentIndex], int.class));
-					case "priceId" ->
-						removalPredicate = removalPredicate.and((args, price) -> price.priceId() == EvitaDataTypes.toTargetType((Serializable) args[argumentIndex], int.class));
+					case "id", "priceId" -> {
+						if (!parameter.getType().isPrimitive()) {
+							boxedPriceIdParameters.set(argumentIndex);
+						}
+						removalPredicate = removalPredicate.and((args, price) ->
+							price.priceId() == EvitaDataTypes.toTargetType(
+								(Serializable) args[argumentIndex], int.class
+							)
+						);
+					}
 					default -> {
 						return null;
 					}
 				}
 			} else if (String.class.isAssignableFrom(parameter.getType())) {
-				if (parameter.getName().equals("currency")) {
+				if (parameter.getName().equals("currency") || parameter.getName().equals("currencyCode")) {
 					removalPredicate = removalPredicate.and((args, price) -> price.currency().equals(Currency.getInstance((String) args[argumentIndex])));
 				} else if (fixedPriceList.isBlank()) {
 					removalPredicate = removalPredicate.and((args, price) -> price.priceList().equals(args[argumentIndex]));
@@ -1031,14 +793,9 @@ public class SetPriceMethodClassifier extends DirectMethodClassification<Object,
 				final boolean removePrice = method.isAnnotationPresent(RemoveWhenExists.class);
 				if (parameterCount == 0 && removePrice) {
 					return removeAllPrices(returnType, itemType, proxyClass, price);
-				} else if (parameterCount == 1 && !removePrice) {
-					if (parameterTypes[0].isArray()) {
-						return setPricesAsArray(method, returnType, proxyClass, price);
-					} else if (Collection.class.isAssignableFrom(parameterTypes[0])) {
-						return setPricesAsCollection(method, returnType, proxyClass, price);
-					} else {
-						return upsertPrice(method, returnType, proxyClass, price);
-					}
+				} else if (parameterCount == 1 && !removePrice &&
+					(parameterTypes[0].isArray() || Collection.class.isAssignableFrom(parameterTypes[0]))) {
+					return setPrices(method, proxyClass, price);
 				} else if (removePrice) {
 					return ofNullable(removePrice(method, returnType, proxyClass, price))
 						.orElseGet(() -> removeMultiplePrices(method, returnType, itemType, proxyClass, price));

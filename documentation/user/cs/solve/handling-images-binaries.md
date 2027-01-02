@@ -1,10 +1,10 @@
 ---
 title: Práce s obrázky a binárními soubory
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 translated: 'true'
-commit: '100ac8e256be7a6cc5aa876484bbfdb21c276865'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
-**Práce ve vývoji**
+**Článek se připravuje**
 
-Tento článek bude obsahovat ukázkové řešení pro vykreslování produktových motivů / galerií a připojených binárních dat. Budeme předpokládat, že data jsou uložena v nějakém S3 bucketu.
+Článek ukáže, jak vykreslit produktové obrázky a galerie a zobrazit připojená binární data. Budeme předpokládat, že data leží v S3 bucketu.

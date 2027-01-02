@@ -36,7 +36,7 @@ import static io.evitadb.test.TestTags.REQUIRE;
 import static io.evitadb.test.TestTags.HIERARCHY;
 
 /**
- * This tests verifies basic properties of {@link io.evitadb.api.query.require.HierarchyOfSelf} query.
+ * This tests verifies basic properties of {@link HierarchyOfSelf} query.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */

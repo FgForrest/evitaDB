@@ -50,7 +50,7 @@ import java.util.stream.Collectors;
  * {@link io.evitadb.core.query.extraResult.translator.reference.ReferenceSummaryOfReferenceTranslator}
  * so that requests referencing
  * {@link io.evitadb.api.query.require.ReferenceSummary} /
- * {@link io.evitadb.api.query.require.ReferenceSummaryOfReference} receive a
+ * {@link ReferenceSummaryOfReference} receive a
  * {@link ReferenceSummary} under the {@link ReferenceSummary}{@code .class} key in
  * {@link io.evitadb.api.requestResponse.EvitaResponse#getExtraResult}.
  *

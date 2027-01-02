@@ -68,16 +68,16 @@ public interface EngineMutationProgressChangeDescriptor {
 	PropertyDescriptor CATALOG_VERSION = PropertyDescriptor.builder()
 		.name("catalogVersion")
 		.description("""
-			Version of the catalog after the operation has finished, for operations that report it (making
-			a catalog alive, renaming or replacing it). Null otherwise.
+			Version of the catalog after the operation has finished. Has a value only for operations that report it,
+			such as making a catalog alive, renaming it or replacing it.
 			""")
 		.type(nullable(Long.class))
 		.build();
 	PropertyDescriptor CATALOG_SCHEMA_VERSION = PropertyDescriptor.builder()
 		.name("catalogSchemaVersion")
 		.description("""
-			Version of the catalog schema after the operation has finished, for operations that report it (making
-			a catalog alive, renaming or replacing it). Null otherwise.
+			Version of the catalog schema after the operation has finished. Has a value only for operations that
+			report it, such as making a catalog alive, renaming it or replacing it.
 			""")
 		.type(nullable(Integer.class))
 		.build();

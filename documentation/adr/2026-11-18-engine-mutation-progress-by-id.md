@@ -1,7 +1,7 @@
 ---
 title: Every engine mutation is tracked by its transaction id, its outcome retained as a compact record, and the GraphQL/REST system APIs expose blocking and asynchronous engine operations as a hard replace
 date: 2026-11-18
-updated: 2026-11-18 14:30
+updated: 2026-11-26 15:00
 status: accepted
 kind: feature
 issues: [995]
@@ -9,7 +9,7 @@ prs: []
 areas: [evita_api/src/main/java/io/evitadb/api/requestResponse/progress, evita_engine/src/main/java/io/evitadb/core/transaction/engine, evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/api/system/model/progress, evita_external_api/evita_external_api_graphql/src/main/java/io/evitadb/externalApi/graphql/api/system, evita_external_api/evita_external_api_rest/src/main/java/io/evitadb/externalApi/rest/api/system]
 supersedes: []
 superseded-by: []
-relates: [2026-11-06-catalog-handover-waits-for-commit-pipeline]
+relates: [2026-11-06-catalog-handover-waits-for-commit-pipeline, 2026-11-26-backup-and-restore-through-rest-and-graphql]
 ---
 
 # Engine operations are observable by a progress id, and the system APIs offer each one blocking and asynchronous
@@ -157,7 +157,8 @@ default 300) and the limit of finished records (`engineMutationProgressRetention
 - `UnusableCatalog`'s `CatalogIdentity` reports `readOnly = false` (`UnusableCatalog.java`, `EvitaManagement.java`)
   although the flag stays valid for an inactive catalog - found here, not fixed.
 - The Java driver's `Progress` has no id (the server does not pass it through gRPC); a possible follow-up.
-- No poll endpoint (`GET /catalogs-async/progress/{id}`) - it comes with its first caller.
+- No poll endpoint (`GET /catalogs-async/progress/{id}`) - it comes with its first caller. Added by `2026-11-26-backup-and-restore-through-rest-and-graphql`
+  (REST `GET /catalogs-async/progress/{progressId}`, GraphQL `engineMutationProgress`).
 
 ## Related work
 

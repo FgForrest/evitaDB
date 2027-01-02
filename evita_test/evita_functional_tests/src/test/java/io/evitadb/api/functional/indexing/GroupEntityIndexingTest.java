@@ -570,7 +570,7 @@ class GroupEntityIndexingTest implements EvitaTestSupport, IndexingTestSupport {
 
 					// get schema references for attribute assertions
 					final ReferenceSchemaContract categoryRef =
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.getReference(Entities.CATEGORY).orElseThrow();
 					final AttributeSchemaContract priorityAttr =
 						categoryRef.getAttribute(ATTRIBUTE_CATEGORY_PRIORITY).orElseThrow();
@@ -903,7 +903,7 @@ class GroupEntityIndexingTest implements EvitaTestSupport, IndexingTestSupport {
 						catalog.getCollectionForEntity(Entities.PRODUCT).orElseThrow();
 
 					final ReferenceSchemaContract categoryRef =
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.getReference(Entities.CATEGORY).orElseThrow();
 					final AttributeSchemaContract priorityAttr =
 						categoryRef.getAttribute(ATTRIBUTE_CATEGORY_PRIORITY).orElseThrow();

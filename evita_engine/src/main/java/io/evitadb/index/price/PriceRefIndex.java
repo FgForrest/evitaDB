@@ -102,7 +102,7 @@ public class PriceRefIndex extends AbstractPriceIndex<PriceListAndCurrencyPriceR
 
 	/**
 	 * Reconstructs the price-record trees of every combination index that was **deserialized from disk**, pointing them
-	 * at the shared {@link io.evitadb.index.price.model.priceRecord.PriceRecord} instances held by the matching super
+	 * at the shared {@link PriceRecord} instances held by the matching super
 	 * index of the passed GLOBAL price index.
 	 *
 	 * This is the only remaining reason a reduced price index has to be told about the GLOBAL at attach time, and it is
@@ -156,7 +156,7 @@ public class PriceRefIndex extends AbstractPriceIndex<PriceListAndCurrencyPriceR
 	 * {@link PriceIndexChanges} is pure in-transaction bookkeeping — it records which contained price-list indexes a
 	 * commit-merge has to visit — and the delegate branch writes nothing of its own (every call site is
 	 * `ofNullable(layer).ifPresent(...)`). The price data a mutation touches lives in the contained
-	 * {@link io.evitadb.index.price.PriceListAndCurrencyPriceRefIndex} instances, which journal their own warm-up
+	 * {@link PriceListAndCurrencyPriceRefIndex} instances, which journal their own warm-up
 	 * writes.
 	 *
 	 * @return always `true` — see above

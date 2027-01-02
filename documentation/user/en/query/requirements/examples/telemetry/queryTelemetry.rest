@@ -10,6 +10,6 @@ POST /rest/evita/Product/query
     }
   ],
   "require" : {
-    "queryTelemetry" : "TIMINGS"
+    "queryTelemetry" : true
   }
 }

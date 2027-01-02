@@ -46,7 +46,7 @@ import static io.evitadb.api.query.Constraint.ARG_OPENING;
 import static java.util.Optional.ofNullable;
 
 /**
- * This visitor can pretty print {@link io.evitadb.api.query.Query} constraints so that the output format is easily
+ * This visitor can pretty print {@link Query} constraints so that the output format is easily
  * readable to humans.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021

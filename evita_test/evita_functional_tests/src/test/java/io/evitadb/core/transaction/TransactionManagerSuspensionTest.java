@@ -177,7 +177,7 @@ class TransactionManagerSuspensionTest {
 	@Nonnull
 	private Optional<ProcessResult> drain() {
 		return this.transactionManager.processTransactions(
-			FAILING_VERSION, 1_000L, true, false, version -> {
+			FAILING_VERSION, 1_000L, true, version -> {
 			}
 		);
 	}

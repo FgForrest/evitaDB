@@ -54,14 +54,14 @@ import static io.evitadb.utils.CollectionUtils.createHashMap;
  * `valueCardinalities` map, immediately after the `sortedRecords` block. The current serializer made those two
  * sections optional — a sort index that is also filterable (view mode) derives its values and cardinalities from the
  * shared `FilterIndexStoragePart` and therefore omits them, writing a single boolean marker instead. This serializer
- * reads the legacy always-present layout so catalogs written by 2026.1 (and earlier 2025.6-era catalogs that share its
- * `serialVersionUID`) keep loading.
+ * reads the always-present layout written by 2026.1.
  *
  * The sparse map was written in arbitrary iteration order. Its entries are matched by released representation,
  * preserving distinct range spellings that are equal today, and returned as dense positional block lengths for
  * the migration's owner-sort correction. When old localized keys cannot be attributed exactly, their original
  * sparse columns survive instead; those catalogs retain the migration's existing conditional loss warning.
  *
+ * @deprecated evitaDB 2026.1 wrote this format. Remove this reader when 2026.1 support ends.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @Deprecated(since = "2026.2", forRemoval = true)

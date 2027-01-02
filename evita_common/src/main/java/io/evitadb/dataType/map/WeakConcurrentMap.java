@@ -41,7 +41,7 @@ import java.util.function.Function;
  * A thread-safe map with weak keys. Entries are based on a key's system hash code and keys are considered
  * equal only by reference equality.
  *
- * This class does not implement the {@link java.util.Map} interface because this implementation is incompatible
+ * This class does not implement the {@link Map} interface because this implementation is incompatible
  * with the map contract. While iterating over a map's entries, any key that has not passed iteration is referenced non-weakly.
  *
  * The class was copied out from the <a href="https://github.com/mockito/mockito">Mockito</a> project. Thanks!
@@ -245,7 +245,7 @@ public class WeakConcurrentMap<K, V> extends ReferenceQueue<K>
 	/**
 	 * A lightweight key wrapper used only for map lookups. Implements the same
 	 * hash code and equals contract as {@link WeakKey} without the overhead of
-	 * extending {@link java.lang.ref.WeakReference}.
+	 * extending {@link WeakReference}.
 	 */
 	private static class LatentKey<T> {
 

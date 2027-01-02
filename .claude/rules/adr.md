@@ -1,7 +1,7 @@
 # Architectural Decision Records
 
-Every feature, optimization, non-trivial fix and refactor ends with **one record in
-`documentation/adr/`** saying what was done, when, why, and how it relates to the rest. The record
+A change that meets the criteria below ends with **one record in `documentation/adr/`** saying what
+was done, when, why, and how it relates to the rest. The record
 replaces the assignment/plan it grew out of. Template: `documentation/adr/TEMPLATE.md`. Index and
 conventions summary: `documentation/adr/README.md`.
 
@@ -123,8 +123,9 @@ goes. This applies to the record, its supporting files, its *filenames*, and the
 that carry it — a name scrubbed from the prose but left in `git log` has not been scrubbed.
 
 This is the ADR-specific half of a rule that also covers user documentation and code; the scope
-boundary, and the material that is deliberately exempt, are in `CLAUDE.md`. **Do not apply this
-section outside `documentation/adr/`** without reading that boundary first — blog posts, research
+boundary and exemptions are in
+[Contributor conventions](../../documentation/developer/contributor-conventions.md#customer-names).
+**Do not apply this section outside `documentation/adr/`** without reading that boundary first — blog posts, research
 documents and published performance comparisons name datasets deliberately and must not be scrubbed.
 
 A record is written to be read by someone who was not there, and the customer's identity is never the

@@ -27,6 +27,7 @@ import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.externalApi.rest.api.testSuite.TestDataGenerator;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.tester.RestTester;
+import org.hamcrest.Matchers;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -67,7 +68,7 @@ class RestParameterRoutingTest extends CatalogRestDataEndpointFunctionalTest {
 		assertEquals(fetched, mixedCase, "Declared parameter names remain case-insensitive");
 		tester.test(TEST_CATALOG).get(path).requestParam("primaryKey", primaryKey)
 			.executeAndThen().statusCode(400)
-			.body("message", org.hamcrest.Matchers.containsString("found: 2"));
+			.body("message", Matchers.containsString("found: 2"));
 		tester.test(TEST_CATALOG).get(path).requestParam("notDeclared", "value")
 			.executeAndThen().statusCode(400);
 		assertTrue(fetched.contains("\"primaryKey\":" + primaryKey), fetched);

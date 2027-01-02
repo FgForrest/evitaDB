@@ -65,6 +65,7 @@ import lombok.Getter;
  * - `{@link #HIERARCHY}`: Hierarchical placement and traversal rules
  * - `{@link #FACET}`: Facet-specific filtering and summarization
  * - `{@link #SEGMENT}`: Result segmentation for pagination or grouping
+ * - `{@link #QUERY_TELEMETRY}`: Parts of the query profile requested by `queryTelemetry`
  *
  * **Example Usage**
  *
@@ -291,7 +292,20 @@ public enum ConstraintDomain {
 	 * Segments are containers within the main result set. Each segment has independent ordering logic but shares
 	 * the same base filtering.
 	 */
-	SEGMENT;
+	SEGMENT,
+	/**
+	 * Domain of the parts a query profile is asked to carry, i.e. the children of the `queryTelemetry` requirement.
+	 *
+	 * **Typical Constraints:**
+	 * - `plan` (adds the formula plan to the query profile)
+	 *
+	 * **Context:**
+	 * Entered only through the child parameter of `queryTelemetry`. The parts have their own domain rather than
+	 * {@link #GENERIC}, because every generic require constraint is offered directly in the top-level `require`
+	 * container of the external APIs, where a profile part on its own means nothing. A new part declares this
+	 * domain and is offered inside `queryTelemetry` with no change to the container or to the API builders.
+	 */
+	QUERY_TELEMETRY;
 
 	/**
 	 * Indicates whether this domain is dynamic (requires runtime resolution to determine the actual domain).

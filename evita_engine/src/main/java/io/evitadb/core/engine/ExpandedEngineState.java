@@ -65,7 +65,7 @@ import static io.evitadb.utils.ArrayUtils.removeRecordFromOrderedArray;
  * Concurrency and mutability notes:
  * - Instances of this record are intended to be published safely and treated as immutable snapshots.
  * - The two-argument constructor wraps the provided {@code catalogs} map with
- * {@link java.util.Collections#unmodifiableMap(Map)} to prevent accidental writes.
+ * {@link Collections#unmodifiableMap(Map)} to prevent accidental writes.
  * - The helper {@link #replaceCatalogReference(Catalog)} method refreshes pointer to the modified catalog
  * instance without changing the engine state or catalogs map structure.
  *

@@ -282,7 +282,8 @@ class LocalMutationExecutorCollectorInFlightRegistryTest implements EvitaTestSup
 
 	/**
 	 * Applies a product mutation as a root mutation with the given collector - the way an upsert of the entity does,
-	 * with every implicit mutation generated.
+	 * with every implicit mutation generated. The mutations of these scenarios only edit references and write no
+	 * scope, so they request none, exactly as the upsert would compute it for them.
 	 *
 	 * @param products  the product collection
 	 * @param collector the collector of the root mutation
@@ -298,6 +299,7 @@ class LocalMutationExecutorCollectorInFlightRegistryTest implements EvitaTestSup
 		products.applyMutations(
 			session,
 			mutation,
+			EntityCollection.NO_REQUESTED_SCOPES,
 			true,
 			true,
 			null,

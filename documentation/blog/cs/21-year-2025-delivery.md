@@ -2,18 +2,19 @@
 title: Co nového přinesl rok 2025
 perex: |
   Konec roku je ideální čas ohlédnout se za tím, kam se v minulém roce podařilo evitaDB posunout. Klíčovým tématem letošního roku byla především stabilita a adaptace na potřeby z produkčních nasazení, kterých je stále víc a víc.
+category: company
 date: '30.12.2025'
 author: 'Jan Novotný'
 motive: ../en/assets/images/21-year-2025-delivery.png
 proofreading: 'done'
-commit: ac51bc20025832d2c01c6678b1b7fc0eaa97f820
+commit: 5d364c31e78116ab2c31b2767329016e6aff8045
 ---
 
 Rekapitulaci rozdělím na několik tématických okruhů:
 
 1. Vylepšení a nové funkce:
-   1. [jádra evitaDB](#rozvoj-jadra-evitadb)
-   2. [evitaLab](#posun-v-oblasti-evitalab-konzole)
+   1. [jádra evitaDB](#rozvoj-jádra-evitadb)
+   2. [evitaLab](#posun-v-oblasti-evitalab)
    3. [infrastrukturní a architektonické změny](#infrastrukturní-a-architektonické-změny)
 2. [Optimalizace a stabilita](#optimalizace-a-stabilita)
 3. [Zamyšlení do nového roku 2026](#zamyšlení-do-nového-roku-2026)

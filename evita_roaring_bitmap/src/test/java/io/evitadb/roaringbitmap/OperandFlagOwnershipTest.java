@@ -14,6 +14,7 @@ import java.io.DataOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -309,7 +310,7 @@ class OperandFlagOwnershipTest {
 		for (int i = 0; i < 12; i++) {
 			words[i * 1024] = 7;
 		}
-		final ByteBuffer bytes = ByteBuffer.allocate(words.length * Long.BYTES).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+		final ByteBuffer bytes = ByteBuffer.allocate(words.length * Long.BYTES).order(ByteOrder.LITTLE_ENDIAN);
 		bytes.asLongBuffer().put(words);
 		final List<PersistentRoaringBitmap> results = List.of(
 			PersistentRoaringBitmap.addOffset(source, 0), PersistentRoaringBitmap.addOffset(source, 1),

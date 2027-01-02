@@ -42,16 +42,12 @@ import io.evitadb.dataType.*;
 import io.evitadb.dataType.data.DataItemArray;
 import io.evitadb.dataType.data.DataItemMap;
 import io.evitadb.dataType.data.DataItemValue;
-import io.evitadb.dataType.trie.Trie;
-import io.evitadb.dataType.trie.TrieNode;
 import io.evitadb.store.shared.serializer.complexData.DataItemArraySerializer;
 import io.evitadb.store.shared.serializer.complexData.DataItemMapSerializer;
 import io.evitadb.store.shared.serializer.complexData.DataItemValueSerializer;
 import io.evitadb.store.shared.serializer.dataType.*;
 import io.evitadb.store.shared.serializer.dataType.EnumSetSerializer;
 import io.evitadb.store.shared.serializer.dataType.LocaleSerializer;
-import io.evitadb.store.shared.serializer.trie.TrieNodeSerializer;
-import io.evitadb.store.shared.serializer.trie.TrieSerializer;
 import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
@@ -185,8 +181,10 @@ public class KryoFactory {
 		kryoInstance.register(DataItemValue.class, new DataItemValueSerializer(), index++);
 		kryoInstance.register(DataItemArray.class, new DataItemArraySerializer(), index++);
 		kryoInstance.register(DataItemMap.class, new DataItemMapSerializer(), index++);
-		kryoInstance.register(Trie.class, new TrieSerializer<>(), index++);
-		kryoInstance.register(TrieNode.class, new TrieNodeSerializer<>(), index++);
+		// Reserve the two IDs for Trie and TrieNode, which were removed as unused.
+		// Kryo numbers registrations sequentially, and stored data refers to every later class by its ID.
+		// Skipping these two IDs keeps all subsequent registration IDs unchanged.
+		index += 2;
 		kryoInstance.register(OffsetDateTime.class, new OffsetDateTimeSerializer(), index++);
 		kryoInstance.register(Collections.emptyList().getClass(), new CollectionsEmptyListSerializer(), index++);
 		kryoInstance.register(Collections.unmodifiableList(Collections.EMPTY_LIST).getClass(), new UnmodifiableListSerializer<>(), index++);

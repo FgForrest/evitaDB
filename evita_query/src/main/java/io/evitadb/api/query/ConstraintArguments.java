@@ -58,7 +58,7 @@ public final class ConstraintArguments {
 	 * @param name supplied name
 	 * @param argumentName parameter name for the diagnostic
 	 * @return the validated name
-	 * @throws io.evitadb.exception.EvitaInvalidUsageException when the name is null or blank
+	 * @throws EvitaInvalidUsageException when the name is null or blank
 	 */
 	@Nonnull
 	public static String requireName(@Nullable String name, @Nonnull String argumentName) {
@@ -194,7 +194,7 @@ public final class ConstraintArguments {
 	 *
 	 * @param items names or enum settings supplied by the caller
 	 * @param argumentName parameter name for the diagnostic
-	 * @throws io.evitadb.exception.EvitaInvalidUsageException when an item is null or a blank name
+	 * @throws EvitaInvalidUsageException when an item is null or a blank name
 	 */
 	public static void requireNonNullItems(@Nullable Object[] items, @Nonnull String argumentName) {
 		if (items != null) {

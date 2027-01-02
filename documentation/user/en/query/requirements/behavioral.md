@@ -3,7 +3,7 @@ title: Behavioral require containers
 date: '11.5.2026'
 perex: |
   Special behavioural require constraint containers are used to define a require constraint scope. 
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---

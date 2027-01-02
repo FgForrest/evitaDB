@@ -25,18 +25,21 @@ package io.evitadb.api.requestResponse.data;
 
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PricesContract.AccompanyingPrice;
+import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleComputationResult;
 import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleWithAccompanyingPrices;
 import io.evitadb.api.requestResponse.data.structure.AbstractBuilderTest;
 import io.evitadb.api.requestResponse.data.structure.Price;
 import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
+import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
+import io.evitadb.dataType.DateTimeRange;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentMatchers;
-import org.mockito.MockedStatic;
-import org.mockito.Mockito;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Currency;
@@ -49,21 +52,15 @@ import static io.evitadb.test.TestTags.PRICE;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Verifies the cache contract of {@link PriceForSaleContextWithCachedResult}: the underlying
- * {@link PricesContract#computePriceForSaleResult} pass — which is the expensive part of resolving a
- * selling price — runs at most once across mixed selling-price / range / accompanying-price calls. This
- * is the contract promised by issue #1086 ("the range costs ~the same as the selling price").
- *
- * Most checks rely on {@code assertSame} reference equality between successive call results — the
- * underlying computation allocates fresh `PriceContract` instances per call, so getting the same
- * reference back is direct evidence of cache reuse. One belt-and-suspenders test uses
- * {@link MockedStatic} with {@link Mockito#CALLS_REAL_METHODS} as a spy / counter on the static entry
- * point, to guard against future regressions where the impl may begin returning equal-but-distinct
- * instances and the assertSame coupling would silently break.
+ * Verifies the cache shared by the selling-price, range and accompanying-price views, including
+ * reuse at the same precision and isolation of full-precision seeds.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -95,39 +92,118 @@ class PriceForSaleContextWithCachedResultTest extends AbstractBuilderTest {
 			new BigDecimal("100"), new BigDecimal("25"), new BigDecimal("125"), null, true)
 	);
 
+	/**
+	 * The indexed selection has components and the strict selection materializes a selling price.
+	 */
 	@Test
-	@DisplayName("PricesContract#computePriceForSaleResult runs exactly once across all four entry points")
-	void shouldRunUnderlyingComputationExactlyOnceAcrossAllEntryPoints() {
+	@DisplayName("reuses a bundle selection only at the precision it was computed at")
+	void shouldReuseBundlePriceOnlyAtTheSamePrecision() {
 		final PriceForSaleContextWithCachedResult cache = new PriceForSaleContextWithCachedResult(
-			PRICE_LIST_PRIORITY, CZK, null, null
+			PRICE_LIST_PRIORITY, CZK, null, null, QueryPriceMode.WITH_TAX
 		);
-		// pre-compute outside the MockedStatic context so the call is not recorded as a matcher invocation
-		final Map<String, Integer> expectedPriorityIndex = PricesContract.getPriceListPriorityIndex(PRICE_LIST_PRIORITY);
+		final PriceInnerRecordHandling handling = PriceInnerRecordHandling.SUM;
+		final PriceForSaleComputationResult indexedPrice =
+			cache.computeIndexedPriceForSale(SAMPLE_PRICES, handling, 2, null).orElseThrow();
+		assertSame(indexedPrice, cache.computeIndexedPriceForSale(SAMPLE_PRICES, handling, 2, null).orElseThrow());
 
-		try (MockedStatic<PricesContract> mocked = Mockito.mockStatic(PricesContract.class, Mockito.CALLS_REAL_METHODS)) {
-			// touch every entry point — none should trigger a second underlying pass
-			cache.compute(SAMPLE_PRICES, PriceInnerRecordHandling.LOWEST_PRICE);
-			cache.computePriceForSale(SAMPLE_PRICES, PriceInnerRecordHandling.LOWEST_PRICE);
-			cache.computeRange(SAMPLE_PRICES, PriceInnerRecordHandling.LOWEST_PRICE);
-			cache.computeRangeWithAccompanyingPrices(
-				SAMPLE_PRICES, PriceInnerRecordHandling.LOWEST_PRICE,
-				PricesContract.NO_ACCOMPANYING_PRICES
-			);
-			cache.compute(SAMPLE_PRICES, PriceInnerRecordHandling.LOWEST_PRICE);
+		final PriceForSaleWithAccompanyingPrices sellingView = cache.compute(SAMPLE_PRICES, handling).orElseThrow();
+		final PriceContract sellingPrice = sellingView.priceForSale();
+		final PriceRangeForSale range = cache.computeRange(SAMPLE_PRICES, handling).orElseThrow();
+		final PriceRangeForSale rangeWithAccompanyingPrices = cache.computeRangeWithAccompanyingPrices(
+			SAMPLE_PRICES, handling, PricesContract.NO_ACCOMPANYING_PRICES
+		).orElseThrow().priceRange();
 
-			mocked.verify(
-				() -> PricesContract.computePriceForSaleResult(
-					ArgumentMatchers.eq(SAMPLE_PRICES),
-					ArgumentMatchers.eq(PriceInnerRecordHandling.LOWEST_PRICE),
-					ArgumentMatchers.eq(CZK),
-					ArgumentMatchers.isNull(),
-					ArgumentMatchers.eq(expectedPriorityIndex),
-					ArgumentMatchers.any(),
-					ArgumentMatchers.eq(QueryPriceMode.WITH_TAX)
-				),
-				Mockito.times(1)
-			);
-		}
+		assertAll(
+			() -> assertEquals(new BigDecimal("726"), sellingPrice.priceWithTax()),
+			() -> assertNull(indexedPrice.priceForSale()),
+			() -> assertEquals(3, indexedPrice.sumComponents().size()),
+			() -> assertSame(sellingPrice, cache.computePriceForSale(SAMPLE_PRICES, handling).orElseThrow()),
+			() -> assertSame(sellingPrice, range.priceForSale()),
+			() -> assertSame(sellingPrice, rangeWithAccompanyingPrices.priceForSale()),
+			() -> assertSame(sellingView, cache.compute(SAMPLE_PRICES, handling).orElseThrow())
+		);
+
+		final PriceForSaleComputationResult refreshedIndexedPrice =
+			cache.computeIndexedPriceForSale(SAMPLE_PRICES, handling, 2, null).orElseThrow();
+		assertNotSame(indexedPrice, refreshedIndexedPrice);
+		assertSame(sellingView, cache.compute(SAMPLE_PRICES, handling).orElseThrow());
+	}
+
+	/**
+	 * Indexes each stored component before summing and checks that every strict cache view still rejects mixed VAT.
+	 */
+	@Test
+	@DisplayName("selects mixed-VAT components for indexed amounts and rejects full-precision aggregates")
+	void shouldReturnIndexedComponentsWhenTheBundleHasMixedVat() {
+		final PriceContract zeroVat = new Price(
+			new PriceKey(1, BASIC, CZK), null, new BigDecimal("5.005"), BigDecimal.ZERO,
+			new BigDecimal("5.005"), null, true
+		);
+		final PriceContract standardVat = new Price(
+			new PriceKey(2, BASIC, CZK), 2, new BigDecimal("7.005"), new BigDecimal("21"),
+			new BigDecimal("8.47605"), null, true
+		);
+		final List<PriceContract> prices = List.of(zeroVat, standardVat);
+		final PriceInnerRecordHandling handling = PriceInnerRecordHandling.SUM;
+		final PriceForSaleContextWithCachedResult cache = new PriceForSaleContextWithCachedResult(
+			new String[]{BASIC}, CZK, null, null, QueryPriceMode.WITH_TAX
+		);
+
+		final PriceForSaleComputationResult indexed = cache.computeIndexedPriceForSale(prices, handling, 2, null)
+			.orElseThrow();
+		final Map<Integer, PriceContract> components = indexed.sumComponents();
+		assertNull(indexed.priceForSale());
+		assertEquals(Map.of(0, zeroVat, 2, standardVat), components);
+		assertSame(zeroVat, components.get(0));
+		assertSame(standardVat, components.get(2));
+		assertEquals(1349, PricePredicate.toIndexedPrice(components.values(), 2, QueryPriceMode.WITH_TAX));
+		assertEquals(1202, PricePredicate.toIndexedPrice(components.values(), 2, QueryPriceMode.WITHOUT_TAX));
+
+		final String message = "Prices have to have same tax rate in order to compute selling price!";
+		assertAll(
+			() -> assertEquals(message, assertThrowsExactly(
+				EvitaInvalidUsageException.class, () -> cache.computePriceForSale(prices, handling)
+			).getMessage()),
+			() -> assertEquals(message, assertThrowsExactly(
+				EvitaInvalidUsageException.class, () -> cache.compute(prices, handling)
+			).getMessage()),
+			() -> assertEquals(message, assertThrowsExactly(
+				EvitaInvalidUsageException.class, () -> cache.computeRange(prices, handling)
+			).getMessage()),
+			() -> assertEquals(message, assertThrowsExactly(
+				EvitaInvalidUsageException.class,
+				() -> cache.computeRangeWithAccompanyingPrices(prices, handling, PricesContract.NO_ACCOMPANYING_PRICES)
+			).getMessage())
+		);
+	}
+
+	/**
+	 * The prefetch filter learns every variant representative from the observer, so an entry already computed at
+	 * the same precision must not skip the selection pass.
+	 */
+	@Test
+	@DisplayName("reports every LOWEST_PRICE representative on each observed indexed call")
+	void shouldReportEveryLowestPriceRepresentativeOnEachIndexedCall() {
+		final PriceForSaleContextWithCachedResult cache = new PriceForSaleContextWithCachedResult(
+			PRICE_LIST_PRIORITY, CZK, null, null, QueryPriceMode.WITH_TAX
+		);
+		final PriceInnerRecordHandling handling = PriceInnerRecordHandling.LOWEST_PRICE;
+		final List<Integer> firstCall = new ArrayList<>(3);
+		final List<Integer> secondCall = new ArrayList<>(3);
+
+		final PriceContract firstPrice = cache.computeIndexedPriceForSale(
+			SAMPLE_PRICES, handling, 2, price -> firstCall.add(price.priceId())
+		).orElseThrow().priceForSale();
+		final PriceContract secondPrice = cache.computeIndexedPriceForSale(
+			SAMPLE_PRICES, handling, 2, price -> secondCall.add(price.priceId())
+		).orElseThrow().priceForSale();
+
+		assertAll(
+			() -> assertEquals(1, firstPrice.priceId()),
+			() -> assertEquals(1, secondPrice.priceId()),
+			() -> assertEquals(List.of(1, 2, 3), firstCall.stream().sorted().toList()),
+			() -> assertEquals(List.of(1, 2, 3), secondCall.stream().sorted().toList())
+		);
 	}
 
 	@Test
@@ -171,6 +247,9 @@ class PriceForSaleContextWithCachedResultTest extends AbstractBuilderTest {
 			"priceForSale exposed by computePriceForSale and computeRange must be the same instance");
 	}
 
+	/**
+	 * Checks that only the full-precision selling views reuse a seeded price.
+	 */
 	@Test
 	@DisplayName("Pre-seeded result is returned by compute() / computePriceForSale() independently of any prior range queries")
 	void shouldHonourPreSeededResultIndependentlyOfRangeQueries() {
@@ -207,6 +286,12 @@ class PriceForSaleContextWithCachedResultTest extends AbstractBuilderTest {
 		assertSame(seed, sellingView.get(), "compute() must return the seed instance untouched");
 		assertTrue(sellingPrice.isPresent());
 		assertSame(seedPrice, sellingPrice.get(), "computePriceForSale() must return the seeded price untouched");
+		assertEquals(
+			1,
+			cache.computeIndexedPriceForSale(SAMPLE_PRICES, PriceInnerRecordHandling.LOWEST_PRICE, 2, null)
+				.orElseThrow().priceForSale().priceId(),
+			"the indexed selection must come from the stored prices, never from the seed"
+		);
 	}
 
 	@Test
@@ -262,6 +347,37 @@ class PriceForSaleContextWithCachedResultTest extends AbstractBuilderTest {
 				secondInnerRecordPrice,
 				cache.computePriceForSale(PRICES_ORDERED_BY_MODE, PriceInnerRecordHandling.LOWEST_PRICE).orElseThrow()
 			)
+		);
+	}
+
+	/**
+	 * Uses disjoint quotes whose net amounts tie after rounding to two places.
+	 */
+	@Test
+	@DisplayName("selects different stored quotes at indexed and full precision")
+	void shouldKeepRoundedSelectionOutOfFullPrecisionViews() {
+		final OffsetDateTime cutoff = OffsetDateTime.parse("2025-01-31T23:59:59Z");
+		final PriceContract indexedWinner = new Price(
+			new PriceKey(1, BASIC, CZK), null, new BigDecimal("1.013"), BigDecimal.ZERO, new BigDecimal("1.013"),
+			DateTimeRange.until(cutoff), true
+		);
+		final PriceContract fullPrecisionWinner = new Price(
+			new PriceKey(2, BASIC, CZK), null, new BigDecimal("1.009"), BigDecimal.ZERO, new BigDecimal("1.009"),
+			DateTimeRange.since(cutoff.plusSeconds(1)), true
+		);
+		final List<PriceContract> prices = List.of(indexedWinner, fullPrecisionWinner);
+		final PriceInnerRecordHandling handling = PriceInnerRecordHandling.NONE;
+		final PriceForSaleContextWithCachedResult cache = new PriceForSaleContextWithCachedResult(
+			PRICE_LIST_PRIORITY, CZK, null, null, QueryPriceMode.WITHOUT_TAX
+		);
+		assertSame(
+			indexedWinner, cache.computeIndexedPriceForSale(prices, handling, 2, null).orElseThrow().priceForSale()
+		);
+		assertSame(fullPrecisionWinner, cache.computePriceForSale(prices, handling).orElseThrow());
+		assertSame(fullPrecisionWinner, cache.computeRange(prices, handling).orElseThrow().lowestPrice());
+		assertSame(fullPrecisionWinner, cache.compute(prices, handling).orElseThrow().priceForSale());
+		assertSame(
+			indexedWinner, cache.computeIndexedPriceForSale(prices, handling, 2, null).orElseThrow().priceForSale()
 		);
 	}
 }

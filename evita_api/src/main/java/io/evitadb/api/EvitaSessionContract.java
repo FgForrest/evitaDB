@@ -24,6 +24,7 @@
 package io.evitadb.api;
 
 import io.evitadb.api.CommitProgress.CommitVersions;
+import io.evitadb.api.SessionTraits.SessionFlags;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.exception.*;
 import io.evitadb.api.file.FileForFetch;
@@ -116,7 +117,7 @@ import static io.evitadb.api.query.QueryConstraints.require;
  * **Read-Only vs. Read-Write**
  *
  * - **Read-only sessions**: Fast, lightweight, no locking overhead. Reject write operations with
- * {@link io.evitadb.api.exception.ReadOnlyException}.
+ * {@link ReadOnlyException}.
  * - **Read-write sessions**: Accept mutations and schema changes. Require {@link SessionTraits.SessionFlags#READ_WRITE}
  * flag. Commit behavior controlled by {@link TransactionContract.CommitBehavior}.
  *
@@ -333,14 +334,14 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 
 	/**
 	 * Terminates Evita session and releases all used resources. This method renders the session unusable and any further
-	 * calls to this session should end up with {@link InstanceTerminatedException}. In case there were any mutations
-	 * in read/write session and the catalog is in transactional mode, the method is finished when the changes are
-	 * propagated to indexes. The call is equivalent to calling {@link #closeWhen(CommitBehavior)} with
-	 * {@link CommitBehavior#WAIT_FOR_CHANGES_VISIBLE}. This method follows synchronous principles, which are
-	 * easier to understand and use.
+	 * calls to this session should end up with {@link InstanceTerminatedException}. The call waits according to
+	 * the session's {@linkplain #getCommitBehavior() commit behaviour} by passing it to
+	 * {@link #closeWhen(CommitBehavior)}. The default is {@link CommitBehavior#WAIT_FOR_CHANGES_VISIBLE}.
 	 *
 	 * This method is idempotent and may be called multiple times. Only first call is really processed and others are
 	 * ignored.
+	 *
+	 * @throws java.util.concurrent.CompletionException if the awaited commit phase fails
 	 */
 	@Override
 	default void close() {
@@ -486,35 +487,10 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 
 	/**
 	 * Returns schema definition for entity of specified type or throws a standardized exception.
-	 *
-	 * @deprecated use {@link #getEntitySchemaOrThrowException(String)}
-	 */
-	@Nonnull
-	@Deprecated(since = "2024.10", forRemoval = true)
-	default SealedEntitySchema getEntitySchemaOrThrow(@Nonnull String entityType)
-		throws CollectionNotFoundException {
-		return getEntitySchemaOrThrowException(entityType);
-	}
-
-	/**
-	 * Returns schema definition for entity of specified type or throws a standardized exception.
 	 */
 	@Nonnull
 	SealedEntitySchema getEntitySchemaOrThrowException(@Nonnull String entityType)
 		throws CollectionNotFoundException;
-
-	/**
-	 * Returns schema definition for entity of specified type or throws a standardized exception.
-	 *
-	 * @throws EntityClassInvalidException when entity type cannot be extracted from the class
-	 * @deprecated use {@link #getEntitySchemaOrThrowException(Class)}
-	 */
-	@Deprecated(since = "2024.10", forRemoval = true)
-	@Nonnull
-	default SealedEntitySchema getEntitySchemaOrThrow(@Nonnull Class<?> modelClass)
-		throws CollectionNotFoundException, EntityClassInvalidException {
-		return getEntitySchemaOrThrowException(modelClass);
-	}
 
 	/**
 	 * Returns schema definition for entity of specified type or throws a standardized exception.
@@ -1046,29 +1022,32 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * If you need to rename entity collection to a name of existing collection use
 	 * the {@link #replaceCollection(String, String)} method instead.
 	 *
-	 * In case exception occurs the original collection (`entityType`) is guaranteed to be untouched,
-	 * and the `newName` will not be present.
+	 * The rename checks its proposed schemas and bindings before changing the collection. An engine failure while
+	 * applying the rename rolls back the live transaction. In warm-up, it prevents further publication until the
+	 * catalog reloads its last published state.
 	 *
 	 * @param entityType current name of the entity collection
 	 * @param newName    new name of the entity collection
 	 * @return TRUE if collection was successfully renamed
 	 * @throws EntityTypeAlreadyPresentInCatalogSchemaException when there is already entity collection with `newName`
 	 *                                                          present
+	 * @throws InvalidSchemaMutationException when the rename would give one entity schema two reflected references of
+	 *                                        the same source reference
 	 */
 	boolean renameCollection(@Nonnull String entityType, @Nonnull String newName)
 		throws EntityTypeAlreadyPresentInCatalogSchemaException;
 
 	/**
-	 * Replaces existing entity collection of particular with the contents of the another collection. When this method
-	 * is successfully finished, the entity collection `entityTypeToBeReplaced` will be known under the name of the
-	 * `entityTypeToBeReplacedWith` and the original contents of the `entityTypeToBeReplaced` will be purged entirely.
+	 * Replaces the collection named `entityTypeToBeReplaced` with the collection named `entityTypeToBeReplacedWith`.
+	 * The incoming collection takes the destination name.
 	 *
-	 * In case exception occurs, both the original collection (`entityTypeToBeReplaced`) and replaced collection
-	 * (`entityTypeToBeReplacedWith`) are guaranteed to be untouched.
+	 * The validation and recovery rules of {@link #renameCollection(String, String)} also apply to replacement.
 	 *
 	 * @param entityTypeToBeReplaced     name of the collection that will be replaced and dropped
 	 * @param entityTypeToBeReplacedWith name of the collection that will become the successor of the original catalog
 	 * @return TRUE if collection was successfully replaced
+	 * @throws InvalidSchemaMutationException when the replacement would give one entity schema two reflected references
+	 *                                        of the same source reference
 	 */
 	boolean replaceCollection(@Nonnull String entityTypeToBeReplaced, @Nonnull String entityTypeToBeReplacedWith);
 
@@ -1465,6 +1444,8 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * @param request request that specifies the criteria for the changes to be returned, multiple criteria definitions
 	 *                are combined with logical OR
 	 * @return stream of change data captures that match the specified criteria in forward chronological order
+	 * @throws InstanceTerminatedException when session has been already terminated, the stream of an embedded session
+	 *                throws it also when the session is closed while the stream is being read
 	 * @throws TemporalDataNotAvailableException when data for particular moment is not available anymore
 	 * @throws ChangeCaptureResumePositionInvalidException when the request expects another catalog incarnation
 	 */
@@ -1487,6 +1468,8 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * @param request request that specifies the criteria for the changes to be returned, multiple criteria definitions
 	 *                are combined with logical OR
 	 * @return stream of change data captures that match the specified criteria in reverse chronological order
+	 * @throws InstanceTerminatedException when session has been already terminated, the stream of an embedded session
+	 *                throws it also when the session is closed while the stream is being read
 	 * @throws TemporalDataNotAvailableException when data for particular moment is not available anymore
 	 * @throws ChangeCaptureResumePositionInvalidException when the request expects another catalog incarnation
 	 */
@@ -1498,7 +1481,7 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	/**
 	 * Creates a backup task whose result describes the generated zip file.
 	 *
-	 * A backup task or its future fails with {@link io.evitadb.api.exception.ExportFileTooLargeException} when the
+	 * A backup task or its future fails with {@link ExportFileTooLargeException} when the
 	 * archive would not fit in export storage. Raise the export storage size limit and restart the server to retry.
 	 *
 	 * @param pastMoment     leave null for creating backup for actual dataset, or specify past moment to create backup for
@@ -1523,7 +1506,7 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * After restoring catalog from the full backup, the catalog will contain all the data - so you should be able to
 	 * create even point-in-time backups from it.
 	 *
-	 * A backup task or its future fails with {@link io.evitadb.api.exception.ExportFileTooLargeException} when the
+	 * A backup task or its future fails with {@link ExportFileTooLargeException} when the
 	 * archive would not fit in export storage. Raise the export storage size limit and restart the server to retry.
 	 *
 	 * @return the backup task whose result is the generated file descriptor
@@ -1570,7 +1553,7 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * be modified within this session. Read-only sessions allow more aggressive optimizations, such as using cached
 	 * results.
 	 *
-	 * @see io.evitadb.api.SessionTraits.SessionFlags#READ_WRITE
+	 * @see SessionFlags#READ_WRITE
 	 */
 	boolean isReadOnly();
 
@@ -1586,7 +1569,7 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	/**
 	 * Returns true if session has dry run flag that means that no updates will be committed whatsoever.
 	 *
-	 * @see io.evitadb.api.SessionTraits.SessionFlags#DRY_RUN
+	 * @see SessionFlags#DRY_RUN
 	 */
 	boolean isDryRun();
 

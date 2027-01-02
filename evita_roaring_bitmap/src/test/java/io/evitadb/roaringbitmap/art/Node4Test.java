@@ -579,4 +579,23 @@ public class Node4Test {
 		}
 	}
 
+	@Test
+	@DisplayName("insertion keeps the unsigned order after a removal")
+	void testInsertAcrossUnsignedBoundaryAfterRemoval() {
+		Node4 node = new Node4(0);
+		LeafNode first = new LeafNode(0, 0);
+		LeafNode middle = new LeafNode(127, 127);
+		LeafNode high = new LeafNode(128, 128);
+		LeafNode last = new LeafNode(255, 255);
+		node.insert(last, (byte) 255);
+		node.insert(first, (byte) 0);
+		node.insert(middle, (byte) 127);
+		node.insert(high, (byte) 128);
+		node.remove(1);
+		node.insert(middle, (byte) 127);
+
+		assertKeys(node, (byte) 0, (byte) 127, (byte) 128, (byte) 255);
+		assertContent(node, first, middle, high, last);
+		checkKeyAndPosAlign(node);
+	}
 }

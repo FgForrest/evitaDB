@@ -68,6 +68,7 @@ private static final long serialVersionUID = 0L;
             io.evitadb.externalApi.grpc.generated.GrpcEvitaSessionRequest.class, io.evitadb.externalApi.grpc.generated.GrpcEvitaSessionRequest.Builder.class);
   }
 
+  private int bitField0_;
   public static final int CATALOGNAME_FIELD_NUMBER = 1;
   @SuppressWarnings("serial")
   private volatile java.lang.Object catalogName_ = "";
@@ -119,13 +120,25 @@ private static final long serialVersionUID = 0L;
   private int commitBehavior_ = 0;
   /**
    * <pre>
-   * Default commit behaviour applied when the session is closed implicitly via `close()` - determines how far a
-   * transaction must be durably persisted before the close is considered complete. Can be overridden per call by
-   * closing the session explicitly with a specific behaviour instead. See `GrpcCommitBehavior` for the available
-   * durability/performance trade-offs.
+   * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+   * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+   * Closing the session explicitly with a specific behaviour overrides this setting for that call.
    * </pre>
    *
-   * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
+   * @return Whether the commitBehavior field is set.
+   */
+  @java.lang.Override public boolean hasCommitBehavior() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+   * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+   * Closing the session explicitly with a specific behaviour overrides this setting for that call.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
    * @return The enum numeric value on the wire for commitBehavior.
    */
   @java.lang.Override public int getCommitBehaviorValue() {
@@ -133,13 +146,12 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Default commit behaviour applied when the session is closed implicitly via `close()` - determines how far a
-   * transaction must be durably persisted before the close is considered complete. Can be overridden per call by
-   * closing the session explicitly with a specific behaviour instead. See `GrpcCommitBehavior` for the available
-   * durability/performance trade-offs.
+   * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+   * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+   * Closing the session explicitly with a specific behaviour overrides this setting for that call.
    * </pre>
    *
-   * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
    * @return The commitBehavior.
    */
   @java.lang.Override public io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior getCommitBehavior() {
@@ -179,7 +191,7 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(catalogName_)) {
       com.google.protobuf.GeneratedMessageV3.writeString(output, 1, catalogName_);
     }
-    if (commitBehavior_ != io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION.getNumber()) {
+    if (((bitField0_ & 0x00000001) != 0)) {
       output.writeEnum(2, commitBehavior_);
     }
     if (dryRun_ != false) {
@@ -197,7 +209,7 @@ private static final long serialVersionUID = 0L;
     if (!com.google.protobuf.GeneratedMessageV3.isStringEmpty(catalogName_)) {
       size += com.google.protobuf.GeneratedMessageV3.computeStringSize(1, catalogName_);
     }
-    if (commitBehavior_ != io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION.getNumber()) {
+    if (((bitField0_ & 0x00000001) != 0)) {
       size += com.google.protobuf.CodedOutputStream
         .computeEnumSize(2, commitBehavior_);
     }
@@ -222,7 +234,10 @@ private static final long serialVersionUID = 0L;
 
     if (!getCatalogName()
         .equals(other.getCatalogName())) return false;
-    if (commitBehavior_ != other.commitBehavior_) return false;
+    if (hasCommitBehavior() != other.hasCommitBehavior()) return false;
+    if (hasCommitBehavior()) {
+      if (commitBehavior_ != other.commitBehavior_) return false;
+    }
     if (getDryRun()
         != other.getDryRun()) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
@@ -238,8 +253,10 @@ private static final long serialVersionUID = 0L;
     hash = (19 * hash) + getDescriptor().hashCode();
     hash = (37 * hash) + CATALOGNAME_FIELD_NUMBER;
     hash = (53 * hash) + getCatalogName().hashCode();
-    hash = (37 * hash) + COMMITBEHAVIOR_FIELD_NUMBER;
-    hash = (53 * hash) + commitBehavior_;
+    if (hasCommitBehavior()) {
+      hash = (37 * hash) + COMMITBEHAVIOR_FIELD_NUMBER;
+      hash = (53 * hash) + commitBehavior_;
+    }
     hash = (37 * hash) + DRYRUN_FIELD_NUMBER;
     hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
         getDryRun());
@@ -417,12 +434,15 @@ private static final long serialVersionUID = 0L;
       if (((from_bitField0_ & 0x00000001) != 0)) {
         result.catalogName_ = catalogName_;
       }
+      int to_bitField0_ = 0;
       if (((from_bitField0_ & 0x00000002) != 0)) {
         result.commitBehavior_ = commitBehavior_;
+        to_bitField0_ |= 0x00000001;
       }
       if (((from_bitField0_ & 0x00000004) != 0)) {
         result.dryRun_ = dryRun_;
       }
+      result.bitField0_ |= to_bitField0_;
     }
 
     @java.lang.Override
@@ -474,8 +494,8 @@ private static final long serialVersionUID = 0L;
         bitField0_ |= 0x00000001;
         onChanged();
       }
-      if (other.commitBehavior_ != 0) {
-        setCommitBehaviorValue(other.getCommitBehaviorValue());
+      if (other.hasCommitBehavior()) {
+        setCommitBehavior(other.getCommitBehavior());
       }
       if (other.getDryRun() != false) {
         setDryRun(other.getDryRun());
@@ -633,13 +653,25 @@ private static final long serialVersionUID = 0L;
     private int commitBehavior_ = 0;
     /**
      * <pre>
-     * Default commit behaviour applied when the session is closed implicitly via `close()` - determines how far a
-     * transaction must be durably persisted before the close is considered complete. Can be overridden per call by
-     * closing the session explicitly with a specific behaviour instead. See `GrpcCommitBehavior` for the available
-     * durability/performance trade-offs.
+     * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+     * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+     * Closing the session explicitly with a specific behaviour overrides this setting for that call.
      * </pre>
      *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
+     * @return Whether the commitBehavior field is set.
+     */
+    @java.lang.Override public boolean hasCommitBehavior() {
+      return ((bitField0_ & 0x00000002) != 0);
+    }
+    /**
+     * <pre>
+     * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+     * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+     * Closing the session explicitly with a specific behaviour overrides this setting for that call.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
      * @return The enum numeric value on the wire for commitBehavior.
      */
     @java.lang.Override public int getCommitBehaviorValue() {
@@ -647,13 +679,12 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Default commit behaviour applied when the session is closed implicitly via `close()` - determines how far a
-     * transaction must be durably persisted before the close is considered complete. Can be overridden per call by
-     * closing the session explicitly with a specific behaviour instead. See `GrpcCommitBehavior` for the available
-     * durability/performance trade-offs.
+     * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+     * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+     * Closing the session explicitly with a specific behaviour overrides this setting for that call.
      * </pre>
      *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
      * @param value The enum numeric value on the wire for commitBehavior to set.
      * @return This builder for chaining.
      */
@@ -665,13 +696,12 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Default commit behaviour applied when the session is closed implicitly via `close()` - determines how far a
-     * transaction must be durably persisted before the close is considered complete. Can be overridden per call by
-     * closing the session explicitly with a specific behaviour instead. See `GrpcCommitBehavior` for the available
-     * durability/performance trade-offs.
+     * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+     * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+     * Closing the session explicitly with a specific behaviour overrides this setting for that call.
      * </pre>
      *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
      * @return The commitBehavior.
      */
     @java.lang.Override
@@ -681,13 +711,12 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Default commit behaviour applied when the session is closed implicitly via `close()` - determines how far a
-     * transaction must be durably persisted before the close is considered complete. Can be overridden per call by
-     * closing the session explicitly with a specific behaviour instead. See `GrpcCommitBehavior` for the available
-     * durability/performance trade-offs.
+     * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+     * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+     * Closing the session explicitly with a specific behaviour overrides this setting for that call.
      * </pre>
      *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
      * @param value The commitBehavior to set.
      * @return This builder for chaining.
      */
@@ -702,13 +731,12 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Default commit behaviour applied when the session is closed implicitly via `close()` - determines how far a
-     * transaction must be durably persisted before the close is considered complete. Can be overridden per call by
-     * closing the session explicitly with a specific behaviour instead. See `GrpcCommitBehavior` for the available
-     * durability/performance trade-offs.
+     * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+     * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+     * Closing the session explicitly with a specific behaviour overrides this setting for that call.
      * </pre>
      *
-     * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
      * @return This builder for chaining.
      */
     public Builder clearCommitBehavior() {

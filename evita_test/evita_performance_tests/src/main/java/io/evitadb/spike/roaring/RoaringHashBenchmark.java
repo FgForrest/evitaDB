@@ -23,6 +23,7 @@
 
 package io.evitadb.spike.roaring;
 
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -74,7 +75,7 @@ public class RoaringHashBenchmark {
 	private static final int MAGIC = 0x524F4143;
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/**

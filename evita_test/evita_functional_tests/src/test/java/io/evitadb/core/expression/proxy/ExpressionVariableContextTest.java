@@ -28,6 +28,7 @@ import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
@@ -131,7 +132,7 @@ class ExpressionVariableContextTest {
 	@DisplayName("Should return empty Optional for null variable value")
 	void shouldReturnEmptyOptionalForNullVariableValue() {
 		// HashMap allows null values — create a map with a null-valued entry
-		final java.util.HashMap<String, Object> variables = new java.util.HashMap<>(4);
+		final HashMap<String, Object> variables = new HashMap<>(4);
 		variables.put("entity", null);
 		final ExpressionVariableContext ctx = new ExpressionVariableContext(variables);
 

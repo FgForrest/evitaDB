@@ -93,13 +93,13 @@ import static java.util.Optional.ofNullable;
  * - Serialize updates to the engine state using a reentrant lock, while still allowing
  *   multiple non-conflicting engine mutations to proceed in parallel. The parallelism is
  *   guarded by conflict keys reported by the individual mutations. When a conflict is detected,
- *   a {@link io.evitadb.api.exception.ConflictingEngineMutationException} is thrown.
+ *   a {@link ConflictingEngineMutationException} is thrown.
  * - Provide progress tracking for long-running top-level catalog mutations via {@link Progress}.
  * - Persist committed mutations to the engine Write-Ahead Log (WAL) in the order they finish,
  *   not the order they started, improving resiliency and restart semantics.
  * - Keep the authoritative engine state in sync with the persistence layer and notify
  *   the {@link SystemChangeObserver} about newly committed versions.
- * - Expose a system {@link java.util.concurrent.Executor} for asynchronous engine-level tasks
+ * - Expose a system {@link Executor} for asynchronous engine-level tasks
  *   that should not time out.
  *
  * Concurrency and WAL notes:
@@ -110,7 +110,7 @@ import static java.util.Optional.ofNullable;
  * - WAL is truncated on startup if the previous run left unfinished records.
  *
  * Usage outline:
- * - Call {@link #applyMutation(EngineMutation, java.util.function.IntConsumer)} to run a mutation
+ * - Call {@link #applyMutation(EngineMutation, IntConsumer)} to run a mutation
  *   and obtain a {@link Progress} handle to observe completion.
  * - Use {@link #getCommittedMutationStream(long)} or
  *   {@link #getReversedCommittedMutationStream(Long)} to iterate through committed WAL entries.
@@ -376,7 +376,9 @@ public class EngineTransactionManager implements Closeable {
 	 * @param engineMutation the mutation to be applied to the engine; must not be null
 	 * @param progressObserver an optional observer to track mutation progress; may be null
 	 * @return a {@link Progress} object representing the mutation's execution status and result
-	 * @throws TransactionTimedOutException if the engine state lock cannot be acquired in the allotted time
+	 * @throws TransactionTimedOutException if the engine state lock cannot be acquired in the allotted time, or if
+	 *                                      the thread is interrupted while waiting for it - the `InterruptedException`
+	 *                                      is then the cause and the thread's interrupt flag stays set
 	 * @throws InvalidMutationException if the specified mutation is not applicable
 	 */
 	@Nonnull
@@ -408,7 +410,9 @@ public class EngineTransactionManager implements Closeable {
 	 *                      one of the mutation's own conflict keys, or the expectation could be invalidated again
 	 *                      while the operator runs
 	 * @return a {@link Progress} object representing the mutation's execution status and result
-	 * @throws TransactionTimedOutException if the engine state lock cannot be acquired in the allotted time
+	 * @throws TransactionTimedOutException if the engine state lock cannot be acquired in the allotted time, or if
+	 *                                      the thread is interrupted while waiting for it - the `InterruptedException`
+	 *                                      is then the cause and the thread's interrupt flag stays set
 	 * @throws InvalidMutationException if the specified mutation is not applicable
 	 * @throws io.evitadb.api.exception.UnexpectedCatalogIncarnationException if a named catalog was substituted
 	 */
@@ -494,7 +498,10 @@ public class EngineTransactionManager implements Closeable {
 			throw e;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
-			throw new TransactionTimedOutException("Interrupted while waiting for an engine state lock!");
+			final TransactionTimedOutException failure =
+				new TransactionTimedOutException("Interrupted while waiting for an engine state lock!");
+			failure.initCause(e);
+			throw failure;
 		} finally {
 			if (this.engineStateLock.isHeldByCurrentThread()) {
 				this.engineStateLock.unlock();
@@ -526,6 +533,18 @@ public class EngineTransactionManager implements Closeable {
 	}
 
 	/**
+	 * Returns the current status of the engine mutation tracked under `progressId`. See
+	 * {@link EngineMutationProgressRegistry#getStatus(UUID)}.
+	 *
+	 * @param progressId id of the operation, as returned by {@link Progress#progressId()}
+	 * @return the status, empty for an unknown or expired id
+	 */
+	@Nonnull
+	public Optional<EngineMutationProgressStatus> getEngineMutationProgressStatus(@Nonnull UUID progressId) {
+		return this.progressRegistry.getStatus(progressId);
+	}
+
+	/**
 	 * Returns internal system executor that is used for executing asynchronous engine level tasks.
 	 * @return the executor that is used for executing asynchronous engine level tasks
 	 */
@@ -549,7 +568,7 @@ public class EngineTransactionManager implements Closeable {
 	 * the engine to the given version. The stream goes through all the mutations in this transaction and continues
 	 * forward with next transaction after that until the end of the WAL.
 	 *
-	 * BEWARE! Stream implements {@link java.io.Closeable} and needs to be closed to release resources.
+	 * BEWARE! Stream implements {@link Closeable} and needs to be closed to release resources.
 	 *
 	 * @param version version of the engine to start the stream with
 	 * @return a stream containing committed mutations
@@ -565,7 +584,7 @@ public class EngineTransactionManager implements Closeable {
 	 * `requestedVersion` surfaces as an exception instead of an exhausted stream, and no transaction past it is
 	 * delivered.
 	 *
-	 * BEWARE! Stream implements {@link java.io.Closeable} and needs to be closed to release resources.
+	 * BEWARE! Stream implements {@link Closeable} and needs to be closed to release resources.
 	 *
 	 * @param startVersion     version of the engine to start the stream with
 	 * @param requestedVersion the version the stream must reach, and does not pass
@@ -602,7 +621,7 @@ public class EngineTransactionManager implements Closeable {
 	 * the engine to the given version. The stream goes through all the mutations in this transaction from last to
 	 * first one and continues backward with previous transaction after that until the beginning of the WAL.
 	 *
-	 * BEWARE! Stream implements {@link java.io.Closeable} and needs to be closed to release resources.
+	 * BEWARE! Stream implements {@link Closeable} and needs to be closed to release resources.
 	 *
 	 * @param version version of the engine to start the stream with, if null is provided the stream will start
 	 *                with the last committed transaction

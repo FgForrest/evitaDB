@@ -40,6 +40,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static io.evitadb.test.TestTags.CDC;
 import static io.evitadb.test.TestTags.DRIVER;
@@ -253,10 +254,10 @@ class CdcCallbackDispatcherTest {
 	 * or shut-down evitaDB client pool.
 	 */
 	private static final class RejectingExecutorService extends AbstractExecutorService {
-		private final java.util.function.Supplier<RuntimeException> rejection;
+		private final Supplier<RuntimeException> rejection;
 		private volatile boolean shutdown;
 
-		RejectingExecutorService(@Nonnull java.util.function.Supplier<RuntimeException> rejection) {
+		RejectingExecutorService(@Nonnull Supplier<RuntimeException> rejection) {
 			this.rejection = rejection;
 		}
 

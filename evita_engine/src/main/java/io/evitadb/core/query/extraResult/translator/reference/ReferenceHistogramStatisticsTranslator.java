@@ -43,6 +43,7 @@ import io.evitadb.core.query.extraResult.translator.reference.producer.Reference
 import io.evitadb.core.query.extraResult.translator.reference.producer.ReferenceSummaryProducer.HistogramRequest;
 import io.evitadb.core.query.extraResult.translator.reference.producer.ReferenceSummaryProducer.RequestedBucketRange;
 import io.evitadb.core.query.filter.translator.histogram.ResolvedHistogramHaving;
+import io.evitadb.core.query.filter.translator.histogram.ResolvedHistogramHaving.CheckedGroupSelector;
 import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.expression.Expression;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -188,7 +189,8 @@ public class ReferenceHistogramStatisticsTranslator implements RequireConstraint
 			}
 
 			final Map<Integer, RequestedBucketRange> requestedRangesByGroupPk = extractRequestedBucketRanges(
-				resolvedHistogramHavings, referenceName, histogramName
+				resolvedHistogramHavings, referenceName, histogramName,
+				extraResultPlanner.getQueryContext().isConstraintCheckOnly()
 			);
 
 			producer.addHistogramRequest(
@@ -232,38 +234,51 @@ public class ReferenceHistogramStatisticsTranslator implements RequireConstraint
 	 * tuples address the exact same slot; the contract is one range per slot, so the second entry throws
 	 * {@link EvitaInvalidUsageException}. Entries sharing the slot's reference/histogram pair but carrying
 	 * different group PKs address different group slots and are legal — each contributes one entry to the
-	 * returned map.
+	 * returned map. A schema-only check can detect identical selectors within the same scopes without resolving them.
 	 *
 	 * @param resolvedHistogramHavings the planning-context registry populated by
 	 *                                 {@code HistogramHavingTranslator}
 	 * @param referenceName            the reference hosting the histogram slot
 	 * @param histogramName            the histogram slot name
+	 * @param checkOnly whether to validate duplicate group selectors that were only checked
 	 * @return per-group map of resolved ranges; empty when no registered `histogramHaving` targets the slot
 	 */
 	@Nonnull
-	private static Map<Integer, RequestedBucketRange> extractRequestedBucketRanges(
+	static Map<Integer, RequestedBucketRange> extractRequestedBucketRanges(
 		@Nonnull List<ResolvedHistogramHaving> resolvedHistogramHavings,
 		@Nonnull String referenceName,
-		@Nonnull String histogramName
+		@Nonnull String histogramName,
+		boolean checkOnly
 	) {
 		if (resolvedHistogramHavings.isEmpty()) {
 			return Map.of();
 		}
 		// lazy allocation — most histograms have no matching carrier in the registry
 		Map<Integer, RequestedBucketRange> rangesByGroupPk = null;
+		Set<CheckedGroupSelector> checkedSelectors = null;
 		for (final ResolvedHistogramHaving entry : resolvedHistogramHavings) {
 			if (!referenceName.equals(entry.referenceName())
 				|| !histogramName.equals(entry.histogramName())) {
 				continue;
 			}
-			if (rangesByGroupPk == null) {
-				rangesByGroupPk = CollectionUtils.createLinkedHashMap(resolvedHistogramHavings.size());
+			final CheckedGroupSelector checkedSelector = entry.checkedGroupSelector();
+			final boolean duplicate;
+			if (checkedSelector != null) {
+				if (!checkOnly) {
+					continue;
+				}
+				if (checkedSelectors == null) {
+					checkedSelectors = CollectionUtils.createHashSet(resolvedHistogramHavings.size());
+				}
+				duplicate = !checkedSelectors.add(checkedSelector);
+			} else {
+				if (rangesByGroupPk == null) {
+					rangesByGroupPk = CollectionUtils.createLinkedHashMap(resolvedHistogramHavings.size());
+				}
+				duplicate = rangesByGroupPk.put(entry.groupPk(), new RequestedBucketRange(entry.from(), entry.to()))
+					!= null;
 			}
-			final RequestedBucketRange previous = rangesByGroupPk.put(
-				entry.groupPk(),
-				new RequestedBucketRange(entry.from(), entry.to())
-			);
-			if (previous != null) {
+			if (duplicate) {
 				throw new EvitaInvalidUsageException(
 					"Histogram `" + histogramName + "` on reference `" + referenceName +
 						"` has multiple `histogramHaving` siblings addressing the same group slot" +

@@ -135,8 +135,11 @@ public class OpenApiProperty {
 			}
 		} else if (type instanceof OpenApiTypeReference referenceType) {
 			schema.$ref(referenceType.toSchema().get$ref());
-			// When using ref description and deprecated flag cannot be used because of OpenAPI limitations.
-			// There is way to do that using oneOf but that generates ugly clients.
+			// OpenAPI 3.1 allows schema annotations alongside a $ref.
+			schema.description(this.description);
+			if (this.deprecationNotice != null) {
+				schema.deprecated(true);
+			}
 		} else if (type instanceof OpenApiArray arrayType) {
 			final Schema<?> arrayTypeSchema = arrayType.toSchema();
 
@@ -154,6 +157,12 @@ public class OpenApiProperty {
 			schema.maxItems(arrayTypeSchema.getMaxItems());
 		} else if (type instanceof OpenApiNonNull nonNullType) {
 			return toSchema(nonNullType.getWrappedType());
+		} else if (type instanceof OpenApiAnyOf anyOfType) {
+			schema.description(this.description);
+			if (this.deprecationNotice != null) {
+				schema.deprecated(true); // openapi doesn't support false here
+			}
+			schema.anyOf(anyOfType.toSchema().getAnyOf());
 		} else {
 			throw new OpenApiBuildingError("Unknown type `" + this.type.getClass().getName() + "`.");
 		}

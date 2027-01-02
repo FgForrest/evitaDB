@@ -177,7 +177,7 @@ public class QueryEntitiesDataFetcher implements DataFetcher<DataFetcherResult<E
 			this.orderConstraintResolver,
 			this.requireConstraintResolver
 		);
-		this.queryTelemetryResolver = QueryTelemetryResolver.getInstance();
+		this.queryTelemetryResolver = new QueryTelemetryResolver(entitySchema, this.requireConstraintResolver);
 	}
 
     @Nonnull
@@ -349,7 +349,7 @@ public class QueryEntitiesDataFetcher implements DataFetcher<DataFetcherResult<E
 		requireConstraints.addAll(this.hierarchyOfResolver.resolve(extraResultsSelectionSet, desiredLocale));
 		requireConstraints.add(this.queryTelemetryResolver.resolve(extraResultsSelectionSet).orElse(null));
 
-		return require(
+		return new Require(
 			requireConstraints.toArray(RequireConstraint[]::new)
 		);
 	}

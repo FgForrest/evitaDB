@@ -32,8 +32,11 @@ import io.evitadb.store.wal.schema.MutationSerializationFunctions;
 
 /**
  * Backward-compatible serializer for {@link SetReferenceSchemaFacetedMutation}
- * before `facetedPartiallyInScopes` field was added (pre-2026.1).
+ * written by 2026.1, before the `facetedPartiallyInScopes` field was added.
  *
+ * @deprecated evitaDB 2025.7 to 2026.1 wrote this format, and the engine WAL keeps such records from 2025.7 on.
+ *             Remove this reader when 2026.1 support ends and the engine WAL no longer has to read records
+ *             written before 2026.2.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 @Deprecated(since = "2026.1", forRemoval = true)

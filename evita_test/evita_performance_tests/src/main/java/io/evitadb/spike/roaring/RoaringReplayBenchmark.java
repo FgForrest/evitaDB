@@ -24,6 +24,7 @@
 package io.evitadb.spike.roaring;
 
 import io.evitadb.roaringbitmap.Util;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -120,7 +121,7 @@ public class RoaringReplayBenchmark {
 	private static final int TYPE_BITMAP = 1;
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/* ====================================================== group 1: iand(Array, Array), 3.4 % ============ */

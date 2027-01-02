@@ -25,6 +25,8 @@ package io.evitadb.api.requestResponse.schema;
 
 import lombok.Getter;
 
+import javax.annotation.Nonnull;
+
 /**
  * In EvitaDB we define only one-way relationship from the perspective of the entity. We stick to the ERD modelling
  * <a href="https://www.gleek.io/blog/crows-foot-notation.html">standards</a> here.
@@ -94,6 +96,17 @@ public enum Cardinality {
 	 */
 	public boolean allowsDuplicates() {
 		return this.duplicates;
+	}
+
+	/**
+	 * Tests whether this cardinality strictly relaxes the limits of another cardinality.
+	 *
+	 * @param other the cardinality to compare against
+	 * @return whether this cardinality allows all of the other's rows and relaxes at least one limit
+	 */
+	public boolean isWiderThan(@Nonnull Cardinality other) {
+		return this != other && this.min <= other.min && this.max >= other.max &&
+			(this.duplicates || !other.duplicates);
 	}
 
 }

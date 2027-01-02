@@ -27,6 +27,7 @@ import com.linecorp.armeria.common.*;
 import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import org.openjdk.jmh.annotations.*;
+import org.openjdk.jmh.infra.Blackhole;
 
 import javax.annotation.Nonnull;
 
@@ -119,7 +120,7 @@ public class ThreeLevelRoutingBenchmark {
 	/** Returns the acceptance pipeline's response so JMH consumes every dispatch result. */
 	@Benchmark
 	@Nonnull
-	public HttpResponse serve(@Nonnull org.openjdk.jmh.infra.Blackhole sink) throws Exception {
+	public HttpResponse serve(@Nonnull Blackhole sink) throws Exception {
 		this.context.setAttr(BLACKHOLE, sink);
 		return this.router.serve(this.context, this.request);
 	}

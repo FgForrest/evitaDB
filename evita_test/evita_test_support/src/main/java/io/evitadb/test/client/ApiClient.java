@@ -40,6 +40,7 @@ import javax.net.ssl.X509TrustManager;
 import java.io.IOException;
 import java.security.KeyManagementException;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -96,7 +97,7 @@ abstract class ApiClient {
 				throw new GenericEvitaInternalError("Cannot get SSL context.", e);
 			}
 			try {
-				sc.init(null, trustAllCerts, new java.security.SecureRandom());
+				sc.init(null, trustAllCerts, new SecureRandom());
 			} catch (KeyManagementException e) {
 				throw new GenericEvitaInternalError("Cannot init SSL context with custom trust manager.", e);
 			}

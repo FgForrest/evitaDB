@@ -23,7 +23,6 @@
 
 package io.evitadb.externalApi.grpc.requestResponse.schema.mutation.reference;
 
-import com.google.protobuf.BoolValue;
 import com.google.protobuf.StringValue;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
@@ -71,13 +70,7 @@ public class CreateReflectedReferenceSchemaMutationConverter implements SchemaMu
 					)
 				}
 			);
-		final Scope[] facetedInScopes = mutation.getFacetedInScopesList().isEmpty() ?
-			(mutation.hasFaceted() && mutation.getFaceted().getValue() ? Scope.DEFAULT_SCOPES : Scope.NO_SCOPE)
-			:
-			mutation.getFacetedInScopesList()
-				.stream()
-				.map(EvitaEnumConverter::toScope)
-				.toArray(Scope[]::new);
+		final Scope[] facetedInScopes = EvitaEnumConverter.toScopes(mutation.getFacetedInScopesList());
 
 		// Handle indexed components — only when not inherited
 		final ScopedReferenceIndexedComponents[] indexedComponentsInScopes;
@@ -168,7 +161,6 @@ public class CreateReflectedReferenceSchemaMutationConverter implements SchemaMu
 			builder.setIndexedInherited(true);
 		}
 		if (mutation.getFacetedInScopes() != null) {
-			builder.setFaceted(BoolValue.of(mutation.isFaceted()));
 			builder.addAllFacetedInScopes(
 				Arrays.stream(mutation.getFacetedInScopes())
 					.map(EvitaEnumConverter::toGrpcScope)

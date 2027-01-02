@@ -1,10 +1,10 @@
 ---
 title: A single-owner partition of a filtering-only reference is a row of a per-reference registry, and an index object exists only while a partition has two or more owners
 date: 2026-10-20
-updated: 2026-11-21 17:51
+updated: 2026-12-04 18:51
 status: accepted
 kind: optimization
-issues: [1615]
+issues: [1615, 2177]
 prs: [1738]
 areas:
   - evita_engine/src/main/java/io/evitadb/index
@@ -37,7 +37,8 @@ relates: [2026-11-03-release-catalog-upgrade-from-surviving-index-parts,
   2026-08-26-warm-up-per-entity-mutation-atomicity, 2026-08-10-catalog-and-collection-statistics,
   2026-10-20-structure-guards-yield-to-javadoc-and-runtime-failures, 2026-11-19-one-histogram-store-per-group,
   2026-11-21-referenced-entity-predecessor-owner-local-order,
-  2026-11-24-self-reference-work-runs-on-the-entity-executor]
+  2026-11-24-self-reference-work-runs-on-the-entity-executor,
+  2026-12-10-reflected-references-bound-by-one-binder, 2026-11-14-formula-cache-redesign]
 ---
 
 # A single-owner partition of a filtering-only reference is a registry row, not an index object
@@ -311,7 +312,7 @@ The protocol-7 decision and development-format behavior below describe the origi
   an owner unique part or an owner sort part, which an earlier step rewrites and the conversion then removes with the
   rest of the object. The later write wins, so this is harmless; the class javadoc says so.
 - The conversion classifies partitions against the schema the loaded catalog will have
-  (`EntityCollection#bindReflectedReferences`), because a reflected reference may inherit its indexing.
+  (`ReflectedReferenceBinder#bind` in stored mode), because a reflected reference may inherit its indexing.
 - A protocol-6 catalog holds no registry row (2026.2 kept no registry), so a row met during conversion is a premise
   failure, not something to rebuild: it would mean the catalog was stamped with a protocol it was not written under.
 
@@ -677,8 +678,9 @@ the Registry of Single-Owner Partitions") and `data-structures.md` ("Registry of
     `#createExecutorOfOtherOwner`.
   - `PartitionReservations` and `PartitionWriteKind`.
 - **Index lifecycle:** `index/IndexMaintainer#installIndex` and `#allocatePartitionPrimaryKey`;
-  `core/collection/EntityCollection#assertPartitionObjectMayBeCreated`, `#registerPartition` (membership at load) and
-  `#bindReflectedReferences` (the effective schema the conversion classifies against).
+  `core/collection/EntityCollection#assertPartitionObjectMayBeCreated` and `#registerPartition` (membership at load).
+- **Schema binding:** `core/catalog/ReflectedReferenceBinder#bind` in stored mode (the effective schema the
+  conversion classifies against).
 - **Buffer:** `core/buffer/DataStoreChanges#removeIndex` and `#popTrappedUpdates`.
 - **Cross-entity read:** `index/mutation/storagePart/InFlightEntityAccessorLookup` and `ForeignEntityStorageParts`.
 - **Store:** `evita_store_server/…/store/catalog/Migration_2026_3` (`#upgradeFromStorageProtocolVersion_6_to_7`,
@@ -877,6 +879,19 @@ production probes counted work. All of it is gone. What replaced it:
 | the owner sort rewrite skips `Locale` elements | paged: "Bulk-loaded keys must be strictly ascending and distinct"; inline: "expected: <[2, 1, 4, 3, 6, 5]> but was: <[1, 2, 3, 4, 5, 6]>" |
 | pages checked by today's order instead of the release's | valid pages refused: "… are not in ascending order" |
 | the conversion of one reference (`variants`) skipped | `EvitaBackwardCompatibilityTest` red on 2026.2: 3,164 single-owner partitions, 0 rows |
+
+### Prefetch premise verification for #2177
+
+- `NarrowedPartitionPrefetchFunctionalTest` returns item 2 on both forced routes when either reference or hierarchy
+  filtering selects only category 2's index object. On `dev`, both prefetch cases fail in `PrefetchFormulaVisitor`
+  because category 1 holds a row.
+- A root traversal that excludes category 1 also returns item 2 on both forced routes. Telemetry confirms the reduced
+  target on both routes and prefetch on the requested route. The target description counts category 2 and its root,
+  even though the root has no owner partition.
+- Skipping the missing object during `referenceHaving` resolution, dropping the virtual part of a hierarchy split,
+  or omitting category 1's partition key during enumeration each raises `GenericEvitaInternalError` in
+  `PrefetchFormulaVisitor` before the owner intersection. Dropping the virtual part also triggers the premise
+  when the hierarchy selects a LIVE node referenced by an ARCHIVED row.
 
 ### Reviews and gates
 
@@ -1135,14 +1150,18 @@ Found later in the cleanup and accepted by the maintainer on 2026-10-12:
   entries only up to the highest primary key it knows. Every reader reaches a tuple through its owner row, so an orphan
   costs bytes, not answers.
 
+### Resolved follow-ups
+
+- **F1 fixed in #2177.** Before intersecting prefetch keys with reduced-index owners, `PrefetchFormulaVisitor`
+  checks the registries for matched `referenceHaving` candidates. For hierarchy filters, it detects an owner row
+  in any target scope whose referenced entity matches a node requested in any of those scopes. Targets without
+  discovery data retain the whole-registry check per reference and scope. The premise catches a matched row missing
+  from a non-empty narrowed set. If every matched partition is dropped, planning exits before building a prefetch
+  order. For `referenceHaving`, the existing missing-partition guard and object-resolution assertion still apply.
+  See [prefetch premise verification](#prefetch-premise-verification-for-2177).
+
 ### Open follow-ups, not filed
 
-- **F1 — the prefetch premise is stricter than it needs to be after a raise.**
-  `PrefetchFormulaVisitor#hasNoVirtualPartition` asserts that the **whole** registry of the reference in the scope is
-  empty. After a raise to `FOR_FILTERING_AND_PARTITIONING` with surviving rows, a prefetch narrowed to the reference's
-  reduced indexes fails with an internal error even when the narrowed set holds no row and the query could have been
-  answered. It is loud, so it keeps the "never silently wrong" rule, but it fails answerable queries. Checking only the
-  narrowed set's own partitions would fix it.
 - **F2 — `IndexSelectionVisitor#resolveAllPartitionsOfNodes` is installed only when it cannot answer.** It is the
   hierarchy option's index supplier only when the node partitions include a row, which has no index object. For a
   duplicate-allowing reference it throws; for any other it silently yields nothing for the row. Nothing calls it today;

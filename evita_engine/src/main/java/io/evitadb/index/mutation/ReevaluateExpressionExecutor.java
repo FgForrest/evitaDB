@@ -788,7 +788,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * @param indexPrimaryKeys primary keys of the reduced indexes to probe
 	 * @param affected         roaring bitmap of affected owner PKs, intersected against each index
 	 * @param result           accumulator, keyed by owner PK
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the sibling reference is not indexed for
+	 * @throws GenericEvitaInternalError when the sibling reference is not indexed for
 	 *                                                         partitioning in the scope
 	 */
 	private static void collectOwnersOfProbedIndexes(
@@ -890,7 +890,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * @param siblingSchema the reference whose partitions are walked
 	 * @param affected      roaring bitmap of affected owner PKs, intersected against each partition
 	 * @param result        accumulator, keyed by owner PK
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the sibling reference is not indexed for
+	 * @throws GenericEvitaInternalError when the sibling reference is not indexed for
 	 *                                                         partitioning in the scope
 	 */
 	private static void collectOwnersOfReducedIndexes(
@@ -977,7 +977,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 *
 	 * @param siblingSchema the sibling reference
 	 * @param scope         the scope whose indexes are walked
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the sibling reference is not indexed for
+	 * @throws GenericEvitaInternalError when the sibling reference is not indexed for
 	 *                                                         partitioning in the scope
 	 */
 	private static void assertPartitioningSibling(
@@ -1126,7 +1126,7 @@ class ReevaluateExpressionExecutor implements IndexMutationExecutor<ReevaluateEx
 	 * @param refKey       the `(referenceName, referencedEntityPK)` key
 	 * @param entry        the `(referencedEntityPK, groupPK, ownerPK)` triple
 	 * @param nowFaceted   `true` when the owner should be faceted in `entry.groupPK()`, `false` otherwise
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the reference is not indexed for partitioning in
+	 * @throws GenericEvitaInternalError when the reference is not indexed for partitioning in
 	 *                                                         the type index's scope
 	 * @throws ReferencePartitionReindexRequiredException     when the facet would enter a row of the former indexing
 	 */

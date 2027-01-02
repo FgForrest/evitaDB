@@ -769,7 +769,7 @@ public class CatalogGraphQLGetUnknownEntityQueryFunctionalTest extends CatalogGr
 	                        type
 	                        targetEntity {
 	                            ... on Product {
-	                                priceForSale(currency: CZK, priceList: "basic") {
+	                                priceForSale(currency: CZK, priceLists: ["basic"]) {
 	                                    __typename
 			                            currency
 			                            priceList
@@ -804,7 +804,7 @@ public class CatalogGraphQLGetUnknownEntityQueryFunctionalTest extends CatalogGr
 	                    getEntity(code: "%s") {
 	                        targetEntity {
 	                            ... on Product {
-	                                priceForSale(currency: CZK, priceList: "basic", locale: cs_CZ) {
+	                                priceForSale(currency: CZK, priceLists: ["basic"], locale: cs_CZ) {
 			                            priceWithTax(formatted: true, withCurrency: true)
 			                        }
 		                        }
@@ -833,102 +833,11 @@ public class CatalogGraphQLGetUnknownEntityQueryFunctionalTest extends CatalogGr
 	                    getEntity(code: "%s") {
 	                        targetEntity {
 	                            ... on Product {
-	                                priceForSale(currency: CZK, priceList: "basic") {
+	                                priceForSale(currency: CZK, priceLists: ["basic"]) {
 			                            priceWithTax(formatted: true, withCurrency: true)
 			                        }
 		                        }
 	                        }
-	                    }
-	                }
-					""",
-				entity.getAttribute(ATTRIBUTE_CODE, String.class)
-			)
-			.executeAndThen()
-			.statusCode(200)
-			.body(ERRORS_PATH, hasSize(greaterThan(0)));
-	}
-
-	@Test
-	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should return price for single entity")
-	void shouldReturnTargetEntityWithPriceForSingleEntity(GraphQLTester tester, List<SealedEntity> originalProductEntities) {
-		final SealedEntity entity = findEntityWithPrice(originalProductEntities);
-
-		tester.test(TEST_CATALOG)
-			.document(
-				"""
-	                query {
-	                    getEntity(code: "%s") {
-	                        primaryKey
-	                        type
-	                        targetEntity {
-	                            ... on Product {
-	                                price(priceList: "basic", currency: CZK) {
-	                                    __typename
-		                                currency
-		                                priceList
-		                                priceWithTax
-		                            }
-	                            }
-                            }
-	                    }
-	                }
-					""",
-				entity.getAttribute(ATTRIBUTE_CODE, String.class)
-			)
-			.executeAndThen()
-			.statusCode(200)
-			.body(ERRORS_PATH, nullValue())
-			.body(GET_ENTITY_PATH, equalTo(createTargetEntityDto(createEntityDtoWithPrice(entity), true)));
-	}
-
-	@Test
-	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should return formatted price with custom locale")
-	void shouldReturnTargetEntityWithFormattedPriceWithCustomLocale(GraphQLTester tester, List<SealedEntity> originalProductEntities) {
-		final SealedEntity entity = findEntityWithPrice(originalProductEntities);
-
-		tester.test(TEST_CATALOG)
-			.document(
-				"""
-	                query {
-	                    getEntity(code: "%s") {
-	                        targetEntity {
-	                            ... on Product {
-	                                price(priceList: "basic", currency: CZK, locale: cs_CZ) {
-		                                priceWithTax(formatted: true, withCurrency: true)
-		                            }
-	                            }
-                            }
-	                    }
-	                }
-					""",
-				entity.getAttribute(ATTRIBUTE_CODE, String.class)
-			)
-			.executeAndThen()
-			.statusCode(200)
-			.body(ERRORS_PATH, nullValue())
-			.body(GET_ENTITY_PATH, equalTo(createTargetEntityDto(createEntityDtoWithFormattedPrice(entity))));
-	}
-
-	@Test
-	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should return error when formatting price without locale")
-	void shouldReturnTargetEntityWithErrorWhenFormattingPriceWithoutLocale(GraphQLTester tester, List<SealedEntity> originalProductEntities) {
-		final SealedEntity entity = findEntityWithPrice(originalProductEntities);
-
-		tester.test(TEST_CATALOG)
-			.document(
-				"""
-	                query {
-	                    getEntity(code: "%s") {
-	                        targetEntity {
-	                            ... on Product {
-	                                price(priceList: "basic", currency: CZK) {
-		                                priceWithTax(formatted: true, withCurrency: true)
-		                            }
-	                            }
-                            }
 	                    }
 	                }
 					""",

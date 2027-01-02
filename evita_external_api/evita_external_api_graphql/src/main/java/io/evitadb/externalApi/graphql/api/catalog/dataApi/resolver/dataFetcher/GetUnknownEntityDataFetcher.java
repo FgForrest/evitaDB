@@ -32,7 +32,9 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.HeadConstraint;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.query.filter.And;
 import io.evitadb.api.query.filter.FilterBy;
+import io.evitadb.api.query.filter.Or;
 import io.evitadb.api.query.head.Head;
 import io.evitadb.api.query.head.Label;
 import io.evitadb.api.query.require.EntityContentRequire;
@@ -218,7 +220,7 @@ public class GetUnknownEntityDataFetcher implements DataFetcher<DataFetcherResul
         filterConstraints.add(scope(arguments.scopes()));
         filterConstraints.add(buildAttributeFilterContainer(arguments));
 
-        return filterBy(filterConstraints.toArray(FilterConstraint[]::new));
+		return new FilterBy(filterConstraints.toArray(FilterConstraint[]::new));
     }
 
     @Nonnull
@@ -231,9 +233,9 @@ public class GetUnknownEntityDataFetcher implements DataFetcher<DataFetcherResul
 
         final FilterConstraint composition;
         if (arguments.join() == QueryHeaderArgumentsJoinType.AND) {
-            composition = and(attributeConstraints.toArray(FilterConstraint[]::new));
+			composition = new And(attributeConstraints.toArray(FilterConstraint[]::new));
         } else if (arguments.join() == QueryHeaderArgumentsJoinType.OR) {
-            composition = or(attributeConstraints.toArray(FilterConstraint[]::new));
+			composition = new Or(attributeConstraints.toArray(FilterConstraint[]::new));
         } else {
             throw new GraphQLInternalError("Unsupported join type `" + arguments.join() + "`.");
         }
@@ -251,7 +253,7 @@ public class GetUnknownEntityDataFetcher implements DataFetcher<DataFetcherResul
             // we need to have at least a body, so we can enrich it later if needed
             .orElse(entityFetch());
 
-        return require(entityFetch);
+		return new Require(entityFetch);
     }
 
     @Nonnull

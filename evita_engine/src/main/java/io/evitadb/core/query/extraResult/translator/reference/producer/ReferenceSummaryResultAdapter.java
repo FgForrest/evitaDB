@@ -97,7 +97,7 @@ public interface ReferenceSummaryResultAdapter<T extends ReferenceGroupStatistic
 	 * @param count              number of distinct entities possessing any reference in this group
 	 * @param facetStatistics    per-facet statistics indexed by facet primary key
 	 * @param histogramStatistics per-histogram-name histogram DTOs injected by
-	 *                           {@link io.evitadb.core.query.extraResult.translator.reference.producer.ReferenceHistogramAccumulator};
+	 *                           {@link ReferenceHistogramAccumulator};
 	 *                           empty map when no histogram requests were registered for this group
 	 * @return the created group statistics instance (never {@code null})
 	 */

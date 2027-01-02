@@ -67,6 +67,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static io.evitadb.externalApi.api.catalog.dataApi.model.CatalogDataApiRootDescriptor.CURRENCY_ENUM;
 import static io.evitadb.externalApi.api.catalog.dataApi.model.CatalogDataApiRootDescriptor.LOCALE_ENUM;
+import static io.evitadb.externalApi.rest.api.openApi.OpenApiAnyOf.anyOf;
 import static io.evitadb.externalApi.rest.api.openApi.OpenApiArray.arrayOf;
 import static io.evitadb.externalApi.rest.api.openApi.OpenApiNonNull.nonNull;
 import static io.evitadb.externalApi.rest.api.openApi.OpenApiObject.newObject;
@@ -143,6 +144,29 @@ public abstract class OpenApiConstraintSchemaBuilder
 			.deprecationNotice(constraintDescriptor.deprecated())
 			.type(constraintValue)
 			.build();
+	}
+
+	/**
+	 * Builds the value of a constraint as the shared builder does, and additionally lets a container that is a
+	 * complete constraint without children take the boolean form of a constraint without parameters: `true` for the
+	 * container without children, `false` for no constraint at all. That is also the form such a constraint was
+	 * written in before it gained its children - `"queryTelemetry": true` - so the form keeps being accepted.
+	 * GraphQL has no equivalent, because it cannot combine an input object with a scalar.
+	 */
+	@Nonnull
+	@Override
+	protected OpenApiSimpleType buildConstraintValue(@Nonnull ConstraintBuildContext buildContext,
+	                                                 @Nonnull ConstraintDescriptor constraintDescriptor,
+	                                                 @Nullable ValueTypeSupplier valueTypeSupplier) {
+		final OpenApiSimpleType constraintValue = super.buildConstraintValue(
+			buildContext, constraintDescriptor, valueTypeSupplier
+		);
+		if (constraintValue instanceof OpenApiScalar ||
+			!ConstraintProcessingUtils.isContainerWithOptionalChildren(constraintDescriptor.creator())) {
+			// a container whose children are not usable here is already published as the boolean form
+			return constraintValue;
+		}
+		return anyOf(constraintValue, buildNoneConstraintValue());
 	}
 
 	@Nonnull

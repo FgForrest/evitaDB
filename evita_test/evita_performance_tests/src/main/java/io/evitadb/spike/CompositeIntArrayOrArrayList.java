@@ -26,6 +26,7 @@ package io.evitadb.spike;
 import com.carrotsearch.hppc.IntArrayList;
 import io.evitadb.dataType.array.CompositeIntArray;
 import lombok.Data;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.*;
 import org.openjdk.jmh.infra.Blackhole;
 
@@ -64,7 +65,7 @@ import java.util.concurrent.TimeUnit;
 public class CompositeIntArrayOrArrayList {
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/**

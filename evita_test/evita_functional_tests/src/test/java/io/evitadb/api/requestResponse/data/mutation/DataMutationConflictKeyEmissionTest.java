@@ -39,6 +39,7 @@ import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
 import io.evitadb.api.requestResponse.mutation.conflict.AssociatedDataConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.AttributeConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.AttributeDeltaConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.CatalogConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
@@ -62,6 +63,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
@@ -198,6 +201,57 @@ class DataMutationConflictKeyEmissionTest {
 	@Nested
 	@DisplayName("Entity upsert coarse fallback")
 	class EntityUpsertCoarseFallback {
+
+		/**
+		 * Exercises the fallback for an empty upsert that may create or must use an existing entity.
+		 *
+		 * @param existence the entity existence expectation of the mutation
+		 */
+		@ParameterizedTest
+		@EnumSource(value = EntityExistence.class, names = {"MAY_EXIST", "MUST_EXIST"})
+		@DisplayName("A primary-key-only upsert uses the shared-surface conflict policy")
+		void shouldUseCoarsePolicyWhenUpsertHasNoLocalMutations(@Nonnull EntityExistence existence) {
+			final EntityUpsertMutation mutation = new EntityUpsertMutation(ENTITY, PK, existence);
+			assertEquals(
+				List.of(new EntityResidualConflictKey(ENTITY, PK)),
+				mutation.collectConflictKeys(coarse(ConflictPolicy.ENTITY)).toList()
+			);
+			assertEquals(
+				List.of(new CollectionConflictKey(ENTITY)),
+				mutation.collectConflictKeys(coarse(ConflictPolicy.COLLECTION)).toList()
+			);
+			assertTrue(mutation.collectConflictKeys(coarse(ConflictPolicy.NONE)).findAny().isEmpty());
+		}
+
+		/** A collection's catalog-wide policy covers upserts, removals and scope changes. */
+		@Test
+		@DisplayName("Entity mutations use the catalog key even when the primary key is unknown")
+		void shouldEmitCatalogKeyWhenCollectionDeclaresCatalogPolicy() {
+			final ConflictGenerationContext context = coarse(ConflictPolicy.CATALOG);
+			final List<ConflictKey> expected = List.of(new CatalogConflictKey("catalog"));
+			assertEquals(expected, context.withCatalogName("catalog", ctx ->
+				new EntityUpsertMutation(ENTITY, null, EntityExistence.MAY_EXIST)
+					.collectConflictKeys(ctx).toList()));
+			assertEquals(expected, context.withCatalogName("catalog", ctx ->
+				new EntityRemoveMutation(ENTITY, PK).collectConflictKeys(ctx).toList()));
+			assertEquals(expected, context.withCatalogName("catalog", ctx -> ctx.withEntityType(ENTITY, null,
+				scoped -> new SetEntityScopeMutation(Scope.ARCHIVED).collectConflictKeys(scoped).toList())));
+		}
+
+		/** A required delta range still contributes its key under a catalog-wide policy. */
+		@Test
+		@DisplayName("An upsert under CATALOG retains its required delta range and catalog key")
+		void shouldEmitCatalogKeyWhenUpsertAlsoRequiresDeltaRange() {
+			final EntityUpsertMutation mutation = new EntityUpsertMutation(
+				ENTITY, PK, EntityExistence.MAY_EXIST,
+				new ApplyDeltaAttributeMutation<>(ATTRIBUTE, 5, IntegerNumberRange.between(0, 100))
+			);
+			final List<ConflictKey> keys = coarse(ConflictPolicy.CATALOG).withCatalogName("catalog",
+				ctx -> mutation.collectConflictKeys(ctx).toList());
+			assertEquals(2, keys.size());
+			assertTrue(keys.stream().anyMatch(AttributeDeltaConflictKey.class::isInstance));
+			assertTrue(keys.contains(new CatalogConflictKey("catalog")));
+		}
 
 		@Test
 		@DisplayName("A non-granular mutation triggers the coarse residual key, not the full entity key, under ENTITY policy")

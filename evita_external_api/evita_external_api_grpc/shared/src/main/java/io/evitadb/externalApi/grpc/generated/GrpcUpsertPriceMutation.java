@@ -385,35 +385,12 @@ private static final long serialVersionUID = 0L;
     return validity_ == null ? io.evitadb.externalApi.grpc.generated.GrpcDateTimeRange.getDefaultInstance() : validity_;
   }
 
-  public static final int SELLABLE_FIELD_NUMBER = 9;
-  private boolean sellable_ = false;
-  /**
-   * <pre>
-   * Controls whether price is subject to filtering / sorting logic, non-sellable prices will be fetched along with
-   * entity but won't be considered when evaluating search query. These prices may be
-   * used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-   * as "usual price") but are not considered as the "selling" price.
-   * Deprecated since 2024.10 - RENAMED TO "indexed"
-   * </pre>
-   *
-   * <code>bool sellable = 9 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcUpsertPriceMutation.sellable is deprecated.
-   *     See GrpcPriceMutations.proto;l=52
-   * @return The sellable.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public boolean getSellable() {
-    return sellable_;
-  }
-
   public static final int INDEXED_FIELD_NUMBER = 10;
   private boolean indexed_ = false;
   /**
    * <pre>
-   * Controls whether price is subject to filtering / sorting logic, non-indexed prices will be fetched along with
-   * entity but won't be considered when evaluating search query. These prices may be
-   * used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-   * as "usual price") but are not considered as the "selling" price.
+   * Whether the price participates in filtering and sorting. A non-indexed price can still be fetched
+   * with the entity for display, for example as a reference price.
    * </pre>
    *
    * <code>bool indexed = 10;</code>
@@ -462,9 +439,6 @@ private static final long serialVersionUID = 0L;
     if (((bitField0_ & 0x00000020) != 0)) {
       output.writeMessage(8, getValidity());
     }
-    if (sellable_ != false) {
-      output.writeBool(9, sellable_);
-    }
     if (indexed_ != false) {
       output.writeBool(10, indexed_);
     }
@@ -507,10 +481,6 @@ private static final long serialVersionUID = 0L;
     if (((bitField0_ & 0x00000020) != 0)) {
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(8, getValidity());
-    }
-    if (sellable_ != false) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeBoolSize(9, sellable_);
     }
     if (indexed_ != false) {
       size += com.google.protobuf.CodedOutputStream
@@ -565,8 +535,6 @@ private static final long serialVersionUID = 0L;
       if (!getValidity()
           .equals(other.getValidity())) return false;
     }
-    if (getSellable()
-        != other.getSellable()) return false;
     if (getIndexed()
         != other.getIndexed()) return false;
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
@@ -608,9 +576,6 @@ private static final long serialVersionUID = 0L;
       hash = (37 * hash) + VALIDITY_FIELD_NUMBER;
       hash = (53 * hash) + getValidity().hashCode();
     }
-    hash = (37 * hash) + SELLABLE_FIELD_NUMBER;
-    hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
-        getSellable());
     hash = (37 * hash) + INDEXED_FIELD_NUMBER;
     hash = (53 * hash) + com.google.protobuf.Internal.hashBoolean(
         getIndexed());
@@ -792,7 +757,6 @@ private static final long serialVersionUID = 0L;
         validityBuilder_.dispose();
         validityBuilder_ = null;
       }
-      sellable_ = false;
       indexed_ = false;
       return this;
     }
@@ -871,9 +835,6 @@ private static final long serialVersionUID = 0L;
         to_bitField0_ |= 0x00000020;
       }
       if (((from_bitField0_ & 0x00000100) != 0)) {
-        result.sellable_ = sellable_;
-      }
-      if (((from_bitField0_ & 0x00000200) != 0)) {
         result.indexed_ = indexed_;
       }
       result.bitField0_ |= to_bitField0_;
@@ -948,9 +909,6 @@ private static final long serialVersionUID = 0L;
       }
       if (other.hasValidity()) {
         mergeValidity(other.getValidity());
-      }
-      if (other.getSellable() != false) {
-        setSellable(other.getSellable());
       }
       if (other.getIndexed() != false) {
         setIndexed(other.getIndexed());
@@ -1033,14 +991,9 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000080;
               break;
             } // case 66
-            case 72: {
-              sellable_ = input.readBool();
-              bitField0_ |= 0x00000100;
-              break;
-            } // case 72
             case 80: {
               indexed_ = input.readBool();
-              bitField0_ |= 0x00000200;
+              bitField0_ |= 0x00000100;
               break;
             } // case 80
             default: {
@@ -2213,75 +2166,11 @@ private static final long serialVersionUID = 0L;
       return validityBuilder_;
     }
 
-    private boolean sellable_ ;
-    /**
-     * <pre>
-     * Controls whether price is subject to filtering / sorting logic, non-sellable prices will be fetched along with
-     * entity but won't be considered when evaluating search query. These prices may be
-     * used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-     * as "usual price") but are not considered as the "selling" price.
-     * Deprecated since 2024.10 - RENAMED TO "indexed"
-     * </pre>
-     *
-     * <code>bool sellable = 9 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcUpsertPriceMutation.sellable is deprecated.
-     *     See GrpcPriceMutations.proto;l=52
-     * @return The sellable.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public boolean getSellable() {
-      return sellable_;
-    }
-    /**
-     * <pre>
-     * Controls whether price is subject to filtering / sorting logic, non-sellable prices will be fetched along with
-     * entity but won't be considered when evaluating search query. These prices may be
-     * used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-     * as "usual price") but are not considered as the "selling" price.
-     * Deprecated since 2024.10 - RENAMED TO "indexed"
-     * </pre>
-     *
-     * <code>bool sellable = 9 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcUpsertPriceMutation.sellable is deprecated.
-     *     See GrpcPriceMutations.proto;l=52
-     * @param value The sellable to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setSellable(boolean value) {
-
-      sellable_ = value;
-      bitField0_ |= 0x00000100;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Controls whether price is subject to filtering / sorting logic, non-sellable prices will be fetched along with
-     * entity but won't be considered when evaluating search query. These prices may be
-     * used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-     * as "usual price") but are not considered as the "selling" price.
-     * Deprecated since 2024.10 - RENAMED TO "indexed"
-     * </pre>
-     *
-     * <code>bool sellable = 9 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcUpsertPriceMutation.sellable is deprecated.
-     *     See GrpcPriceMutations.proto;l=52
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearSellable() {
-      bitField0_ = (bitField0_ & ~0x00000100);
-      sellable_ = false;
-      onChanged();
-      return this;
-    }
-
     private boolean indexed_ ;
     /**
      * <pre>
-     * Controls whether price is subject to filtering / sorting logic, non-indexed prices will be fetched along with
-     * entity but won't be considered when evaluating search query. These prices may be
-     * used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-     * as "usual price") but are not considered as the "selling" price.
+     * Whether the price participates in filtering and sorting. A non-indexed price can still be fetched
+     * with the entity for display, for example as a reference price.
      * </pre>
      *
      * <code>bool indexed = 10;</code>
@@ -2293,10 +2182,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Controls whether price is subject to filtering / sorting logic, non-indexed prices will be fetched along with
-     * entity but won't be considered when evaluating search query. These prices may be
-     * used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-     * as "usual price") but are not considered as the "selling" price.
+     * Whether the price participates in filtering and sorting. A non-indexed price can still be fetched
+     * with the entity for display, for example as a reference price.
      * </pre>
      *
      * <code>bool indexed = 10;</code>
@@ -2306,23 +2193,21 @@ private static final long serialVersionUID = 0L;
     public Builder setIndexed(boolean value) {
 
       indexed_ = value;
-      bitField0_ |= 0x00000200;
+      bitField0_ |= 0x00000100;
       onChanged();
       return this;
     }
     /**
      * <pre>
-     * Controls whether price is subject to filtering / sorting logic, non-indexed prices will be fetched along with
-     * entity but won't be considered when evaluating search query. These prices may be
-     * used for "informational" prices such as reference price (the crossed out price often found on e-commerce sites
-     * as "usual price") but are not considered as the "selling" price.
+     * Whether the price participates in filtering and sorting. A non-indexed price can still be fetched
+     * with the entity for display, for example as a reference price.
      * </pre>
      *
      * <code>bool indexed = 10;</code>
      * @return This builder for chaining.
      */
     public Builder clearIndexed() {
-      bitField0_ = (bitField0_ & ~0x00000200);
+      bitField0_ = (bitField0_ & ~0x00000100);
       indexed_ = false;
       onChanged();
       return this;

@@ -231,7 +231,6 @@ class LazyHierarchyNodeStoreTest {
 			assertSame(EmptyBitmap.INSTANCE, index.getOrphanHierarchyNodes());
 			assertSame(EmptyBitmap.INSTANCE, index.getAllHierarchyNodes());
 			assertSame(EmptyBitmap.INSTANCE, index.listHierarchyNodesFromRoot(ALL_NODES));
-			assertSame(EmptyBitmap.INSTANCE, index.listHierarchyNodesFromRootDownTo(2, ALL_NODES));
 			assertSame(EmptyBitmap.INSTANCE, index.getHierarchyNodesForParent(1, ALL_NODES));
 			assertSame(EmptyBitmap.INSTANCE, index.listHierarchyNodesFromParentIncludingItself(1, ALL_NODES));
 			assertEquals("Orphans: []", index.toString(), "an absent store renders as an empty hierarchy did");
@@ -293,7 +292,6 @@ class LazyHierarchyNodeStoreTest {
 				index.listHierarchyNodesFromRoot(TraversalMode.BREADTH_FIRST, UnaryOperator.identity())
 			);
 			assertSame(EmptyBitmap.INSTANCE, index.listHierarchyNodesFromParent(1, ALL_NODES));
-			assertSame(EmptyBitmap.INSTANCE, index.listHierarchyNodesFromParentIncludingItselfDownTo(1, 1, ALL_NODES));
 			assertSame(EmptyBitmap.INSTANCE, index.listNodesIncludingParents(EmptyBitmap.INSTANCE));
 			assertEquals(0, index.getHierarchyNodeCountFromRootDownTo(1, ALL_NODES));
 			assertEquals(0, index.getHierarchyNodeCountFromParent(1, ALL_NODES));
@@ -321,8 +319,8 @@ class LazyHierarchyNodeStoreTest {
 			assertFailsAlike(index, populated, hierarchy -> hierarchy.listNodesIncludingParents(new BaseBitmap(99)));
 			assertFailsAlike(index, populated, hierarchy -> hierarchy.removeNode(99));
 
-			// the contract the two reads below are measured against: a hierarchy holding nodes rejects a parent it
-			// does not hold, and both of them declare that rejection in their own javadoc
+			// the contract the read below is measured against: a hierarchy holding nodes rejects a parent it does not
+			// hold, and the read declares that rejection in its own javadoc
 			assertEquals(
 				"Parent node `99` is not present in the index!",
 				assertThrows(
@@ -330,16 +328,8 @@ class LazyHierarchyNodeStoreTest {
 					() -> populated.listHierarchyNodesFromParentDownTo(99, 1, ALL_NODES)
 				).getMessage()
 			);
-			assertEquals(
-				"Parent node `99` is not present in the index!",
-				assertThrows(
-					EvitaInvalidUsageException.class,
-					() -> populated.getHierarchyNodeCountFromParentDownTo(99, 1, ALL_NODES)
-				).getMessage()
-			);
 
 			assertFailsAlike(index, populated, hierarchy -> hierarchy.listHierarchyNodesFromParentDownTo(99, 1, ALL_NODES));
-			assertFailsAlike(index, populated, hierarchy -> hierarchy.getHierarchyNodeCountFromParentDownTo(99, 1, ALL_NODES));
 
 			assertNull(nodeStoreOf(index), "none of the reads above may allocate the store");
 		}
@@ -349,7 +339,7 @@ class LazyHierarchyNodeStoreTest {
 		void shouldNotAnnounceAHierarchyItDoesNotHave() {
 			final HierarchyIndex index = new HierarchyIndex();
 			// the bootstrap marks the index dirty even though it brought no node, so the flush still owes a part
-			index.initRootNodes(EmptyBitmap.INSTANCE);
+			index.rebuildRootNodes(EmptyBitmap.INSTANCE);
 
 			final EntityIndexManifest manifest = new EntityIndexManifest();
 			final TrappedChanges changes = new TrappedChanges();
@@ -397,7 +387,7 @@ class LazyHierarchyNodeStoreTest {
 		void shouldNotAllocateTheStoreForABootstrapWithNoRoot() {
 			final HierarchyIndex index = new HierarchyIndex();
 
-			index.initRootNodes(EmptyBitmap.INSTANCE);
+			index.rebuildRootNodes(EmptyBitmap.INSTANCE);
 
 			assertNull(nodeStoreOf(index), "a bootstrap that brings no node must not allocate the store");
 			assertTrue(index.isHierarchyIndexEmpty());
@@ -414,7 +404,7 @@ class LazyHierarchyNodeStoreTest {
 		void shouldAllocateTheStoreForABootstrapThatBringsRoots() {
 			final HierarchyIndex index = new HierarchyIndex();
 
-			index.initRootNodes(new BaseBitmap(10, 20));
+			index.rebuildRootNodes(new BaseBitmap(10, 20));
 
 			assertNotNull(nodeStoreOf(index), "a bootstrap that brings roots must allocate the store");
 			assertArrayEquals(new int[]{10, 20}, index.getRootHierarchyNodes(ALL_NODES).getArray());
@@ -451,9 +441,9 @@ class LazyHierarchyNodeStoreTest {
 		@DisplayName("still persists exactly what an eagerly allocated empty hierarchy persisted")
 		void shouldPersistTheSameEmptyShapeAfterANoOpBootstrap() {
 			final HierarchyIndex index = new HierarchyIndex();
-			// initRootNodes marks the index dirty even when it brings nothing, so the flush still writes a part -
+			// rebuildRootNodes marks the index dirty even when it brings nothing, so the flush still writes a part -
 			// and that part must look exactly as it did when the four structures were always allocated
-			index.initRootNodes(EmptyBitmap.INSTANCE);
+			index.rebuildRootNodes(EmptyBitmap.INSTANCE);
 
 			final StoragePart part = index.createStoragePart(1);
 			assertInstanceOf(HierarchyIndexStoragePart.class, part);
@@ -546,7 +536,7 @@ class LazyHierarchyNodeStoreTest {
 
 			assertStateAfterCommit(
 				index,
-				original -> original.initRootNodes(EmptyBitmap.INSTANCE),
+				original -> original.rebuildRootNodes(EmptyBitmap.INSTANCE),
 				(original, committed) -> {
 					// the bootstrap raised the dirty flag but allocated nothing, so the merge has no structure to copy
 					// and the cheapest correct answer is the instance itself
@@ -641,7 +631,7 @@ class LazyHierarchyNodeStoreTest {
 		@DisplayName("round trips the empty part back to no store at all")
 		void shouldRoundTripTheEmptyPartBackToNoStoreAtAll() {
 			final HierarchyIndex index = new HierarchyIndex();
-			index.initRootNodes(EmptyBitmap.INSTANCE);
+			index.rebuildRootNodes(EmptyBitmap.INSTANCE);
 			final HierarchyIndexStoragePart part = (HierarchyIndexStoragePart) index.createStoragePart(1);
 			assertNotNull(part);
 
@@ -679,7 +669,9 @@ class LazyHierarchyNodeStoreTest {
 			assertArrayEquals(
 				new int[]{2, 3, 4}, index.listHierarchyNodesFromParent(1, ALL_NODES).getArray());
 			assertArrayEquals(
-				new int[]{1, 2, 3}, index.listHierarchyNodesFromParentIncludingItselfDownTo(1, 1, ALL_NODES).getArray());
+				new int[]{1, 2, 3, 4}, index.listHierarchyNodesFromParentIncludingItself(1, ALL_NODES).getArray());
+			assertArrayEquals(
+				new int[]{2, 3}, index.listHierarchyNodesFromParentDownTo(1, 0, ALL_NODES).getArray());
 			assertEquals(3, index.getHierarchyNodeCountFromParent(1, ALL_NODES));
 			assertEquals(2, index.getParentNode(4).orElseThrow());
 			assertTrue(index.getOrphanHierarchyNodes().isEmpty(), "every node is reachable from the root");

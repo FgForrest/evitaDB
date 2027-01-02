@@ -57,9 +57,8 @@ import static io.evitadb.utils.ArrayUtils.binarySearch;
  * - list of catalogs whose on-disk folder is no longer present (`missingCatalogs`)
  * - the folder each catalog's data lives in (`catalogFolders`)
  * - folders no catalog points at any more, awaiting deletion (`retiredFolders`)
- * - the highest folder generation handed out per catalog name (`generationPeaks`)
  *
- * The last three make this record the **sole authority** for the mapping between a catalog and its storage
+ * The bindings and tombstones make this record the **sole authority** for the mapping between a catalog and its storage
  * folder. Nothing on disk outside the engine bootstrap may be consulted to answer "which folder is catalog
  * `X`?" — which is what lets a rename or a replace be committed by publishing a new binding rather than by
  * physically renaming directories. See {@link CatalogFolderId}.
@@ -78,8 +77,7 @@ public record EngineState<T extends LogRecordReference>(
 	@Nonnull String[] readOnlyCatalogs,
 	@Nonnull String[] missingCatalogs,
 	@Nonnull CatalogFolderBinding[] catalogFolders,
-	@Nonnull RetiredFolder[] retiredFolders,
-	@Nonnull CatalogGenerationPeak[] generationPeaks
+	@Nonnull RetiredFolder[] retiredFolders
 ) implements Serializable {
 	@Serial private static final long serialVersionUID = 3948172605583194127L;
 
@@ -91,10 +89,6 @@ public record EngineState<T extends LogRecordReference>(
 	 * Empty tombstone array, handed out instead of allocating a fresh zero-length array per call site.
 	 */
 	public static final RetiredFolder[] NO_RETIRED_FOLDERS = new RetiredFolder[0];
-	/**
-	 * Empty generation-peak array, handed out instead of allocating a fresh zero-length array per call site.
-	 */
-	public static final CatalogGenerationPeak[] NO_GENERATION_PEAKS = new CatalogGenerationPeak[0];
 
 	/**
 	 * Returns a new builder initialized with default values.
@@ -321,8 +315,8 @@ public record EngineState<T extends LogRecordReference>(
 
 	/**
 	 * Convenience constructor preserving the legacy record shape, in which a catalog's storage folder was its
-	 * name. Instances created through this constructor carry an identity binding per catalog and no retired
-	 * folders or generation peaks — nothing has been allocated or retired under the old layout.
+	 * name. Identity bindings keep these folders accessible without a migration on disk. The old layout
+	 * had no retired folders.
 	 *
 	 * This is the entry point every backward-compatible serializer uses, so the translation of "no map" into
 	 * "folder == name" is written down exactly once.
@@ -357,18 +351,30 @@ public record EngineState<T extends LogRecordReference>(
 			readOnlyCatalogs,
 			missingCatalogs,
 			identityBindings(activeCatalogs, inactiveCatalogs, missingCatalogs),
-			NO_RETIRED_FOLDERS,
-			NO_GENERATION_PEAKS
+			NO_RETIRED_FOLDERS
 		);
 	}
 
+	/**
+	 * Validates array ordering so binary searches work on every snapshot, including deserialized states.
+	 *
+	 * @param storageProtocolVersion version of the storage protocol
+	 * @param version                logical version of this state
+	 * @param introducedAt           time this state was published
+	 * @param walReference           position of the last committed mutation, if present
+	 * @param activeCatalogs         names of active catalogs
+	 * @param inactiveCatalogs       names of inactive catalogs
+	 * @param readOnlyCatalogs       names of read-only catalogs
+	 * @param missingCatalogs        names of catalogs whose folders are absent
+	 * @param catalogFolders         bindings ordered by catalog name
+	 * @param retiredFolders         tombstones ordered by folder token
+	 */
 	public EngineState {
 		assertSorted("Active", activeCatalogs);
 		assertSorted("Inactive", inactiveCatalogs);
 		assertSorted("Read-only", readOnlyCatalogs);
 		assertSorted("Missing", missingCatalogs);
 		assertSorted("Catalog folder bindings", catalogFolders, CatalogFolderBinding::catalogName);
-		assertSorted("Generation peaks", generationPeaks, CatalogGenerationPeak::catalogName);
 		// tombstones are keyed by folder token, because one catalog may have several folders awaiting deletion
 		assertSorted("Retired folders", retiredFolders, it -> it.folderId().id());
 	}
@@ -394,6 +400,12 @@ public record EngineState<T extends LogRecordReference>(
 		return index >= 0 ? this.catalogFolders[index].folderId() : null;
 	}
 
+	/**
+	 * Compares persisted values, including array contents so separately read snapshots can compare equal.
+	 *
+	 * @param o object to compare with this state
+	 * @return true when both snapshots have the same persisted values
+	 */
 	@Override
 	public boolean equals(@Nullable Object o) {
 		if (!(o instanceof final EngineState<?> that)) return false;
@@ -404,12 +416,16 @@ public record EngineState<T extends LogRecordReference>(
 			this.readOnlyCatalogs, that.readOnlyCatalogs) && Arrays.equals(
 			this.missingCatalogs, that.missingCatalogs) && Arrays.equals(
 			this.catalogFolders, that.catalogFolders) && Arrays.equals(
-			this.retiredFolders, that.retiredFolders) && Arrays.equals(
-			this.generationPeaks, that.generationPeaks) && this.introducedAt.equals(
+			this.retiredFolders, that.retiredFolders) && this.introducedAt.equals(
 			that.introducedAt) && Objects.equals(
 			this.walReference, that.walReference);
 	}
 
+	/**
+	 * Hashes array contents to remain consistent with snapshot equality.
+	 *
+	 * @return hash of the persisted values
+	 */
 	@Override
 	public int hashCode() {
 		int result = this.storageProtocolVersion;
@@ -422,10 +438,14 @@ public record EngineState<T extends LogRecordReference>(
 		result = 31 * result + Arrays.hashCode(this.missingCatalogs);
 		result = 31 * result + Arrays.hashCode(this.catalogFolders);
 		result = 31 * result + Arrays.hashCode(this.retiredFolders);
-		result = 31 * result + Arrays.hashCode(this.generationPeaks);
 		return result;
 	}
 
+	/**
+	 * Includes the contents of each array so diagnostics reveal the actual catalog and folder state.
+	 *
+	 * @return readable snapshot of the persisted values
+	 */
 	@Nonnull
 	@Override
 	public String toString() {
@@ -440,7 +460,6 @@ public record EngineState<T extends LogRecordReference>(
 			", missingCatalogs=" + Arrays.toString(this.missingCatalogs) +
 			", catalogFolders=" + Arrays.toString(this.catalogFolders) +
 			", retiredFolders=" + Arrays.toString(this.retiredFolders) +
-			", generationPeaks=" + Arrays.toString(this.generationPeaks) +
 			'}';
 	}
 
@@ -514,12 +533,15 @@ public record EngineState<T extends LogRecordReference>(
 		private CatalogFolderBinding[] catalogFolders = NO_FOLDER_BINDINGS;
 		@Nonnull
 		private RetiredFolder[] retiredFolders = NO_RETIRED_FOLDERS;
-		@Nonnull
-		private CatalogGenerationPeak[] generationPeaks = NO_GENERATION_PEAKS;
 
 		Builder() {
 		}
 
+		/**
+		 * Copies the full snapshot so changing one part of the state preserves the rest.
+		 *
+		 * @param engineState source snapshot whose arrays must remain independent of this builder
+		 */
 		Builder(@Nonnull EngineState<T> engineState) {
 			this.storageProtocolVersion = engineState.storageProtocolVersion;
 			this.version = engineState.version;
@@ -531,7 +553,6 @@ public record EngineState<T extends LogRecordReference>(
 			this.missingCatalogs = Arrays.copyOf(engineState.missingCatalogs, engineState.missingCatalogs.length);
 			this.catalogFolders = Arrays.copyOf(engineState.catalogFolders, engineState.catalogFolders.length);
 			this.retiredFolders = Arrays.copyOf(engineState.retiredFolders, engineState.retiredFolders.length);
-			this.generationPeaks = Arrays.copyOf(engineState.generationPeaks, engineState.generationPeaks.length);
 		}
 
 		/**
@@ -664,21 +685,6 @@ public record EngineState<T extends LogRecordReference>(
 		}
 
 		/**
-		 * Sets the per-catalog generation peaks. The array is defensively copied and sorted by catalog name;
-		 * `null` is treated as empty.
-		 *
-		 * @param generationPeaks peaks to record; may be `null`
-		 * @return this builder instance
-		 */
-		@Nonnull
-		public Builder<T> generationPeaks(@Nullable CatalogGenerationPeak[] generationPeaks) {
-			this.generationPeaks = sortedCopyOrEmpty(
-				generationPeaks, NO_GENERATION_PEAKS, Comparator.comparing(CatalogGenerationPeak::catalogName)
-			);
-			return this;
-		}
-
-		/**
 		 * Builds a new EngineState instance with the current builder values.
 		 *
 		 * If no `introducedAt` value was carried over from a copy-constructor or set explicitly, the
@@ -700,8 +706,7 @@ public record EngineState<T extends LogRecordReference>(
 				this.readOnlyCatalogs,
 				this.missingCatalogs,
 				this.catalogFolders,
-				this.retiredFolders,
-				this.generationPeaks
+				this.retiredFolders
 			);
 		}
 	}

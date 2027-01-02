@@ -12,7 +12,7 @@
         attributes {
           code
         }
-        priceForSale(priceList: "employee-basic-price", currency: EUR) {
+        priceForSale(priceLists: ["employee-basic-price"], currency: EUR) {
           priceWithoutTax
           priceWithTax
           taxRate

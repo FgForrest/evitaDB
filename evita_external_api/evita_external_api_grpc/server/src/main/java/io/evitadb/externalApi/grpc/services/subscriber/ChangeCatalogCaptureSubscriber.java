@@ -30,7 +30,6 @@ import io.evitadb.externalApi.grpc.generated.GrpcCaptureResponseType;
 import io.evitadb.externalApi.grpc.generated.GrpcHeartBeat;
 import io.evitadb.externalApi.grpc.generated.GrpcRegisterChangeCatalogCaptureResponse;
 import io.evitadb.externalApi.grpc.requestResponse.cdc.ChangeCaptureConverter;
-import io.evitadb.utils.VersionUtils.SemVer;
 import io.grpc.stub.ServerCallStreamObserver;
 
 import javax.annotation.Nonnull;
@@ -43,8 +42,7 @@ import static io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.toGrp
 
 /**
  * {@link Subscriber} for catalog-level change capture events. Bridges an evitaDB
- * {@link ChangeCatalogCapture} publisher to a gRPC client, adapting the response
- * format to the connected client's semantic version.
+ * {@link ChangeCatalogCapture} publisher to a gRPC client.
  *
  * Shared lifecycle and cancellation-race handling is implemented in
  * {@link AbstractChangeCaptureSubscriber}; this class only provides the
@@ -55,11 +53,6 @@ import static io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.toGrp
 public class ChangeCatalogCaptureSubscriber
 	extends AbstractChangeCaptureSubscriber<ChangeCatalogCapture, GrpcRegisterChangeCatalogCaptureResponse> {
 
-	/**
-	 * The semantic version of the connected client, used to adapt the response format
-	 * for backward compatibility. May be null if the client did not report its version.
-	 */
-	private final SemVer clientVersion;
 	/**
 	 * Identity of the catalog incarnation the subscription is registered in - the incarnation every capture of the
 	 * stream belongs to. Sent on the acknowledgement and on every heartbeat, never on a capture, so that the client
@@ -74,7 +67,6 @@ public class ChangeCatalogCaptureSubscriber
 	 * @param catalogName      name of the catalog, used as the owner of the heartbeat task
 	 * @param catalogId        identity of the catalog incarnation the subscription is registered in
 	 * @param responseObserver the gRPC stream to write to
-	 * @param clientVersion    version of the connected client, `null` when it did not report one
 	 * @param versionSupplier  supplier of the catalog version reported by heartbeats, must never throw
 	 * @param serviceContext   the Armeria context of the call
 	 */
@@ -83,7 +75,6 @@ public class ChangeCatalogCaptureSubscriber
 		@Nonnull String catalogName,
 		@Nonnull UUID catalogId,
 		@Nonnull ServerCallStreamObserver<GrpcRegisterChangeCatalogCaptureResponse> responseObserver,
-		@Nullable SemVer clientVersion,
 		@Nonnull LongSupplier versionSupplier,
 		@Nonnull ServiceRequestContext serviceContext
 	) {
@@ -96,7 +87,6 @@ public class ChangeCatalogCaptureSubscriber
 			serviceContext
 		);
 		this.catalogId = catalogId;
-		this.clientVersion = clientVersion;
 	}
 
 	@Nonnull
@@ -122,7 +112,7 @@ public class ChangeCatalogCaptureSubscriber
 	protected GrpcRegisterChangeCatalogCaptureResponse buildCaptureResponse(@Nonnull ChangeCatalogCapture capture) {
 		return GrpcRegisterChangeCatalogCaptureResponse
 			.newBuilder()
-			.setCapture(ChangeCaptureConverter.toGrpcChangeCatalogCapture(capture, this.clientVersion))
+			.setCapture(ChangeCaptureConverter.toGrpcChangeCatalogCapture(capture))
 			.setResponseType(GrpcCaptureResponseType.CHANGE)
 			.build();
 	}

@@ -25,6 +25,7 @@ package io.evitadb.externalApi.trace;
 
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.utils.ExternalApiTracingContext;
+import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import javax.annotation.Nonnull;
@@ -37,7 +38,7 @@ import java.util.function.Supplier;
  *
  * @author Tomáš Pozler, FG Forrest a.s. (c) 2024
  */
-@NoArgsConstructor(access = lombok.AccessLevel.PRIVATE)
+@NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class DefaultExternalApiTracingContext implements ExternalApiTracingContext<Object> {
 	public final static DefaultExternalApiTracingContext INSTANCE = new DefaultExternalApiTracingContext();
 
@@ -47,9 +48,16 @@ public class DefaultExternalApiTracingContext implements ExternalApiTracingConte
 		return Object.class;
 	}
 
+	/**
+	 * Returns this no-op context for any header configuration.
+	 *
+	 * @param headerOptions header options supplied by the caller
+	 * @return this no-op context
+	 */
+	@Nonnull
 	@Override
-	public void configureHeaders(@Nonnull HeaderOptions headerOptions) {
-		// do nothing
+	public DefaultExternalApiTracingContext withHeaders(@Nonnull HeaderOptions headerOptions) {
+		return this;
 	}
 
 	@Override

@@ -27,6 +27,7 @@ import io.evitadb.api.exception.ContextMissingException;
 import io.evitadb.api.exception.EntityClassInvalidException;
 import io.evitadb.api.proxy.SealedEntityProxy;
 import io.evitadb.api.proxy.impl.ReferencedObjectType;
+import io.evitadb.api.proxy.impl.SealedEntityProxyState;
 import io.evitadb.api.proxy.impl.SealedEntityReferenceProxyState;
 import io.evitadb.api.proxy.impl.entityBuilder.SetReferenceMethodClassifier.EntityRecognizedIn;
 import io.evitadb.api.proxy.impl.entityBuilder.SetReferenceMethodClassifier.RecognizedContext;
@@ -54,12 +55,12 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.lang.reflect.Method;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
 
+import static io.evitadb.api.proxy.impl.entityBuilder.EntityBuilderAdvice.editorMutation;
 import static io.evitadb.api.proxy.impl.entityBuilder.SetReferenceMethodClassifier.isEntityRecognizedIn;
 import static io.evitadb.api.proxy.impl.entityBuilder.SetReferenceMethodClassifier.recognizeCallContext;
 import static io.evitadb.api.proxy.impl.entityBuilder.SetReferenceMethodClassifier.resolveFirstParameter;
@@ -96,6 +97,22 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 	}
 
 	/**
+	 * Removes the group of the reference. A reference without a group is left as it is, because the mutation that
+	 * removes a group fails when there is none.
+	 *
+	 * @param referenceBuilder the builder of the reference
+	 * @param theState the editor owning the pending group
+	 */
+	private static void removeGroupIfPresent(
+		@Nonnull ReferenceBuilder referenceBuilder, @Nonnull SealedEntityReferenceProxyState theState
+	) {
+		theState.discardPendingReferenceGroup();
+		if (referenceBuilder.getGroup().isPresent()) {
+			referenceBuilder.removeGroup();
+		}
+	}
+
+	/**
 	 * Return a method implementation that removes the single reference if exists.
 	 *
 	 * @param referenceSchema the reference schema to use
@@ -110,34 +127,34 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 	) {
 		if (returnType.equals(proxyState.getProxyClass())) {
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				theState.getReferenceBuilder().removeGroup();
+				removeGroupIfPresent(theState.getReferenceBuilder(), theState);
 				return proxy;
 			};
 		} else if (Number.class.isAssignableFrom(returnType)) {
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
 				final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
 				final Optional<GroupEntityReference> groupRef = referenceBuilder.getGroup();
+				theState.discardPendingReferenceGroup();
 				if (groupRef.isPresent()) {
 					referenceBuilder.removeGroup();
-					return true;
-				} else {
-					return false;
-				}
-			};
-		} else if (Boolean.class.isAssignableFrom(returnType)) {
-			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
-				final Optional<GroupEntityReference> groupRef = referenceBuilder.getGroup();
-				if (groupRef.isPresent()) {
-					referenceBuilder.removeGroup();
-					return groupRef.get().getPrimaryKey();
+					//noinspection unchecked
+					return EvitaDataTypes.toTargetType(
+						groupRef.get().getPrimaryKey(), (Class<? extends Serializable>) returnType
+					);
 				} else {
 					return null;
 				}
 			};
+		} else if (Boolean.class.equals(returnType) || boolean.class.equals(returnType)) {
+			return (proxy, theMethod, args, theState, invokeSuper) -> {
+				final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
+				final boolean groupPresent = referenceBuilder.getGroup().isPresent();
+				removeGroupIfPresent(referenceBuilder, theState);
+				return groupPresent;
+			};
 		} else if (returnType.equals(void.class)) {
 			return (proxy, theMethod, args, theState, invokeSuper) -> {
-				theState.getReferenceBuilder().removeGroup();
+				removeGroupIfPresent(theState.getReferenceBuilder(), theState);
 				return null;
 			};
 		} else if (entityRecognizedInReturnType) {
@@ -168,10 +185,12 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 				if (referenceBuilder.getGroup().isPresent()) {
 					throw ContextMissingException.referencedEntityContextMissing(theState.getType(), referenceName);
 				} else {
+					theState.discardPendingReferenceGroup();
 					return null;
 				}
 			} else {
 				referenceBuilder.removeGroup();
+				theState.discardPendingReferenceGroup();
 				final SealedEntity referencedEntity = groupEntity.get();
 				return theState.getOrCreateReferencedEntityProxy(referenceName, returnType, referencedEntity, ReferencedObjectType.GROUP);
 			}
@@ -202,9 +221,10 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 				return theState.getOrCreateReferencedEntityProxyWithCallback(
 					referenceName,
 					null,
-					theState.getEntitySchemaOrThrow(referencedEntityType), expectedType,
+					theState.getEntitySchemaOrThrowException(referencedEntityType), expectedType,
 					ReferencedObjectType.GROUP,
-					entityReference -> referenceBuilder.setGroup(entityReference.getPrimaryKeyOrThrowException())
+					entityReference -> theState.getReferenceBuilder()
+						.setGroup(entityReference.getPrimaryKeyOrThrowException())
 				);
 			} else {
 				final Optional<?> referencedInstance = theState.getReferencedEntityObjectIfPresent(
@@ -248,47 +268,10 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		@Nonnull Class<?> returnType,
 		@Nonnull ReferenceSchemaContract referenceSchema
 	) {
-		if (returnType.equals(proxyState.getProxyClass())) {
-			return setReferencedEntityGroupWithBuilderResult(referenceSchema);
-		} else {
-			return setReferencedEntityGroupWithVoidResult(referenceSchema);
-		}
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link SealedEntityProxy}
-	 * and return no result.
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> setReferencedEntityGroupWithVoidResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String expectedEntityType = Objects.requireNonNull(getReferencedGroupType(referenceSchema, true));
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityGroup(expectedEntityType, args, theState);
-			return null;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link SealedEntityProxy}
-	 * and return the reference to the proxy to allow chaining (builder pattern).
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> setReferencedEntityGroupWithBuilderResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String expectedEntityType = Objects.requireNonNull(getReferencedGroupType(referenceSchema, true));
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityGroup(expectedEntityType, args, theState);
-			return proxy;
-		};
+		final String type = Objects.requireNonNull(getReferencedGroupType(referenceSchema, true));
+		return editorMutation(returnType == proxyState.getProxyClass(), (args, state) ->
+			setReferencedEntityGroup(type, args, state)
+		);
 	}
 
 	/**
@@ -305,6 +288,10 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 	) {
 		final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
 		final SealedEntityProxy referencedEntity = (SealedEntityProxy) args[0];
+		if (referencedEntity == null) {
+			removeGroupIfPresent(referenceBuilder, theState);
+			return;
+		}
 		final EntityContract sealedEntity = referencedEntity.entity();
 		Assert.isTrue(
 			expectedEntityType.equals(sealedEntity.getType()),
@@ -312,6 +299,8 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 				"doesn't match the referencedGroupEntity entity type: `" + expectedEntityType + "`!"
 		);
 		referenceBuilder.setGroup(sealedEntity.getPrimaryKeyOrThrowException());
+		SealedEntityProxyState.lockPrimaryKey(referencedEntity);
+		theState.discardPendingReferenceGroup();
 	}
 
 	/**
@@ -335,77 +324,19 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		@Nonnull Class<?> returnType,
 		@Nonnull Class<?> expectedType
 	) {
-		final String referencedGroupType = Objects.requireNonNull(getReferencedGroupType(referenceSchema, true));
-		if (method.isAnnotationPresent(CreateWhenMissing.class) ||
-			Arrays.stream(method.getParameterAnnotations()[0]).anyMatch(CreateWhenMissing.class::isInstance)) {
-			if (returnType.equals(proxyState.getProxyClass())) {
-				return createReferencedEntityGroupWithEntityBuilderResult(
-					referenceSchema.getName(),
-					referencedGroupType,
-					expectedType
-				);
-			} else if (void.class.equals(returnType)) {
-				return createReferencedEntityGroupWithVoidResult(
-					referenceSchema.getName(),
-					referencedGroupType,
-					expectedType
-				);
-			} else {
-				return null;
-			}
-		} else {
-			if (returnType.equals(proxyState.getProxyClass())) {
-				return updateReferencedEntityWithEntityGroupBuilderResult(
-					referenceSchema.getName(),
-					expectedType
-				);
-			} else if (void.class.equals(returnType)) {
-				return updateReferencedEntityGroupWithVoidResult(
-					referenceSchema.getName(), expectedType
-				);
-			} else {
-				return null;
-			}
-		}
-	}
-
-	/**
-	 * Return a method implementation that creates new proxy object representing a reference to and external entity
-	 * (without knowing its primary key since it hasn't been assigned yet) and returns the reference to the entity proxy
-	 * to allow chaining (builder pattern).
-	 *
-	 * @param expectedType the expected type of the referenced entity proxy
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> createReferencedEntityGroupWithEntityBuilderResult(
-		@Nonnull String referenceName,
-		@Nonnull String referencedEntityType,
-		@Nonnull Class<?> expectedType
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			createReferencedEntityGroup(referenceName, referencedEntityType, expectedType, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Return a method implementation that creates new proxy object representing a reference to and external entity
-	 * (without knowing its primary key since it hasn't been assigned yet) and returns no result.
-	 *
-	 * @param expectedType the expected type of the referenced entity proxy
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> createReferencedEntityGroupWithVoidResult(
-		@Nonnull String referenceName,
-		@Nonnull String referencedEntityType,
-		@Nonnull Class<?> expectedType
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			createReferencedEntityGroup(referenceName, referencedEntityType, expectedType, args, theState);
+		final String type = Objects.requireNonNull(getReferencedGroupType(referenceSchema, true));
+		final boolean fluent = returnType == proxyState.getProxyClass();
+		if (!fluent && returnType != void.class) {
 			return null;
-		};
+		}
+		final String name = referenceSchema.getName();
+		if (method.isAnnotationPresent(CreateWhenMissing.class) ||
+			method.getParameters()[0].isAnnotationPresent(CreateWhenMissing.class)) {
+			return editorMutation(fluent, (args, state) ->
+				createReferencedEntityGroup(name, type, expectedType, args, state)
+			);
+		}
+		return editorMutation(fluent, (args, state) -> updateReferencedEntity(name, expectedType, args, state));
 	}
 
 	/**
@@ -423,55 +354,18 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		@Nonnull Object[] args,
 		@Nonnull SealedEntityReferenceProxyState theState
 	) {
-		final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
 		final Object referencedEntityInstance = theState.getOrCreateReferencedEntityProxyWithCallback(
 			referenceName,
 			null,
-			theState.getEntitySchemaOrThrow(referencedEntityType),
+			theState.getEntitySchemaOrThrowException(referencedEntityType),
 			expectedType,
 			ReferencedObjectType.GROUP,
-			entityReference -> referenceBuilder.setGroup(entityReference.getPrimaryKey())
+			entityReference -> theState.getReferenceBuilder()
+				.setGroup(entityReference.getPrimaryKeyOrThrowException())
 		);
 		//noinspection unchecked
 		final Consumer<Object> consumer = (Consumer<Object>) args[0];
 		consumer.accept(referencedEntityInstance);
-	}
-
-	/**
-	 * Return a method implementation that creates new proxy object representing a reference to and external entity
-	 * (without knowing its primary key since it hasn't been assigned yet) and returns the reference to the entity proxy
-	 * to allow chaining (builder pattern).
-	 *
-	 * @param expectedType the expected type of the referenced entity proxy
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> updateReferencedEntityWithEntityGroupBuilderResult(
-		@Nonnull String referenceName,
-		@Nonnull Class<?> expectedType
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			updateReferencedEntity(referenceName, expectedType, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Return a method implementation that creates new proxy object representing a reference to and external entity
-	 * (without knowing its primary key since it hasn't been assigned yet) and returns no result.
-	 *
-	 * @param expectedType the expected type of the referenced entity proxy
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> updateReferencedEntityGroupWithVoidResult(
-		@Nonnull String referenceName,
-		@Nonnull Class<?> expectedType
-	) {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			updateReferencedEntity(referenceName, expectedType, args, theState);
-			return null;
-		};
 	}
 
 	/**
@@ -528,6 +422,7 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 				ReferencedObjectType.GROUP
 			);
 			referenceBuilder.setGroup(referencedGroupId);
+			theState.discardPendingReferenceGroup();
 			return referencedEntityInstance;
 		};
 	}
@@ -553,44 +448,13 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 				"Method `" + method.getName() + "` of entity `" + proxyState.getType() + "` " +
 					"that accepts integer argument cannot be annotated with `@RemoveWhenExists`!"
 			);
-		} else {
-			if (returnType.equals(proxyState.getProxyClass())) {
-				return setReferencedEntityGroupIdWithBuilderResult();
-			} else if (returnType.equals(void.class)) {
-				return setReferencedEntityGroupIdWithVoidResult();
-			} else if (method.isAnnotationPresent(CreateWhenMissing.class)) {
-				return getOrCreateByGroupIdWithReferencedEntityResult(returnType);
-			} else {
-				return null;
-			}
 		}
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced group entity id and return no result.
-	 *
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> setReferencedEntityGroupIdWithVoidResult() {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityGroupId(args, theState);
-			return null;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity group id and return the reference to the proxy to
-	 * allow chaining (builder pattern).
-	 *
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> setReferencedEntityGroupIdWithBuilderResult() {
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityGroupId(args, theState);
-			return proxy;
-		};
+		final boolean fluent = returnType == proxyState.getProxyClass();
+		if (fluent || returnType == void.class) {
+			return editorMutation(fluent, SetReferenceGroupMethodClassifier::setReferencedEntityGroupId);
+		}
+		return method.isAnnotationPresent(CreateWhenMissing.class) ?
+			getOrCreateByGroupIdWithReferencedEntityResult(returnType) : null;
 	}
 
 	/**
@@ -604,10 +468,15 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		@Nonnull SealedEntityReferenceProxyState theState
 	) {
 		final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
-		final Serializable referencedPrimaryKey = Objects.requireNonNull((Serializable) args[0]);
+		final Serializable referencedPrimaryKey = (Serializable) args[0];
+		if (referencedPrimaryKey == null) {
+			removeGroupIfPresent(referenceBuilder, theState);
+			return;
+		}
 		referenceBuilder.setGroup(
 			Objects.requireNonNull(EvitaDataTypes.toTargetType(referencedPrimaryKey, int.class))
 		);
+		theState.discardPendingReferenceGroup();
 	}
 
 	/**
@@ -625,6 +494,7 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 			final int referencedId = Objects.requireNonNull(EvitaDataTypes.toTargetType((Serializable) args[0], int.class));
 			final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
 			referenceBuilder.setGroup(referencedId);
+			theState.discardPendingReferenceGroup();
 			return theState.getOrCreateReferencedEntityProxy(
 				referenceBuilder.getReferenceName(),
 				expectedType,
@@ -649,47 +519,10 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		@Nonnull Class<?> returnType,
 		@Nonnull ReferenceSchemaContract referenceSchema
 	) {
-		if (returnType.equals(proxyState.getProxyClass())) {
-			return setReferencedEntityGroupClassifierWithBuilderResult(referenceSchema);
-		} else {
-			return setReferencedEntityGroupClassifierWithVoidResult(referenceSchema);
-		}
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link EntityClassifier}
-	 * and return the reference to the proxy to allow chaining (builder pattern).
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> setReferencedEntityGroupClassifierWithBuilderResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String expectedEntityType = getReferencedGroupType(referenceSchema, false);
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityGroupClassifier(expectedEntityType, args, theState);
-			return proxy;
-		};
-	}
-
-	/**
-	 * Returns method implementation that sets the referenced entity by extracting it from {@link EntityClassifier}
-	 * and return no result.
-	 *
-	 * @param referenceSchema the reference schema
-	 * @return the method implementation
-	 */
-	@Nonnull
-	private static CurriedMethodContextInvocationHandler<Object, SealedEntityReferenceProxyState> setReferencedEntityGroupClassifierWithVoidResult(
-		@Nonnull ReferenceSchemaContract referenceSchema
-	) {
-		final String expectedEntityType = getReferencedGroupType(referenceSchema, false);
-		return (proxy, theMethod, args, theState, invokeSuper) -> {
-			setReferencedEntityGroupClassifier(expectedEntityType, args, theState);
-			return null;
-		};
+		final String type = getReferencedGroupType(referenceSchema, false);
+		return editorMutation(returnType == proxyState.getProxyClass(), (args, state) ->
+			setReferencedEntityGroupClassifier(type, args, state)
+		);
 	}
 
 	/**
@@ -705,13 +538,19 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		@Nonnull SealedEntityReferenceProxyState theState
 	) {
 		final ReferenceBuilder referenceBuilder = theState.getReferenceBuilder();
-		final EntityClassifier referencedClassifier = Objects.requireNonNull((EntityClassifier) args[0]);
+		final EntityClassifier referencedClassifier = (EntityClassifier) args[0];
+		if (referencedClassifier == null) {
+			removeGroupIfPresent(referenceBuilder, theState);
+			return;
+		}
 		Assert.isTrue(
 			Objects.equals(expectedEntityType, referencedClassifier.getType()),
 			"Entity type `" + referencedClassifier.getType() + "` in passed argument " +
 				"doesn't match the referenced entity group type: `" + expectedEntityType + "`!"
 		);
 		referenceBuilder.setGroup(referencedClassifier.getPrimaryKeyOrThrowException());
+		SealedEntityProxyState.lockPrimaryKey(referencedClassifier);
+		theState.discardPendingReferenceGroup();
 	}
 
 	/**

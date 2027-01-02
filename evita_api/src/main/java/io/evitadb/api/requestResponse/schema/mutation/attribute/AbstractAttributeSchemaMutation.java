@@ -83,8 +83,8 @@ import java.util.stream.Stream;
  * catalog level and within a particular entity collection. Implementors should focus on the mutation's
  * semantics; naming and conflict-key generation are handled here.
  *
- * @see io.evitadb.api.requestResponse.schema.mutation.attribute.GlobalAttributeSchemaMutation
- * @see io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext
+ * @see GlobalAttributeSchemaMutation
+ * @see ConflictGenerationContext
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
 @ThreadSafe
@@ -215,7 +215,7 @@ abstract class AbstractAttributeSchemaMutation implements NamedSchemaMutation {
 	 *
 	 * The rule is about the **index**, not about filterability: `unique()` provides a filter index implicitly, so an
 	 * accelerator on a `unique()`-only attribute is legal - see
-	 * {@link io.evitadb.api.requestResponse.schema.AttributeSchemaContract#hasFilterIndexInScope(Scope)}, which states
+	 * {@link AttributeSchemaContract#hasFilterIndexInScope(Scope)}, which states
 	 * the same rule for a schema that already exists. Callers here work from a mutation instead, so they compute the
 	 * scope set themselves and pass it in.
 	 *
@@ -256,7 +256,7 @@ abstract class AbstractAttributeSchemaMutation implements NamedSchemaMutation {
 	 * Collects the scopes in which an attribute has a filter index, given the two declarations that produce one.
 	 *
 	 * This is the mutation-side counterpart of
-	 * {@link io.evitadb.api.requestResponse.schema.AttributeSchemaContract#hasFilterIndexInScope(Scope)}: a create
+	 * {@link AttributeSchemaContract#hasFilterIndexInScope(Scope)}: a create
 	 * mutation states both halves itself and has no schema to ask, so the rule has to be evaluated over its own
 	 * payload. Keeping it here rather than inline in each create mutation is what stops the two from drifting apart.
 	 *

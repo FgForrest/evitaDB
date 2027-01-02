@@ -36,12 +36,14 @@ import java.util.List;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import static io.evitadb.test.TestTags.CDC;
@@ -341,8 +343,8 @@ class SerialCdcExecutorTest {
 	 */
 	@Nonnull
 	private static SerialCdcExecutor createExecutor(
-		@Nonnull java.util.concurrent.Executor delegate,
-		@Nonnull java.util.function.Consumer<Throwable> onDispatchFailure
+		@Nonnull Executor delegate,
+		@Nonnull Consumer<Throwable> onDispatchFailure
 	) {
 		return new SerialCdcExecutor(delegate, "test callback", onDispatchFailure);
 	}

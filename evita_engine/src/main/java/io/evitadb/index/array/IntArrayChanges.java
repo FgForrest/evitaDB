@@ -184,6 +184,16 @@ public class IntArrayChanges
 		this.memoizedMergedArray = null;
 	}
 
+	/** Drops pending insertions and records a removal for every position in the baseline array. */
+	void clear() {
+		this.insertions = ArrayUtils.EMPTY_INT_ARRAY;
+		this.insertedValues = EMPTY_BI_INT_ARRAY;
+		final int[] removedPositions = new int[this.delegate.length];
+		Arrays.setAll(removedPositions, position -> position);
+		this.removals = removedPositions;
+		this.memoizedMergedArray = ArrayUtils.EMPTY_INT_ARRAY;
+	}
+
 	/**
 	 * This method computes new array from the immutable original array and the set of insertions / removals made upon
 	 * it.

@@ -34,6 +34,7 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionLayer;
 import io.evitadb.api.requestResponse.mutation.conflict.EntityConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.GranularConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.PriceConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.ReferenceCardinalityConflictKey;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -108,6 +109,25 @@ class TransactionConflictEventTest {
 		);
 
 		assertEquals("PRICE", new TransactionConflictEvent("testCatalog", conflict).getConflictScope());
+	}
+
+	/**
+	 * Checks the scope label emitted even when the policy disables ordinary conflict detection.
+	 */
+	@Test
+	@DisplayName("Reports cardinality conflicts as REFERENCE even under the NONE policy")
+	void shouldReportCardinalityConflictAsReferenceWhenPolicyIsNone() {
+		final ConflictingCatalogMutationException conflict = new ConflictingCatalogMutationException(
+			"testCatalog",
+			new ReferenceCardinalityConflictKey("Product", 42, "brand"),
+			9L,
+			new ConflictResolution(ConflictPolicy.NONE),
+			ConflictResolutionLayer.ENGINE_DEFAULT
+		);
+
+		final TransactionConflictEvent event = new TransactionConflictEvent("testCatalog", conflict);
+		assertEquals("REFERENCE", event.getConflictScope());
+		assertEquals("NONE", event.getConflictPolicy());
 	}
 
 	@Test

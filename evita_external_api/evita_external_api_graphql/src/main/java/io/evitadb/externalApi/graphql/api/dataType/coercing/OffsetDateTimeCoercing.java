@@ -92,7 +92,7 @@ public class OffsetDateTimeCoercing implements Coercing<OffsetDateTime, String> 
         @Nonnull Locale locale
     ) throws CoercingParseLiteralException {
         if (!(input instanceof StringValue stringValue)) {
-            throw new CoercingParseValueException("Offset date time input is not a StringValue.");
+			throw new CoercingParseLiteralException("Offset date time input is not a StringValue.");
         }
         try {
             return OffsetDateTime.parse(stringValue.getValue(), FORMATTER).truncatedTo(ChronoUnit.MILLIS);

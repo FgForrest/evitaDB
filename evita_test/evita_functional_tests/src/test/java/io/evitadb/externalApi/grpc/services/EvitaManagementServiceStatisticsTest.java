@@ -123,7 +123,6 @@ public class EvitaManagementServiceStatisticsTest {
 
 		assertEquals(TEST_CATALOG, statistics.getCatalogName());
 		assertFalse(statistics.getUnusable());
-		assertFalse(statistics.getCorrupted());
 		assertFalse(statistics.getReadOnly());
 		assertTrue(statistics.hasCatalogId(), "A healthy catalog must report its id");
 		// the exact lifecycle state depends on whether the dataset went live, which is not what this test is about -

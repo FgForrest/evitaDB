@@ -371,8 +371,16 @@ public class OffHeapTrafficRecorderTest implements EvitaTestSupport {
 			final Collection<String> labelNamesByCardinality = this.trafficRecorder.getLabelsNamesOrderedByCardinality(null, 10);
 			assertEquals(8, labelNamesByCardinality.size());
 			assertArrayEquals(
-				new String[]{"a", "abc", "c", "entity-type", Label.LABEL_SOURCE_QUERY, Label.LABEL_SOURCE_TYPE, "ce", "ced"},
+				new String[]{
+					Label.LABEL_SOURCE_TYPE, "a", "abc", "c", "entity-type", Label.LABEL_SOURCE_QUERY, "ce", "ced"
+				},
 				labelNamesByCardinality.toArray(String[]::new)
+			);
+			assertEquals(
+				List.of(
+					EvitaDataTypes.formatValue(GraphQLProvider.CODE), EvitaDataTypes.formatValue(RestProvider.CODE)
+				),
+				List.copyOf(this.trafficRecorder.getLabelValuesOrderedByCardinality(Label.LABEL_SOURCE_TYPE, null, 10))
 			);
 
 			final Collection<String> labelValuesByCardinality = this.trafficRecorder.getLabelValuesOrderedByCardinality(Label.LABEL_SOURCE_QUERY, null, 10);

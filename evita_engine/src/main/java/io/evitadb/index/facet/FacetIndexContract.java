@@ -28,7 +28,7 @@ import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.core.query.algebra.facet.FacetGroupFormula;
-import io.evitadb.function.TriFunction;
+import io.evitadb.core.query.algebra.facet.FacetGroupFormulaFactory;
 import io.evitadb.index.bitmap.Bitmap;
 
 import javax.annotation.Nonnull;
@@ -82,10 +82,15 @@ public interface FacetIndexContract {
 	/**
 	 * Method returns formula that allows computation of all entity primary keys that have at least one
 	 * of `facetId` of passed `entityType` as its faceted reference.
+	 *
+	 * @param entityType     the referenced entity type
+	 * @param formulaFactory the {@link FacetGroupFormulaFactory} used to build one formula per group
+	 * @param facetId        the facets to compute for
+	 * @return one formula per indexed group of the requested facets
 	 */
 	List<FacetGroupFormula> getFacetReferencingEntityIdsFormula(
 		@Nonnull String entityType,
-		@Nonnull TriFunction<Integer, Bitmap, Bitmap[], FacetGroupFormula> formulaFactory,
+		@Nonnull FacetGroupFormulaFactory formulaFactory,
 		@Nonnull Bitmap facetId
 	);
 

@@ -534,37 +534,39 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 		@Nullable HierarchyContent hierarchyContent,
 		@Nonnull QueryPhase queryPhase
 	) {
-		final Map<Integer, ServerEntityDecorator> entityIndex;
 		final QueryPlanningContext queryContext = executionContext.getQueryContext();
 		final QueryPlanningContext nestedQueryContext = entityCollection.createQueryContext(
 			queryContext, fetchRequest, Objects.requireNonNull(queryContext.getEvitaSession())
 		);
 		final Map<String, RequirementContext> referenceEntityFetch = fetchRequest.getReferenceEntityFetch();
-		final Map<ReferenceContentKey, RequirementContext> namedReferenceEntityFetch = fetchRequest.getNamedReferenceEntityFetch();
-		final ReferenceFetcher subReferenceFetcher = createSubReferenceFetcher(
-			hierarchyContent,
-			referenceEntityFetch,
-			namedReferenceEntityFetch,
-			fetchRequest.getDefaultReferenceRequirement(),
-			nestedQueryContext.createExecutionContext(),
-			new ServerChunkTransformerAccessor(fetchRequest)
-		);
-
-		try {
+		final Map<ReferenceContentKey, RequirementContext> namedReferenceEntityFetch =
+			fetchRequest.getNamedReferenceEntityFetch();
+		try (
+			final QueryExecutionContext nestedExecution = nestedQueryContext.createExecutionContext(executionContext)
+		) {
+			final ReferenceFetcher subReferenceFetcher = createSubReferenceFetcher(
+				hierarchyContent,
+				referenceEntityFetch,
+				namedReferenceEntityFetch,
+				fetchRequest.getDefaultReferenceRequirement(),
+				nestedExecution,
+				new ServerChunkTransformerAccessor(fetchRequest)
+			);
 			if (referenceName != null) {
 				// this runs per reference name per page, so the label must never be built unless it is collected
 				executionContext.pushStep(queryPhase, () -> "Reference name: `" + referenceName + "`");
 			} else {
 				executionContext.pushStep(queryPhase);
 			}
-			entityIndex = fetchEntitiesByIdsIntoIndex(
-				entityIds, fetchRequest, nestedQueryContext, entityCollection,
-				subReferenceFetcher, existingEntityRetriever
-			);
-		} finally {
-			executionContext.popStep();
+			try {
+				return fetchEntitiesByIdsIntoIndex(
+					entityIds, fetchRequest, entityCollection,
+					subReferenceFetcher, existingEntityRetriever
+				);
+			} finally {
+				executionContext.popStep();
+			}
 		}
-		return entityIndex;
 	}
 
 	/**
@@ -579,7 +581,6 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 	 *
 	 * @param entityPks               primary keys of the entities to fetch; repeated ids are fetched only once
 	 * @param fetchRequest            request that describes the requested richness of the fetched entities
-	 * @param queryContext            planning context of the collection the entities are fetched from
 	 * @param entityCollection        the collection the entities are fetched from
 	 * @param referenceFetcher        fetcher resolving the references of the fetched entities (i.e. one level deeper)
 	 * @param existingEntityRetriever lambda providing access to potentially already prefetched entities (when only
@@ -590,7 +591,6 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 	private static Map<Integer, ServerEntityDecorator> fetchEntitiesByIdsIntoIndex(
 		@Nonnull Bitmap entityPks,
 		@Nonnull EvitaRequest fetchRequest,
-		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull EntityCollection entityCollection,
 		@Nonnull ReferenceFetcher referenceFetcher,
 		@Nonnull IntFunction<Optional<SealedEntity>> existingEntityRetriever
@@ -608,7 +608,7 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 				} else {
 					// if not, fetch the fresh entity from the collection
 					entityCollection.fetchEntityDecorator(
-							referencedRecordId, fetchRequest, Objects.requireNonNull(queryContext.getEvitaSession())
+							referencedRecordId, fetchRequest
 						)
 						.ifPresent(entity -> entityIndex.put(entity.getPrimaryKey(), entity));
 				}
@@ -806,7 +806,7 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 			}
 		}
 		initNestedQueryComparator(
-			entityNestedQueryComparator, referenceSchema, queryContext,
+			entityNestedQueryComparator, referenceSchema, executionContext,
 			getGroupEntityLocale(filterBy, queryContext.getLocale())
 		);
 		return admittedPrimaryKeys.isEmpty() ? EmptyBitmap.INSTANCE : admittedPrimaryKeys;
@@ -1352,17 +1352,18 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 	 *
 	 * @param entityNestedQueryComparator comparator to initialize, may be null if no ordering is requested
 	 * @param referenceSchema             the schema of the reference whose entities are being ordered
-	 * @param queryContext                the query planning context providing access to entity collections and session
+	 * @param executionContext            the active execution requesting the reference ordering
 	 * @param groupLocale                 the independently resolved locale of the group level
 	 */
 	private static void initNestedQueryComparator(
 		@Nullable EntityNestedQueryComparator entityNestedQueryComparator,
 		@Nonnull ReferenceSchemaContract referenceSchema,
-		@Nonnull QueryPlanningContext queryContext,
+		@Nonnull QueryExecutionContext executionContext,
 		@Nullable Locale groupLocale
 	) {
 		// the filter only sets the locale of the comparator, so the ordering is always initialized here
 		if (entityNestedQueryComparator != null && !entityNestedQueryComparator.isInitialized()) {
+			final QueryPlanningContext queryContext = executionContext.getQueryContext();
 			initializeComparatorFromGlobalIndex(
 				referenceSchema,
 				queryContext.getEntityCollectionOrThrowException(
@@ -1374,7 +1375,7 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 					.map(it -> queryContext.getEntityCollectionOrThrowException(it, "order references by group"))
 					.orElse(null),
 				entityNestedQueryComparator,
-				queryContext,
+				executionContext,
 				groupLocale
 			);
 		}
@@ -1395,7 +1396,7 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 	 * @param targetEntityGroupCollection collection of the referenced entity type group
 	 * @param entityNestedQueryComparator comparator that holds information about requested ordering; its sorters
 	 *                                    are set from the global index of the referenced entity collection
-	 * @param queryContext                the planning context of the enclosing query
+	 * @param executionContext            the active execution of the enclosing query
 	 * @param groupLocale                 the independently resolved group locale
 	 */
 	private static void initializeComparatorFromGlobalIndex(
@@ -1403,9 +1404,10 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 		@Nonnull EntityCollection targetEntityCollection,
 		@Nullable EntityCollection targetEntityGroupCollection,
 		@Nonnull EntityNestedQueryComparator entityNestedQueryComparator,
-		@Nonnull QueryPlanningContext queryContext,
+		@Nonnull QueryExecutionContext executionContext,
 		@Nullable Locale groupLocale
 	) {
+		final QueryPlanningContext queryContext = executionContext.getQueryContext();
 		final EvitaRequest evitaRequest = queryContext.getEvitaRequest();
 		final EvitaSession evitaSession = Objects.requireNonNull(queryContext.getEvitaSession());
 		final EntityPropertyWithScopes entityOrderBy = entityNestedQueryComparator.getOrderBy();
@@ -1422,10 +1424,12 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 				),
 				evitaSession
 			);
+			nestedQueryContext.markFetchedReferenceOrdering();
 			final QueryPlan queryPlan = QueryPlanner.planNestedQuery(
 				nestedQueryContext,
 				() -> "ordering reference `" + referenceSchema.getName() +
-					"` by entity `" + targetEntityCollection.getEntityType() + "`: " + entityOrderBy
+					"` by entity `" + targetEntityCollection.getEntityType() + "`: " + entityOrderBy,
+				executionContext
 			);
 			entityNestedQueryComparator.setSorters(nestedQueryContext.createExecutionContext(), queryPlan.getSorters());
 		}
@@ -1449,10 +1453,12 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 				evitaSession
 			);
 
+			nestedQueryContext.markFetchedReferenceOrdering();
 			final QueryPlan queryPlan = QueryPlanner.planNestedQuery(
 				nestedQueryContext,
 				() -> "ordering reference groups `" + referenceSchema.getName() +
-					"` by entity group `" + targetEntityGroupCollection.getEntityType() + "`: " + entityGroupOrderBy
+					"` by entity group `" + targetEntityGroupCollection.getEntityType() + "`: " + entityGroupOrderBy,
+				executionContext
 			);
 			entityNestedQueryComparator.setGroupSorters(
 				nestedQueryContext.createExecutionContext(), queryPlan.getSorters());
@@ -1938,6 +1944,7 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 		// before slicing; group filter is unused in this path so an empty array suffices
 		if (preSortViable && nestedQueryComparator != null) {
 			nestedQueryComparator.setFilteredEntities(
+				executionContext,
 				filteredReferencedEntityIds.getArray(),
 				ArrayUtils.EMPTY_INT_ARRAY,
 				entityPk -> groupToReferencedEntityIdTranslator.apply(referenceName, entityPk),
@@ -2036,6 +2043,7 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 		// ReferenceSlicingMode.requiresPostSliceFilteredEntities() for the condition rationale.
 		if (nestedQueryComparator != null && slicingMode.requiresPostSliceFilteredEntities()) {
 			nestedQueryComparator.setFilteredEntities(
+				executionContext,
 				filteredReferencedEntityIdsArray,
 				filteredReferencedGroupEntityIdsArray,
 				entityPk -> groupToReferencedEntityIdTranslator.apply(referenceName, entityPk),

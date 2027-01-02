@@ -28,6 +28,8 @@ import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRe
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.Serial;
+import java.io.Serializable;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -60,7 +62,8 @@ public record EntityEnrichmentContainer(
 	int ioFetchedSizeBytes,
 	int primaryKey,
 	@Nullable String finishedWithError
-) implements TrafficRecording {
+) implements TrafficRecording, Serializable {
+	@Serial private static final long serialVersionUID = 3953207106625999201L;
 
 	public EntityEnrichmentContainer(
 		@Nonnull UUID sessionId,

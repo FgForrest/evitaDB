@@ -27,12 +27,14 @@ import io.evitadb.api.requestResponse.cdc.CaptureSite;
 import io.evitadb.api.requestResponse.cdc.DataSite;
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.dataType.ContainerType;
+import io.evitadb.externalApi.rest.exception.RestInvalidArgumentException;
+import io.evitadb.utils.ArrayUtils;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 /**
- * REST API DTO for {@link io.evitadb.api.requestResponse.cdc.DataSite}.
+ * REST API DTO for {@link DataSite}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2025
  */
@@ -47,6 +49,12 @@ public record DataSiteDto(
 	@Nonnull
 	@Override
 	public CaptureSite<?> toSite() {
+		if (this.operation != null && ArrayUtils.indexOf(null, this.operation) >= 0) {
+			throw new RestInvalidArgumentException("`operation` must not contain null entries.");
+		}
+		if (this.containerType != null && ArrayUtils.indexOf(null, this.containerType) >= 0) {
+			throw new RestInvalidArgumentException("`containerType` must not contain null entries.");
+		}
 		return new DataSite(
 			this.entityType,
 			this.entityPrimaryKey,

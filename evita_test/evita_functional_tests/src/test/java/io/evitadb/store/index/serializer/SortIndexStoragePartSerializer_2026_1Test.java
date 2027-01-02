@@ -24,7 +24,6 @@
 package io.evitadb.store.index.serializer;
 
 import com.esotericsoftware.kryo.Kryo;
-import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.index.attribute.SortIndex.ComparableArray;
 import io.evitadb.spi.store.catalog.persistence.storageParts.compressor.ReadWriteKeyCompressor;
@@ -68,7 +67,7 @@ class SortIndexStoragePartSerializer_2026_1Test {
 	/** Verifies unequal colliding blocks even when the sparse map was written in reverse value order. */
 	@Test
 	void shouldDecodeUnequalTwinsFromReleasedBytes() throws IOException {
-		final SortIndexStoragePart part = decode("unequal", false);
+		final SortIndexStoragePart part = decode("unequal");
 		assertBlocks(part, new int[]{1, 2, 3, 4, 5}, new int[]{2, 3});
 		assertEquals(
 			OffsetDateTime.parse("2026-01-01T11:00:00+02:00"),
@@ -83,13 +82,13 @@ class SortIndexStoragePartSerializer_2026_1Test {
 	/** Verifies the implied singleton is attributed independently of its longer, today-equal twin. */
 	@Test
 	void shouldDecodeSingletonBeforeLongerTwinFromReleasedBytes() throws IOException {
-		assertBlocks(decode("singleton", false), new int[]{10, 20, 21, 22}, new int[]{1, 3});
+		assertBlocks(decode("singleton"), new int[]{10, 20, 21, 22}, new int[]{1, 3});
 	}
 
 	/** Verifies recursive range identity and null elements in compounds with unordered sparse entries. */
 	@Test
 	void shouldDecodeCompoundTwinsFromReleasedBytes() throws IOException {
-		final SortIndexStoragePart part = decode("compound", false);
+		final SortIndexStoragePart part = decode("compound");
 		assertBlocks(part, new int[]{4, 5, 7, 3, 9, 12}, new int[]{2, 1, 3});
 		final ComparableArray firstTwin = (ComparableArray) part.getSortedRecordsValues()[1];
 		final ComparableArray secondTwin = (ComparableArray) part.getSortedRecordsValues()[2];
@@ -99,7 +98,7 @@ class SortIndexStoragePartSerializer_2026_1Test {
 	/** Verifies a same-vintage control whose ranges remain distinct retains every record and block. */
 	@Test
 	void shouldDecodeNonCollidingReleasedControl() throws IOException {
-		final SortIndexStoragePart part = decode("control", false);
+		final SortIndexStoragePart part = decode("control");
 		assertArrayEquals(new int[]{1, 2, 3, 4, 5}, part.getSortedRecords());
 		assertEquals(
 			Map.of(part.getSortedRecordsValues()[0], 2, part.getSortedRecordsValues()[1], 3),
@@ -107,22 +106,15 @@ class SortIndexStoragePartSerializer_2026_1Test {
 		);
 	}
 
-	/** Verifies the registered 2025.5 reader also preserves unordered compound cardinalities and its key bridge. */
-	@Test
-	void shouldDecodeOlderAttributeKeyLayoutWithoutFoldingTwins() throws IOException {
-		assertBlocks(decode("compound", true), new int[]{4, 5, 7, 3, 9, 12}, new int[]{2, 1, 3});
-	}
-
 	/**
-	 * Decodes a released resource, optionally adapting only its UID and compressed attribute-key dictionary.
+	 * Decodes a released resource with the corresponding compressed attribute-key dictionary.
 	 *
 	 * @param fixture the resource name
-	 * @param olderAttributeKey whether to exercise the otherwise identical 2025.5 payload layout
 	 * @return the part decoded by the production registry
 	 * @throws IOException when the resource cannot be read
 	 */
 	@Nonnull
-	private static SortIndexStoragePart decode(@Nonnull String fixture, boolean olderAttributeKey) throws IOException {
+	private static SortIndexStoragePart decode(@Nonnull String fixture) throws IOException {
 		final byte[] bytes;
 		try (final InputStream input = Objects.requireNonNull(
 			SortIndexStoragePartSerializer_2026_1Test.class.getResourceAsStream(
@@ -135,12 +127,7 @@ class SortIndexStoragePartSerializer_2026_1Test {
 		final ByteBuffer uid = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
 		assertEquals(-7076092972784353868L, uid.getLong(0), "the actual released UID");
 		final ReadWriteKeyCompressor compressor = new ReadWriteKeyCompressor(Collections.emptyMap());
-		if (olderAttributeKey) {
-			uid.putLong(0, 6163295675316818632L);
-			compressor.getId(new AttributeKey("validity"));
-		} else {
-			compressor.getId(new AttributeIndexKey(null, "validity", null));
-		}
+		compressor.getId(new AttributeIndexKey(null, "validity", null));
 		final Kryo kryo = KryoFactory.createKryo(
 			SchemaKryoConfigurer.INSTANCE.andThen(SharedClassesConfigurer.INSTANCE)
 				.andThen(SchemaKryoConfigurer.INSTANCE).andThen(new IndexStoragePartConfigurer(compressor))

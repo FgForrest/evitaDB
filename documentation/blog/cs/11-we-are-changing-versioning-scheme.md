@@ -1,11 +1,12 @@
 ---
 title: Měníme schéma verzování
 perex: Pro své projekty jsem vždy používal schéma semantického verzování (SemVer). Po konzultaci s mým přítelem Lukášem Hornychem a dalším zkoumání s týmem jsme se však rozhodli změnit schéma verzování pro evitaDB. Nové schéma bude kalendářní verzování. Pokud vás zajímá náš rozhovor, čtěte dále.
+category: company
 date: '14.1.2024'
 author: Jan Novotný
 motive: ../en/assets/images/11-versioning-scheme.png
 proofreading: done
-commit: '706ac8d32e2f70b43bb106586805c482b2fc6cdd'
+commit: '5d364c31e78116ab2c31b2767329016e6aff8045'
 ---
 [Semantic Versioning](https://semver.org/) slibuje, že vaši uživatelé si mohou udělat představu o dopadu aktualizace na novou verzi vašeho softwaru. Ale je to opravdu pravda? Existuje řada článků, které tvrdí opak – doporučuji zejména [tuto diskuzi na Hacker News](https://news.ycombinator.com/item?id=21967879) a především [tento blogpost](https://sedimental.org/designing_a_version.html).
 

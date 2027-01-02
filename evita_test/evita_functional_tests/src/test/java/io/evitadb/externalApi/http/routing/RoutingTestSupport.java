@@ -30,10 +30,12 @@ import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.server.Route;
 import io.evitadb.externalApi.http.RoutableWebSocket;
 import io.evitadb.externalApi.http.WebSocketHandler;
+import io.evitadb.utils.CollectionUtils;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -86,8 +88,8 @@ final class RoutingTestSupport {
 
 	/** Reads the route carrier into an assertion-friendly map without inspecting request headers. */
 	@Nonnull
-	static java.util.Map<String, String> parameters(@Nonnull RoutingResult result) {
-		final java.util.Map<String, String> values = io.evitadb.utils.CollectionUtils.createLinkedHashMap(4);
+	static Map<String, String> parameters(@Nonnull RoutingResult result) {
+		final Map<String, String> values = CollectionUtils.createLinkedHashMap(4);
 		final RouteParameters parameters = result.handler().context.attr(RouteParameters.KEY);
 		if (parameters != null) {
 			for (int i = 0; i < parameters.size(); i++) {

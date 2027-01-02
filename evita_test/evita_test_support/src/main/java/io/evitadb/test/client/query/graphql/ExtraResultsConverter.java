@@ -87,7 +87,7 @@ public class ExtraResultsConverter extends RequireConverter {
 				convertHierarchyOf(extraResultsBuilder, require, entityType, locale);
 				convertAttributeHistogram(extraResultsBuilder, require, entityType);
 				convertPriceHistogram(extraResultsBuilder, require);
-				convertQueryTelemetry(extraResultsBuilder, require);
+				convertQueryTelemetry(extraResultsBuilder, require, entityType);
 
 				final List<RequireInScope> inScopeConstraints = QueryUtils.findConstraints(require, RequireInScope.class);
 				for (final RequireInScope inScopeConstraint : inScopeConstraints) {
@@ -145,9 +145,13 @@ public class ExtraResultsConverter extends RequireConverter {
 			.ifPresent(priceHistogram -> this.priceHistogramConverter.convert(extraResultsBuilder, priceHistogram));
 	}
 
-	private void convertQueryTelemetry(@Nonnull GraphQLOutputFieldsBuilder extraResultsBuilder, @Nonnull RequireConstraint container) {
+	private void convertQueryTelemetry(
+		@Nonnull GraphQLOutputFieldsBuilder extraResultsBuilder,
+		@Nonnull RequireConstraint container,
+		@Nonnull String entityType
+	) {
 		ofNullable(QueryUtils.findConstraint(container, QueryTelemetry.class, RequireInScope.class))
-			.ifPresent(it -> this.queryTelemetryConverter.convert(extraResultsBuilder, it));
+			.ifPresent(it -> this.queryTelemetryConverter.convert(extraResultsBuilder, entityType, it));
 	}
 
 	private void convertInScope(

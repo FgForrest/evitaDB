@@ -27,7 +27,7 @@ import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.Serializer;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
-import io.evitadb.store.entity.exception.StoredVersionNotSupportedException;
+import io.evitadb.exception.StoredVersionNotSupportedException;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 

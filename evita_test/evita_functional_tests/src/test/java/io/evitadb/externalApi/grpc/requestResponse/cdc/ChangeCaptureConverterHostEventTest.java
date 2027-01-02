@@ -48,6 +48,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import javax.annotation.Nonnull;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 
@@ -89,7 +90,7 @@ class ChangeCaptureConverterHostEventTest {
 		@ParameterizedTest(name = "should round-trip CatalogInstalledIntoLiveView with state {0}")
 		@DisplayName("should round-trip CatalogInstalledIntoLiveView for every non-transient state")
 		@EnumSource(value = CatalogState.class)
-		void shouldRoundTripCatalogInstalledIntoLiveView(@javax.annotation.Nonnull final CatalogState state) {
+		void shouldRoundTripCatalogInstalledIntoLiveView(@Nonnull final CatalogState state) {
 			// CatalogInstalledIntoLiveView's compact constructor rejects transient states; we
 			// therefore restrict the parameterized run to the non-transient subset
 			if (state.isTransitional()) {

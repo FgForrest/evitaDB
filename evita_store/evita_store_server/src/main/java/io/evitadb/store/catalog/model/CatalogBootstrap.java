@@ -53,8 +53,8 @@ public record CatalogBootstrap(
 	 * - 8B catalog version
 	 * - 4B catalog file index
 	 * - 8B timestamp as System.currentTimeMillis()
-	 * - 8B start position of the catalog header
-	 * - 4B size of the catalog header
+	 * - 8B start position of the head fragment of the offset index in the catalog data file
+	 * - 4B size of the head fragment of the offset index in the catalog data file
 	 */
 	private static final int RECORD_SIZE = 4 + 8 + 4 + 8 + 8 + 4;
 

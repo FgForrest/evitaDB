@@ -2,7 +2,7 @@
 {
   "parameterValues" : [
     {
-      "count" : 37,
+      "count" : 41,
       "groupEntity" : {
         "primaryKey" : 66514,
         "attributes" : {
@@ -12,7 +12,7 @@
       "facetStatistics" : [
         {
           "requested" : false,
-          "count" : 4,
+          "count" : 6,
           "facetEntity" : {
             "primaryKey" : 103880,
             "attributes" : {
@@ -22,7 +22,7 @@
         },
         {
           "requested" : false,
-          "count" : 8,
+          "count" : 10,
           "facetEntity" : {
             "primaryKey" : 104459,
             "attributes" : {
@@ -134,7 +134,7 @@
       }
     },
     {
-      "count" : 28,
+      "count" : 31,
       "groupEntity" : {
         "primaryKey" : 66533,
         "attributes" : {
@@ -144,7 +144,7 @@
       "facetStatistics" : [
         {
           "requested" : false,
-          "count" : 28,
+          "count" : 31,
           "facetEntity" : {
             "primaryKey" : 103884,
             "attributes" : {
@@ -158,7 +158,7 @@
       }
     },
     {
-      "count" : 39,
+      "count" : 41,
       "groupEntity" : {
         "primaryKey" : 114010,
         "attributes" : {
@@ -168,7 +168,7 @@
       "facetStatistics" : [
         {
           "requested" : false,
-          "count" : 8,
+          "count" : 10,
           "facetEntity" : {
             "primaryKey" : 104525,
             "attributes" : {

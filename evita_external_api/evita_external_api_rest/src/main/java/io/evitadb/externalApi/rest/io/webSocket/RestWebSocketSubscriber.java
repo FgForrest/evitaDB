@@ -78,7 +78,8 @@ final class RestWebSocketSubscriber implements Subscriber<WebSocketFrame> {
 	            this.subscription.request(1);
                 break;
             case PING:
-	            this.outgoing.writePong();
+				// the client pairs the pong with its ping by the data, so they must come back unchanged
+				this.outgoing.writePong(webSocketFrame.array());
 	            this.subscription.request(1);
                 break;
             case CLOSE:

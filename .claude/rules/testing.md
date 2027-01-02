@@ -9,7 +9,8 @@ paths:
 # Testing Conventions
 
 - **Framework**: JUnit 5
-- **Test location**: All test files are located in `evita_test/evita_functional_tests/src/test/java`
+- **Fast test location**: Functional and unit tests live in `evita_test/evita_functional_tests/src/test/java`.
+  See the module table below for the other suites.
 - **Test naming**: Use format `shouldDoSomethingWhenCondition` or `shouldThrowExceptionWhenCondition`
 - **Display names**: Use `@DisplayName` for entire class and for test methods to provide clear descriptions (do not repeat class description content in method descriptions)
 - **Coverage**: Automatically generate test cases for all public methods
@@ -63,16 +64,45 @@ The test suite is split across four sibling modules under `evita_test/`:
 
 `evita_performance_tests` lives outside the default reactor (loaded via the `full` Maven profile) and is explicitly excluded from the tag taxonomy.
 
+## What to run before a push
+
+Run the tests that belong to the change and leave the full suite to CI. For a pull request into `dev`, the `build` job
+of the `PR Review` workflow runs the complete functional suite, with the release fixtures and the tests that need
+Docker. A local full run takes longer, and several at once overload the machine.
+
+1. **Run the changed test classes and the tests of the changed production classes.** Use them while you work.
+2. **Before the push, run every test with the related tags.** Take the tags of the changed code and of the code that
+   calls it. An entity builder, for example, needs `reference | proxy`, because entity proxies are built on it:
+   ```bash
+   mvn -pl evita_test/evita_functional_tests -am test -P unitAndFunctional -Dgroups="reference | proxy"
+   ```
+   A broad tag such as `reference` selects thousands of tests. When the change touches one layer, narrow it down with a
+   layer tag, for example `(reference & contract) | proxy`.
+3. **Read the CI result.** The pull request is ready when the `build` job is green. Until then, say that the full suite
+   has not run. When a test outside the chosen tags fails, fix it and add its tag to the next local run.
+
+Run the full suite locally when CI does not cover the change or the tags cannot describe it:
+
+- **A pull request into another branch than `dev`**, such as a backport to `release_YYYY-M`. The release and master
+  workflows build with `-Dmaven.test.skip=true`, so nothing else runs the tests.
+- A change of shared test support, of the Surefire configuration or of the build itself.
+- A CI failure that depends on the whole suite, such as the order of tests, ports or load.
+
+The long-running and documentation suites keep their own rules below.
+
 ## Running tests
 
+- **Parallel runs on one machine** — pass different `-Devita.test.portBase=7000` values to Maven for each run.
+  The port manager reads the base once at construction; the default is `5560`, and valid bases are `1024..65000`.
+  Space bases far enough apart for all ports allocated by each run.
 - **Default fast loop** — the `unitAndFunctional` profile runs the functional tests; the long-running and documentation modules are skipped via their own surefire config:
   ```bash
   mvn -pl evita_test/evita_functional_tests test -P unitAndFunctional
   ```
 - **Tag-filter expressions** — pass to surefire via `-Dgroups` / `-DexcludedGroups`; JUnit 5 supports boolean expressions:
   ```bash
-  mvn -pl evita_test/evita_functional_tests test -Dgroups="facet & external_api"
-  mvn -pl evita_test/evita_functional_tests test -Dgroups="(query | indexing) & !external_api"
+  mvn -pl evita_test/evita_functional_tests test -P unitAndFunctional -Dgroups="facet & external_api"
+  mvn -pl evita_test/evita_functional_tests test -P unitAndFunctional -Dgroups="(query | indexing) & !external_api"
   ```
 - **Documentation runners** — `mvn -P documentation`. The matching profile in the docs module flips its `skipTests` to `false`; the root profile sets `skipTests=true` everywhere else, so only documentation tests run. Running them against anything but the public demo server takes a rig — see "Documentation runners" below.
 - **Slow / long-running tests** — `mvn -P longRunning`. Same pattern as `documentation`; selects only the long-running module.
@@ -184,7 +214,9 @@ expect, as unproven until you have read the count.
   grep -o 'classname="[^"]*"' target/surefire-reports/TEST-<fqcn>.xml | sort | uniq -c
   ```
   The same file's `tests="N"` attribute is the authoritative class total. Note also that a run with `-am` builds and tests upstream modules too, so the console aggregate spans more than the module you targeted — sum the XML files when you need the figure for one module.
-- **The default reactor skips tests entirely.** The base surefire config sets `skipTests`, flipped on only by a profile — so a bare `mvn -pl evita_test/evita_functional_tests test` (no `-P`) runs **zero** tests and still reports `BUILD SUCCESS`. Always pass `-P unitAndFunctional` (fast loop) for functional/unit tests. Zero-count + success without the profile is the tell.
+- **Verify test execution.** Use `-P unitAndFunctional` to match the CI fast suite and check
+  `target/surefire-reports` for the expected test count. A successful Maven command alone does not establish
+  that the intended tests ran.
 - **Stale engine jar in the local repository after a signature change.** A dependent test module resolves
   `evita_engine` from the local repository — see the next bullet for where that actually is — not from its
   freshly-compiled `target/classes`. After any signature / type-parameter / method change in `evita_engine`,

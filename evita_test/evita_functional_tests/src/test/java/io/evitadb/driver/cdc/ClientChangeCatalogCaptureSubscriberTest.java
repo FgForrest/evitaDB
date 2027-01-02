@@ -155,8 +155,7 @@ class ClientChangeCatalogCaptureSubscriberTest {
 				ChangeCaptureConverter.toGrpcChangeCatalogCapture(
 					new ChangeCatalogCapture(
 						null, version, 0, TIMESTAMP, CaptureArea.DATA, "product", 1, Operation.UPSERT, null
-					),
-					null
+					)
 				)
 			)
 			.build();

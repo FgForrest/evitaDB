@@ -102,9 +102,10 @@ public class SetChanges<K> implements Serializable, Snapshotable<SetChanges.SetC
 	 */
 	@SuppressWarnings("unchecked")
 	public boolean remove(@Nonnull Object key) {
-		if (containsCreated((K) key)) {
+		final Set<K> theCreatedKeys = this.createdKeys;
+		if (theCreatedKeys != null && theCreatedKeys.contains((K) key)) {
 			journalKey((K) key);
-			return this.createdKeys.remove(key);
+			return theCreatedKeys.remove(key);
 		}
 		//noinspection SuspiciousMethodCalls
 		if (this.setDelegate.contains(key) && !containsRemoved((K) key)) {

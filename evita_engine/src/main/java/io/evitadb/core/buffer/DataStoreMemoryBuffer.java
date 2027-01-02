@@ -56,7 +56,7 @@ public interface DataStoreMemoryBuffer extends DataStoreReader {
 	 * Returns an existing index for the passed `entityIndexPrimaryKey` and registers it in the "dirty" memory so that
 	 * its modified storage parts are captured by {@link #popTrappedChanges()}. Returns `null` when no index with the
 	 * given primary key exists. Use this method instead of
-	 * {@link DataStoreReader#getIndexIfExists(int, java.util.function.IntFunction)} when the caller intends to mutate
+	 * {@link DataStoreReader#getIndexIfExists(int, IntFunction)} when the caller intends to mutate
 	 * the returned index.
 	 */
 	@Nonnull

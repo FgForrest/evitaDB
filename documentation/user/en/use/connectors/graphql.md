@@ -63,7 +63,7 @@ ones.
     </dl>
 </UsedTerms>
 
-There isn't a single GraphQL API instance for the whole evitaDB instance. Instead, each evitaDB [catalog](/documentation/user/en/use/data-model.md#catalog)
+There isn't a single GraphQL API instance for the whole evitaDB instance. Instead, each evitaDB [catalog](../data-model.md#catalog)
 has its own GraphQL API (actually each catalog has two GraphQL
 API instances, but more on that later) on its own URL with data only from that particular catalog.
 In addition, there is another GraphQL API instance that is reserved for evitaDB administration
@@ -125,8 +125,8 @@ with its own relevant GraphQL schema:
 ### Structure of catalog data APIs
 
 A single <Term>catalog data API</Term> for a single catalog contains only a few types of queries and mutations, but most of them are "duplicated" for
-each [collection](/documentation/user/en/use/data-model.md#collection) within that catalog.
-Each query or mutation then takes arguments and returns data specific to a given collection and [its schema](/documentation/user/en/use/schema.md#entity).
+each [collection](../data-model.md#collection) within that catalog.
+Each query or mutation then takes arguments and returns data specific to a given collection and [its schema](../schema.md#entity).
 
 In addition to user-defined collections, there is a "virtual" simplified collection for each catalog in the GraphQL API called `entity`
 that allows users to retrieve entities by global attributes without knowing the target collection. However, the `entity` "collection",
@@ -323,7 +323,7 @@ Prefer the names without a hash (`ProductImageReference`, `ImageReference`, `Ref
 ### Structure of catalog schema APIs
 
 A single <Term>catalog schema API</Term> for a single catalog contains only basic queries and mutations for each
-[collection](/documentation/user/en/use/data-model.md#collection) and parent [catalog](/documentation/user/en/use/data-model.md#catalog)
+[collection](../data-model.md#collection) and parent [catalog](../data-model.md#catalog)
 to retrieve or change its schema.
 
 #### Model
@@ -338,12 +338,12 @@ There is nothing special about the <Term>system API</Term>, just a set of basic 
 
 evitaDB is shipped with its own [query language](/documentation/user/en/query/basics.md), for which our GraphQL API has its own facade.
 The main difference between these two is that the evitaDB's original language has generic set of constraints and doesn't
-care about concrete [collection](/documentation/user/en/use/data-model.md#collection) data structure, where the
-GraphQL version has the same constraints but customized based on [collection](/documentation/user/en/use/data-model.md#collection) data structure
+care about concrete [collection](../data-model.md#collection) data structure, where the
+GraphQL version has the same constraints but customized based on [collection](../data-model.md#collection) data structure
 to provide concrete available constraint for defined data structure.
 
 This custom version of the query language is possible because in our GraphQL API, the query language schema is dynamically generated
-based on [internal collection schemas](/documentation/user/en/use/schema.md#entity) to display only constraints that
+based on [internal collection schemas](../schema.md#entity) to display only constraints that
 can actually be used to query data (which also changes based on context of nested constraints). This also provides constraint arguments with data types that match
 the internal data. This helps with the self-documentation because you don't necessarily need to know about
 the domain model, since most of GraphQL IDEs will auto-complete the available constraints from the GraphQL API schema.

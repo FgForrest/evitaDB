@@ -52,7 +52,7 @@ import lombok.RequiredArgsConstructor;
  *
  * **Type Resolution**
  *
- * At application startup, {@link io.evitadb.api.query.descriptor.ConstraintProcessor} determines each constraint's
+ * At application startup, {@link ConstraintProcessor} determines each constraint's
  * type by checking which marker interface it implements. The `{@link #getRepresentingInterface()}` method returns
  * the interface that defines each type. Every constraint class must implement exactly one type-defining interface.
  *
@@ -91,8 +91,8 @@ import lombok.RequiredArgsConstructor;
  * - `{@link TypeDefiningConstraint}` - Parent marker interface for all type-defining interfaces
  * - `{@link HeadConstraint}`, `{@link FilterConstraint}`, `{@link OrderConstraint}`, `{@link RequireConstraint}` -
  * Type-defining marker interfaces
- * - `{@link io.evitadb.api.query.descriptor.ConstraintProcessor}` - Resolves constraint type at startup
- * - `{@link io.evitadb.api.query.descriptor.ConstraintDescriptor}` - Runtime descriptor containing the resolved type
+ * - `{@link ConstraintProcessor}` - Resolves constraint type at startup
+ * - `{@link ConstraintDescriptor}` - Runtime descriptor containing the resolved type
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */
@@ -110,7 +110,7 @@ public enum ConstraintType {
 	 * Processed first, before filtering or ordering, to establish the query context.
 	 *
 	 * **Marker Interface:**
-	 * Conforms to `{@link io.evitadb.api.query.HeadConstraint}`.
+	 * Conforms to `{@link HeadConstraint}`.
 	 */
 	HEAD(HeadConstraint.class),
 	/**
@@ -128,7 +128,7 @@ public enum ConstraintType {
 	 * Executed early in the query pipeline to reduce the working set of entities before ordering or projection.
 	 *
 	 * **Marker Interface:**
-	 * Conforms to `{@link io.evitadb.api.query.FilterConstraint}`.
+	 * Conforms to `{@link FilterConstraint}`.
 	 */
 	FILTER(FilterConstraint.class),
 	/**
@@ -147,7 +147,7 @@ public enum ConstraintType {
 	 * to create multi-level sort keys.
 	 *
 	 * **Marker Interface:**
-	 * Conforms to `{@link io.evitadb.api.query.OrderConstraint}`.
+	 * Conforms to `{@link OrderConstraint}`.
 	 */
 	ORDER(OrderConstraint.class),
 	/**
@@ -174,7 +174,7 @@ public enum ConstraintType {
 	 * expensive than returning just primary keys. Use requirements judiciously based on client needs.
 	 *
 	 * **Marker Interface:**
-	 * Conforms to `{@link io.evitadb.api.query.RequireConstraint}`.
+	 * Conforms to `{@link RequireConstraint}`.
 	 */
 	REQUIRE(RequireConstraint.class);
 

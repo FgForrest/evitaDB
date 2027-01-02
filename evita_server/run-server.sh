@@ -28,7 +28,7 @@
 #-Dcom.sun.management.jmxremote.authenticate=false \
 #-Dcom.sun.management.jmxremote.ssl=false \
 
-java \
+exec "${JAVA_BIN:-${JAVA_HOME:+${JAVA_HOME}/bin/}java}" \
         -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:8005 \
         -XX:+UnlockDiagnosticVMOptions -XX:+DebugNonSafepoints \
         --add-modules jdk.incubator.vector \

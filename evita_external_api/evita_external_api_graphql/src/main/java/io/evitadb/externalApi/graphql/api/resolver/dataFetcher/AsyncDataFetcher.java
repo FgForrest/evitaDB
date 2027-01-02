@@ -39,6 +39,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
  * Hands the work of a delegate data fetcher to an evitaDB executor instead of running it on the thread that executes
@@ -115,6 +116,12 @@ public class AsyncDataFetcher implements DataFetcher<Object> {
 								} catch (Exception e) {
 									if (e instanceof RuntimeException re) {
 										throw re;
+									} else if (CancellationSupport.getCancellationCauseForInterrupt(ctx, e) != null) {
+										// the request's cancellation interrupted this fetch; `result` already holds
+										// Armeria's cancellation cause, because the task's future is cancelled
+										// before its worker is interrupted, so passing the interrupt on only makes
+										// the tracing span record the interrupt rather than an internal error
+										throw new CompletionException(e);
 									} else {
 										throw new GraphQLInternalError(
 											"Unexpected exception occurred during data fetching.", e

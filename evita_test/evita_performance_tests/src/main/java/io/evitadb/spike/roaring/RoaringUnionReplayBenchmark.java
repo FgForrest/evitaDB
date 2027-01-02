@@ -28,6 +28,7 @@ import io.evitadb.roaringbitmap.BitmapContainer;
 import io.evitadb.roaringbitmap.Container;
 import io.evitadb.roaringbitmap.FastAggregation;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -41,6 +42,7 @@ import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Warmup;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -112,7 +114,7 @@ public class RoaringUnionReplayBenchmark {
 	private static final int GUARD = 64;
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/**
@@ -251,7 +253,8 @@ public class RoaringUnionReplayBenchmark {
 	 */
 	@Nonnull
 	private static Container foldFrom(
-		@Nonnull final KeyFold fold, final int from, final Container accumulator) {
+		@Nonnull final KeyFold fold, final int from, @Nullable final Container accumulator
+	) {
 		Container answer = accumulator;
 		for (int i = from; i < fold.types.length; i++) {
 			final Container input = fold.container(i);

@@ -108,7 +108,7 @@ public class ReferencesStoragePart implements EntityStoragePart {
 	/**
 	 * Contains copy of the {@link #references} but only if there are any modifications in them.
 	 */
-	private Reference[] modifiedReferences;
+	@Nullable private Reference[] modifiedReferences;
 	/**
 	 * Contains true if anything changed in this container.
 	 */
@@ -493,7 +493,7 @@ public class ReferencesStoragePart implements EntityStoragePart {
 				// but verify there is no conflicting reference present
 				assertNoConflictingReferencePresent(referenceKey, insertionPosition);
 				// but we can accept this position, only if an internal primary key is not known
-				/* TOBEDONE #538 - due to backward compatibility with 2025.6, we may simplify later */
+				// Stored references can still lack an internal primary key.
 				if (
 					genericSearchResult.alreadyPresent() &&
 						theReferences[genericSearchResult.position()].getReferenceKey().isUnknownReference()
@@ -550,6 +550,31 @@ public class ReferencesStoragePart implements EntityStoragePart {
 	}
 
 	/**
+	 * Locates the start of the contiguous run of references to one target in the current sorted array.
+	 *
+	 * @param referenceName the reference name to look up
+	 * @param targetPrimaryKey the primary key of the referenced entity
+	 * @return the first matching index, or the insertion point if the run is absent
+	 */
+	public int findReferenceGroupStart(@Nonnull String referenceName, int targetPrimaryKey) {
+		assertReferenceNameDecoded(referenceName);
+		final Reference[] refs = getReferences();
+		int from = 0;
+		int to = refs.length;
+		while (from < to) {
+			final int middle = (from + to) >>> 1;
+			final ReferenceKey key = refs[middle].getReferenceKey();
+			final int nameComparison = key.referenceName().compareTo(referenceName);
+			if (nameComparison < 0 || (nameComparison == 0 && key.primaryKey() < targetPrimaryKey)) {
+				from = middle + 1;
+			} else {
+				to = middle;
+			}
+		}
+		return from;
+	}
+
+	/**
 	 * Returns reference array as collection so it can be easily used in {@link Entity}.
 	 */
 	@Nonnull
@@ -603,12 +628,13 @@ public class ReferencesStoragePart implements EntityStoragePart {
 			new ReferenceKey(referenceName, Integer.MIN_VALUE, Integer.MIN_VALUE),
 			refs, FULL_COMPARISON_FUNCTION
 		).position();
-		final int endPosition = ArrayUtils.computeInsertPositionOfObjInOrderedArray(
+		final InsertionPosition endPosition = ArrayUtils.computeInsertPositionOfObjInOrderedArray(
 			new ReferenceKey(referenceName, Integer.MAX_VALUE, Integer.MAX_VALUE),
 			refs, FULL_COMPARISON_FUNCTION
-		).position();
+		);
 
-		return new ReferenceRange(refs, startPosition, endPosition);
+		// If a reference equals the upper search key, include it in the range.
+		return new ReferenceRange(refs, startPosition, endPosition.position() + (endPosition.alreadyPresent() ? 1 : 0));
 	}
 
 	/**
@@ -946,6 +972,27 @@ public class ReferencesStoragePart implements EntityStoragePart {
 	}
 
 	/**
+	 * Replaces the keys of live mirror rows after their primaries have been assigned. Resolving all replacements
+	 * against the original keys allows two rows of one target to be rekeyed even if their keys overlap.
+	 *
+	 * @param replacements exact mirror keys before and after reconciliation
+	 */
+	public void replaceReferenceKeys(@Nonnull Map<ReferenceKey, ReferenceKey> replacements) {
+		final Reference[] references = getReferencesForUpdate();
+		for (int i = 0; i < references.length; i++) {
+			final Reference reference = references[i];
+			final ReferenceKey originalKey = reference.getReferenceKey();
+			final ReferenceKey replacement = reference.exists() ? replacements.get(originalKey) : null;
+			if (replacement != null && replacement.internalPrimaryKey() != originalKey.internalPrimaryKey()) {
+				references[i] = new Reference(replacement.internalPrimaryKey(), reference);
+				this.lastUsedPrimaryKey = Math.max(this.lastUsedPrimaryKey, replacement.internalPrimaryKey());
+				this.dirty = true;
+			}
+		}
+		Arrays.sort(references, ReferenceContract.FULL_COMPARATOR);
+	}
+
+	/**
 	 * Checks if the provided {@link ReferenceKey} is present in the references.
 	 *
 	 * @param referenceKey the key to be checked for presence in the references
@@ -963,7 +1010,7 @@ public class ReferencesStoragePart implements EntityStoragePart {
 			} else {
 				// try to find nonsingle reference matching generic part of the key
 				final InsertionPosition position = findPositionInGeneralManner(theReferences, referenceKey);
-				/* TOBEDONE #538 - due to backward compatibility with 2025.6, we may simplify later */
+				// Stored references can still lack an internal primary key.
 				return position.alreadyPresent() &&
 					theReferences[position.position()].getReferenceKey().isUnknownReference();
 			}
@@ -995,7 +1042,7 @@ public class ReferencesStoragePart implements EntityStoragePart {
 			} else {
 				// try to find nonsingle reference matching generic part of the key
 				final InsertionPosition position = findPositionInGeneralManner(theReferences, referenceKey);
-				/* TOBEDONE #538 - due to backward compatibility with 2025.6, we may simplify later */
+				// Stored references can still lack an internal primary key.
 				index = position.alreadyPresent() &&
 					theReferences[position.position()]
 						.getReferenceKey()

@@ -25,6 +25,7 @@ package io.evitadb.spike;
 
 import lombok.Data;
 import lombok.Getter;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Level;
@@ -259,7 +260,7 @@ public class ArrayOrRoaringBitmap {
 	}
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	private static class MatrixDistinctOr {

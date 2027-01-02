@@ -57,7 +57,6 @@ import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.Associate
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.AttributesFieldHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.ParentsFieldHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.PriceBigDecimalFieldHeaderDescriptor;
-import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.PriceFieldHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.PriceForSaleDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.PricesFieldHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.ReferenceFieldHeaderDescriptor;
@@ -79,7 +78,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * Converts {@link EntityFetch} or {@link EntityGroupFetch} require constraint from {@link io.evitadb.api.query.Query} into
+ * Converts {@link EntityFetch} or {@link EntityGroupFetch} require constraint from {@link Query} into
  * GraphQL output fields for query.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023
@@ -353,27 +352,26 @@ public class EntityFetchConverter extends RequireConverter {
 						}
 					);
 
-					// fetch additional prices if requested
-					for (final String additionalPriceList : additionalPriceLists) {
-						final List<ArgumentSupplier> argumentSuppliers = new ArrayList<>(1);
-						argumentSuppliers.add(
-							(offset, multipleArguments) -> new Argument(
-								PriceFieldHeaderDescriptor.PRICE_LIST,
-								offset,
-								multipleArguments,
-								additionalPriceList
-							)
-						);
-
+					if (additionalPriceLists.length > 0) {
 						entityFieldsBuilder.addObjectField(
-							StringUtils.toCamelCase(additionalPriceList),
-							GraphQLEntityDescriptor.PRICE,
+							EntityDescriptor.PRICES,
 							pricesBuilder -> {
-								pricesBuilder.addPrimitiveField(PriceDescriptor.PRICE_WITHOUT_TAX, getPriceValueFieldArguments(locale));
-								pricesBuilder.addPrimitiveField(PriceDescriptor.PRICE_WITH_TAX, getPriceValueFieldArguments(locale));
+								pricesBuilder.addPrimitiveField(PriceDescriptor.PRICE_LIST);
+								pricesBuilder.addPrimitiveField(
+									PriceDescriptor.PRICE_WITHOUT_TAX, getPriceValueFieldArguments(locale)
+								);
+								pricesBuilder.addPrimitiveField(
+									PriceDescriptor.PRICE_WITH_TAX, getPriceValueFieldArguments(locale)
+								);
 								pricesBuilder.addPrimitiveField(PriceDescriptor.TAX_RATE);
 							},
-							argumentSuppliers.toArray(ArgumentSupplier[]::new)
+							(offset, multipleArguments) -> new Argument(
+								PricesFieldHeaderDescriptor.PRICE_LISTS, offset, multipleArguments, additionalPriceLists
+							),
+							(offset, multipleArguments) -> new Argument(
+								PricesFieldHeaderDescriptor.CURRENCY, offset, multipleArguments,
+								priceInCurrency.getCurrency()
+							)
 						);
 					}
 				} else {

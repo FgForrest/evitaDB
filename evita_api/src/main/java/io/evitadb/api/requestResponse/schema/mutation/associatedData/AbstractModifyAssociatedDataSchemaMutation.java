@@ -23,16 +23,20 @@
 
 package io.evitadb.api.requestResponse.schema.mutation.associatedData;
 
+import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
+import io.evitadb.utils.Assert;
 import lombok.EqualsAndHashCode;
 
 import javax.annotation.Nonnull;
 import javax.annotation.concurrent.Immutable;
 import javax.annotation.concurrent.ThreadSafe;
 import java.io.Serial;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -60,7 +64,13 @@ abstract class AbstractModifyAssociatedDataSchemaMutation extends AbstractAssoci
 
 	/**
 	 * Replaces existing associated data schema with updated one but only when those schemas differ. Otherwise,
-	 * the non-changed, original entity schema is returned.
+	 * the non-changed, original entity schema is returned. A rename frees the existing name.
+	 *
+	 * @param entitySchema the entity declaring the associated data
+	 * @param existingAssociatedDataSchema the definition being replaced
+	 * @param updatedAssociatedDataSchema the updated definition
+	 * @return the resulting entity schema
+	 * @throws InvalidSchemaMutationException when the new name or a naming variant conflicts
 	 */
 	@Nonnull
 	protected EntitySchemaContract replaceAssociatedDataIfDifferent(
@@ -72,6 +82,25 @@ abstract class AbstractModifyAssociatedDataSchemaMutation extends AbstractAssoci
 			// we don't need to update entity schema - the associated data already contains the requested change
 			return entitySchema;
 		} else {
+			final String existingName = existingAssociatedDataSchema.getName();
+			final String newName = updatedAssociatedDataSchema.getName();
+			final Map<String, AssociatedDataSchemaContract> associatedData = entitySchema.getAssociatedData();
+			if (!existingName.equals(newName)) {
+				final String message = "The associated data `" + existingName + "` cannot be renamed to `" +
+					newName + "` in entity `" + entitySchema.getName() + "` schema";
+				Assert.isTrue(
+					!associatedData.containsKey(newName),
+					() -> new InvalidSchemaMutationException(message + ", because this name is already in use!")
+				);
+				InternalSchemaBuilderHelper.checkNamesAreUniqueInAllNamingConventions(
+					associatedData.values().stream().filter(it -> !existingName.equals(it.getName())),
+					updatedAssociatedDataSchema,
+					(it, variant) -> new InvalidSchemaMutationException(
+						message + ", because `" + it.getName() + "` has the same name `" + variant.getValue() +
+							"` in `" + variant.getKey() + "` convention!"
+					)
+				);
+			}
 			return EntitySchema._internalBuild(
 				entitySchema.version() + 1,
 				entitySchema.getName(),
@@ -89,7 +118,7 @@ abstract class AbstractModifyAssociatedDataSchemaMutation extends AbstractAssoci
 				entitySchema.getCurrencies(),
 				entitySchema.getAttributes(),
 				Stream.concat(
-						entitySchema.getAssociatedData().values().stream().filter(it -> !updatedAssociatedDataSchema.getName().equals(it.getName())),
+						associatedData.values().stream().filter(it -> !existingName.equals(it.getName())),
 						Stream.of(updatedAssociatedDataSchema)
 					)
 					.collect(

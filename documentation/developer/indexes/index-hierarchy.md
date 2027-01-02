@@ -107,14 +107,6 @@ as a registry row contributes its single owner read out of the row.
 representative attribute values that distinguish multiple references of the same type to the same
 target.
 
-### REFERENCED_HIERARCHY_NODE (removed)
-
-Previously a dedicated index for hierarchical references. Merged into `REFERENCED_ENTITY` in 2024.12
-because it contained the same data without additional value, and dropped from the enum once nothing
-produced it. It survives only as a **name on disk**: a catalog written before the merge still spells
-it, and `EntityIndexTypeSerializer` folds it into `REFERENCED_ENTITY` on read. Nothing in the engine
-can name it any more.
-
 ### REFERENCED_GROUP_ENTITY_TYPE
 
 Analogous to `REFERENCED_ENTITY_TYPE` but partitions by the **group entity** rather than the

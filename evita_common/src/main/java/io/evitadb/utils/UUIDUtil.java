@@ -29,7 +29,7 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * UUID generator that uses {@link java.util.concurrent.ThreadLocalRandom} number generator for constructing UUIDs
+ * UUID generator that uses {@link ThreadLocalRandom} number generator for constructing UUIDs
  * according to standard method number 4.
  *
  * This generator replaces {@link UUID#randomUUID()} because the Java implementation uses {@link SecureRandom}

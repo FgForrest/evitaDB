@@ -134,7 +134,7 @@ public final class TrigramCodec {
 	 * @param second second code point of the trigram
 	 * @param third  third code point of the trigram
 	 * @return the packed key, always non-negative
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when any argument is not a Unicode code point
+	 * @throws GenericEvitaInternalError when any argument is not a Unicode code point
 	 */
 	public static long pack(int first, int second, int third) {
 		// hand-rolled bounds checks keep this hot-path packer zero-allocation on success (no eager string, no lambda)
@@ -241,7 +241,7 @@ public final class TrigramCodec {
 	 *
 	 * @param normalizedValue the normalized value the shared value tree holds
 	 * @return ascending array of distinct packed trigrams
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the value is not a `String`
+	 * @throws GenericEvitaInternalError when the value is not a `String`
 	 */
 	@Nonnull
 	public static long[] extractUniqueTrigramsOfValue(@Nonnull Serializable normalizedValue) {

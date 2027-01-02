@@ -6,7 +6,7 @@
  *             |  __/\ V /| | || (_| | |_| | |_) |
  *              \___| \_/ |_|\__\__,_|____/|____/
  *
- *   Copyright (c) 2023-2025
+ *   Copyright (c) 2023-2026
  *
  *   Licensed under the Business Source License, Version 1.1 (the "License");
  *   you may not use this file except in compliance with the License.
@@ -23,6 +23,7 @@
 
 package io.evitadb.externalApi.rest.io;
 
+import com.fasterxml.jackson.core.JsonLocation;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.linecorp.armeria.common.HttpData;
 import com.linecorp.armeria.common.HttpResponseWriter;
@@ -73,7 +74,11 @@ public abstract class JsonRestHandler<CTX extends RestHandlingContext> extends R
 		try {
 			return this.restHandlingContext.getObjectMapper().readValue(rawRequestBody, dataClass);
 		} catch (JsonProcessingException e) {
-			throw new RestInvalidArgumentException("Invalid request body: " + e.getLocation().toString(), e);
+			// a failure raised by a custom deserializer carries no location
+			final JsonLocation location = e.getLocation();
+			throw new RestInvalidArgumentException(
+				"Invalid request body: " + (location == null ? e.getOriginalMessage() : location.toString()), e
+			);
 		}
 	}
 

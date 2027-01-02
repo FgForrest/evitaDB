@@ -268,7 +268,7 @@ public abstract class QueryOrientedEntitiesHandler extends JsonRestHandler<Colle
 		}
 	}
 
-	@Nonnull
+	@Nullable
 	protected FilterBy addLocaleIntoFilterByWhenUrlPathLocalized(@Nonnull RestEndpointExecutionContext executionContext, @Nullable FilterBy filterBy) {
 		if (this.restHandlingContext.isLocalized()) {
 			final Map<String, Object> parametersFromRequest = getParametersFromRequest(executionContext);
@@ -283,17 +283,15 @@ public abstract class QueryOrientedEntitiesHandler extends JsonRestHandler<Colle
 			}
 
 			if (filterBy != null) {
-				final EntityLocaleEquals newLocaleConstraint = entityLocaleEquals(locale);
-				return filterBy(
+				final EntityLocaleEquals newLocaleConstraint = new EntityLocaleEquals(locale);
+				return new FilterBy(
 					ArrayUtils.mergeArrays(
 						filterBy.getChildren(),
 						new FilterConstraint[] { newLocaleConstraint }
 					)
 				);
 			} else {
-				return filterBy(
-					entityLocaleEquals(locale)
-				);
+				return new FilterBy(new EntityLocaleEquals(locale));
 			}
 		}
 		return filterBy;

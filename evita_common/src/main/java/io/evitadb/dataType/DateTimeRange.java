@@ -45,7 +45,7 @@ import java.util.regex.Pattern;
 import static java.util.Optional.ofNullable;
 
 /**
- * Range type that envelopes {@link java.time.OffsetDateTime} types.
+ * Range type that envelopes {@link OffsetDateTime} types.
  *
  * ## Comparison granularity
  *

@@ -500,9 +500,7 @@ private static final long serialVersionUID = 0L;
    * Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
    *
    * Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -533,9 +531,7 @@ private static final long serialVersionUID = 0L;
    * Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
    *
    * Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -556,9 +552,7 @@ private static final long serialVersionUID = 0L;
    * Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
    *
    * Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -586,9 +580,7 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
    * Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
    *
    * Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-   * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-   * (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-   * memory space for data that will never be used in search queries.
+   * `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
    *
    * Filtering in attributes is executed by using constraints like `and`,
    * `not`, `attributeEquals`, `attributeContains`
@@ -4000,9 +3992,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
      *
      * Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4033,9 +4023,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
      *
      * Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4056,9 +4044,7 @@ io.evitadb.externalApi.grpc.generated.GrpcSortableAttributeCompoundSchema defaul
      * Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
      *
      * Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4085,9 +4071,7 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
      * Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
      *
      * Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4119,9 +4103,7 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
      * Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
      *
      * Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4154,9 +4136,7 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
      * Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
      *
      * Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4183,9 +4163,7 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
      * Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
      *
      * Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`
@@ -4214,9 +4192,7 @@ io.evitadb.externalApi.grpc.generated.GrpcAttributeSchema defaultValue) {
      * Contains index of all `AttributeSchema` that could be used as attributes of entity of this type.
      *
      * Entity (global) attributes allows defining set of data that are fetched in bulk along with the entity body.
-     * Attributes may be indexed for fast filtering (`AttributeSchema.filterable`) or can be used to sort along
-     * (`AttributeSchema.sortable`). Attributes are not automatically indexed in order not to waste precious
-     * memory space for data that will never be used in search queries.
+     * `filterableInScopes` and `sortableInScopes` control where the attribute can be used for filtering and sorting.
      *
      * Filtering in attributes is executed by using constraints like `and`,
      * `not`, `attributeEquals`, `attributeContains`

@@ -342,7 +342,7 @@ public class ExtraResultsJsonSerializer {
 		histogramNode.put(HistogramDescriptor.OVERALL_COUNT.name(), histogram.getOverallCount());
 		histogramNode.putIfAbsent(
 			HistogramDescriptor.BUCKETS.name(),
-			this.objectJsonSerializer.getObjectMapper().valueToTree(histogram.getBuckets())
+			this.objectJsonSerializer.serializeDto(histogram.getBuckets())
 		);
 		histogram.getMinReferencedEntity().ifPresent(entity -> histogramNode.putIfAbsent(
 			ReferenceHistogramDescriptor.MIN_REFERENCED_ENTITY.name(),
@@ -642,7 +642,7 @@ public class ExtraResultsJsonSerializer {
 	 * The requirement is what tells the entity serializer whether an ancestor arriving without a body is a bodyless
 	 * pointer standing in for a body that could not be materialized, or a plain primary key of a chain no body was
 	 * ever asked for; a node's ancestor axis is reported under
-	 * {@link io.evitadb.api.query.require.HierarchyParentsBehaviour#COMPLETE} and the two are indistinguishable in
+	 * {@link HierarchyParentsBehaviour#COMPLETE} and the two are indistinguishable in
 	 * the data itself.
 	 *
 	 * @param hierarchyConstraints the constraints the hierarchies were computed for, empty when the query carries none
@@ -829,7 +829,7 @@ public class ExtraResultsJsonSerializer {
 
 	@Nonnull
 	private JsonNode serializeQueryTelemetry(@Nonnull QueryTelemetry telemetry) {
-		return this.objectJsonSerializer.getObjectMapper().valueToTree(QueryTelemetryDto.from(telemetry));
+		return this.objectJsonSerializer.serializeDto(QueryTelemetryDto.from(telemetry));
 	}
 
 	@Nonnull

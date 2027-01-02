@@ -73,7 +73,7 @@ class GrpcHistogramBuilderTest {
 		);
 
 		final Map<String, GrpcHistogram> attributeHistogramMap =
-			GrpcHistogramBuilder.buildAttributeHistogram(attributeHistogram, null);
+			GrpcHistogramBuilder.buildAttributeHistogram(attributeHistogram);
 
 		GrpcAssertions.assertAttributeHistograms(attributeHistogram, attributeHistogramMap);
 	}
@@ -81,7 +81,7 @@ class GrpcHistogramBuilderTest {
 	@Test
 	void buildPriceHistogram() {
 		final PriceHistogram priceHistogram = new PriceHistogram(this.histogram);
-		final GrpcHistogram grpcHistogram = GrpcHistogramBuilder.buildPriceHistogram(priceHistogram, null);
+		final GrpcHistogram grpcHistogram = GrpcHistogramBuilder.buildPriceHistogram(priceHistogram);
 		GrpcAssertions.assertPriceHistogram(priceHistogram, grpcHistogram);
 	}
 }

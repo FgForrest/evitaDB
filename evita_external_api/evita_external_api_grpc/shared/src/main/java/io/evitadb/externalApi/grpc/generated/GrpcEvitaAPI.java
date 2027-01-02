@@ -228,201 +228,204 @@ public final class GrpcEvitaAPI {
       "\032\017GrpcEnums.proto\032\030GrpcEvitaDataTypes.pr" +
       "oto\032\030GrpcEngineMutation.proto\032\027GrpcChang" +
       "eCapture.proto\"\"\n\021GrpcReadyResponse\022\r\n\005r" +
-      "eady\030\001 \001(\010\"\221\001\n\027GrpcEvitaSessionRequest\022\023" +
-      "\n\013catalogName\030\001 \001(\t\022Q\n\016commitBehavior\030\002 " +
+      "eady\030\001 \001(\010\"\251\001\n\027GrpcEvitaSessionRequest\022\023" +
+      "\n\013catalogName\030\001 \001(\t\022V\n\016commitBehavior\030\002 " +
       "\001(\01629.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcCommitBehavior\022\016\n\006dryRun\030\003 \001(\010\"\260" +
-      "\002\n\030GrpcEvitaSessionResponse\022\021\n\tsessionId" +
-      "\030\001 \001(\t\022K\n\013sessionType\030\002 \001(\01626.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcSessionT" +
-      "ype\022R\n\017commitBehaviour\030\003 \001(\01629.io.evitad" +
-      "b.externalApi.grpc.generated.GrpcCommitB" +
-      "ehavior\022M\n\014catalogState\030\004 \001(\01627.io.evita" +
-      "db.externalApi.grpc.generated.GrpcCatalo" +
-      "gState\022\021\n\tcatalogId\030\005 \001(\t\"7\n\"GrpcEvitaSe" +
-      "ssionTerminationRequest\022\021\n\tsessionId\030\002 \001" +
-      "(\t\"9\n#GrpcEvitaSessionTerminationRespons" +
-      "e\022\022\n\nterminated\030\001 \001(\010\"0\n\030GrpcCatalogName" +
-      "sResponse\022\024\n\014catalogNames\030\001 \003(\t\"1\n\032GrpcG" +
-      "etCatalogStateRequest\022\023\n\013catalogName\030\001 \001" +
-      "(\t\"\202\001\n\033GrpcGetCatalogStateResponse\022R\n\014ca" +
-      "talogState\030\001 \001(\01627.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcCatalogStateH\000\210\001\001B\017" +
-      "\n\r_catalogState\"/\n\030GrpcDefineCatalogRequ" +
-      "est\022\023\n\013catalogName\030\001 \001(\t\",\n\031GrpcDefineCa" +
-      "talogResponse\022\017\n\007success\030\001 \001(\010\"G\n\030GrpcRe" +
-      "nameCatalogRequest\022\023\n\013catalogName\030\001 \001(\t\022" +
-      "\026\n\016newCatalogName\030\002 \001(\t\",\n\031GrpcRenameCat" +
-      "alogResponse\022\017\n\007success\030\001 \001(\010\"a\n\031GrpcRep" +
-      "laceCatalogRequest\022#\n\033catalogNameToBeRep" +
-      "lacedWith\030\001 \001(\t\022\037\n\027catalogNameToBeReplac" +
-      "ed\030\002 \001(\t\"-\n\032GrpcReplaceCatalogResponse\022\017" +
-      "\n\007success\030\001 \001(\010\"7\n GrpcDeleteCatalogIfEx" +
-      "istsRequest\022\023\n\013catalogName\030\001 \001(\t\"4\n!Grpc" +
-      "DeleteCatalogIfExistsResponse\022\017\n\007success" +
-      "\030\001 \001(\010\"4\n\035GrpcMakeCatalogMutableRequest\022" +
-      "\023\n\013catalogName\030\001 \001(\t\"1\n\036GrpcMakeCatalogM" +
-      "utableResponse\022\017\n\007success\030\001 \001(\010\"6\n\037GrpcM" +
-      "akeCatalogImmutableRequest\022\023\n\013catalogNam" +
-      "e\030\001 \001(\t\"3\n GrpcMakeCatalogImmutableRespo" +
-      "nse\022\017\n\007success\030\001 \001(\010\"2\n\033GrpcMakeCatalogA" +
-      "liveRequest\022\023\n\013catalogName\030\001 \001(\t\"/\n\034Grpc" +
-      "MakeCatalogAliveResponse\022\017\n\007success\030\001 \001(" +
-      "\010\"J\n\033GrpcDuplicateCatalogRequest\022\023\n\013cata" +
-      "logName\030\001 \001(\t\022\026\n\016newCatalogName\030\002 \001(\t\"/\n" +
-      "\034GrpcDuplicateCatalogResponse\022\017\n\007success" +
-      "\030\001 \001(\010\"1\n\032GrpcActivateCatalogRequest\022\023\n\013" +
-      "catalogName\030\001 \001(\t\".\n\033GrpcActivateCatalog" +
-      "Response\022\017\n\007success\030\001 \001(\010\"3\n\034GrpcDeactiv" +
-      "ateCatalogRequest\022\023\n\013catalogName\030\001 \001(\t\"0" +
-      "\n\035GrpcDeactivateCatalogResponse\022\017\n\007succe" +
-      "ss\030\001 \001(\010\"g\n\030GrpcApplyMutationRequest\022K\n\010" +
-      "mutation\030\001 \001(\01329.io.evitadb.externalApi." +
-      "grpc.generated.GrpcEngineMutation\"\033\n\031Grp" +
-      "cApplyMutationResponse\"\262\001\n%GrpcApplyMuta" +
-      "tionWithProgressResponse\022\031\n\021progressInPe" +
-      "rcent\030\001 \001(\005\0223\n\016catalogVersion\030\002 \001(\0132\033.go" +
-      "ogle.protobuf.Int64Value\0229\n\024catalogSchem" +
-      "aVersion\030\003 \001(\0132\033.google.protobuf.Int32Va" +
-      "lue\"\270\002\n&GrpcRegisterSystemChangeCaptureR" +
-      "equest\0221\n\014sinceVersion\030\001 \001(\0132\033.google.pr" +
-      "otobuf.Int64Value\022/\n\nsinceIndex\030\002 \001(\0132\033." +
-      "google.protobuf.Int32Value\022P\n\007content\030\003 " +
-      "\001(\0162?.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcChangeCaptureContent\022X\n\010criteria" +
-      "\030\004 \003(\0132F.io.evitadb.externalApi.grpc.gen" +
-      "erated.GrpcChangeSystemCaptureCriteria\"\330" +
-      "\002\n\'GrpcRegisterSystemChangeCaptureRespon" +
-      "se\022=\n\004uuid\030\001 \001(\0132/.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcUuid\022O\n\007capture\030\002 \001" +
-      "(\0132>.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcChangeSystemCapture\022T\n\014responseTy" +
-      "pe\030\003 \001(\0162>.io.evitadb.externalApi.grpc.g" +
-      "enerated.GrpcCaptureResponseType\022G\n\thear" +
-      "tBeat\030\004 \001(\01324.io.evitadb.externalApi.grp" +
-      "c.generated.GrpcHeartBeat\"-\n\026GrpcGetProg" +
-      "ressRequest\022\023\n\013catalogName\030\001 \001(\t\"\345\001\n\027Grp" +
-      "cGetProgressResponse\022\r\n\005found\030\001 \001(\010\0226\n\021p" +
-      "rogressInPercent\030\002 \001(\0132\033.google.protobuf" +
-      ".Int32Value\022\023\n\013catalogName\030\003 \001(\t\0223\n\016cata" +
-      "logVersion\030\004 \001(\0132\033.google.protobuf.Int64" +
-      "Value\0229\n\024catalogSchemaVersion\030\005 \001(\0132\033.go" +
-      "ogle.protobuf.Int32Value2\312#\n\014EvitaServic" +
-      "e\022[\n\007IsReady\022\026.google.protobuf.Empty\0328.i" +
+      "ted.GrpcCommitBehaviorH\000\210\001\001\022\016\n\006dryRun\030\003 " +
+      "\001(\010B\021\n\017_commitBehavior\"\234\003\n\030GrpcEvitaSess" +
+      "ionResponse\022\021\n\tsessionId\030\001 \001(\t\022K\n\013sessio" +
+      "nType\030\002 \001(\01626.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcSessionType\022R\n\017commitBeh" +
+      "aviour\030\003 \001(\01629.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcCommitBehavior\022M\n\014catal" +
+      "ogState\030\004 \001(\01627.io.evitadb.externalApi.g" +
+      "rpc.generated.GrpcCatalogState\022\021\n\tcatalo" +
+      "gId\030\005 \001(\t\022\033\n\016catalogVersion\030\006 \001(\003H\000\210\001\001\022!" +
+      "\n\024catalogSchemaVersion\030\007 \001(\005H\001\210\001\001B\021\n\017_ca" +
+      "talogVersionB\027\n\025_catalogSchemaVersion\"7\n" +
+      "\"GrpcEvitaSessionTerminationRequest\022\021\n\ts" +
+      "essionId\030\002 \001(\t\"9\n#GrpcEvitaSessionTermin" +
+      "ationResponse\022\022\n\nterminated\030\001 \001(\010\"0\n\030Grp" +
+      "cCatalogNamesResponse\022\024\n\014catalogNames\030\001 " +
+      "\003(\t\"1\n\032GrpcGetCatalogStateRequest\022\023\n\013cat" +
+      "alogName\030\001 \001(\t\"\202\001\n\033GrpcGetCatalogStateRe" +
+      "sponse\022R\n\014catalogState\030\001 \001(\01627.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcCatalog" +
+      "StateH\000\210\001\001B\017\n\r_catalogState\"/\n\030GrpcDefin" +
+      "eCatalogRequest\022\023\n\013catalogName\030\001 \001(\t\",\n\031" +
+      "GrpcDefineCatalogResponse\022\017\n\007success\030\001 \001" +
+      "(\010\"G\n\030GrpcRenameCatalogRequest\022\023\n\013catalo" +
+      "gName\030\001 \001(\t\022\026\n\016newCatalogName\030\002 \001(\t\",\n\031G" +
+      "rpcRenameCatalogResponse\022\017\n\007success\030\001 \001(" +
+      "\010\"a\n\031GrpcReplaceCatalogRequest\022#\n\033catalo" +
+      "gNameToBeReplacedWith\030\001 \001(\t\022\037\n\027catalogNa" +
+      "meToBeReplaced\030\002 \001(\t\"-\n\032GrpcReplaceCatal" +
+      "ogResponse\022\017\n\007success\030\001 \001(\010\"7\n GrpcDelet" +
+      "eCatalogIfExistsRequest\022\023\n\013catalogName\030\001" +
+      " \001(\t\"4\n!GrpcDeleteCatalogIfExistsRespons" +
+      "e\022\017\n\007success\030\001 \001(\010\"4\n\035GrpcMakeCatalogMut" +
+      "ableRequest\022\023\n\013catalogName\030\001 \001(\t\"1\n\036Grpc" +
+      "MakeCatalogMutableResponse\022\017\n\007success\030\001 " +
+      "\001(\010\"6\n\037GrpcMakeCatalogImmutableRequest\022\023" +
+      "\n\013catalogName\030\001 \001(\t\"3\n GrpcMakeCatalogIm" +
+      "mutableResponse\022\017\n\007success\030\001 \001(\010\"2\n\033Grpc" +
+      "MakeCatalogAliveRequest\022\023\n\013catalogName\030\001" +
+      " \001(\t\"/\n\034GrpcMakeCatalogAliveResponse\022\017\n\007" +
+      "success\030\001 \001(\010\"J\n\033GrpcDuplicateCatalogReq" +
+      "uest\022\023\n\013catalogName\030\001 \001(\t\022\026\n\016newCatalogN" +
+      "ame\030\002 \001(\t\"/\n\034GrpcDuplicateCatalogRespons" +
+      "e\022\017\n\007success\030\001 \001(\010\"1\n\032GrpcActivateCatalo" +
+      "gRequest\022\023\n\013catalogName\030\001 \001(\t\".\n\033GrpcAct" +
+      "ivateCatalogResponse\022\017\n\007success\030\001 \001(\010\"3\n" +
+      "\034GrpcDeactivateCatalogRequest\022\023\n\013catalog" +
+      "Name\030\001 \001(\t\"0\n\035GrpcDeactivateCatalogRespo" +
+      "nse\022\017\n\007success\030\001 \001(\010\"g\n\030GrpcApplyMutatio" +
+      "nRequest\022K\n\010mutation\030\001 \001(\01329.io.evitadb." +
+      "externalApi.grpc.generated.GrpcEngineMut" +
+      "ation\"\033\n\031GrpcApplyMutationResponse\"\262\001\n%G" +
+      "rpcApplyMutationWithProgressResponse\022\031\n\021" +
+      "progressInPercent\030\001 \001(\005\0223\n\016catalogVersio" +
+      "n\030\002 \001(\0132\033.google.protobuf.Int64Value\0229\n\024" +
+      "catalogSchemaVersion\030\003 \001(\0132\033.google.prot" +
+      "obuf.Int32Value\"\270\002\n&GrpcRegisterSystemCh" +
+      "angeCaptureRequest\0221\n\014sinceVersion\030\001 \001(\013" +
+      "2\033.google.protobuf.Int64Value\022/\n\nsinceIn" +
+      "dex\030\002 \001(\0132\033.google.protobuf.Int32Value\022P" +
+      "\n\007content\030\003 \001(\0162?.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcChangeCaptureContent" +
+      "\022X\n\010criteria\030\004 \003(\0132F.io.evitadb.external" +
+      "Api.grpc.generated.GrpcChangeSystemCaptu" +
+      "reCriteria\"\330\002\n\'GrpcRegisterSystemChangeC" +
+      "aptureResponse\022=\n\004uuid\030\001 \001(\0132/.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcUuid\022O\n" +
+      "\007capture\030\002 \001(\0132>.io.evitadb.externalApi." +
+      "grpc.generated.GrpcChangeSystemCapture\022T" +
+      "\n\014responseType\030\003 \001(\0162>.io.evitadb.extern" +
+      "alApi.grpc.generated.GrpcCaptureResponse" +
+      "Type\022G\n\theartBeat\030\004 \001(\01324.io.evitadb.ext" +
+      "ernalApi.grpc.generated.GrpcHeartBeat\"-\n" +
+      "\026GrpcGetProgressRequest\022\023\n\013catalogName\030\001" +
+      " \001(\t\"\345\001\n\027GrpcGetProgressResponse\022\r\n\005foun" +
+      "d\030\001 \001(\010\0226\n\021progressInPercent\030\002 \001(\0132\033.goo" +
+      "gle.protobuf.Int32Value\022\023\n\013catalogName\030\003" +
+      " \001(\t\0223\n\016catalogVersion\030\004 \001(\0132\033.google.pr" +
+      "otobuf.Int64Value\0229\n\024catalogSchemaVersio" +
+      "n\030\005 \001(\0132\033.google.protobuf.Int32Value2\312#\n" +
+      "\014EvitaService\022[\n\007IsReady\022\026.google.protob" +
+      "uf.Empty\0328.io.evitadb.externalApi.grpc.g" +
+      "enerated.GrpcReadyResponse\022\230\001\n\025CreateRea" +
+      "dOnlySession\022>.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcEvitaSessionRequest\032?.i" +
       "o.evitadb.externalApi.grpc.generated.Grp" +
-      "cReadyResponse\022\230\001\n\025CreateReadOnlySession" +
-      "\022>.io.evitadb.externalApi.grpc.generated" +
-      ".GrpcEvitaSessionRequest\032?.io.evitadb.ex" +
-      "ternalApi.grpc.generated.GrpcEvitaSessio" +
-      "nResponse\022\231\001\n\026CreateReadWriteSession\022>.i" +
-      "o.evitadb.externalApi.grpc.generated.Grp" +
-      "cEvitaSessionRequest\032?.io.evitadb.extern" +
-      "alApi.grpc.generated.GrpcEvitaSessionRes" +
-      "ponse\022\251\001\n\020TerminateSession\022I.io.evitadb." +
-      "externalApi.grpc.generated.GrpcEvitaSess" +
-      "ionTerminationRequest\032J.io.evitadb.exter" +
-      "nalApi.grpc.generated.GrpcEvitaSessionTe" +
-      "rminationResponse\022j\n\017GetCatalogNames\022\026.g" +
-      "oogle.protobuf.Empty\032?.io.evitadb.extern" +
-      "alApi.grpc.generated.GrpcCatalogNamesRes" +
-      "ponse\022\230\001\n\017GetCatalogState\022A.io.evitadb.e" +
-      "xternalApi.grpc.generated.GrpcGetCatalog" +
-      "StateRequest\032B.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcGetCatalogStateResponse" +
-      "\022\222\001\n\rDefineCatalog\022?.io.evitadb.external" +
-      "Api.grpc.generated.GrpcDefineCatalogRequ" +
-      "est\032@.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcDefineCatalogResponse\022\252\001\n\025Delete" +
-      "CatalogIfExists\022G.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcDeleteCatalogIfExist" +
-      "sRequest\032H.io.evitadb.externalApi.grpc.g" +
-      "enerated.GrpcDeleteCatalogIfExistsRespon" +
-      "se\022\222\001\n\rApplyMutation\022?.io.evitadb.extern" +
-      "alApi.grpc.generated.GrpcApplyMutationRe" +
-      "quest\032@.io.evitadb.externalApi.grpc.gene" +
-      "rated.GrpcApplyMutationResponse\022\254\001\n\031Appl" +
-      "yMutationWithProgress\022?.io.evitadb.exter" +
-      "nalApi.grpc.generated.GrpcApplyMutationR" +
-      "equest\032L.io.evitadb.externalApi.grpc.gen" +
-      "erated.GrpcApplyMutationWithProgressResp" +
-      "onse0\001\022\222\001\n\rRenameCatalog\022?.io.evitadb.ex" +
-      "ternalApi.grpc.generated.GrpcRenameCatal" +
-      "ogRequest\032@.io.evitadb.externalApi.grpc." +
-      "generated.GrpcRenameCatalogResponse\022\254\001\n\031" +
-      "RenameCatalogWithProgress\022?.io.evitadb.e" +
-      "xternalApi.grpc.generated.GrpcRenameCata" +
-      "logRequest\032L.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcApplyMutationWithProgress" +
-      "Response0\001\022\225\001\n\016ReplaceCatalog\022@.io.evita" +
-      "db.externalApi.grpc.generated.GrpcReplac" +
-      "eCatalogRequest\032A.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcReplaceCatalogRespon" +
-      "se\022\256\001\n\032ReplaceCatalogWithProgress\022@.io.e" +
-      "vitadb.externalApi.grpc.generated.GrpcRe" +
-      "placeCatalogRequest\032L.io.evitadb.externa" +
-      "lApi.grpc.generated.GrpcApplyMutationWit" +
-      "hProgressResponse0\001\022\241\001\n\022MakeCatalogMutab" +
-      "le\022D.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcMakeCatalogMutableRequest\032E.io.ev" +
-      "itadb.externalApi.grpc.generated.GrpcMak" +
-      "eCatalogMutableResponse\022\266\001\n\036MakeCatalogM" +
-      "utableWithProgress\022D.io.evitadb.external" +
-      "Api.grpc.generated.GrpcMakeCatalogMutabl" +
-      "eRequest\032L.io.evitadb.externalApi.grpc.g" +
-      "enerated.GrpcApplyMutationWithProgressRe" +
-      "sponse0\001\022\247\001\n\024MakeCatalogImmutable\022F.io.e" +
-      "vitadb.externalApi.grpc.generated.GrpcMa" +
-      "keCatalogImmutableRequest\032G.io.evitadb.e" +
-      "xternalApi.grpc.generated.GrpcMakeCatalo" +
-      "gImmutableResponse\022\272\001\n MakeCatalogImmuta" +
-      "bleWithProgress\022F.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcMakeCatalogImmutable" +
-      "Request\032L.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcApplyMutationWithProgressRes" +
-      "ponse0\001\022\233\001\n\020MakeCatalogAlive\022B.io.evitad" +
-      "b.externalApi.grpc.generated.GrpcMakeCat" +
-      "alogAliveRequest\032C.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcMakeCatalogAliveRes" +
-      "ponse\022\262\001\n\034MakeCatalogAliveWithProgress\022B" +
+      "cEvitaSessionResponse\022\231\001\n\026CreateReadWrit" +
+      "eSession\022>.io.evitadb.externalApi.grpc.g" +
+      "enerated.GrpcEvitaSessionRequest\032?.io.ev" +
+      "itadb.externalApi.grpc.generated.GrpcEvi" +
+      "taSessionResponse\022\251\001\n\020TerminateSession\022I" +
       ".io.evitadb.externalApi.grpc.generated.G" +
-      "rpcMakeCatalogAliveRequest\032L.io.evitadb." +
-      "externalApi.grpc.generated.GrpcApplyMuta" +
-      "tionWithProgressResponse0\001\022\233\001\n\020Duplicate" +
-      "Catalog\022B.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcDuplicateCatalogRequest\032C.io" +
-      ".evitadb.externalApi.grpc.generated.Grpc" +
-      "DuplicateCatalogResponse\022\262\001\n\034DuplicateCa" +
-      "talogWithProgress\022B.io.evitadb.externalA" +
-      "pi.grpc.generated.GrpcDuplicateCatalogRe" +
-      "quest\032L.io.evitadb.externalApi.grpc.gene" +
-      "rated.GrpcApplyMutationWithProgressRespo" +
-      "nse0\001\022\230\001\n\017ActivateCatalog\022A.io.evitadb.e" +
-      "xternalApi.grpc.generated.GrpcActivateCa" +
-      "talogRequest\032B.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcActivateCatalogResponse" +
-      "\022\260\001\n\033ActivateCatalogWithProgress\022A.io.ev" +
-      "itadb.externalApi.grpc.generated.GrpcAct" +
-      "ivateCatalogRequest\032L.io.evitadb.externa" +
+      "rpcEvitaSessionTerminationRequest\032J.io.e" +
+      "vitadb.externalApi.grpc.generated.GrpcEv" +
+      "itaSessionTerminationResponse\022j\n\017GetCata" +
+      "logNames\022\026.google.protobuf.Empty\032?.io.ev" +
+      "itadb.externalApi.grpc.generated.GrpcCat" +
+      "alogNamesResponse\022\230\001\n\017GetCatalogState\022A." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcGetCatalogStateRequest\032B.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcGetCatalogS" +
+      "tateResponse\022\222\001\n\rDefineCatalog\022?.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcDefin" +
+      "eCatalogRequest\032@.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcDefineCatalogRespons" +
+      "e\022\252\001\n\025DeleteCatalogIfExists\022G.io.evitadb" +
+      ".externalApi.grpc.generated.GrpcDeleteCa" +
+      "talogIfExistsRequest\032H.io.evitadb.extern" +
+      "alApi.grpc.generated.GrpcDeleteCatalogIf" +
+      "ExistsResponse\022\222\001\n\rApplyMutation\022?.io.ev" +
+      "itadb.externalApi.grpc.generated.GrpcApp" +
+      "lyMutationRequest\032@.io.evitadb.externalA" +
+      "pi.grpc.generated.GrpcApplyMutationRespo" +
+      "nse\022\254\001\n\031ApplyMutationWithProgress\022?.io.e" +
+      "vitadb.externalApi.grpc.generated.GrpcAp" +
+      "plyMutationRequest\032L.io.evitadb.external" +
+      "Api.grpc.generated.GrpcApplyMutationWith" +
+      "ProgressResponse0\001\022\222\001\n\rRenameCatalog\022?.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cRenameCatalogRequest\032@.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcRenameCatalogR" +
+      "esponse\022\254\001\n\031RenameCatalogWithProgress\022?." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcRenameCatalogRequest\032L.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcApplyMutation" +
+      "WithProgressResponse0\001\022\225\001\n\016ReplaceCatalo" +
+      "g\022@.io.evitadb.externalApi.grpc.generate" +
+      "d.GrpcReplaceCatalogRequest\032A.io.evitadb" +
+      ".externalApi.grpc.generated.GrpcReplaceC" +
+      "atalogResponse\022\256\001\n\032ReplaceCatalogWithPro" +
+      "gress\022@.io.evitadb.externalApi.grpc.gene" +
+      "rated.GrpcReplaceCatalogRequest\032L.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcAppl" +
+      "yMutationWithProgressResponse0\001\022\241\001\n\022Make" +
+      "CatalogMutable\022D.io.evitadb.externalApi." +
+      "grpc.generated.GrpcMakeCatalogMutableReq" +
+      "uest\032E.io.evitadb.externalApi.grpc.gener" +
+      "ated.GrpcMakeCatalogMutableResponse\022\266\001\n\036" +
+      "MakeCatalogMutableWithProgress\022D.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcMakeC" +
+      "atalogMutableRequest\032L.io.evitadb.extern" +
+      "alApi.grpc.generated.GrpcApplyMutationWi" +
+      "thProgressResponse0\001\022\247\001\n\024MakeCatalogImmu" +
+      "table\022F.io.evitadb.externalApi.grpc.gene" +
+      "rated.GrpcMakeCatalogImmutableRequest\032G." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcMakeCatalogImmutableResponse\022\272\001\n MakeC" +
+      "atalogImmutableWithProgress\022F.io.evitadb" +
+      ".externalApi.grpc.generated.GrpcMakeCata" +
+      "logImmutableRequest\032L.io.evitadb.externa" +
       "lApi.grpc.generated.GrpcApplyMutationWit" +
-      "hProgressResponse0\001\022\236\001\n\021DeactivateCatalo" +
-      "g\022C.io.evitadb.externalApi.grpc.generate" +
-      "d.GrpcDeactivateCatalogRequest\032D.io.evit" +
-      "adb.externalApi.grpc.generated.GrpcDeact" +
-      "ivateCatalogResponse\022\264\001\n\035DeactivateCatal" +
-      "ogWithProgress\022C.io.evitadb.externalApi." +
-      "grpc.generated.GrpcDeactivateCatalogRequ" +
-      "est\032L.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcApplyMutationWithProgressRespons" +
-      "e0\001\022\276\001\n\033RegisterSystemChangeCapture\022M.io" +
-      ".evitadb.externalApi.grpc.generated.Grpc" +
-      "RegisterSystemChangeCaptureRequest\032N.io." +
-      "evitadb.externalApi.grpc.generated.GrpcR" +
-      "egisterSystemChangeCaptureResponse0\001\022\216\001\n" +
-      "\013GetProgress\022=.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcGetProgressRequest\032>.io" +
-      ".evitadb.externalApi.grpc.generated.Grpc" +
-      "GetProgressResponse0\001B\014P\001\252\002\007EvitaDBb\006pro" +
-      "to3"
+      "hProgressResponse0\001\022\233\001\n\020MakeCatalogAlive" +
+      "\022B.io.evitadb.externalApi.grpc.generated" +
+      ".GrpcMakeCatalogAliveRequest\032C.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcMakeCat" +
+      "alogAliveResponse\022\262\001\n\034MakeCatalogAliveWi" +
+      "thProgress\022B.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcMakeCatalogAliveRequest\032L" +
+      ".io.evitadb.externalApi.grpc.generated.G" +
+      "rpcApplyMutationWithProgressResponse0\001\022\233" +
+      "\001\n\020DuplicateCatalog\022B.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcDuplicateCatalog" +
+      "Request\032C.io.evitadb.externalApi.grpc.ge" +
+      "nerated.GrpcDuplicateCatalogResponse\022\262\001\n" +
+      "\034DuplicateCatalogWithProgress\022B.io.evita" +
+      "db.externalApi.grpc.generated.GrpcDuplic" +
+      "ateCatalogRequest\032L.io.evitadb.externalA" +
+      "pi.grpc.generated.GrpcApplyMutationWithP" +
+      "rogressResponse0\001\022\230\001\n\017ActivateCatalog\022A." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcActivateCatalogRequest\032B.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcActivateCat" +
+      "alogResponse\022\260\001\n\033ActivateCatalogWithProg" +
+      "ress\022A.io.evitadb.externalApi.grpc.gener" +
+      "ated.GrpcActivateCatalogRequest\032L.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcAppl" +
+      "yMutationWithProgressResponse0\001\022\236\001\n\021Deac" +
+      "tivateCatalog\022C.io.evitadb.externalApi.g" +
+      "rpc.generated.GrpcDeactivateCatalogReque" +
+      "st\032D.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcDeactivateCatalogResponse\022\264\001\n\035Dea" +
+      "ctivateCatalogWithProgress\022C.io.evitadb." +
+      "externalApi.grpc.generated.GrpcDeactivat" +
+      "eCatalogRequest\032L.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcApplyMutationWithPro" +
+      "gressResponse0\001\022\276\001\n\033RegisterSystemChange" +
+      "Capture\022M.io.evitadb.externalApi.grpc.ge" +
+      "nerated.GrpcRegisterSystemChangeCaptureR" +
+      "equest\032N.io.evitadb.externalApi.grpc.gen" +
+      "erated.GrpcRegisterSystemChangeCaptureRe" +
+      "sponse0\001\022\216\001\n\013GetProgress\022=.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcGetProgress" +
+      "Request\032>.io.evitadb.externalApi.grpc.ge" +
+      "nerated.GrpcGetProgressResponse0\001B\014P\001\252\002\007" +
+      "EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -451,7 +454,7 @@ public final class GrpcEvitaAPI {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcEvitaSessionResponse_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcEvitaSessionResponse_descriptor,
-        new java.lang.String[] { "SessionId", "SessionType", "CommitBehaviour", "CatalogState", "CatalogId", });
+        new java.lang.String[] { "SessionId", "SessionType", "CommitBehaviour", "CatalogState", "CatalogId", "CatalogVersion", "CatalogSchemaVersion", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcEvitaSessionTerminationRequest_descriptor =
       getDescriptor().getMessageTypes().get(3);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcEvitaSessionTerminationRequest_fieldAccessorTable = new

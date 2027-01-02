@@ -27,6 +27,7 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
 import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.DateTimeRange;
 
@@ -39,6 +40,7 @@ import java.util.function.Predicate;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
+import static io.evitadb.test.upgrade.ReleaseFixtureValues.FAR;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.U1;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.U2;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.ZWSP;
@@ -50,7 +52,10 @@ import static io.evitadb.test.upgrade.ReleaseFixtureValues.ZWSP;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 public final class Release2026_1FixtureRecipes {
-	/** Sort-only open-bound twins retained under the 2026.1 sort-part UID. */
+	/**
+	 * Sort-only open-bound twins retained under the 2026.1 sort-part UID, alongside a healthy unique decimal range
+	 * FILTER in the released inline form.
+	 */
 	public static final String INHERITED_SORT_TWINS = "inheritedSortTwins";
 
 	/**
@@ -74,6 +79,11 @@ public final class Release2026_1FixtureRecipes {
 	 * Fixture of an inline `BigDecimalNumberRange` FILTER in which 2026.1 folded `[12, 90]` and `[1.2, 9]`.
 	 */
 	public static final String D15 = "d15";
+	/**
+	 * `until(12:00+02:00)`: an open bound an hour after {@link ReleaseFixtureValues#U1}, at another offset, and
+	 * distinct from it in the release and today.
+	 */
+	public static final DateTimeRange UNTIL_NOON_PLUS_TWO = DateTimeRange.until(U2.getPreciseTo().plusHours(1));
 
 	/**
 	 * A reference filter matching no existing reference, so `setOrUpdateReference` always adds a new duplicate.
@@ -82,6 +92,7 @@ public final class Release2026_1FixtureRecipes {
 
 	private static final String PRODUCT = "product";
 	private static final String BRAND = "brand";
+	private static final String MANUFACTURER = "manufacturer";
 
 	private Release2026_1FixtureRecipes() {
 		// recipes only
@@ -94,11 +105,148 @@ public final class Release2026_1FixtureRecipes {
 	 */
 	@Nonnull
 	public static List<ReleaseFixtureRecipe> all() {
-		return Arrays.asList(d6c(), d12(), d12b(), d13(), d15(), inheritedSortTwins());
+		return Arrays.asList(
+			d6c(), d12(), d12b(), d13(), d15(), inheritedSortTwins(),
+			uniqueReferenceRanges("uniqueReferenceRangeCollision", "0.20", false),
+			uniqueReferenceRanges("uniqueReferenceRangeCollisionOpened", "0.20", false).thenOpenedBy2026_2(),
+			uniqueReferenceRanges("uniqueReferenceRangeSamePartition", "0.20", true),
+			uniqueReferenceRanges("uniqueReferenceRangeDistinctKeys", "0.70", false),
+			uniqueReferenceDateTimeRanges("uniqueReferenceDateTimeCollision", U2, false),
+			uniqueReferenceDateTimeRanges("uniqueReferenceDateTimeCollisionOpened", U2, false).thenOpenedBy2026_2(),
+			uniqueReferenceDateTimeRanges("uniqueReferenceDateTimeDistinctKeys", FAR, false),
+			uniqueReferenceDateTimeRanges("uniqueReferenceDateTimeDistinctOpenKeys", UNTIL_NOON_PLUS_TWO, false),
+			uniqueReferenceDateTimeRanges("uniqueReferenceDateTimeMixedAdvice", U2, true).thenOpenedBy2026_2(),
+			uniqueReflectedRanges("uniqueReflectedRangeCollision"),
+			uniqueReflectedRanges("uniqueReflectedRangeCollisionOpened").thenOpenedBy2026_2()
+		);
 	}
 
 	/**
-	 * Writes unequal sort blocks whose distinct released range values are equal in the current engine.
+	 * Writes two unique reference ranges at their own scales, in one or two live reference partitions.
+	 *
+	 * @param name          the fixture and catalog name
+	 * @param secondPoint   the spelling of the second point range
+	 * @param samePartition whether one reference holds both ranges
+	 * @return the recipe for the released engine
+	 */
+	@Nonnull
+	private static ReleaseFixtureRecipe uniqueReferenceRanges(
+		@Nonnull String name, @Nonnull String secondPoint, boolean samePartition
+	) {
+		return ReleaseFixtureRecipe.writtenBy2026_1(
+			name,
+			"unique reference ranges distinct at their own scale",
+			session -> {
+				session.defineEntitySchema(BRAND).updateVia(session);
+				session.defineEntitySchema(PRODUCT)
+					.withReferenceToEntity(MANUFACTURER, BRAND, Cardinality.ZERO_OR_MORE, reference -> reference
+						.indexedForFilteringAndPartitioning()
+						.withAttribute(
+							"range", samePartition ? BigDecimalNumberRange[].class : BigDecimalNumberRange.class,
+							attribute -> attribute.unique().indexDecimalPlaces(2)
+						))
+					.updateVia(session);
+				session.createNewEntity(BRAND, 1).upsertVia(session);
+				final BigDecimalNumberRange first = range("0.1", "0.1");
+				final BigDecimalNumberRange second = range(secondPoint, secondPoint);
+				if (samePartition) {
+					session.createNewEntity(PRODUCT, 1)
+						.setReference(MANUFACTURER, 1, ref -> ref.setAttribute(
+							"range", new BigDecimalNumberRange[]{first, second}
+						))
+						.upsertVia(session);
+				} else {
+					session.createNewEntity(BRAND, 2).upsertVia(session);
+					session.createNewEntity(PRODUCT, 1)
+						.setReference(MANUFACTURER, 1, ref -> ref.setAttribute("range", first)).upsertVia(session);
+					session.createNewEntity(PRODUCT, 2)
+						.setReference(MANUFACTURER, 2, ref -> ref.setAttribute("range", second)).upsertVia(session);
+				}
+			}
+		);
+	}
+
+	/**
+	 * Writes unique open-bound date-time ranges into separate reference partitions. A mixed fixture also
+	 * writes the two spellings into the entity's own unique index, with different recovery advice.
+	 *
+	 * @param name the fixture and catalog name
+	 * @param second the range of product 2
+	 * @param mixed whether to include a collision in the entity's own unique index
+	 * @return the recipe for the released engine
+	 */
+	@Nonnull
+	private static ReleaseFixtureRecipe uniqueReferenceDateTimeRanges(
+		@Nonnull String name, @Nonnull DateTimeRange second, boolean mixed
+	) {
+		return ReleaseFixtureRecipe.writtenBy2026_1(
+			name,
+			"unique date-time ranges in distinct reference partitions",
+			session -> {
+				session.defineEntitySchema(BRAND).updateVia(session);
+				final EntitySchemaBuilder product = session.defineEntitySchema(PRODUCT)
+					.withReferenceToEntity(BRAND, BRAND, Cardinality.ZERO_OR_MORE, reference -> reference
+						.indexedForFilteringAndPartitioning()
+						.withAttribute("validity", DateTimeRange.class, attribute -> attribute.unique()));
+				if (mixed) {
+					product.withAttribute("period", DateTimeRange.class, attribute -> attribute.unique());
+				}
+				product.updateVia(session);
+				final List<DateTimeRange> ranges = List.of(U1, second);
+				for (int pk = 1; pk <= ranges.size(); pk++) {
+					final DateTimeRange value = ranges.get(pk - 1);
+					session.createNewEntity(BRAND, pk).upsertVia(session);
+					final EntityBuilder entity = session.createNewEntity(PRODUCT, pk)
+						.setReference(BRAND, pk, ref -> ref.setAttribute("validity", value));
+					if (mixed) {
+						entity.setAttribute("period", value);
+					}
+					entity.upsertVia(session);
+				}
+			}
+		);
+	}
+
+	/**
+	 * Writes a reflected reference whose inherited unique ranges meet at the released FILTER's zero scale.
+	 *
+	 * @param name the fixture and catalog name
+	 * @return the recipe for the released engine
+	 */
+	@Nonnull
+	private static ReleaseFixtureRecipe uniqueReflectedRanges(@Nonnull String name) {
+		return ReleaseFixtureRecipe.writtenBy2026_1(
+			name,
+			"unique decimal ranges of a reflected reference",
+			session -> {
+				session.defineEntitySchema(PRODUCT).updateVia(session);
+				session.defineEntitySchema(BRAND)
+					.withReferenceToEntity("products", PRODUCT, Cardinality.ZERO_OR_MORE, reference -> reference
+						.indexedForFilteringAndPartitioning()
+						.withAttribute("range", BigDecimalNumberRange.class,
+							attribute -> attribute.unique().indexDecimalPlaces(2)))
+					.updateVia(session);
+				session.defineEntitySchema(PRODUCT)
+					.withReflectedReferenceToEntity(MANUFACTURER, BRAND, "products", reference -> reference
+						.withCardinality(Cardinality.ZERO_OR_MORE)
+						.withAttributesInherited()
+						.indexedForFilteringAndPartitioning())
+					.updateVia(session);
+				final List<String> points = List.of("0.1", "0.20");
+				for (int pk = 1; pk <= points.size(); pk++) {
+					final String point = points.get(pk - 1);
+					session.createNewEntity(BRAND, pk).upsertVia(session);
+					session.createNewEntity(PRODUCT, pk)
+						.setReference(MANUFACTURER, pk, ref -> ref.setAttribute("range", range(point, point)))
+						.upsertVia(session);
+				}
+			}
+		);
+	}
+
+	/**
+	 * Writes unequal sort blocks whose distinct released range values are equal in the current engine,
+	 * alongside a healthy unique decimal range FILTER in the released inline format.
 	 *
 	 * @return the recipe, left at protocol 4 to exercise the complete migration chain
 	 */
@@ -106,14 +254,17 @@ public final class Release2026_1FixtureRecipes {
 	public static ReleaseFixtureRecipe inheritedSortTwins() {
 		return ReleaseFixtureRecipe.writtenBy2026_1(
 				INHERITED_SORT_TWINS,
-				"sort-only open-bound range twins in blocks of two and three, written by 2026.1",
+				"sort-only open-bound range twins and a healthy unique decimal range FILTER, written by 2026.1",
 				session -> {
 					session.defineEntitySchema(PRODUCT)
 						.withAttribute("sortValidity", DateTimeRange.class, thatIs -> thatIs.sortable())
+						.withAttribute("uniqueRange", BigDecimalNumberRange.class,
+							thatIs -> thatIs.unique().indexDecimalPlaces(0))
 						.updateVia(session);
 					for (int i = 1; i <= 5; i++) {
 						session.createNewEntity(PRODUCT, i)
 							.setAttribute("sortValidity", i <= 2 ? U2 : U1)
+							.setAttribute("uniqueRange", range(String.valueOf(i), String.valueOf(i)))
 							.upsertVia(session);
 					}
 				}

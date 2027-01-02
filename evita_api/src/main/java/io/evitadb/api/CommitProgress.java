@@ -45,7 +45,7 @@ import java.util.concurrent.CompletionStage;
  *
  * 1. **Conflict Resolution** ({@link #onConflictResolved()}): Optimistic lock check passed
  * 2. **WAL Persistence** ({@link #onWalAppended()}): Changes written to disk (durable)
- * 3. **Changes Visible** ({@link #onChangesVisible()}): Indexes updated, changes queryable
+ * 3. **Changes Visible** ({@link #onChangesVisible()}): Indexes updated, changes queryable in newly opened sessions
  *
  * **Completion Guarantees**
  *
@@ -173,9 +173,10 @@ public interface CommitProgress {
 	 *
 	 * **Performance Note**
 	 *
-	 * Every transaction is made durable by its own `force` on the shared WAL file, and appends are serialized, so this
-	 * stage costs one device sync per transaction and concurrent commits queue behind one another. fsync operations are
-	 * **not** currently batched across transactions.
+	 * WAL appends are serialized and the device sync is batched. A separate sync task samples the pending transactions
+	 * before forcing the shared WAL, so concurrent commits in that batch share a single fsync. This stage completes for
+	 * each transaction after the force covering it succeeds. Transactions appended while a force is in flight are
+	 * acknowledged after the next force.
 	 *
 	 * **Equivalent to**
 	 *
@@ -194,15 +195,13 @@ public interface CommitProgress {
 	 * This stage completes successfully when:
 	 * - All entity mutations have been applied to entity storage
 	 * - All attribute/reference/hierarchy indexes have been updated
-	 * - Changes are visible to all subsequent queries in any session
+	 * - The changed catalog version has been published, or a no-op completes immediately with the existing version
 	 * - {@link #onWalAppended()} has already completed successfully
 	 *
 	 * **Guarantees After Completion**
 	 *
 	 * - Changes are durable (survived {@link #onWalAppended()})
-	 * - Changes are immediately queryable
-	 * - Next query will see these changes
-	 * - Strong consistency: read-your-writes guarantee across all sessions
+	 * - Queries in sessions opened after completion can see the changes
 	 *
 	 * **Exception Cases**
 	 *

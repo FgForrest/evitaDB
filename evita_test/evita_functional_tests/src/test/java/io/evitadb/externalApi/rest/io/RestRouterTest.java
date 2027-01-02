@@ -30,8 +30,10 @@ import io.evitadb.core.Evita;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.rest.api.Rest;
+import io.evitadb.externalApi.rest.api.catalog.CatalogRestBuilder;
 import io.evitadb.externalApi.rest.api.resolver.endpoint.OpenApiSpecificationHandler;
 import io.evitadb.externalApi.rest.api.system.resolver.endpoint.SystemRestHandlingContext;
+import io.evitadb.externalApi.rest.configuration.RestOptions;
 import io.evitadb.externalApi.utils.UriPath;
 import io.evitadb.test.EvitaTestSupport;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -47,7 +49,14 @@ import javax.annotation.Nonnull;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.evitadb.test.TestTags.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -117,13 +126,13 @@ class RestRouterTest implements EvitaTestSupport {
 		router.registerCatalogApi("A", api("unchangedA", "/spec"));
 		router.registerCatalogApi("B", api("generation0", "/spec"));
 		final Rest[] replacements = {api("generation0", "/spec"), api("generation1", "/spec")};
-		final java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean();
-		final java.util.concurrent.atomic.AtomicInteger published = new java.util.concurrent.atomic.AtomicInteger();
-		final java.util.concurrent.atomic.AtomicInteger spanned = new java.util.concurrent.atomic.AtomicInteger();
-		final java.util.concurrent.CountDownLatch observed = new java.util.concurrent.CountDownLatch(2);
-		final java.util.concurrent.ExecutorService readers = java.util.concurrent.Executors.newFixedThreadPool(2,
+		final AtomicBoolean finished = new AtomicBoolean();
+		final AtomicInteger published = new AtomicInteger();
+		final AtomicInteger spanned = new AtomicInteger();
+		final CountDownLatch observed = new CountDownLatch(2);
+		final ExecutorService readers = Executors.newFixedThreadPool(2,
 			Thread.ofPlatform().daemon().factory());
-		final List<java.util.concurrent.Future<?>> results = new ArrayList<>(2);
+		final List<Future<?>> results = new ArrayList<>(2);
 		try {
 			for (int reader = 0; reader < 2; reader++) {
 				results.add(readers.submit(() -> {
@@ -152,10 +161,50 @@ class RestRouterTest implements EvitaTestSupport {
 			readers.shutdown();
 			assertTrue(readers.awaitTermination(30, TimeUnit.SECONDS), "Observers did not stop");
 		}
-		for (final java.util.concurrent.Future<?> result : results) {
+		for (final Future<?> result : results) {
 			result.get(30, TimeUnit.SECONDS);
 		}
 		assertTrue(spanned.get() > 0, "No completed observation spanned successful refresh publications");
+	}
+
+	/**
+	 * A removed collection is still addressable through the old endpoints until they are refreshed. A delete that
+	 * finds no entity there must not bring the collection back.
+	 *
+	 * @throws Exception when the request cannot be served
+	 */
+	@Test
+	@DisplayName("Old endpoints answer 404 to a delete in a removed collection and keep it removed")
+	void shouldKeepCollectionRemovedWhenOldEndpointDeletesEntity() throws Exception {
+		final String catalog = "removedCollection";
+		this.evita.defineCatalog(catalog);
+		this.evita.updateCatalog(catalog, session -> {
+			session.defineEntitySchema("brand").updateVia(session);
+			session.defineEntitySchema("product").withoutGeneratedPrimaryKey().updateVia(session);
+			session.createNewEntity("product", 1).upsertVia(session);
+			session.goLiveAndClose();
+		});
+		final RestRouter router = new RestRouter(this.objectMapper, this.headers);
+		router.registerCatalogApi(catalog, new CatalogRestBuilder(
+			new RestOptions("localhost:5555"), this.headers, this.evita,
+			this.evita.getCatalogInstanceOrThrowException(catalog)
+		).build());
+		this.evita.updateCatalog(catalog, session -> {
+			session.deleteCollection("product");
+		});
+
+		final HttpRequest request = HttpRequest.of(
+			RequestHeaders.builder(HttpMethod.DELETE, "/" + catalog + "/product/1")
+				.scheme("http").authority("localhost").add(HttpHeaderNames.ACCEPT, "application/json").build()
+		);
+		assertEquals(
+			HttpStatus.NOT_FOUND,
+			router.serve(ServiceRequestContext.builder(request).build(), request)
+				.aggregate().get(30, TimeUnit.SECONDS).status()
+		);
+		assertEquals(Set.of("brand"), this.evita.queryCatalog(catalog, session -> {
+			return session.getAllEntityTypes();
+		}));
 	}
 
 	/** Builds a minimal real API around the production specification handler with a distinguishable title. */

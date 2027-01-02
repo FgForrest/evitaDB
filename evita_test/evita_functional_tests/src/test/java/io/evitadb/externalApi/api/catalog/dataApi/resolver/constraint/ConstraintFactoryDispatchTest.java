@@ -208,6 +208,7 @@ class ConstraintFactoryDispatchTest {
 		if (type == HierarchySiblings.class) return siblings("siblings" + position);
 		if (type == SpacingGap.class) return gap(position + 1, "true");
 		if (type == Spacing.class) return spacing(gap(position + 1, "true"));
+		if (type == QueryTelemetryRequireConstraint.class) return plan();
 		throw new IllegalArgumentException("Missing dispatch fixture for " + type.getName());
 	}
 }

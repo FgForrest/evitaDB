@@ -59,6 +59,7 @@ import javax.annotation.Nonnull;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -71,6 +72,10 @@ import java.util.stream.Stream;
  */
 public class EntityPrimaryKeyInSetTranslator implements FilteringConstraintTranslator<EntityPrimaryKeyInSet> {
 
+	/**
+	 * In a check over a reference type index a managed target is resolved only as a collection, so an unknown one is
+	 * refused alike, and its global index holding the primary-key superset is not read.
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(
@@ -137,7 +142,14 @@ public class EntityPrimaryKeyInSetTranslator implements FilteringConstraintTrans
 								refSchema,
 								targetEntityType,
 								isTargetManaged,
-								filterByVisitor::getGlobalEntityIndexIfExists,
+								filterByVisitor.isConstraintCheckOnly() ?
+									(type, scope) -> {
+										filterByVisitor.getEntityCollectionOrThrowException(
+											type, "access entity index"
+										);
+										return Optional.empty();
+									} :
+									filterByVisitor::getGlobalEntityIndexIfExists,
 								it,
 								standardResult,
 								processingScope.getReferencedEntityExpansionFunction()

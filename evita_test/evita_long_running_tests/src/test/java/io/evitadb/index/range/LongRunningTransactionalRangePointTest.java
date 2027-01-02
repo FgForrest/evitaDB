@@ -33,6 +33,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ArgumentsSource;
 
 import javax.annotation.Nonnull;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
@@ -142,7 +143,7 @@ class LongRunningTransactionalRangePointTest implements TimeBoundedTestSupport {
 										}
 									}
 									codeBuffer.append("+SS")
-										.append(java.util.Arrays.toString(ids))
+										.append(Arrays.toString(ids))
 										.append(" ");
 								}
 								case 3 -> {
@@ -155,7 +156,7 @@ class LongRunningTransactionalRangePointTest implements TimeBoundedTestSupport {
 										}
 									}
 									codeBuffer.append("+EE")
-										.append(java.util.Arrays.toString(ids))
+										.append(Arrays.toString(ids))
 										.append(" ");
 								}
 								case 4 -> {
@@ -167,7 +168,7 @@ class LongRunningTransactionalRangePointTest implements TimeBoundedTestSupport {
 										referenceStarts.remove(id);
 									}
 									codeBuffer.append("-SS")
-										.append(java.util.Arrays.toString(ids))
+										.append(Arrays.toString(ids))
 										.append(" ");
 								}
 								case 5 -> {
@@ -179,7 +180,7 @@ class LongRunningTransactionalRangePointTest implements TimeBoundedTestSupport {
 										referenceEnds.remove(id);
 									}
 									codeBuffer.append("-EE")
-										.append(java.util.Arrays.toString(ids))
+										.append(Arrays.toString(ids))
 										.append(" ");
 								}
 							}

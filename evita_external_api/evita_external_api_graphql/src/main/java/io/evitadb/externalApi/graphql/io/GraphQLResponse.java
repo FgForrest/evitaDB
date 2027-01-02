@@ -61,7 +61,7 @@ public record GraphQLResponse<T>(@Nullable T data,
     }
 
     private record GraphQLResponseError(@Nonnull String message,
-                                        @Nonnull List<SourceLocation> locations,
-                                        @Nonnull List<Object> path,
-                                        @Nonnull Map<String, Object> extensions) {}
+	                                    @Nullable List<SourceLocation> locations,
+	                                    @Nullable List<Object> path,
+	                                    @Nullable Map<String, Object> extensions) {}
 }

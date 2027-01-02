@@ -47,13 +47,13 @@ import java.util.UUID;
  * files without being coupled to a particular storage. The typical lifecycle is:
  *
  * - create a new file via {@link #storeFile(String, String, String, String)} which returns an
- *   {@link io.evitadb.spi.export.model.ExportFileHandle} with an {@code OutputStream}
+ *   {@link ExportFileHandle} with an {@code OutputStream}
  * - write bytes to the stream and close the handle to finalize and publish the file
- * - obtain the {@link io.evitadb.api.file.FileForFetch} descriptor and expose it to clients
+ * - obtain the {@link FileForFetch} descriptor and expose it to clients
  * - list or retrieve files later via {@link #listFilesToFetch(int, int, Set)} and
  *   {@link #getFile(UUID)}; contents can be read with {@link #fetchFile(UUID)}
  *
- * The service extends {@link java.io.Closeable}; callers should close it to release resources when
+ * The service extends {@link Closeable}; callers should close it to release resources when
  * no longer needed.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025

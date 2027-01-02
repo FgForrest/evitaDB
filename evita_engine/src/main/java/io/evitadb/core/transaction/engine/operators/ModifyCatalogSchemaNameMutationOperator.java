@@ -75,8 +75,8 @@ import static io.evitadb.utils.Assert.isTrue;
  * itself. After it, the worst residue is a folder that outlived its tombstone, which the next boot drains.
  *
  * Forward-replay **is** implemented — see `replayCompletionState`. What made it possible is that ordering: the
- * disk work is idempotent and already done by the time the commit record exists, so replay is purely the three
- * state edits, with a placeholder standing in for the catalog instance the crash lost. It still declines rather
+ * disk work is idempotent and already done by the time the commit record exists, so replay only updates engine
+ * state, with a placeholder standing in for the catalog instance the crash lost. It still declines rather
  * than guesses where the recorded state cannot be rebuilt safely — an unbound source, or two names resolving to
  * one folder — and those paths return `Optional.empty()`, which wedges the transaction manager loudly.
  *
@@ -537,6 +537,15 @@ public class ModifyCatalogSchemaNameMutationOperator implements EngineMutationOp
 								if (!catalogNameToBeReplaced.equals(catalogNameToBeReplacedWith)) {
 									stateAfterAddingRenamedCatalog.withoutCatalog(catalogNameToBeReplacedWith);
 								}
+								final boolean readOnly = expandedEngineState.isReadOnly(catalogNameToBeReplacedWith);
+								if (replacedCatalog instanceof Catalog liveCatalog) {
+									liveCatalog.setReadOnly(readOnly);
+								}
+								if (readOnly) {
+									stateAfterAddingRenamedCatalog.withReadOnlyCatalog(replacedCatalog);
+								} else {
+									stateAfterAddingRenamedCatalog.withoutReadOnlyCatalog(replacedCatalog);
+								}
 								if (supersededFolderId != null) {
 									// The folder the replaced catalog lived in is now unreachable, and the
 									// tombstone is what authorises deleting it: an unreferenced folder with no
@@ -777,23 +786,25 @@ public class ModifyCatalogSchemaNameMutationOperator implements EngineMutationOp
 		}
 
 		// Everything the crashed completion phase did on disk is already done - `replaceWith` rewrote the name
-		// inside the folder before the commit - so replay is purely the three state edits. The placeholder stands
+		// inside the folder before the commit - so replay only updates engine state. The placeholder stands
 		// in for the catalog the work phase built and the crash lost; boot replaces it with the real instance as
 		// soon as the load completes, and `reconcileStoredCatalogIdentity` settles the stored name on the way in.
+		final CatalogContract replacement = this.folderContext.createUnusableCatalog(
+			targetName, prevailingFolderId, CatalogState.BEING_ACTIVATED,
+			(cn, folderId, root) -> new CatalogTransitioningException(cn, folderId, root, CatalogState.BEING_ACTIVATED)
+		);
 		final ExpandedEngineState.Builder builder = ExpandedEngineState
 			.builder(currentState)
 			.withVersion(targetVersion)
 			.withCatalogNoLongerMissing(targetName)
-			.withActiveCatalogBoundTo(
-				this.folderContext.createUnusableCatalog(
-					targetName, prevailingFolderId, CatalogState.BEING_ACTIVATED,
-					(cn, folderId, root) ->
-						new CatalogTransitioningException(cn, folderId, root, CatalogState.BEING_ACTIVATED)
-				),
-				prevailingFolderId
-			);
+			.withActiveCatalogBoundTo(replacement, prevailingFolderId);
 		if (!targetName.equals(sourceName)) {
 			builder.withoutCatalog(sourceName);
+		}
+		if (currentState.isReadOnly(sourceName)) {
+			builder.withReadOnlyCatalog(replacement);
+		} else {
+			builder.withoutReadOnlyCatalog(replacement);
 		}
 		if (supersededFolderId != null) {
 			builder.withRetiredFolder(targetName, supersededFolderId);

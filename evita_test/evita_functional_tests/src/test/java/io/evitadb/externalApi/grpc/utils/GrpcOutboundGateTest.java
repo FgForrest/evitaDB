@@ -146,7 +146,7 @@ class GrpcOutboundGateTest {
 
 		// The horizon must be the *streaming* budget, not the 1 s the call arrived with. Asserted as a
 		// lower bound because Armeria stores the timeout relative to request start, so elapsed time only
-		// pushes it further out - see `GrpcTimeoutUtilTest`.
+		// pushes it further out - see `RequestTimeoutUtilTest`.
 		assertTrue(
 			serviceContext.requestTimeoutMillis() >= stallTimeoutMillis,
 			"A granted message must be re-armed to at least the stall budget, but the horizon was " +

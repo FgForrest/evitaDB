@@ -372,11 +372,9 @@ public final class ReferencePartitions {
 
 	/**
 	 * Splits every partition of several target entities of a reference in a scope by representation, for a query -
-	 * see the class documentation on read resolution. The partitions of each target
-	 * are enumerated through the type index whatever the cardinality of the reference, as
-	 * {@link #resolveOfTargetForRead} enumerates them, and the primary keys of all targets are split in one merge with
-	 * the registry rows (see {@link #split(Bitmap, ReferencedTypeEntityIndex...)}) - no partition is resolved, neither
-	 * by its primary key nor by its key.
+	 * see the class documentation on read resolution. The type index supplies an iterator over each target's current
+	 * advertisements for either reference cardinality. The collected primary keys are split in one merge with the
+	 * registry rows (see {@link #split(Bitmap, ReferencedTypeEntityIndex...)}) without resolving partition objects.
 	 *
 	 * @param typeIndex         the referenced-type entity index of the reference in the scope, whose registry is read
 	 * @param scope             the scope of the partitions
@@ -392,18 +390,22 @@ public final class ReferencePartitions {
 		@Nonnull Bitmap targetPrimaryKeys
 	) {
 		assertTypeIndexOf(typeIndex, scope, referenceName);
-		final RoaringBitmapWriter<PersistentRoaringBitmap> writer = RoaringBitmapBackedBitmap.buildWriter();
-		final OfInt it = targetPrimaryKeys.iterator();
-		while (it.hasNext()) {
-			// the partitions of distinct targets are distinct, so the writer only orders them
-			for (final int partitionPrimaryKey : typeIndex.getAllReferenceIndexes(it.nextInt())) {
-				writer.add(partitionPrimaryKey);
+		RoaringBitmapWriter<PersistentRoaringBitmap> writer = null;
+		final OfInt targetIt = targetPrimaryKeys.iterator();
+		while (targetIt.hasNext()) {
+			final OfInt partitionIt = typeIndex.getReferenceIndexPrimaryKeyIterator(targetIt.nextInt());
+			if (partitionIt.hasNext()) {
+				// created on the first advertised key, so targets without partitions allocate no writer
+				if (writer == null) {
+					writer = RoaringBitmapBackedBitmap.buildWriter();
+				}
+				// the partitions of distinct targets are distinct, so the writer only orders them
+				do {
+					writer.add(partitionIt.nextInt());
+				} while (partitionIt.hasNext());
 			}
 		}
-		final PersistentRoaringBitmap partitionPrimaryKeys = writer.get();
-		return split(
-			partitionPrimaryKeys.isEmpty() ? EmptyBitmap.INSTANCE : new BaseBitmap(partitionPrimaryKeys), typeIndex
-		);
+		return split(writer == null ? EmptyBitmap.INSTANCE : new BaseBitmap(writer.get()), typeIndex);
 	}
 
 	/**
@@ -1051,25 +1053,55 @@ public final class ReferencePartitions {
 	/**
 	 * Finds the registered partition of a representative reference key for a write that writes the single-owner
 	 * partitions of the reference virtually - the partition whose registry row names the key's target and whose
-	 * representative values are the key's. The registry has no `(target, representative values) -> partition`
-	 * structure, so the target's family is scanned: one copy of it from the type index and one or two registry
-	 * lookups per member, `O(family)`. Nothing is remembered - the rows change while the root mutation writes.
+	 * representative values are the key's. For array-valued tuples, prefer the row of the writing owner and fall back
+	 * to the first matching row. The registry has no `(target, representative values) -> partition` structure, so the
+	 * lookup scans the target's family in `O(family)`. The type index supplies a copy of the family. For each member,
+	 * the lookup reads its registry row, its tuple id if it has a row, and its tuple contents for array comparisons.
+	 * No result is cached because the rows can change while the root mutation writes.
 	 *
 	 * @param typeIndex                  the referenced-type entity index of the reference in the key's scope
 	 * @param representativeReferenceKey the representative reference key of the partition
-	 * @return the virtual partition, or `null` when the registry holds no row of the key
+	 * @param ownerPrimaryKey             the writing owner's primary key
+	 * @return the virtual partition, or `null` when the registry holds no matching row
 	 * @throws GenericEvitaInternalError when a row of the target's family names another target
 	 */
 	@Nullable
 	public static VirtualReferencePartition findRegisteredForWrite(
 		@Nonnull ReferencedTypeEntityIndex typeIndex,
-		@Nonnull RepresentativeReferenceKey representativeReferenceKey
+		@Nonnull RepresentativeReferenceKey representativeReferenceKey,
+		int ownerPrimaryKey
 	) {
 		final VirtualReferencePartitionIndex registry = typeIndex.getVirtualReferencePartitionIndex();
 		if (registry.isEmpty()) {
 			return null;
 		}
 		final Serializable[] tuple = representativeReferenceKey.representativeAttributeValues();
+		if (containsArrayValue(tuple)) {
+			final int targetPrimaryKey = representativeReferenceKey.primaryKey();
+			VirtualReferencePartition firstMatch = null;
+			for (final int partitionPrimaryKey : typeIndex.getAllReferenceIndexes(targetPrimaryKey)) {
+				final OptionalLong row = readRowOfTarget(typeIndex, targetPrimaryKey, partitionPrimaryKey);
+				if (row.isEmpty()) {
+					continue;
+				}
+				final int registeredTupleId = registry.getRepresentativeTupleId(partitionPrimaryKey);
+				// Array values can have several dictionary ids. Compare against the tuple belonging to this row.
+				if (Arrays.deepEquals(tuple, registry.getTuple(registeredTupleId))) {
+					final int rowOwnerPrimaryKey = NumberUtils.unpackHigh(row.getAsLong());
+					if (rowOwnerPrimaryKey == ownerPrimaryKey) {
+						return toVirtualPartition(
+							typeIndex, partitionPrimaryKey, rowOwnerPrimaryKey, representativeReferenceKey
+						);
+					}
+					if (firstMatch == null) {
+						firstMatch = toVirtualPartition(
+							typeIndex, partitionPrimaryKey, rowOwnerPrimaryKey, representativeReferenceKey
+						);
+					}
+				}
+			}
+			return firstMatch;
+		}
 		final int tupleId = tupleIdOf(registry, tuple);
 		if (tuple.length > 0 && tupleId == VirtualReferencePartitionIndex.NO_TUPLE_ID) {
 			// no registered partition holds the tuple
@@ -1086,6 +1118,21 @@ public final class ReferencePartitions {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Checks whether a representative tuple needs array content equality.
+	 *
+	 * @param tuple the representative attribute values
+	 * @return whether the tuple contains an array-valued attribute
+	 */
+	private static boolean containsArrayValue(@Nonnull Serializable[] tuple) {
+		for (final Serializable value : tuple) {
+			if (value != null && value.getClass().isArray()) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

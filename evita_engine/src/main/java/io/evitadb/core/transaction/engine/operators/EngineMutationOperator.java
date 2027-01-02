@@ -36,13 +36,13 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
- * Operator that executes a specific {@link io.evitadb.api.requestResponse.mutation.EngineMutation}
+ * Operator that executes a specific {@link EngineMutation}
  * and wires it into the two-phase engine state update performed by
  * {@link io.evitadb.core.transaction.engine.EngineTransactionManager}.
  *
  * Responsibilities:
  * - Provide a human-readable operation name for progress reporting.
- * - Execute the mutation logic and return a {@link io.evitadb.api.requestResponse.progress.ProgressingFuture}
+ * - Execute the mutation logic and return a {@link ProgressingFuture}
  *   that completes with the mutation result.
  * - Call the supplied engine state updaters at appropriate points:
  *   - transition updater is used before the heavy work starts to update in-memory state
@@ -83,7 +83,7 @@ public interface EngineMutationOperator<S, T extends EngineMutation<S>> {
 	 *
 	 * Contract:
 	 * - The operator may perform long‑running work asynchronously and must return a
-	 *   {@link io.evitadb.api.requestResponse.progress.ProgressingFuture} that completes with the
+	 *   {@link ProgressingFuture} that completes with the
 	 *   mutation result.
 	 * - The {@code transitionEngineStateUpdater} is normally invoked exactly once before the heavy work
 	 *   starts, to update in‑memory state (pre‑mutation phase). It is the only route by which an

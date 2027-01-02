@@ -27,7 +27,7 @@ import io.evitadb.api.requestResponse.schema.mutation.attribute.RemoveAttributeS
 import io.evitadb.externalApi.api.model.ObjectDescriptor;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.attribute.RemoveAttributeSchemaMutation}.
+ * Descriptor representing {@link RemoveAttributeSchemaMutation}.
  *
  * Note: this descriptor has static structure.
  *

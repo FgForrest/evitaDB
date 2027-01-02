@@ -39,18 +39,23 @@ import graphql.execution.instrumentation.parameters.InstrumentationValidationPar
 import graphql.language.Document;
 import graphql.validation.ValidationError;
 import io.evitadb.api.EvitaSessionContract;
-import io.evitadb.api.configuration.TrafficRecordingOptions;
+import io.evitadb.core.Evita;
+import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.session.EvitaInternalSessionContract;
+import io.evitadb.core.traffic.TrafficRecordingEngine;
 import io.evitadb.exception.EvitaError;
 import io.evitadb.externalApi.graphql.api.catalog.GraphQLContextKey;
+import io.evitadb.utils.UUIDUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static graphql.execution.instrumentation.SimpleInstrumentationContext.noOp;
 
@@ -63,44 +68,104 @@ import static graphql.execution.instrumentation.SimpleInstrumentationContext.noO
 @Slf4j
 public class SourceQueryRecordingInstrumentation extends SimplePerformantInstrumentation {
 	@Nonnull private final ObjectMapper objectMapper;
-	@Nonnull private final TrafficRecordingOptions trafficRecordingOptions;
+	@Nonnull private final Evita evita;
+	@Nonnull private final String catalogName;
 
 	@Nullable
 	@Override
-	public InstrumentationContext<Document> beginParse(InstrumentationExecutionParameters parameters, InstrumentationState state) {
-		return logFailedSourceQuery(parameters);
-	}
-
-	@Nullable
-	@Override
-	public InstrumentationContext<List<ValidationError>> beginValidation(InstrumentationValidationParameters parameters, InstrumentationState state) {
-		return logFailedSourceQuery(parameters);
-	}
-
-	@Nonnull
-	private <T> InstrumentationContext<T> logFailedSourceQuery(InstrumentationExecutionParameters parameters) {
-		final EvitaInternalSessionContract internalSession = getInternalSession(parameters.getGraphQLContext());
-		if (internalSession == null) {
+	public InstrumentationContext<Document> beginParse(
+		InstrumentationExecutionParameters parameters, InstrumentationState state
+	) {
+		if (!this.evita.getConfiguration().server().trafficRecording().sourceQueryTrackingEnabled()) {
 			return noOp();
 		}
-
 		return new SimpleInstrumentationContext<>() {
 			@Override
-			public void onCompleted(T result, Throwable t) {
-				if (t != null) {
-					final String serializedSourceQuery = serializeSourceQuery(parameters.getExecutionInput());
-					if (serializedSourceQuery == null) {
-						return;
-					}
+			public void onCompleted(Document document, Throwable failure) {
+				if (failure != null) {
+					recordRefusedRequest(parameters.getExecutionInput(), failure.toString());
+				}
+			}
+		};
+	}
 
-					internalSession.recordSourceQuery(
-						serializedSourceQuery,
-						GraphQLQueryLabels.GRAPHQL_SOURCE_TYPE_VALUE,
-						t.getMessage()
+	@Nullable
+	@Override
+	public InstrumentationContext<List<ValidationError>> beginValidation(
+		InstrumentationValidationParameters parameters, InstrumentationState state
+	) {
+		if (!this.evita.getConfiguration().server().trafficRecording().sourceQueryTrackingEnabled()) {
+			return noOp();
+		}
+		return new SimpleInstrumentationContext<>() {
+			@Override
+			public void onCompleted(List<ValidationError> errors, Throwable failure) {
+				if (failure != null) {
+					recordRefusedRequest(parameters.getExecutionInput(), failure.toString());
+				} else if (errors != null && !errors.isEmpty()) {
+					recordRefusedRequest(
+						parameters.getExecutionInput(),
+						errors.stream().map(ValidationError::getMessage).collect(Collectors.joining("; "))
 					);
 				}
 			}
 		};
+	}
+
+	/**
+	 * Schedules recording of a refused request without entering catalog session admission.
+	 *
+	 * @param input the refused GraphQL request
+	 * @param error why parsing or validation refused the request
+	 */
+	private void recordRefusedRequest(@Nonnull ExecutionInput input, @Nonnull String error) {
+		final OffsetDateTime refusedAt = OffsetDateTime.now();
+		try {
+			if (this.evita.getCatalogInstance(this.catalogName).orElse(null) instanceof Catalog catalog) {
+				final TrafficRecordingEngine recorder = catalog.getTrafficRecordingEngine();
+				if (recorder.isRecordingActive()) {
+					final long catalogVersion = catalog.getVersion();
+					// Recorder work and serialization can wait on resources, so keep them off the calling thread.
+					this.evita.getRequestExecutor().execute(
+						() -> writeRefusedRequest(recorder, catalogVersion, refusedAt, input, error)
+					);
+				}
+			}
+		} catch (RuntimeException ex) {
+			log.warn("Could not queue a refused GraphQL request for recording in catalog `{}`.", this.catalogName, ex);
+		}
+	}
+
+	/**
+	 * Writes a recorder-only session for the refusal.
+	 *
+	 * @param recorder the catalog's recorder
+	 * @param catalogVersion the catalog version at the time of refusal
+	 * @param refusedAt when GraphQL refused the request
+	 * @param input the refused GraphQL request
+	 * @param error why parsing or validation refused the request
+	 */
+	private void writeRefusedRequest(
+		@Nonnull TrafficRecordingEngine recorder, long catalogVersion, @Nonnull OffsetDateTime refusedAt,
+		@Nonnull ExecutionInput input, @Nonnull String error
+	) {
+		if (!recorder.isRecordingActive()) {
+			return;
+		}
+		final String serialized = serializeSourceQuery(input);
+		if (serialized == null) {
+			return;
+		}
+		final UUID sessionId = UUIDUtil.randomUUID();
+		recorder.createSession(sessionId, catalogVersion, refusedAt);
+		try {
+			recorder.setupSourceQuery(
+				sessionId, UUIDUtil.randomUUID(), serialized,
+				GraphQLQueryLabels.GRAPHQL_SOURCE_TYPE_VALUE, error, refusedAt
+			);
+		} finally {
+			recorder.closeSession(sessionId, null, refusedAt.toInstant().toEpochMilli());
+		}
 	}
 
 	@Override
@@ -150,7 +215,7 @@ public class SourceQueryRecordingInstrumentation extends SimplePerformantInstrum
 
 	@Nullable
 	private EvitaInternalSessionContract getInternalSession(@Nonnull GraphQLContext graphQLContext) {
-		if (!this.trafficRecordingOptions.sourceQueryTrackingEnabled()) {
+		if (!this.evita.getConfiguration().server().trafficRecording().sourceQueryTrackingEnabled()) {
 			return null;
 		}
 

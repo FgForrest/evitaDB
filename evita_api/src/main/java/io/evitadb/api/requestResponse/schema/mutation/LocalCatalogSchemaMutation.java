@@ -118,27 +118,23 @@ public interface LocalCatalogSchemaMutation extends CatalogSchemaMutation {
 	);
 
 	/**
-	 * Overrides the default implementation to advance the {@link MutationPredicateContext} index,
-	 * treating each {@link LocalCatalogSchemaMutation} as a separate mutation unit for change data
-	 * capture tracking.
+	 * Advances the {@link MutationPredicateContext} index for a catalog-local mutation before capture.
+	 * The wrapper traversal holds the index steady when capturing child mutations.
 	 *
-	 * This ensures that when multiple local catalog mutations are batched together in a
-	 * {@link ModifyCatalogSchemaMutation}, each mutation is tracked individually with its own
-	 * index position in the CDC stream. This granularity is essential for incremental replication
-	 * and debugging mutation sequences.
-	 *
-	 * @param predicate the predicate to be used for filtering mutation items
-	 * @param content   the requested content of the capture
+	 * @param predicate           the predicate to be used for filtering mutation items
+	 * @param content             the requested content of the capture
+	 * @param enclosingEntityType the enclosing collection, or `null` at catalog level
 	 * @return stream of {@link ChangeCatalogCapture} items representing this mutation
 	 */
 	@Override
 	@Nonnull
 	default Stream<ChangeCatalogCapture> toChangeCatalogCapture(
 		@Nonnull MutationPredicate predicate,
-		@Nonnull ChangeCaptureContent content
+		@Nonnull ChangeCaptureContent content,
+		@Nullable String enclosingEntityType
 	) {
 		predicate.getContext().advance();
-		return CatalogSchemaMutation.super.toChangeCatalogCapture(predicate, content);
+		return CatalogSchemaMutation.super.toChangeCatalogCapture(predicate, content, enclosingEntityType);
 	}
 
 }

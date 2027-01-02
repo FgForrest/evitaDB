@@ -54,10 +54,10 @@ public class WebSocketEnablingService implements WebSocketService, WebSocketServ
 	) {
 		this.webSocketTrafficHandler = webSocketTrafficHandler;
 
+		// The routed endpoint selects its subprotocol before Armeria writes the upgrade response.
 		this.webSocketResolver = WebSocketService.builder(this)
-	         .subprotocols("*") // the actual supported subprotocols are defined by target handlers
-	         .fallbackService(httpTrafficHandler) // handles non-websocket traffic, just a pass-through basically
-	         .build();
+			.fallbackService(httpTrafficHandler)
+			.build();
 	}
 
 	@Nonnull

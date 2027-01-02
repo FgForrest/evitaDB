@@ -57,6 +57,7 @@ class ConflictScopeTest {
 	void shouldMapEveryConflictKeyToItsScope() {
 		assertEquals(ConflictScope.CATALOG, new CatalogConflictKey("catalog").conflictScope());
 		assertEquals(ConflictScope.COLLECTION, new CollectionConflictKey("Product").conflictScope());
+		assertEquals(ConflictScope.COLLECTION_SCHEMA, new EntitySchemaConflictKey("Product").conflictScope());
 		assertEquals(ConflictScope.ENTITY, new EntityConflictKey("Product", 1).conflictScope());
 		assertEquals(ConflictScope.ATTRIBUTE, new AttributeConflictKey("Product", 1, "code").conflictScope());
 		assertEquals(
@@ -75,6 +76,10 @@ class ConflictScopeTest {
 		assertEquals(
 			ConflictScope.REFERENCE,
 			new ReferenceConflictKey("Product", 1, "category", 100).conflictScope()
+		);
+		assertEquals(
+			ConflictScope.REFERENCE,
+			new ReferenceCardinalityConflictKey("Product", 1, "category").conflictScope()
 		);
 		assertEquals(
 			ConflictScope.REFERENCE_ATTRIBUTE,
@@ -102,6 +107,7 @@ class ConflictScopeTest {
 		final EnumSet<ConflictScope> produced = EnumSet.of(
 			new CatalogConflictKey("catalog").conflictScope(),
 			new CollectionConflictKey("Product").conflictScope(),
+			new EntitySchemaConflictKey("Product").conflictScope(),
 			new EntityConflictKey("Product", 1).conflictScope(),
 			new AttributeConflictKey("Product", 1, "code").conflictScope(),
 			new AssociatedDataConflictKey("Product", 1, "gallery").conflictScope(),
@@ -109,6 +115,7 @@ class ConflictScopeTest {
 			new PriceInnerRecordHandlingStrategyConflictKey("Product", 1).conflictScope(),
 			new HierarchyConflictKey("Category", 1).conflictScope(),
 			new ReferenceConflictKey("Product", 1, "category", 100).conflictScope(),
+			new ReferenceCardinalityConflictKey("Product", 1, "category").conflictScope(),
 			new ReferenceAttributeConflictKey("Product", 1, "category", 100, "priority").conflictScope()
 		);
 		assertEquals(EnumSet.allOf(ConflictScope.class), produced);

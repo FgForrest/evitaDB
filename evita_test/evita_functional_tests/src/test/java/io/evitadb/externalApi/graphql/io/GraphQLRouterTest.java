@@ -42,8 +42,11 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.util.AbstractList;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static io.evitadb.test.TestTags.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -98,9 +101,9 @@ class GraphQLRouterTest implements EvitaTestSupport {
 	@Test
 	@DisplayName("DATA cannot be visible while SCHEMA is still being assembled")
 	void shouldPublishOnlyAfterBothApisAreBuilt() {
-		final java.util.concurrent.atomic.AtomicReference<GraphQLRouter> reference =
-			new java.util.concurrent.atomic.AtomicReference<>();
-		final java.util.concurrent.atomic.AtomicInteger observations = new java.util.concurrent.atomic.AtomicInteger();
+		final AtomicReference<GraphQLRouter> reference =
+			new AtomicReference<>();
+		final AtomicInteger observations = new AtomicInteger();
 		final HeaderOptions headers = new HeaderOptions(
 			DEFAULT_HEADERS.forwardedUri(), DEFAULT_HEADERS.forwardedFor(),
 			DEFAULT_HEADERS.label(), DEFAULT_HEADERS.clientId(),
@@ -174,7 +177,7 @@ class GraphQLRouterTest implements EvitaTestSupport {
 	 *
 	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
 	 */
-	private static final class AssemblyObservationHeaders extends java.util.AbstractList<String> {
+	private static final class AssemblyObservationHeaders extends AbstractList<String> {
 		private final Runnable observation;
 		private int traversals;
 

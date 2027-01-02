@@ -40,7 +40,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Implementation of {@link ConstraintResolver} for resolving {@link RequireConstraint} usually with {@link io.evitadb.api.query.require.Require}
+ * Implementation of {@link ConstraintResolver} for resolving {@link RequireConstraint} usually with {@link Require}
  * as root container.
  *
  * It doesn't use any `wrapper container` as `require` constraints don't have any `default` container to use, and it is

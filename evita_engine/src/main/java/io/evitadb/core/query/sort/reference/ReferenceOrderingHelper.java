@@ -24,6 +24,7 @@
 package io.evitadb.core.query.sort.reference;
 
 import io.evitadb.api.query.order.OrderDirection;
+import io.evitadb.api.query.order.PickFirstByEntityProperty;
 import io.evitadb.api.query.order.ReferenceOrderingSpecification;
 import io.evitadb.api.query.order.ReferenceProperty;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
@@ -32,7 +33,6 @@ import io.evitadb.core.query.QueryPlanningContext;
 import javax.annotation.Nonnull;
 
 import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyNatural;
-import static io.evitadb.api.query.QueryConstraints.pickFirstByEntityProperty;
 import static io.evitadb.api.query.QueryConstraints.traverseByEntityProperty;
 
 /**
@@ -62,7 +62,7 @@ public final class ReferenceOrderingHelper {
 		return referenceProperty.getReferenceOrderingSpecification().orElseGet(
 			() -> isReferencedEntityHierarchical(referenceSchema, queryContext) ?
 				traverseByEntityProperty(entityPrimaryKeyNatural(OrderDirection.ASC)) :
-				pickFirstByEntityProperty(entityPrimaryKeyNatural(OrderDirection.ASC))
+				new PickFirstByEntityProperty(entityPrimaryKeyNatural(OrderDirection.ASC))
 		);
 	}
 

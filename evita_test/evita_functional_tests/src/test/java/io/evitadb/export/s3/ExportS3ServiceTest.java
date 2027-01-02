@@ -27,7 +27,6 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.Lists;
 import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.exception.FileForFetchNotFoundException;
@@ -41,9 +40,6 @@ import io.evitadb.export.LogEventHook;
 import io.evitadb.export.s3.configuration.S3ExportOptions;
 import io.evitadb.spi.export.model.ExportFileHandle;
 import io.evitadb.utils.UUIDUtil;
-import io.minio.CloseableIterator;
-import io.minio.Result;
-import io.minio.messages.NotificationRecords;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -57,11 +53,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
-import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3Configuration;
-import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -71,8 +65,6 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -81,7 +73,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -146,74 +137,6 @@ class ExportS3ServiceTest {
 	private S3ExportOptions exportOptions;
 	private Path workDirectory;
 	private final List<Scheduler> schedulers = new ArrayList<>();
-
-	/**
-	 * Builds a {@link NotificationRecords} instance by deserializing a JSON string
-	 * with the specified event type and object key.
-	 *
-	 * @param eventType the S3 event type string (e.g. "s3:ObjectCreated:*")
-	 * @param objectKey the S3 object key
-	 * @return the deserialized notification records
-	 * @throws Exception if JSON parsing fails
-	 */
-	@Nonnull
-	private static NotificationRecords buildNotificationRecords(
-		@Nonnull String eventType,
-		@Nonnull String objectKey
-	) throws Exception {
-		final String json = "{\"Records\":[{\"eventName\":\"" + eventType
-			+ "\",\"s3\":{\"object\":{\"key\":\"" + objectKey + "\"}}}]}";
-		final ObjectMapper mapper = new ObjectMapper();
-		return mapper.readValue(json, NotificationRecords.class);
-	}
-
-	/**
-	 * Injects a fake notification iterator into the service's private
-	 * `notificationIterator` field via reflection.
-	 *
-	 * @param service  the export service instance
-	 * @param iterator the fake iterator to inject
-	 * @throws Exception if reflection access fails
-	 */
-	private static void injectNotificationIterator(
-		@Nonnull ExportS3Service service,
-		@Nonnull CloseableIterator<Result<NotificationRecords>> iterator
-	) throws Exception {
-		final Field field = ExportS3Service.class.getDeclaredField("notificationIterator");
-		field.setAccessible(true);
-		field.set(service, iterator);
-	}
-
-	/**
-	 * Invokes the private `refreshFiles()` method on the given service via reflection.
-	 *
-	 * @param service the export service instance
-	 * @return the return value of refreshFiles() (the iterator, or null)
-	 * @throws Exception if reflection invocation fails
-	 */
-	@Nullable
-	private static Object invokeRefreshFiles(@Nonnull ExportS3Service service) throws Exception {
-		final Method method = ExportS3Service.class.getDeclaredMethod("refreshFiles");
-		method.setAccessible(true);
-		return method.invoke(service);
-	}
-
-	/**
-	 * Invokes the private static `normalizeMetadataNames` method via reflection.
-	 *
-	 * @param input the metadata map to normalize
-	 * @return the normalized metadata map
-	 * @throws Exception if reflection invocation fails
-	 */
-	@Nonnull
-	@SuppressWarnings("unchecked")
-	private static Map<String, String> invokeNormalizeMetadataNames(
-		@Nonnull Map<String, String> input
-	) throws Exception {
-		final Method method = ExportS3Service.class.getDeclaredMethod("normalizeMetadataNames", Map.class);
-		method.setAccessible(true);
-		return (Map<String, String>) method.invoke(null, input);
-	}
 
 	/**
 	 * Returns the HTTP endpoint of the running S3Mock container.
@@ -560,9 +483,17 @@ class ExportS3ServiceTest {
 		assertEquals(3, this.exportService.listFilesToFetch(1, 20, Set.of()).getTotalRecordCount());
 	}
 
+	/**
+	 * Exercises idempotent DELETE while the cache still holds the descriptor of an externally removed object.
+	 *
+	 * @throws IOException if closing the previous service or storing the test object fails
+	 */
 	@Test
 	@DisplayName("Should not fail when deleting file already removed by third party")
 	void shouldNotFailWhenDeletingAlreadyDeletedObject() throws IOException {
+		this.exportService.close();
+		// Hold reconciliation so the test can delete the stale cache entry explicitly.
+		this.exportService = createExportService(new PlanRecordingExecutor());
 		final FileForFetch storedFile = writeFile("thirdParty.txt", null);
 
 		// Compute S3 object key the same way as service does: <fileId><extension>
@@ -621,9 +552,8 @@ class ExportS3ServiceTest {
 
 	/**
 	 * The purge is planned once, by the constructor, and each later run is planned by the run before it, so a run
-	 * that throws stops the purge until the engine restarts. Another caller removing a listed file while the purge
-	 * walks the expired files - a client delete, a removal notification - must not make the run throw, and the purge
-	 * must not report that file as one it failed to delete: it is gone, which is what the purge wanted.
+	 * that throws stops the purge until the engine restarts. A client delete while the purge walks the expired files
+	 * should leave the purge free to delete the other candidates without logging an error for the removed file.
 	 *
 	 * @throws IOException when the files cannot be stored
 	 */
@@ -632,10 +562,10 @@ class ExportS3ServiceTest {
 	void shouldPlanTheNextPurgeWhenAFileIsRemovedDuringThePurge() throws IOException {
 		this.exportService.close();
 		this.exportOptions = S3ExportOptions.builder(this.exportOptions).historyExpirationSeconds(0).build();
-		// the recording executor also holds the refresh back, so the purge works on the list the test filled
+		// Hold reconciliation so the purge works on the list the test filled.
 		final PlanRecordingExecutor executor = new PlanRecordingExecutor();
 		this.exportService = createExportService(executor);
-		// the constructor plans the purge before the refresh
+		// The constructor plans the purge before reconciliation.
 		final Runnable purge = executor.getFirstPlanned();
 		final FileForFetch first = writeFile("first.txt", null);
 		final FileForFetch second = writeFile("second.txt", null);
@@ -981,315 +911,6 @@ class ExportS3ServiceTest {
 		assertEquals(1, files.getTotalRecordCount());
 	}
 
-	@Test
-	@DisplayName("Should remove file from cache when object-removed event is received")
-	void shouldRemoveFileFromCacheWhenObjectRemovedEventReceived() throws Exception {
-		final FileForFetch stored = writeFile("removable.txt", "A");
-		final String objectKey = stored.fileId() + ".txt";
-
-		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectRemoved:*", objectKey
-		);
-		injectNotificationIterator(
-			this.exportService,
-			new FakeNotificationIterator(List.of(new Result<>(records)).iterator())
-		);
-		invokeRefreshFiles(this.exportService);
-
-		assertTrue(
-			this.exportService.getFile(stored.fileId()).isEmpty(),
-			"File should be removed from cache after OBJECT_REMOVED event"
-		);
-	}
-
-	@Test
-	@DisplayName("Should add file to cache when object-created event is received")
-	void shouldAddFileToCacheWhenObjectCreatedEventReceived() throws Exception {
-		final UUID fileId = UUIDUtil.randomUUID();
-		final String objectKey = fileId + ".txt";
-		final OffsetDateTime created = OffsetDateTime.now();
-
-		uploadDirectlyToS3(
-			objectKey, "external-content".getBytes(StandardCharsets.UTF_8), Map.of(
-				"file-id", fileId.toString(),
-				"name", "external.txt",
-				"description", "Uploaded externally",
-				"content-type", "text/plain",
-				"created", created.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-				"origin", "EXT"
-			)
-		);
-
-		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectCreated:*", objectKey
-		);
-		injectNotificationIterator(
-			this.exportService,
-			new FakeNotificationIterator(List.of(new Result<>(records)).iterator())
-		);
-		invokeRefreshFiles(this.exportService);
-
-		final Optional<FileForFetch> fetched = this.exportService.getFile(fileId);
-		assertTrue(fetched.isPresent(), "File should appear in cache after OBJECT_CREATED event");
-		assertEquals("external.txt", fetched.get().name());
-		assertEquals("Uploaded externally", fetched.get().description());
-		assertArrayEquals(new String[]{"EXT"}, fetched.get().origin());
-	}
-
-	@Test
-	@DisplayName("Should update existing cache entry when object-created event received for same file")
-	void shouldUpdateExistingCacheEntryWhenObjectCreatedEventReceivedForSameFile() throws Exception {
-		final FileForFetch stored = writeFile("original.txt", "A");
-		final String objectKey = stored.fileId() + ".txt";
-
-		// Re-upload with different name in metadata
-		uploadDirectlyToS3(
-			objectKey, "updated-content".getBytes(StandardCharsets.UTF_8), Map.of(
-				"file-id", stored.fileId().toString(),
-				"name", "updated.txt",
-				"description", "Updated externally",
-				"content-type", "text/plain",
-				"created", stored.created().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-				"origin", "A"
-			)
-		);
-
-		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectCreated:*", objectKey
-		);
-		injectNotificationIterator(
-			this.exportService,
-			new FakeNotificationIterator(List.of(new Result<>(records)).iterator())
-		);
-		invokeRefreshFiles(this.exportService);
-
-		final Optional<FileForFetch> fetched = this.exportService.getFile(stored.fileId());
-		assertTrue(fetched.isPresent(), "File should still be in cache");
-		assertEquals("updated.txt", fetched.get().name(), "Name should be updated");
-
-		// Verify no duplicates
-		final PaginatedList<FileForFetch> all = this.exportService.listFilesToFetch(1, 100, Set.of());
-		final long count = all.getData().stream()
-			.filter(f -> f.fileId().equals(stored.fileId()))
-			.count();
-		assertEquals(1, count, "There should be no duplicate entries");
-	}
-
-	@Test
-	@DisplayName("Should place new file at beginning of cache on created event")
-	void shouldPlaceNewFileAtBeginningOfCacheOnCreatedEvent() throws Exception {
-		writeFile("first.txt", null);
-		writeFile("second.txt", null);
-
-		final UUID newFileId = UUIDUtil.randomUUID();
-		final String objectKey = newFileId + ".txt";
-		uploadDirectlyToS3(
-			objectKey, "new-content".getBytes(StandardCharsets.UTF_8), Map.of(
-				"file-id", newFileId.toString(),
-				"name", "newest.txt",
-				"description", "",
-				"content-type", "text/plain",
-				"created", OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-				"origin", ""
-			)
-		);
-
-		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectCreated:*", objectKey
-		);
-		injectNotificationIterator(
-			this.exportService,
-			new FakeNotificationIterator(List.of(new Result<>(records)).iterator())
-		);
-		invokeRefreshFiles(this.exportService);
-
-		final PaginatedList<FileForFetch> files = this.exportService.listFilesToFetch(1, 10, Set.of());
-		assertEquals(
-			"newest.txt", files.getData().getFirst().name(),
-			"Newly created file should be at the beginning of the list"
-		);
-	}
-
-	@Test
-	@DisplayName("Should handle multiple events in single notification batch")
-	void shouldHandleMultipleEventsInSingleNotificationBatch() throws Exception {
-		final FileForFetch toRemove = writeFile("toRemove.txt", null);
-		final String removeKey = toRemove.fileId() + ".txt";
-
-		// Upload 2 objects directly
-		final UUID id1 = UUIDUtil.randomUUID();
-		final UUID id2 = UUIDUtil.randomUUID();
-		uploadDirectlyToS3(
-			id1 + ".txt", "c1".getBytes(StandardCharsets.UTF_8), Map.of(
-				"file-id", id1.toString(),
-				"name", "ext1.txt",
-				"description", "",
-				"content-type", "text/plain",
-				"created", OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-				"origin", ""
-			)
-		);
-		uploadDirectlyToS3(
-			id2 + ".txt", "c2".getBytes(StandardCharsets.UTF_8), Map.of(
-				"file-id", id2.toString(),
-				"name", "ext2.txt",
-				"description", "",
-				"content-type", "text/plain",
-				"created", OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-				"origin", ""
-			)
-		);
-
-		// Build a notification with 3 events (2 created + 1 removed)
-		final String json = "{\"Records\":["
-			+ "{\"eventName\":\"s3:ObjectCreated:*\",\"s3\":{\"object\":{\"key\":\"" + id1 + ".txt\"}}},"
-			+ "{\"eventName\":\"s3:ObjectCreated:*\",\"s3\":{\"object\":{\"key\":\"" + id2 + ".txt\"}}},"
-			+ "{\"eventName\":\"s3:ObjectRemoved:*\",\"s3\":{\"object\":{\"key\":\"" + removeKey + "\"}}}"
-			+ "]}";
-		final ObjectMapper mapper = new ObjectMapper();
-		final NotificationRecords records = mapper.readValue(json, NotificationRecords.class);
-
-		injectNotificationIterator(
-			this.exportService,
-			new FakeNotificationIterator(List.of(new Result<>(records)).iterator())
-		);
-		invokeRefreshFiles(this.exportService);
-
-		assertTrue(this.exportService.getFile(id1).isPresent(), "First created file should be in cache");
-		assertTrue(this.exportService.getFile(id2).isPresent(), "Second created file should be in cache");
-		assertTrue(
-			this.exportService.getFile(toRemove.fileId()).isEmpty(),
-			"Removed file should no longer be in cache"
-		);
-	}
-
-	@Test
-	@DisplayName("Should ignore created event when object has no metadata")
-	void shouldIgnoreCreatedEventWhenObjectHasNoMetadata() throws Exception {
-		final int countBefore = this.exportService.listFilesToFetch(1, 100, Set.of()).getTotalRecordCount();
-
-		// Upload object without user metadata
-		final String objectKey = UUIDUtil.randomUUID() + ".txt";
-		this.s3Client.putObject(
-			PutObjectRequest.builder()
-				.bucket(BUCKET_NAME)
-				.key(objectKey)
-				.contentType("text/plain")
-				.build(),
-			RequestBody.fromBytes("no-meta".getBytes(StandardCharsets.UTF_8))
-		);
-
-		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectCreated:*", objectKey
-		);
-		injectNotificationIterator(
-			this.exportService,
-			new FakeNotificationIterator(List.of(new Result<>(records)).iterator())
-		);
-		invokeRefreshFiles(this.exportService);
-
-		final int countAfter = this.exportService.listFilesToFetch(1, 100, Set.of()).getTotalRecordCount();
-		assertEquals(
-			countBefore, countAfter,
-			"Cache should remain unchanged when object has no required metadata"
-		);
-	}
-
-	@Test
-	@DisplayName("Should ignore removed event for invalid object key")
-	void shouldIgnoreRemovedEventForInvalidObjectKey() throws Exception {
-		final FileForFetch stored = writeFile("keeper.txt", null);
-
-		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectRemoved:*", "not-a-uuid.txt"
-		);
-		injectNotificationIterator(
-			this.exportService,
-			new FakeNotificationIterator(List.of(new Result<>(records)).iterator())
-		);
-		invokeRefreshFiles(this.exportService);
-
-		assertTrue(
-			this.exportService.getFile(stored.fileId()).isPresent(),
-			"Existing file should remain in cache when invalid object key is processed"
-		);
-	}
-
-	@Test
-	@DisplayName("Should ignore removed event for non-existent file ID")
-	void shouldIgnoreRemovedEventForNonExistentFileId() throws Exception {
-		final FileForFetch stored = writeFile("existing.txt", null);
-
-		final UUID randomId = UUIDUtil.randomUUID();
-		final NotificationRecords records = buildNotificationRecords(
-			"s3:ObjectRemoved:*", randomId + ".txt"
-		);
-		injectNotificationIterator(
-			this.exportService,
-			new FakeNotificationIterator(List.of(new Result<>(records)).iterator())
-		);
-		invokeRefreshFiles(this.exportService);
-
-		assertTrue(
-			this.exportService.getFile(stored.fileId()).isPresent(),
-			"Existing file should remain in cache when event refers to non-existent file"
-		);
-		assertEquals(1, this.exportService.listFilesToFetch(1, 100, Set.of()).getTotalRecordCount());
-	}
-
-	@Test
-	@DisplayName("Should strip x-amz-meta- prefix when normalizing metadata names")
-	void shouldStripAmzPrefixWhenNormalizingMetadataNames() throws Exception {
-		final Map<String, String> input = new HashMap<>();
-		input.put("x-amz-meta-file-id", "v1");
-		input.put("x-amz-meta-name", "v2");
-
-		final Map<String, String> result = invokeNormalizeMetadataNames(input);
-
-		assertEquals("v1", result.get("file-id"));
-		assertEquals("v2", result.get("name"));
-		assertFalse(result.containsKey("x-amz-meta-file-id"));
-		assertFalse(result.containsKey("x-amz-meta-name"));
-	}
-
-	@Test
-	@DisplayName("Should return same map when metadata already normalized")
-	void shouldReturnSameMapWhenMetadataAlreadyNormalized() throws Exception {
-		final Map<String, String> input = new HashMap<>();
-		input.put("file-id", "v1");
-		input.put("name", "v2");
-
-		final Map<String, String> result = invokeNormalizeMetadataNames(input);
-
-		assertSame(input, result, "Should return exact same map instance when no normalization needed");
-	}
-
-	// --- Fallback behavior ---
-
-	@Test
-	@DisplayName("Should lowercase and strip prefix for mixed case metadata")
-	void shouldLowercaseAndStripPrefixForMixedCaseMetadata() throws Exception {
-		final Map<String, String> input = new HashMap<>();
-		input.put("X-Amz-Meta-File-Id", "v1");
-		input.put("X-Amz-Meta-Name", "v2");
-
-		final Map<String, String> result = invokeNormalizeMetadataNames(input);
-
-		assertEquals("v1", result.get("file-id"));
-		assertEquals("v2", result.get("name"));
-		assertFalse(result.containsKey("X-Amz-Meta-File-Id"));
-		assertFalse(result.containsKey("X-Amz-Meta-Name"));
-	}
-
-	@Test
-	@DisplayName("Should return null from refreshFiles when notifications unsupported")
-	void shouldReturnNullFromRefreshFilesWhenNotificationsUnsupported() throws Exception {
-		// Do not inject an iterator — the service will try to connect to S3Mock
-		// which does not support listenBucketNotification, causing an exception
-		final Object result = invokeRefreshFiles(this.exportService);
-		assertNull(result, "refreshFiles should return null when notification listening is unsupported");
-	}
-
 	/**
 	 * Creates the service under test on an executor that runs a task with no delay at once, on the calling thread.
 	 *
@@ -1306,7 +927,7 @@ class ExportS3ServiceTest {
 	 * Creates the service under test on a scheduler backed by the given executor, which the test tear-down shuts
 	 * down together with the scheduler.
 	 *
-	 * @param executor the executor the service plans its purge and refresh tasks on
+	 * @param executor the executor that holds or runs the service's purge and reconciliation tasks
 	 * @return the created service
 	 */
 	@Nonnull
@@ -1373,52 +994,6 @@ class ExportS3ServiceTest {
 			return handle.fileForFetchFuture().get(30, TimeUnit.SECONDS);
 		} catch (InterruptedException | ExecutionException | TimeoutException e) {
 			throw new IOException("Failed to wait for file upload", e);
-		}
-	}
-
-	/**
-	 * Uploads an object directly to S3 (bypassing the export service) with user metadata.
-	 *
-	 * @param objectKey the S3 object key
-	 * @param content   the file content bytes
-	 * @param metadata  the user metadata to attach
-	 */
-	private void uploadDirectlyToS3(
-		@Nonnull String objectKey,
-		@Nonnull byte[] content,
-		@Nonnull Map<String, String> metadata
-	) {
-		this.s3Client.putObject(
-			PutObjectRequest.builder()
-				.bucket(BUCKET_NAME)
-				.key(objectKey)
-				.contentType("application/octet-stream")
-				.metadata(metadata)
-				.build(),
-			RequestBody.fromBytes(content)
-		);
-	}
-
-	/**
-	 * A fake {@link CloseableIterator} that returns pre-built notification records
-	 * for testing the `refreshFiles()` event processing loop.
-	 */
-	private record FakeNotificationIterator(@Nonnull Iterator<Result<NotificationRecords>> delegate)
-		implements CloseableIterator<Result<NotificationRecords>> {
-
-		@Override
-		public boolean hasNext() {
-			return this.delegate.hasNext();
-		}
-
-		@Override
-		public Result<NotificationRecords> next() {
-			return this.delegate.next();
-		}
-
-		@Override
-		public void close() {
-			// no-op
 		}
 	}
 

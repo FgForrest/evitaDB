@@ -26,6 +26,7 @@ package io.evitadb.spike;
 import io.evitadb.api.query.Query;
 import io.evitadb.store.traffic.OffHeapTrafficRecorder;
 import io.evitadb.utils.FileUtils;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -145,6 +146,6 @@ public class TrafficRecordingFlushBenchmark {
 	}
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 }

@@ -67,6 +67,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.EXPORT;
@@ -373,7 +374,7 @@ class TrafficRecorderTaskExportCleanupTest implements EvitaTestSupport {
 			/** {@inheritDoc} */
 			@Override
 			public FileForFetch get(long timeout, @Nonnull TimeUnit unit)
-				throws InterruptedException, ExecutionException, java.util.concurrent.TimeoutException {
+				throws InterruptedException, ExecutionException, TimeoutException {
 				DelayedHandle.this.queried.countDown();
 				return super.get(timeout, unit);
 			}

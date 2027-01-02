@@ -3,7 +3,7 @@ title: Change data capture
 perex: |
     Change data capture (CDC) is a design pattern used to track and capture changes made to schema and data in a database. evitaDB supports CDC through all its APIs, allowing developers to monitor and respond to data changes very easily in near real-time in their preferred programming language. This document explains how to implement CDC using our API.
 date: '21.10.2025'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'needed'
 preferredLang: 'java'
 ---
@@ -115,16 +115,23 @@ Not all mutations operate on the same level, and some mutations may encapsulate 
 
 When you don't specify any filtering criteria, you will receive all mutations in flattened form, i.e. you will receive all mutations regardless of their hierarchy. So, for example, an entity attribute upsert will be delivered once as part of the entity upsert mutation and once as a standalone attribute upsert mutation. In practice, a client usually wants either high-level information about entity changes (so only entity mutations) or very specific low-level changes (e.g. only changes to attributes of a particular name). The approach with a simple flattened stream that is filtered by a single predicate covers all these use cases very well, and it is very easy to understand and implement.
 
+<LS to="g,r">
+
+## Setting up a WebSocket subscription
+
+Include an `Origin` header matching the server's HTTP(S) origin in the handshake.
+Send `connection_init` and wait for `connection_ack` before subscribing.
+The [WebSocket protocol](../connectors/websocket-protocol.md) describes the messages and how to cancel a subscription.
+
+</LS>
 <LS to="g">
 
 ## GraphQL client setup
 
-In order to consume the change capture streams, you need to set up a GraphQL client to send subscription
-requests to the server via WebSockets using the
-[GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol.
-The WebSocket URLs are the same as for the query/mutation requests.
+Use `graphql-transport-ws` on the same path you use for HTTP.
+Send GraphQL queries and mutations over HTTP. The WebSocket endpoint accepts subscriptions only.
 
-Each [API instance](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances) provides specific
+Each [API instance](../connectors/graphql.md#graphql-api-instances) provides specific
 subscriptions for the API instance domain (described below); however, all API instances provide certain CDC
 subscriptions.
 
@@ -147,33 +154,14 @@ This way the client receives all mutation types with all their data through a si
 with obvious drawbacks: the client is responsible for mapping the JSON object and extracting the desired data.
 Use this option only if the client really needs all the data.
 
----
+</LS>
+<LS to="r">
 
 ## REST client setup
 
-In order to consume the change capture streams, you need to set up a WebSocket client to send subscription
-requests to the server using our
-[custom WebSocket protocol](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md) based on the
-[GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol.
-The WebSocket URLs are the same as for the query/mutation requests.
-
-<Note type="info">
-
-<NoteTitle toggles="true">
-
-##### REST over WebSocket protocol
-
-</NoteTitle>
-
-The OpenAPI specification doesn't define any standard for real-time update APIs, nor is it possible to
-document one within the base specification. Therefore, we decided to create a
-[custom WebSocket protocol](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md) based on the
-[GraphQL over WebSocket](https://github.com/enisdenjo/graphql-ws/blob/master/PROTOCOL.md) protocol.
-Although the base OpenAPI specification doesn't allow us to directly document the custom protocol, for now we
-have included the CDC types in the OpenAPI specification so that there is at least a solid foundation for client
-developers (e.g., mutation objects, CDC event objects, etc.).
-
-</Note>
+Use `rest-transport-ws` at `/rest/system/change-captures` for engine changes or
+`/rest/{catalogName}/change-captures` for catalog changes. Put the capture request in the `payload`
+of the `subscribe` message. The OpenAPI specification describes the event and mutation types.
 
 </LS>
 
@@ -311,12 +299,8 @@ The subscriber will start receiving change events as soon as they occur in the e
 
 The engine-level capture stream is available in the system API via the `/rest/system/change-captures` endpoint.
 
-Setup is quite straightforward:
-1. open the WebSocket connection but sending `GET` request with connection upgrade,
-2. send `connection_init` message within the WebSocket connection
-3. send a `subscribe` message within the WebSocket connection with a `ChangeSystemCaptureRequest` defining the
-   filtering strategy (as specified in the
-   [WebSocket specification](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md)).
+After receiving `connection_ack`, send a `subscribe` message with a
+`ChangeSystemCaptureRequest` in its `payload` to specify the filters.
 
 The CDC stream will now send `ChangeSystemCapture` objects wrapped into `next` messages to the client.
 
@@ -436,6 +420,7 @@ Host system events are represented by <SourceClass>evita_api/src/main/java/io/ev
 Host system events have intentionally narrower delivery guarantees than engine mutations:
 
 - **Live-tail only.** Host events are not persisted and are **not** replayed for late subscribers via `sinceVersion`. A subscription that opens with a past `sinceVersion` receives the historical engine mutations from that version forward, but only the host events that are emitted from the moment the subscription is attached.
+- **Slow subscribers.** A WebSocket subscription can buffer up to 256 events awaiting transport consumption. A subscriber that falls behind and runs out of demand misses host events emitted during that time. Engine mutations remain available for catch-up.
 - **Host-local and non-replicable.** Each host produces its own host events for its own live view; they are not part of the WAL and do not propagate between replicas.
 - **Opt-in.** As described in the `criteria` parameter above, host events are only delivered when the subscription explicitly includes the `HOST` area in its criteria. The default (omitted criteria) is `ENGINE`-only.
 - **Correlation only — not a version cursor.** Each capture wrapping a host event reports the engine version observed at the moment of emission for correlation with the surrounding engine mutation flow, but emitting a host event does not advance the engine version counter.
@@ -812,14 +797,12 @@ key `745` starting from the next version of the catalogue.
 
 The catalogue-level capture stream is available in the catalog API via the `/rest/{catalogName}/change-captures` endpoint.
 
-Setup is quite straightforward:
-1. open the WebSocket connection but sending `GET` request with connection upgrade
-2. send `connection_init` message within the WebSocket connection
-3. send a `subscribe` message within the WebSocket connection with a `ChangeCatalogCaptureRequest` defining the
-   filtering strategy (as specified in the
-   [WebSocket specification](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md)).
+After receiving `connection_ack`, send a `subscribe` message with a
+`ChangeCatalogCaptureRequest` in its `payload` to specify the filters.
 
 The CDC stream will now send `ChangeCatalogCapture` objects wrapped into `next` messages to the client.
+A capture includes `entityType` when the operation concerns entity data or an entity schema. It includes
+`entityPrimaryKey` when the operation concerns an individual entity. A transaction delimiter omits both fields.
 
 Example of retrieving catalogue change history in the WebSocket protocol for REST:
 

@@ -32,13 +32,11 @@ import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.prefetch.EntityFilteringFormula;
-import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.PriceBetweenFormula;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate.PriceContractPredicate;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate.PriceRecordPredicate;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
-import io.evitadb.core.query.filter.translator.price.alternative.SellingPriceAvailableBitmapFilter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -56,6 +54,15 @@ import static java.util.Optional.ofNullable;
  */
 public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTranslator<PriceBetween> {
 
+	/**
+	 * Builds the range filter with the price lists, currency and validity of the constraint's conjunction.
+	 * The planner can add a prefetched alternative when the decorators carry a matching selling-price context.
+	 *
+	 * @param priceBetween    the price range constraint
+	 * @param filterByVisitor visitor resolving the conjunction and available indexes
+	 * @return the range filter, or an empty formula when the list constraint explicitly specifies no lists
+	 * @throws ContextMissingException when the conjunction provides no price-list constraint
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(@Nonnull PriceBetween priceBetween, @Nonnull FilterByVisitor filterByVisitor) {
@@ -117,13 +124,13 @@ public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTransl
 			// tag with PriceBetweenFormula so UserFilterRelaxer can peel it from the price-histogram
 			// baseline; placed inside SelectionFormula so prefetch trees still expose it via getDelegate()
 			final Formula taggedFilteringFormula = new PriceBetweenFormula(filteringFormula);
-			if (filterByVisitor.isPrefetchPossible()) {
-				return new SelectionFormula(
-					taggedFilteringFormula,
-					new SellingPriceAvailableBitmapFilter(
-						filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists(),
-						new PriceContractPredicate(priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces)
-					)
+			if (isSellingPricePrefetchPossible(filterByVisitor, priceLists, currency, theMoment)) {
+				return withPrefetchAlternative(
+					filterByVisitor, taggedFilteringFormula,
+					new PriceContractPredicate(
+						priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces
+					),
+					filterByVisitor.isHistogramSideOutputApplicable()
 				);
 			} else {
 				return taggedFilteringFormula;
@@ -134,9 +141,11 @@ public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTransl
 			// irrelevant here since no concrete price-filter formula is produced on this branch
 			return new EntityFilteringFormula(
 				"price between filter",
-				new SellingPriceAvailableBitmapFilter(
-					filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists(),
-					new PriceContractPredicate(priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces)
+				createCatalogWidePriceFilter(
+					filterByVisitor, priceLists, currency, theMoment,
+					new PriceContractPredicate(
+						priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces
+					)
 				)
 			);
 		}

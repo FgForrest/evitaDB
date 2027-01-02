@@ -62,15 +62,15 @@ public class EntityStoragePartConfigurer implements Consumer<Kryo> {
 
 		kryo.register(
 			EntityBodyStoragePart.class,
-			new SerialVersionBasedSerializer<>(new EntityBodyStoragePartSerializer(this.keyCompressor), EntityBodyStoragePart.class)
-				.addBackwardCompatibleSerializer(34998825794290379L, new EntityBodyStoragePartSerializer_2024_11(this.keyCompressor)),
+			new SerialVersionBasedSerializer<>(
+				new EntityBodyStoragePartSerializer(this.keyCompressor), EntityBodyStoragePart.class
+			),
 			index++
 		);
 		kryo.register(PricesStoragePart.class, new SerialVersionBasedSerializer<>(new PricesStoragePartSerializer(), PricesStoragePart.class), index++);
 		kryo.register(
 			ReferencesStoragePart.class,
-			new SerialVersionBasedSerializer<>(new ReferencesStoragePartSerializer(), ReferencesStoragePart.class)
-				.addBackwardCompatibleSerializer(-4113353795728768940L, new ReferencesStoragePartSerializer_2025_6()),
+			new SerialVersionBasedSerializer<>(new ReferencesStoragePartSerializer(), ReferencesStoragePart.class),
 			index++
 		);
 		kryo.register(AttributesStoragePart.class, new SerialVersionBasedSerializer<>(new AttributesStoragePartSerializer(this.keyCompressor), AttributesStoragePart.class), index++);
@@ -88,8 +88,7 @@ public class EntityStoragePartConfigurer implements Consumer<Kryo> {
 		kryo.register(AssociatedDataValue.class, new SerialVersionBasedSerializer<>(new AssociatedDataValueSerializer(this.keyCompressor), AssociatedDataValue.class), index++);
 		kryo.register(
 			Reference.class,
-			new SerialVersionBasedSerializer<>(new ReferenceSerializer(), Reference.class)
-				.addBackwardCompatibleSerializer(-2624502273901281240L, new ReferenceSerializer_2025_6()),
+			new SerialVersionBasedSerializer<>(new ReferenceSerializer(), Reference.class),
 			index++
 		);
 		kryo.register(Prices.class, new SerialVersionBasedSerializer<>(new PricesSerializer(), Prices.class), index++);

@@ -285,35 +285,4 @@ class ClientTlsOptionsTest {
 			assertEquals(Path.of("/certs/server.crt"), copy.serverCertificatePath());
 		}
 	}
-
-	@Nested
-	@DisplayName("Deprecated methods")
-	class DeprecatedMethodsTest {
-
-		@SuppressWarnings("deprecation")
-		@Test
-		@DisplayName("should delegate rootCaCertificatePath to serverCertificatePath")
-		void shouldDelegateRootCaCertificatePath() {
-			final ClientTlsOptions options =
-				ClientTlsOptions.builder()
-					.serverCertificatePath(Path.of("/certs/ca.crt"))
-					.build();
-
-			assertEquals(options.serverCertificatePath(), options.rootCaCertificatePath());
-		}
-
-		@SuppressWarnings("deprecation")
-		@Test
-		@DisplayName("should set server certificate path via deprecated builder method")
-		void shouldSetServerCertificatePathViaDeprecatedBuilderMethod() {
-			final Path certPath = Path.of("/certs/root-ca.crt");
-
-			final ClientTlsOptions options =
-				ClientTlsOptions.builder()
-					.rootCaCertificatePath(certPath)
-					.build();
-
-			assertEquals(certPath, options.serverCertificatePath());
-		}
-	}
 }

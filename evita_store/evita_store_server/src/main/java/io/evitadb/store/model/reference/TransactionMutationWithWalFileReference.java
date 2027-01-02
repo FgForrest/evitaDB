@@ -45,7 +45,7 @@ import java.util.UUID;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  * @see LogFileRecordReference
- * @see io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation
+ * @see TransactionMutation
  * @see EnginePersistenceService#appendWalAndStoreState(long, UUID, EngineMutation, java.util.function.Function)
  */
 public record TransactionMutationWithWalFileReference(

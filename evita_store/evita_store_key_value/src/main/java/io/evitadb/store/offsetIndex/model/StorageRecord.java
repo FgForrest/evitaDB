@@ -73,31 +73,37 @@ public record StorageRecord<T>(
 	 */
 	public static final int RECORD_LENGTH_CONTROL_SIZE = 4 + 1;
 	/**
-	 * CRC not covered head 13B: length(int), control (byte), generationId (long)
+	 * Head of the record that precedes the payload, 13B: length (int), control (byte), generationId (long). The
+	 * per-record CRC32C never covers the length and the generation id; the control byte is the exception - it is
+	 * folded into the checksum after the payload (see {@link ObservableOutput}).
 	 */
 	public static final int CRC_NOT_COVERED_HEAD = RECORD_LENGTH_CONTROL_SIZE + 8;
 	/**
-	 * CRC not covered part 13B: length(int), control (byte), crc itself (long)
+	 * Part of the record outside the payload, 21B: the 13B head ({@link #CRC_NOT_COVERED_HEAD}) and the CRC itself
+	 * (long). The record length minus this value is the length of the payload as stored on disk.
 	 */
 	public static final int CRC_NOT_COVERED_PART = CRC_NOT_COVERED_HEAD + ObservableOutput.TAIL_MANDATORY_SPACE;
 	/**
-	 * Overhead is 22B: length(int), control (byte), generationId (long), crc (long).
+	 * Overhead is 21B: length (int), control (byte), generationId (long), crc (long).
 	 */
 	public static final int OVERHEAD_SIZE = CRC_NOT_COVERED_HEAD + ObservableOutput.TAIL_MANDATORY_SPACE;
 	/**
-	 * First bit of control byte marks end of generation record span.
+	 * Control byte bit no. 1 (mask `0x02`) marks the record closing a generation. In offset-index data files it ends
+	 * the block of records written under one generation id, and the generation id may change only after such a record
+	 * (verified when the file is loaded). Bit numbers are {@link io.evitadb.utils.BitUtils} indexes counted from
+	 * the least significant bit; bit no. 0 is not used.
 	 */
 	public static final byte GENERATION_CLOSING_BIT = 1;
 	/**
-	 * Second bit of control byte marks that record spans with next record.
+	 * Control byte bit no. 2 (mask `0x04`) marks that the payload continues in the immediately following record.
 	 */
 	public static final byte CONTINUATION_BIT = 2;
 	/**
-	 * Third bit of control byte marks that record has CRC32 calculated.
+	 * Control byte bit no. 3 (mask `0x08`) marks that the record has a CRC32C checksum calculated.
 	 */
 	public static final byte CRC32_BIT = 3;
 	/**
-	 * Fourth bit of control byte marks that record is compressed.
+	 * Control byte bit no. 4 (mask `0x10`) marks that the record payload is compressed.
 	 */
 	public static final byte COMPRESSION_BIT = 4;
 
@@ -284,34 +290,6 @@ public record StorageRecord<T>(
 	}
 
 	/**
-	 * Constructor that is used for READING known record from the input stream on known file location. Constructor should
-	 * be used for random access reading of arbitrary records o reading lead record for the file offset index.
-	 *
-	 * @deprecated introduced with #650 and could be removed later when no version prior to 2025.2 is used
-	 */
-	@Deprecated(since = "2025.4", forRemoval = true)
-	@Nonnull
-	public static <T> StorageRecord<T> readOldFormat(
-		@Nonnull ObservableInput<?> input,
-		@Nonnull FileLocation location,
-		@Nonnull TriFunction<ObservableInput<?>, Integer, Byte, T> reader
-	) {
-		input.seek(location);
-		input.markStart();
-		final int recordLength = input.readInt();
-		byte control = input.readByte();
-
-		final Supplier<T> payloadReader = () -> reader.apply(input, recordLength, control);
-		return doReadOldStorageRecord(
-			input,
-			new FileLocation(location.startingPosition(), recordLength),
-			control,
-			fileLocation -> verifyExpectedLength(location, fileLocation),
-			payloadReader
-		);
-	}
-
-	/**
 	 * Reads raw record data from the input stream at the current position without decompressing the payload.
 	 * This method should be used for random access reading of arbitrary records or reading lead record
 	 * for the file offset index.
@@ -438,106 +416,6 @@ public record StorageRecord<T>(
 	private static void putLittleEndian(@Nonnull byte[] target, int offset, long value, int byteCount) {
 		for (int i = 0; i < byteCount; i++) {
 			target[offset + i] = (byte) (value >>> (i * Byte.SIZE));
-		}
-	}
-
-	/**
-	 * Constructor that is used for READING known record from the input stream on known file location. Constructor should
-	 * be used for random access reading of arbitrary records o reading lead record for the file offset index.
-	 *
-	 * This method overrides the control byte to indicate that the record should be read as uncompressed. The payload
-	 * can be read only as a byte array and will contain compressed data of the original record
-	 *
-	 * @deprecated introduced with #650 and could be removed later when no version prior to 2025.2 is used
-	 */
-	@Deprecated(since = "2025.4", forRemoval = true)
-	@Nonnull
-	public static RawRecord readOldRaw(
-		@Nonnull ObservableInput<?> input
-	) {
-		long startPosition = -1L;
-		int recordLength = -1;
-		try {
-			startPosition = input.markStart();
-			recordLength = input.readInt();
-			final byte originalControl = input.readByte();
-
-			// if the data is compressed we need to override the control byte and read it uncompressed
-			byte control = setBit(originalControl, COMPRESSION_BIT, false);
-			input.markPayloadStart(recordLength, control);
-			final long generationId = input.readLong();
-			final byte[] payload = input.readBytes(recordLength - CRC_NOT_COVERED_PART);
-			input.markEnd(originalControl);
-
-			return new RawRecord(
-				new FileLocation(startPosition, recordLength),
-				originalControl,
-				generationId,
-				payload
-			);
-		} catch (RuntimeException ex) {
-			// reset input stream to avoid partially initialized state
-			input.reset();
-			if (startPosition != -1L && recordLength != -1) {
-				// if we know the location, we can verify it
-				checkUnderlyingInputStreamLength(input, new FileLocation(startPosition, recordLength), ex);
-			}
-			throw ex;
-		}
-	}
-
-	/**
-	 * Constructor that is used for READING known record from the input stream on known file location. Constructor should
-	 * be used for random access reading of arbitrary records o reading lead record for the file offset index.
-	 *
-	 * This method overrides the control byte to indicate that the record should be read as uncompressed. The payload
-	 * can be read only as a byte array and will contain compressed data of the original record
-	 *
-	 * This method is special in the sense that it verifies whether the record length doesn't exceed the file size and
-	 * if so, it throw specific exception.
-	 *
-	 * @deprecated introduced with #650 and could be removed later when no version prior to 2025.2 is used
-	 */
-	@Deprecated(since = "2025.4", forRemoval = true)
-	@Nonnull
-	public static RawRecord readOldRaw(
-		@Nonnull ObservableInput<?> input,
-		long fileSize
-	) throws PrematureEndOfFileException {
-		long startPosition = -1L;
-		int recordLength = -1;
-		try {
-			startPosition = input.markStart();
-			recordLength = input.readInt();
-			final long theStartPosition = startPosition;
-			final int theRecordLength = recordLength;
-			Assert.isPremiseValid(
-				startPosition + recordLength <= fileSize,
-				() -> new PrematureEndOfFileException(fileSize, theStartPosition, theRecordLength)
-			);
-			final byte originalControl = input.readByte();
-
-			// if the data is compressed we need to override the control byte and read it uncompressed
-			byte control = setBit(originalControl, COMPRESSION_BIT, false);
-			input.markPayloadStart(recordLength, control);
-			final long generationId = input.readLong();
-			final byte[] payload = input.readBytes(recordLength - CRC_NOT_COVERED_PART);
-			input.markEnd(originalControl);
-
-			return new RawRecord(
-				new FileLocation(startPosition, recordLength),
-				originalControl,
-				generationId,
-				payload
-			);
-		} catch (RuntimeException ex) {
-			// reset input stream to avoid partially initialized state
-			input.reset();
-			if (startPosition != -1L && recordLength != -1) {
-				// if we know the location, we can verify it
-				checkUnderlyingInputStreamLength(input, new FileLocation(startPosition, recordLength), ex);
-			}
-			throw ex;
 		}
 	}
 
@@ -765,66 +643,6 @@ public record StorageRecord<T>(
 			boolean closesGeneration = isBitSet(control, GENERATION_CLOSING_BIT);
 			final long generationId = input.readLong();
 			input.markPayloadStart(location.recordLength(), control);
-			final T payload = payloadReader.get();
-			input.markEnd(control);
-
-			return new StorageRecord<>(
-				generationId, closesGeneration, payload,
-				new FileLocation(location.startingPosition(), location.recordLength())
-			);
-		}
-	}
-
-	/**
-	 * Reads a storage record from the input stream.
-	 *
-	 * @param input         The input stream to read from.
-	 * @param location      The file location of the record.
-	 * @param control       The control byte of the record.
-	 * @param assertion     An optional assertion to be performed on the file location.
-	 * @param payloadReader A supplier for reading the payload of the record.
-	 * @param <T>           The type of the payload.
-	 * @return The storage record read from the input stream.
-	 * @deprecated introduced with #650 and could be removed later when no version prior to 2025.2 is used
-	 */
-	@Deprecated(since = "2025.4", forRemoval = true)
-	@Nonnull
-	private static <T> StorageRecord<T> doReadOldStorageRecord(
-		@Nonnull ObservableInput<?> input,
-		@Nonnull FileLocation location,
-		byte control,
-		@Nullable Consumer<FileLocation> assertion,
-		@Nonnull Supplier<T> payloadReader
-	) {
-		if (isBitSet(control, CONTINUATION_BIT)) {
-			final ReadingContext context = new ReadingContext(
-				location.startingPosition(), location.recordLength(), control
-			);
-
-			// record is active load and verify contents
-			input.markPayloadStart(location.recordLength(), control);
-			final long generationId = input.readLong();
-
-			final T payload = input.doWithOnBufferOverflowHandler(
-				new BufferOverflowReadHandler<>(context, generationId),
-				payloadReader
-			);
-
-			input.markEnd(context.getControlByte());
-
-			final FileLocation fileLocation = new FileLocation(context.getStartPosition(), context.getRecordLength());
-
-			if (assertion != null) {
-				assertion.accept(fileLocation);
-			}
-
-			return new StorageRecord<>(
-				generationId, context.isClosesGeneration(), payload, fileLocation
-			);
-		} else {
-			boolean closesGeneration = isBitSet(control, GENERATION_CLOSING_BIT);
-			input.markPayloadStart(location.recordLength(), control);
-			final long generationId = input.readLong();
 			final T payload = payloadReader.get();
 			input.markEnd(control);
 

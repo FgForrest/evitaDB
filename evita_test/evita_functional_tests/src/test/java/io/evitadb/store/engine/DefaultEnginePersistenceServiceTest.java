@@ -47,6 +47,7 @@ import io.evitadb.spi.store.engine.EnginePersistenceService;
 import io.evitadb.spi.store.engine.model.UnprocessedTransactionRecord;
 import io.evitadb.store.model.reference.LogFileRecordReference;
 import io.evitadb.store.model.reference.TransactionMutationWithWalFileReference;
+import io.evitadb.store.shared.model.FileLocation;
 import io.evitadb.store.wal.AbstractMutationLog;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.ArrayUtils;
@@ -934,6 +935,46 @@ class DefaultEnginePersistenceServiceTest implements EvitaTestSupport {
 			DefaultEnginePersistenceServiceTest.this.service = reopenService();
 		}
 
+		/**
+		 * The first commit after rotation stores a reference that replay can resume from.
+		 *
+		 * @throws IOException if the WAL size cannot be read
+		 */
+		@Test
+		@DisplayName("should resume replay from the end of the commit that rotated the WAL")
+		void shouldResumeReplayAfterCommitThatRotatedWal() throws IOException {
+			final DefaultEnginePersistenceServiceTest outer = DefaultEnginePersistenceServiceTest.this;
+			final long firstVersion = outer.service.getVersion() + 1;
+			for (long nextVersion = firstVersion; nextVersion <= MAX_VERSION_BEFORE_ROTATION; nextVersion++) {
+				final long version = nextVersion;
+				outer.service.appendWalAndStoreState(
+					version, UUID.randomUUID(), createTestEngineMutation("catalog" + version),
+					txRef -> minimalEngineState(version, txRef)
+				);
+				final LogFileRecordReference stored = outer.service.getEngineState().walReference();
+				if (stored.fileIndex() > 0) {
+					final FileLocation location = stored.fileLocation();
+					assertAll(
+						() -> assertEquals(AbstractMutationLog.CUMULATIVE_CRC32_SIZE, location.startingPosition()),
+						() -> assertEquals(Files.size(walFilePath(stored.fileIndex())), location.endPosition())
+					);
+
+					final EngineMutation<?> pending = new MarkCatalogMissingMutation(TEST_CATALOG);
+					outer.service.appendWal(version + 1, UUID.randomUUID(), pending);
+					outer.service.close();
+					outer.service = reopenService();
+
+					final UnprocessedTransactionRecord<LogFileRecordReference> record =
+						outer.service.getUnprocessedTransaction().orElseThrow();
+					assertEquals(version + 1, record.version());
+					assertEquals(pending, record.mutation());
+					assertEquals(stored.fileIndex(), record.walReference().fileIndex());
+					return;
+				}
+			}
+			fail("Expected a commit to rotate the WAL.");
+		}
+
 		@Test
 		@DisplayName("should boot when the WAL rotated and the process crashed before the first append to the new file")
 		void shouldBootWhenTheWalRotatedAndCrashedBeforeTheFirstAppend() throws IOException {
@@ -1487,6 +1528,67 @@ class DefaultEnginePersistenceServiceTest implements EvitaTestSupport {
 			assertEquals("catalog-A", ((MarkCatalogMissingMutation) record.mutation()).getCatalogName());
 			assertNotNull(record.walReference(),
 				"Record must carry the WAL reference that the bootstrap rewrite will embed.");
+		}
+
+		/**
+		 * Replay must report the absolute span and checksum of an append behind a published transaction.
+		 */
+		@Test
+		@DisplayName("should return the appended WAL reference for an unprocessed transaction")
+		void shouldReturnAppendedWalReferenceForUnprocessedTransaction() {
+			final DefaultEnginePersistenceService persistence = DefaultEnginePersistenceServiceTest.this.service;
+			persistence.appendWalAndStoreState(
+				2L, UUID.randomUUID(), createTestEngineMutation(), txRef -> minimalEngineState(2L, txRef)
+			);
+			final LogFileRecordReference appended = persistence.appendWal(
+				3L, UUID.randomUUID(), new MarkCatalogMissingMutation(TEST_CATALOG)
+			).walReference();
+
+			final LogFileRecordReference replayed = persistence.getUnprocessedTransaction()
+				.orElseThrow().walReference();
+			assertAll(
+				() -> assertEquals(appended.fileIndex(), replayed.fileIndex()),
+				() -> assertEquals(appended.fileLocation(), replayed.fileLocation()),
+				() -> assertEquals(appended.cumulativeChecksum(), replayed.cumulativeChecksum())
+			);
+		}
+
+		/**
+		 * A published state at the end of the WAL can carry a reference that ends inside the transaction.
+		 *
+		 * @throws IOException if the WAL size cannot be read
+		 */
+		@Test
+		@DisplayName("should preserve the WAL when the published version is current and its reference is short")
+		void shouldPreserveWalWhenPublishedVersionIsCurrentAndReferenceIsShort() throws IOException {
+			final DefaultEnginePersistenceServiceTest outer = DefaultEnginePersistenceServiceTest.this;
+			outer.service.appendWalAndStoreState(
+				2L, UUID.randomUUID(), createTestEngineMutation(),
+				txRef -> {
+					final LogFileRecordReference appended = (LogFileRecordReference) txRef.walReference();
+					final LogFileRecordReference shortReference = new LogFileRecordReference(
+						appended.walFileNameProvider(), appended.fileIndex(),
+						new FileLocation(AbstractMutationLog.CUMULATIVE_CRC32_SIZE, 1),
+						appended.cumulativeChecksum()
+					);
+					return EngineState.builder(minimalEngineState(2L, txRef))
+						.walFileReference(shortReference)
+						.build();
+				}
+			);
+			final Path walPath = outer.service.getEngineState().walReference()
+				.toFilePath(outer.storageOptions.storageDirectory());
+			outer.service.close();
+			final long walSize = Files.size(walPath);
+			outer.service = new DefaultEnginePersistenceService(
+				outer.storageOptions, outer.transactionOptions, outer.scheduler
+			);
+
+			final EngineState<LogFileRecordReference> state = outer.service.getEngineState();
+			assertEquals(state.version(), outer.service.getLastVersionInMutationStream());
+			assertTrue(state.walReference().fileLocation().endPosition() < walSize);
+			outer.service.truncateWriteAheadLog(state.walReference());
+			assertEquals(walSize, Files.size(walPath));
 		}
 
 		// Note: The two `WriteAheadLogCorruptedException` (WalKind.ENGINE) throw branches in

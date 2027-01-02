@@ -455,6 +455,11 @@ public final class Util {
 	 */
 	public static int intersectArrayIntoBitmap(
 		@Nonnull final long[] bitmap, @Nonnull final char[] array, final int length) {
+		if (length == 0) {
+			// an empty array leaves no bits set
+			Arrays.fill(bitmap, 0L);
+			return 0;
+		}
 		int lastWordIndex = 0;
 		int wordIndex = 0;
 		long word = 0L;
@@ -622,6 +627,34 @@ public final class Util {
 		resetBitmapRange(bitmap, start, end);
 		final int cardafter = cardinalityInBitmapWordRange(bitmap, start, end);
 		return cardafter - cardbefore;
+	}
+
+	/**
+	 * Looks for `k` in the sorted range `array[0..end)` and returns its index, or `-1` if it is absent.
+	 * Tuned for membership queries rather than insertion: a plain lower-bound search with no early exit
+	 * on equality (rarely taken, and an extra branch per step), finished by a linear scan of at most 32
+	 * elements. `char` compares unsigned, so the order matches {@link #unsignedBinarySearch}.
+	 *
+	 * @param array array sorted in unsigned-ascending order
+	 * @param end   index one past the last of the search range (exclusive)
+	 * @param k     value to look for
+	 * @return the index of `k`, or `-1` when absent
+	 */
+	static int searchForContains(@Nonnull final char[] array, final int end, final char k) {
+		int low = 0;
+		int high = end;
+		while (high - low > 32) {
+			final int middle = (low + high) >>> 1;
+			if (array[middle] < k) {
+				low = middle + 1;
+			} else {
+				high = middle;
+			}
+		}
+		while (low < high && array[low] < k) {
+			low++;
+		}
+		return (low < end && array[low] == k) ? low : -1;
 	}
 
 	/**
@@ -1059,21 +1092,13 @@ public final class Util {
 	}
 
 	/**
-	 * Converts the argument to a {@code long} by an unsigned conversion. In an unsigned conversion to
-	 * a {@code long}, the high-order 32 bits of the {@code long} are zero and the low-order 32 bits
-	 * are equal to the bits of the integer argument.
+	 * Equivalent to {@link Integer#toUnsignedLong(int)}.
 	 *
-	 * Consequently, zero and positive {@code int} values are mapped to a numerically equal
-	 * {@code long} value and negative {@code
-	 * int} values are mapped to a {@code long} value equal to the input plus `2^32`.
-	 *
-	 * @param x the value to convert to an unsigned {@code long}
-	 * @return the argument converted to {@code long} by an unsigned conversion
-	 * @since 1.8
+	 * @param x the value to convert to an unsigned `long`
+	 * @return the argument converted to `long` by an unsigned conversion
 	 */
-	// Duplicated from jdk8 Integer.toUnsignedLong
 	public static long toUnsignedLong(final int x) {
-		return ((long) x) & 0xffffffffL;
+		return Integer.toUnsignedLong(x);
 	}
 
 	/**
@@ -1363,7 +1388,9 @@ public final class Util {
 		if (numContainers == 0) {
 			return new char[0];
 		}
-		return BitSetUtil.arrayContainerBufferOf(0, words.length, numContainers, words);
+		// keys are 16-bit, so words past the first 1,024 of a longer caller buffer are not keys
+		return BitSetUtil.arrayContainerBufferOf(
+			0, Math.min(words.length, BitmapContainer.MAX_CAPACITY / Long.SIZE), numContainers, words);
 	}
 
 	/**

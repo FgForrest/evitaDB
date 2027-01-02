@@ -82,6 +82,7 @@ public record GraphQLRequest(@Nonnull String query,
             builder -> {
                 builder.of(GraphQLContextKey.METRIC_EXECUTED_EVENT, executionContext.requestExecutedEvent());
                 builder.of(GraphQLContextKey.SERVICE_REQUEST_CONTEXT, executionContext.serviceRequestContext());
+                builder.of(GraphQLContextKey.ENDPOINT_EXECUTION_CONTEXT, executionContext);
             }
         );
 

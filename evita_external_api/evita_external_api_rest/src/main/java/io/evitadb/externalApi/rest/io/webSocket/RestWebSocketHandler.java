@@ -70,13 +70,11 @@ public class RestWebSocketHandler<CTX extends RestHandlingContext>
 	@Nonnull
 	@Override
 	public WebSocket handle(@Nonnull ServiceRequestContext ctx, @Nonnull RoutableWebSocket in) {
-		if (!isSubprotocolSupported(ctx, REST_WS_SUB_PROTOCOL)) {
-			return subprotocolNotSupported();
-		}
+		negotiateSubprotocol(ctx, REST_WS_SUB_PROTOCOL);
 
 		final WebSocketWriter outgoing = WebSocket.streaming();
 		final RestWSSubProtocol<CTX> protocol = new RestWSSubProtocol<>(ctx, this.restHandlingContext, this.restWebSocketExecutor);
-		in.incomingWebSocket().subscribe(new RestWebSocketSubscriber(protocol, outgoing));
+		in.incomingWebSocket().subscribe(new RestWebSocketSubscriber(protocol, outgoing), ctx.eventLoop());
 		return outgoing;
 	}
 

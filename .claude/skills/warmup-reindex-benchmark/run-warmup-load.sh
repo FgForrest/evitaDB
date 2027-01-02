@@ -26,7 +26,7 @@
 # something else aborted it. Gate automation on that code: accept 0, reject 1, and never let a 2 pass as
 # either.
 #
-#   ROOT           evitaDB checkout to take the jar from          (default /www/oss/evita/release_2026-2)
+#   ROOT           evitaDB checkout to take the jar from          (default: this checkout)
 #   PRISTINE_DIR   parent of the <CATALOG>/ snapshot folder       (default /var/tmp/evita-warmup-bench/pristine)
 #   CATALOG        source catalog name                            (default catalog)
 #   TARGET_MODE    remote | embedded                              (default remote)
@@ -52,7 +52,7 @@
 
 set -euo pipefail
 
-ROOT="${ROOT:-/www/oss/evita/release_2026-2}"
+ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 JAR="${ROOT}/evita_test/evita_performance_tests/target/benchmarks.jar"
 
 PRISTINE_DIR="${PRISTINE_DIR:-/var/tmp/evita-warmup-bench/pristine}"
@@ -71,7 +71,7 @@ HOLD_OPEN="${HOLD_OPEN:-0}"
 PER_ENTITY_CSV="${PER_ENTITY_CSV:-}"
 KEEP_WORK_DIR="${KEEP_WORK_DIR:-false}"
 SKIP_VERIFY="${SKIP_VERIFY:-false}"
-JAVA_BIN="${JAVA_BIN:-/usr/lib/jvm/java-21-openjdk-amd64/bin/java}"
+JAVA_BIN="${JAVA_BIN:-${JAVA_HOME:+${JAVA_HOME}/bin/}java}"
 LOG_DIR="${LOG_DIR:-/var/tmp/evita-warmup-bench/runs/$(date +%Y%m%d-%H%M%S)}"
 
 if [[ -z "${TARGET:-}" ]]; then
@@ -94,7 +94,7 @@ if [[ ! -d "${PRISTINE_DIR}/${CATALOG}" ]]; then
 	echo "PRISTINE_DIR must be the PARENT of the catalog folder." >&2
 	exit 1
 fi
-if [[ ! -x "${JAVA_BIN}" ]]; then
+if ! command -v "${JAVA_BIN}" >/dev/null; then
 	echo "ERROR: JAVA_BIN ${JAVA_BIN} is not executable - override JAVA_BIN." >&2
 	exit 1
 fi
@@ -146,9 +146,9 @@ fi
 RUN_LOG="${LOG_DIR}/run.log"
 {
 	echo "=== WARM_UP reindex - READER side (source is embedded here) ==="
-	echo "when          : $(date -Is)"
+	echo "when          : $(date +%Y-%m-%dT%H:%M:%S%z)"
 	echo "jar           : ${JAR}"
-	echo "jar built     : $(date -Is -r "${JAR}")"
+	echo "jar built     : $(date -r "${JAR}" +%Y-%m-%dT%H:%M:%S%z)"
 	echo "git           : $(git -C "${ROOT}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 	echo "java          : $("${JAVA_BIN}" -version 2>&1 | head -1)"
 	echo "reader heap   : -Xmx${XMX} -Xms${XMS}"

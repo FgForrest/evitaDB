@@ -841,15 +841,17 @@ public final class SingleOwnerPartitionFixture {
 	 * @param entityType the entity type owning the reference
 	 * @param scope      the scope
 	 * @param key        the key of the partition
+	 * @param owner      the primary key of the owner under test
 	 * @return the partition primary key, or `-1` when the registry holds no row of the key
 	 */
 	static int registeredPartitionOf(
 		@Nonnull Evita evita,
 		@Nonnull String entityType,
 		@Nonnull Scope scope,
-		@Nonnull RepresentativeReferenceKey key
+		@Nonnull RepresentativeReferenceKey key,
+		int owner
 	) {
-		final VirtualReferencePartition partition = findRegistered(evita, entityType, scope, key);
+		final VirtualReferencePartition partition = findRegistered(evita, entityType, scope, key, owner);
 		return partition == null ? -1 : partition.getPrimaryKey();
 	}
 
@@ -860,6 +862,7 @@ public final class SingleOwnerPartitionFixture {
 	 * @param entityType the entity type owning the reference
 	 * @param scope      the scope
 	 * @param key        the key of the partition
+	 * @param owner      the primary key of the owner under test
 	 * @return the partition, or `null` when the registry holds no row of the key
 	 */
 	@Nullable
@@ -867,7 +870,8 @@ public final class SingleOwnerPartitionFixture {
 		@Nonnull Evita evita,
 		@Nonnull String entityType,
 		@Nonnull Scope scope,
-		@Nonnull RepresentativeReferenceKey key
+		@Nonnull RepresentativeReferenceKey key,
+		int owner
 	) {
 		final EntityCollection collection = findCollectionOf(evita, entityType);
 		if (collection == null) {
@@ -877,7 +881,7 @@ public final class SingleOwnerPartitionFixture {
 			new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, scope, key.referenceName())
 		);
 		return typeIndex instanceof final ReferencedTypeEntityIndex referencedTypeIndex ?
-			ReferencePartitions.findRegisteredForWrite(referencedTypeIndex, key) : null;
+			ReferencePartitions.findRegisteredForWrite(referencedTypeIndex, key, owner) : null;
 	}
 
 	/**

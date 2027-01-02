@@ -227,10 +227,19 @@ public class CatalogWriteAheadLog extends AbstractMutationLog<CatalogBoundMutati
 			} else {
 				final Map<String, EntityCollectionChangesTriple> aggregations = CollectionUtils.createHashMap(16);
 				int catalogSchemaChanges = 0;
-				Mutation nextMutation;
+				int mutationsRead = 0;
 				final List<WriteAheadLogVersionDescriptor> result = new LinkedList<>();
-				do {
-					nextMutation = supplier.get();
+				while (true) {
+					if (txMutation.getVersion() == materializedVersionBlock.endVersion() &&
+						mutationsRead == txMutation.getMutationCount()) {
+						supplier.finishCurrentTransaction();
+						break;
+					}
+					final Mutation nextMutation = supplier.get();
+					if (nextMutation == null) {
+						break;
+					}
+					mutationsRead++;
 					if (nextMutation instanceof TransactionMutation anotherTxMutation) {
 						if (lookedUpVersions.contains(txMutation.getVersion())) {
 							result.add(
@@ -246,6 +255,7 @@ public class CatalogWriteAheadLog extends AbstractMutationLog<CatalogBoundMutati
 						txMutation = anotherTxMutation;
 						aggregations.clear();
 						catalogSchemaChanges = 0;
+						mutationsRead = 0;
 						// materialized block was completely processed
 						if (anotherTxMutation.getVersion() > materializedVersionBlock.endVersion()) {
 							return result;
@@ -265,14 +275,14 @@ public class CatalogWriteAheadLog extends AbstractMutationLog<CatalogBoundMutati
 							aggregations
 								.computeIfAbsent(entityMutation.getEntityType(), s -> new EntityCollectionChangesTriple())
 								.recordRemoval();
-						} else if (nextMutation != null) {
+						} else {
 							throw new InvalidMutationException(
 								"Unexpected mutation type: " + nextMutation.getClass().getName(),
 								"Unexpected mutation type."
 							);
 						}
 					}
-				} while (nextMutation != null);
+				}
 
 				// if we reach here, we have to process also the last transaction
 				if (lookedUpVersions.contains(txMutation.getVersion())) {

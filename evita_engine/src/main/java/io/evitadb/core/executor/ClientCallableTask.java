@@ -89,7 +89,10 @@ public class ClientCallableTask<S, T> extends AbstractServerTask<S, T> implement
 		this.callableWithProgress = callable;
 	}
 
-	public ClientCallableTask(@Nonnull String taskType, @Nonnull String taskName, @Nonnull S settings, @Nonnull Function<ClientCallableTask<S, T>, T> callable, @Nonnull TaskTrait... traits) {
+	public ClientCallableTask(
+		@Nonnull String taskType, @Nonnull String taskName, @Nullable S settings,
+		@Nonnull Function<ClientCallableTask<S, T>, T> callable, @Nonnull TaskTrait... traits
+	) {
 		super(taskType, taskName, settings, traits);
 		this.callableWithProgress = callable;
 	}

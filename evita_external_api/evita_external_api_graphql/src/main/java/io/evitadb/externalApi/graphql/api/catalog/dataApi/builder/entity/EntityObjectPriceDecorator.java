@@ -38,7 +38,6 @@ import io.evitadb.externalApi.graphql.api.catalog.dataApi.builder.PriceBigDecima
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.GraphQLEntityDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.AccompanyingPriceFieldHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.MultiplePricesForSaleAvailableFieldHeaderDescriptor;
-import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.PriceFieldHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.PriceForSaleDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.PriceForSaleFieldHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.PricesFieldHeaderDescriptor;
@@ -46,7 +45,6 @@ import io.evitadb.externalApi.graphql.api.catalog.dataApi.resolver.dataFetcher.e
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.resolver.dataFetcher.entity.AllPricesForSaleDataFetcher;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.resolver.dataFetcher.entity.MultiplePricesForSaleAvailableDataFetcher;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.resolver.dataFetcher.entity.PriceBigDecimalDataFetcher;
-import io.evitadb.externalApi.graphql.api.catalog.dataApi.resolver.dataFetcher.entity.PriceDataFetcher;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.resolver.dataFetcher.entity.PriceForSaleBoundDataFetcher;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.resolver.dataFetcher.entity.PriceForSaleDataFetcher;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.resolver.dataFetcher.entity.PricesDataFetcher;
@@ -142,12 +140,6 @@ public class EntityObjectPriceDecorator implements EntityObjectDecorator {
 			this.buildingContext.registerFieldToObject(
 				entityObjectName,
 				entityObjectBuilder,
-				buildEntityPriceField()
-			);
-
-			this.buildingContext.registerFieldToObject(
-				entityObjectName,
-				entityObjectBuilder,
 				buildEntityPricesField()
 			);
 
@@ -219,9 +211,6 @@ public class EntityObjectPriceDecorator implements EntityObjectDecorator {
 	private BuiltFieldDescriptor buildEntityPriceForSaleField() {
 		final GraphQLFieldDefinition.Builder fieldBuilder = GraphQLEntityDescriptor.PRICE_FOR_SALE
 			.to(this.fieldBuilderTransformer)
-			// TOBEDONE #538: deprecated, remove
-			.argument(PriceForSaleFieldHeaderDescriptor.PRICE_LIST
-				          .to(this.argumentBuilderTransformer))
 			.argument(PriceForSaleFieldHeaderDescriptor.PRICE_LISTS
 				          .to(this.argumentBuilderTransformer))
 			.argument(PriceForSaleFieldHeaderDescriptor.CURRENCY
@@ -308,9 +297,6 @@ public class EntityObjectPriceDecorator implements EntityObjectDecorator {
 	private BuiltFieldDescriptor buildEntityAllPricesForSaleField() {
 		final GraphQLFieldDefinition.Builder fieldBuilder = GraphQLEntityDescriptor.ALL_PRICES_FOR_SALE
 			.to(this.fieldBuilderTransformer)
-			// TOBEDONE #538: deprecated, remove
-			.argument(PriceForSaleFieldHeaderDescriptor.PRICE_LIST
-				          .to(this.argumentBuilderTransformer))
 			.argument(PriceForSaleFieldHeaderDescriptor.PRICE_LISTS
 				          .to(this.argumentBuilderTransformer))
 			.argument(PriceForSaleFieldHeaderDescriptor.CURRENCY
@@ -328,26 +314,6 @@ public class EntityObjectPriceDecorator implements EntityObjectDecorator {
 		}
 
 		return new BuiltFieldDescriptor(fieldBuilder.build(), AllPricesForSaleDataFetcher.getInstance());
-	}
-
-	// TOBEDONE #538: deprecated, remove
-	@Nonnull
-	private BuiltFieldDescriptor buildEntityPriceField() {
-		final GraphQLFieldDefinition.Builder fieldBuilder = GraphQLEntityDescriptor.PRICE
-			.to(this.fieldBuilderTransformer)
-			.argument(PriceFieldHeaderDescriptor.PRICE_LIST
-				          .to(this.argumentBuilderTransformer))
-			.argument(PriceFieldHeaderDescriptor.CURRENCY
-				          .to(this.argumentBuilderTransformer)
-				          .type(typeRef(CURRENCY_ENUM.name())));
-
-		if (!this.buildingContext.getSupportedLocales().isEmpty()) {
-			fieldBuilder.argument(PriceFieldHeaderDescriptor.LOCALE
-				                      .to(this.argumentBuilderTransformer)
-				                      .type(typeRef(LOCALE_ENUM.name())));
-		}
-
-		return new BuiltFieldDescriptor(fieldBuilder.build(), PriceDataFetcher.getInstance());
 	}
 
 	@Nonnull

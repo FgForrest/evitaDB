@@ -38,14 +38,14 @@ import java.time.OffsetDateTime;
 /**
  * Backward-compatible {@link Serializer} implementation that reads {@link EngineState} persisted before catalogs
  * were decoupled from their storage folders — the shape shipped by every release preceding the one that
- * introduced catalog-to-folder bindings. That format has the four catalog-name arrays but none of the folder
- * sections: no name-to-folder bindings, no retired-folder tombstones and no per-catalog generation peaks.
+ * introduced catalog-to-folder bindings. That format has the four catalog-name arrays but neither folder
+ * section: no name-to-folder bindings and no retired-folder tombstones.
  *
  * The substitution for the absent bindings is **not** an empty map. Under that format a catalog's folder simply
  * *was* its name, so the faithful translation is one identity binding per catalog — which is what the
  * eight-argument {@link EngineState} constructor this reader delegates to produces. Substituting nothing would
  * leave every catalog unbound and force the engine to guess later what the old format had already decided.
- * Tombstones and peaks do substitute empty: no folder had been allocated or retired under the old layout.
+ * The tombstone array is empty because the old layout recorded no retired folders.
  *
  * This serializer only reads — writes always go through the current {@link EngineStateSerializer}.
  *

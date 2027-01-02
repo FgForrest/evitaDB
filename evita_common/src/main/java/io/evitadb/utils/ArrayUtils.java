@@ -1380,7 +1380,7 @@ public class ArrayUtils {
 
 	/**
 	 * Internal helper class that is used to sort array A by comparator that uses array B. This cannot be easily done
-	 * by other way than mimicking list to get advantage of {@link java.util.AbstractList#sort(Comparator)} function
+	 * by other way than mimicking list to get advantage of {@link AbstractList#sort(Comparator)} function
 	 * that accepts external comparator.
 	 */
 	@RequiredArgsConstructor
@@ -1424,7 +1424,7 @@ public class ArrayUtils {
 
 	/**
 	 * Internal helper class that is used to sort array A by comparator that uses array B. This cannot be easily done
-	 * by other way than mimicking list to get advantage of {@link java.util.AbstractList#sort(Comparator)} function
+	 * by other way than mimicking list to get advantage of {@link AbstractList#sort(Comparator)} function
 	 * that accepts external comparator.
 	 */
 	@RequiredArgsConstructor

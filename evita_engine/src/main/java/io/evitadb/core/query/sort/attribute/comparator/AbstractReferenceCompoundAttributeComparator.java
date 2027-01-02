@@ -102,7 +102,7 @@ public abstract class AbstractReferenceCompoundAttributeComparator implements En
 	/**
 	 * Container for entities that cannot be sorted using the resolved {@link SortedRecordsProvider}.
 	 */
-	private CompositeObjectArray<EntityContract> nonSortedEntities;
+	@Nullable private CompositeObjectArray<EntityContract> nonSortedEntities;
 
 	public AbstractReferenceCompoundAttributeComparator(
 		@Nonnull SortableAttributeCompoundSchemaContract compoundSchemaContract,

@@ -58,6 +58,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import javax.annotation.Nonnull;
 import java.lang.reflect.Proxy;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -493,7 +494,7 @@ class SystemChangeObserverTest implements EvitaTestSupport {
 	 * state: an initialised ring buffer plus a `versionSubscribersCount` whose only entry - one no subscriber
 	 * tracks any more - sits strictly below the buffer's effective start version. The cleanup removes that
 	 * stale entry, emptying the map; the old code then called
-	 * {@link java.util.concurrent.ConcurrentSkipListMap#firstKey()} on the now-empty map and threw
+	 * {@link ConcurrentSkipListMap#firstKey()} on the now-empty map and threw
 	 * {@link java.util.NoSuchElementException}. The cleanup now sweeps the head of the map without asking it
 	 * for a first key, so it terminates cleanly. An entry with a live count is a lagging subscriber and is kept.
 	 *
@@ -1332,7 +1333,7 @@ class SystemChangeObserverTest implements EvitaTestSupport {
 						.withAttribute("name", String.class)
 						.withAttribute("priority", Long.class)
 						.withAttribute("ean", String.class)
-						.withAttribute("manufactured", java.time.LocalDate.class)
+						.withAttribute("manufactured", LocalDate.class)
 						.updateVia(session);
 					return null;
 				}

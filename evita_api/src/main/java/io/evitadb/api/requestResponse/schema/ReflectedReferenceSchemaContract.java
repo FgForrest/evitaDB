@@ -70,6 +70,8 @@ public interface ReflectedReferenceSchemaContract extends ReferenceSchemaContrac
 
 	/**
 	 * Returns true if the cardinality of the reflected reference is inherited from the target reference.
+	 * The inherited cardinality supplies the minimum and the duplicate policy. Its upper limit applies only to
+	 * the original direction, so a brand can reflect several products even when each product has at most one brand.
 	 *
 	 * @return true if the cardinality is inherited, false otherwise
 	 */

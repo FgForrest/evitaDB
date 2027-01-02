@@ -28,16 +28,19 @@ import com.google.protobuf.Int32Value;
 import com.google.protobuf.Int64Value;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.api.CommitProgress.CommitVersions;
+import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaContract;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.SessionTraits;
 import io.evitadb.api.SessionTraits.SessionFlags;
+import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureCriteria;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureRequest;
 import io.evitadb.api.requestResponse.mutation.EngineMutation;
 import io.evitadb.api.requestResponse.progress.Progress;
 import io.evitadb.api.requestResponse.schema.mutation.engine.DuplicateCatalogMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.MakeCatalogAliveMutation;
+import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.SetCatalogMutabilityMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.SetCatalogStateMutation;
 import io.evitadb.core.Evita;
@@ -75,6 +78,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.IntConsumer;
 
 import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toCaptureContent;
+import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toCommitBehavior;
 import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toGrpcCatalogState;
 import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toGrpcCommitBehavior;
 import static java.util.Optional.ofNullable;
@@ -123,9 +127,15 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 	/**
 	 * Executes entire lambda function within the scope of a tracing context.
 	 *
-	 * @param context  tracing context to be used
-	 * @param lambda   lambda function to be executed
-	 * @param executor executor service to be used as a carrier for a lambda function
+	 * The task is cancelled when Armeria cancels the request, which interrupts its thread if it is running. Any
+	 * exception the lambda throws - including a checked `InterruptedException` from a woven interruption check - is
+	 * classified with the request context captured here and sent to `responseObserver`, so that the interrupt of a
+	 * cancelled request is reported as a cancellation rather than as an internal error.
+	 *
+	 * @param lambda           lambda function to be executed
+	 * @param executor         executor service to be used as a carrier for a lambda function
+	 * @param responseObserver observer the lambda's failure is sent to
+	 * @param context          tracing context to be used
 	 */
 	public static void executeWithClientContext(
 		@Nonnull Runnable lambda,
@@ -144,9 +154,9 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 					() -> {
 						try {
 							lambda.run();
-						} catch (RuntimeException exception) {
-							// Delegate exception handling to GlobalExceptionHandlerInterceptor
-							GlobalExceptionHandlerInterceptor.sendErrorToClient(exception, responseObserver);
+						} catch (Exception exception) {
+							// Woven interruption checks can throw a checked InterruptedException.
+							GlobalExceptionHandlerInterceptor.sendErrorToClient(ctx, exception, responseObserver);
 						}
 					}
 				);
@@ -184,25 +194,41 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 	}
 
 	/**
-	 * Method is used to create read only session by calling {@link Evita#createSession(SessionTraits)}.
+	 * Creates a read-only session with the requested traits.
 	 *
-	 * @param request          request containing session type and session id
-	 * @param responseObserver observer on which errors might be thrown and result returned
+	 * An explicit commit behaviour in the request - the zero value `WAIT_FOR_CONFLICT_RESOLUTION` included - is
+	 * applied, an absent one gets the server default `WAIT_FOR_CHANGES_VISIBLE`, and an unknown one is refused with
+	 * `INVALID_ARGUMENT`. The response echoes the applied behaviour, except for a session of a warming-up catalog,
+	 * which is always answered with the default.
+	 *
+	 * @param request the catalog and session options
+	 * @param responseObserver observer receiving the created session or a gRPC error
 	 */
 	@Override
-	public void createReadOnlySession(GrpcEvitaSessionRequest request, StreamObserver<GrpcEvitaSessionResponse> responseObserver) {
-		createSessionAndBuildResponse(responseObserver, request.getCatalogName(), GrpcSessionType.READ_ONLY, request.getDryRun());
+	public void createReadOnlySession(
+		@Nonnull GrpcEvitaSessionRequest request,
+		@Nonnull StreamObserver<GrpcEvitaSessionResponse> responseObserver
+	) {
+		createSessionAndBuildResponse(responseObserver, request, GrpcSessionType.READ_ONLY);
 	}
 
 	/**
-	 * Method is used to create read-write session by calling {@link Evita#createSession(SessionTraits)}.
+	 * Creates a read-write session with the requested traits.
 	 *
-	 * @param request          request containing session type and session id
-	 * @param responseObserver observer on which errors might be thrown and result returned
+	 * An explicit commit behaviour in the request - the zero value `WAIT_FOR_CONFLICT_RESOLUTION` included - is
+	 * applied, an absent one gets the server default `WAIT_FOR_CHANGES_VISIBLE`, and an unknown one is refused with
+	 * `INVALID_ARGUMENT`. The response echoes the applied behaviour, except for a session of a warming-up catalog,
+	 * which is always answered with the default.
+	 *
+	 * @param request the catalog and session options
+	 * @param responseObserver observer receiving the created session or a gRPC error
 	 */
 	@Override
-	public void createReadWriteSession(GrpcEvitaSessionRequest request, StreamObserver<GrpcEvitaSessionResponse> responseObserver) {
-		createSessionAndBuildResponse(responseObserver, request.getCatalogName(), GrpcSessionType.READ_WRITE, request.getDryRun());
+	public void createReadWriteSession(
+		@Nonnull GrpcEvitaSessionRequest request,
+		@Nonnull StreamObserver<GrpcEvitaSessionResponse> responseObserver
+	) {
+		createSessionAndBuildResponse(responseObserver, request, GrpcSessionType.READ_WRITE);
 	}
 
 	/**
@@ -321,10 +347,12 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 									(__, throwable) -> {
 										if (throwable == null) {
 											responseObserver.onNext(GrpcDeleteCatalogIfExistsResponse.newBuilder().setSuccess(true).build());
+											responseObserver.onCompleted();
 										} else {
-											responseObserver.onError(throwable);
+											GlobalExceptionHandlerInterceptor.sendErrorToClient(
+												throwable, responseObserver
+											);
 										}
-										responseObserver.onCompleted();
 									}
 								),
 								() -> {
@@ -356,21 +384,20 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 			() -> {
 				final EngineMutation<?> engineMutation = DelegatingEngineMutationConverter.INSTANCE.convert(request.getMutation());
 				if (engineMutation == null) {
-					responseObserver.onError(new EvitaInvalidUsageException("Mutation is not set in the request!"));
-					responseObserver.onCompleted();
+					throw new EvitaInvalidUsageException("Mutation is not set in the request!");
 				} else {
 					this.evita.applyMutation(engineMutation)
-					          .onCompletion()
-					          .whenComplete(
-								  (__, throwable) -> {
-									  if (throwable == null) {
-										  responseObserver.onNext(GrpcApplyMutationResponse.newBuilder().build());
-									  } else {
-										  responseObserver.onError(throwable);
-									  }
-									  responseObserver.onCompleted();
-								  }
-					          );
+						.onCompletion()
+						.whenComplete(
+							(__, throwable) -> {
+								if (throwable == null) {
+									responseObserver.onNext(GrpcApplyMutationResponse.newBuilder().build());
+									responseObserver.onCompleted();
+								} else {
+									GlobalExceptionHandlerInterceptor.sendErrorToClient(throwable, responseObserver);
+								}
+							}
+						);
 				}
 			},
 			this.evita.getRequestExecutor(),
@@ -397,8 +424,7 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 				if (engineMutation == null) {
 					final EvitaInvalidUsageException ex = new EvitaInvalidUsageException("Mutation is not set in the request!");
 					applyMutationProgressRef.completeExceptionally(ex);
-					responseObserver.onError(ex);
-					responseObserver.onCompleted();
+					throw ex;
 				} else {
 					try {
 						final Progress<?> applyMutationProgress = this.evita.applyMutation(
@@ -435,10 +461,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 					(commitVersions, throwable) -> {
 						if (throwable == null) {
 							responseObserver.onNext(GrpcRenameCatalogResponse.newBuilder().setSuccess(true).build());
+							responseObserver.onCompleted();
 						} else {
-							responseObserver.onError(throwable);
+							GlobalExceptionHandlerInterceptor.sendErrorToClient(throwable, responseObserver);
 						}
-						responseObserver.onCompleted();
 					}
 				),
 			this.evita.getRequestExecutor(),
@@ -465,9 +491,11 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 		executeWithClientContext(
 			() -> {
 				try {
-					final Progress<CommitVersions> renameCatalogProgress = this.evita.renameCatalogWithProgress(
-						request.getCatalogName(),
-						request.getNewCatalogName()
+					final Progress<CommitVersions> renameCatalogProgress = this.evita.applyMutation(
+						new ModifyCatalogSchemaNameMutation(
+							request.getCatalogName(), request.getNewCatalogName(), false
+						),
+						progressObserver
 					);
 					applyMutationProgressRef.complete(renameCatalogProgress);
 					waitForFinish(responseObserver, renameCatalogProgress);
@@ -498,10 +526,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 					(commitVersions, throwable) -> {
 						if (throwable == null) {
 							responseObserver.onNext(GrpcReplaceCatalogResponse.newBuilder().setSuccess(true).build());
+							responseObserver.onCompleted();
 						} else {
-							responseObserver.onError(throwable);
+							GlobalExceptionHandlerInterceptor.sendErrorToClient(throwable, responseObserver);
 						}
-						responseObserver.onCompleted();
 					}
 				),
 			this.evita.getRequestExecutor(),
@@ -528,9 +556,11 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 		executeWithClientContext(
 			() -> {
 				try {
-					final Progress<CommitVersions> replaceCatalogProgress = this.evita.replaceCatalogWithProgress(
-						request.getCatalogNameToBeReplacedWith(),
-						request.getCatalogNameToBeReplaced()
+					final Progress<CommitVersions> replaceCatalogProgress = this.evita.applyMutation(
+						new ModifyCatalogSchemaNameMutation(
+							request.getCatalogNameToBeReplacedWith(), request.getCatalogNameToBeReplaced(), true
+						),
+						progressObserver
 					);
 					applyMutationProgressRef.complete(replaceCatalogProgress);
 					waitForFinish(responseObserver, replaceCatalogProgress);
@@ -546,28 +576,48 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 	}
 
 	/**
-	 * This method is used to create session and build a {@link GrpcEvitaSessionResponse} object.
+	 * Creates a session and returns its traits. The requested commit behaviour is applied, an absent one gets the
+	 * server default {@link CommitBehavior#WAIT_FOR_CHANGES_VISIBLE}. The response echoes the applied behaviour,
+	 * except for a session of a {@link CatalogState#WARMING_UP warming-up} catalog, which is always answered with the
+	 * default. An unknown commit behaviour is reported to the observer as an invalid argument in every catalog state.
 	 *
-	 * @param responseObserver     observer on which errors might be thrown and result returned
-	 * @param catalogName          name of the catalog on which should be session created
-	 * @param sessionType          type of the session
-	 * @param rollbackTransactions if true, all transaction will be rolled back on session close
+	 * @param responseObserver observer receiving the created session or a gRPC error
+	 * @param request the catalog and session options
+	 * @param sessionType type of session to create
 	 */
 	private void createSessionAndBuildResponse(
 		@Nonnull StreamObserver<GrpcEvitaSessionResponse> responseObserver,
-		@Nonnull String catalogName,
-		@Nonnull GrpcSessionType sessionType,
-		boolean rollbackTransactions
+		@Nonnull GrpcEvitaSessionRequest request,
+		@Nonnull GrpcSessionType sessionType
 	) {
 		executeWithClientContext(
 			() -> {
-				final SessionFlags[] flags = getSessionFlags(sessionType, rollbackTransactions);
-				final EvitaSessionContract session = this.evita.createSession(new SessionTraits(catalogName, flags));
+				final GrpcCommitBehavior requestedBehavior = request.getCommitBehavior();
+				if (requestedBehavior == GrpcCommitBehavior.UNRECOGNIZED) {
+					throw new EvitaInvalidUsageException(
+						"Unrecognized remote commit behavior: " + request.getCommitBehaviorValue()
+					);
+				}
+				final CommitBehavior commitBehavior =
+					request.hasCommitBehavior() ? toCommitBehavior(requestedBehavior) : null;
+				final SessionFlags[] flags = getSessionFlags(sessionType, request.getDryRun());
+				final EvitaSessionContract session = this.evita.createSession(
+					new SessionTraits(request.getCatalogName(), commitBehavior, flags)
+				);
+				final CatalogState catalogState = session.getCatalogState();
+				// The applied behaviour decides when the session releases the catalog's single warm-up slot, so a
+				// client is never told its milestone before the slot is free. Released clients adopt the echo, and
+				// their go-live completes only the visibility milestone - a warming-up session therefore echoes the
+				// default, or such a client would wait forever after go-live.
+				final CommitBehavior echoedBehavior = catalogState == CatalogState.WARMING_UP ?
+					CommitBehavior.WAIT_FOR_CHANGES_VISIBLE : session.getCommitBehavior();
 				responseObserver.onNext(GrpcEvitaSessionResponse.newBuilder()
 					.setCatalogId(session.getCatalogId().toString())
+					.setCatalogVersion(session.getCatalogVersion())
+					.setCatalogSchemaVersion(session.getCatalogSchema().version())
 					.setSessionId(session.getId().toString())
-					.setCatalogState(toGrpcCatalogState(session.getCatalogState()))
-					.setCommitBehaviour(toGrpcCommitBehavior(session.getCommitBehavior()))
+					.setCatalogState(toGrpcCatalogState(catalogState))
+					.setCommitBehaviour(toGrpcCommitBehavior(echoedBehavior))
 					.setSessionType(sessionType)
 					.build());
 				responseObserver.onCompleted();
@@ -1015,10 +1065,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 											.setCatalogSchemaVersion(Int32Value.of(commitVersions.catalogSchemaVersion()));
 									}
 									responseObserver.onNext(builder.build());
+									responseObserver.onCompleted();
 								} else {
-									responseObserver.onError(throwable);
+									GlobalExceptionHandlerInterceptor.sendErrorToClient(throwable, responseObserver);
 								}
-								responseObserver.onCompleted();
 							});
 				}
 			},
@@ -1082,10 +1132,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 								.setCatalogSchemaVersion(Int32Value.of(commitVersions.catalogSchemaVersion()));
 						}
 						responseObserver.onNext(responseBuilder.build());
+						responseObserver.onCompleted();
 					} else {
-						responseObserver.onError(throwable);
+						GlobalExceptionHandlerInterceptor.sendErrorToClient(throwable, responseObserver);
 					}
-					responseObserver.onCompleted();
 				});
 	}
 
@@ -1097,6 +1147,9 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 	 * Progress is measured as a percentage, and updates are throttled to occur only if:
 	 * - The new progress (percentage) is greater than the last reported progress.
 	 * - At least 1 second has passed since the last update.
+	 *
+	 * 100 % is never reported from here. It belongs to the final message, which carries the result and is sent once
+	 * the operation has completed successfully - the engine reports 100 % for a failed operation as well.
 	 */
 	private static class ApplyMutationProgressConsumer implements IntConsumer {
 		private final StreamObserver<GrpcApplyMutationWithProgressResponse> responseObserver;
@@ -1109,7 +1162,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 
 		@Override
 		public void accept(int percentDoneCurrently) {
-			if (percentDoneCurrently > this.percentDone && this.lastUpdate + 1000 < System.currentTimeMillis()) {
+			if (
+				percentDoneCurrently > this.percentDone && percentDoneCurrently < 100 &&
+					this.lastUpdate + 1000 < System.currentTimeMillis()
+			) {
 				this.percentDone = percentDoneCurrently;
 				final GrpcApplyMutationWithProgressResponse response =
 					GrpcApplyMutationWithProgressResponse.newBuilder()
@@ -1131,6 +1187,8 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 	 *       since the last update.</li>
 	 *   <li>Each progress update is encapsulated in a {@link GrpcGetProgressResponse}
 	 *       object and sent to the client via the {@link StreamObserver}.</li>
+	 *   <li>100 % is never reported from here, it belongs to the final message sent once the operation
+	 *       has completed successfully.</li>
 	 * </ul>
 	 */
 	private static class GetProgressConsumer implements IntConsumer {
@@ -1148,7 +1206,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 
 		@Override
 		public void accept(int percentDoneCurrently) {
-			if (percentDoneCurrently > this.percentDone && this.lastUpdate + 1000 < System.currentTimeMillis()) {
+			if (
+				percentDoneCurrently > this.percentDone && percentDoneCurrently < 100 &&
+					this.lastUpdate + 1000 < System.currentTimeMillis()
+			) {
 				this.percentDone = percentDoneCurrently;
 				final GrpcGetProgressResponse response =
 					GrpcGetProgressResponse

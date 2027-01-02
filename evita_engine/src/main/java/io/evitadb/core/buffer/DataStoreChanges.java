@@ -47,7 +47,6 @@ import io.evitadb.spi.store.catalog.persistence.StoragePartPersistenceService;
 import io.evitadb.spi.store.catalog.persistence.storageParts.DeferredRemovalStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.KeyCompressor;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
-import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePartKey;
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.EntityStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIdsStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
@@ -253,7 +252,7 @@ public class DataStoreChanges
 	 * Captures the revertable in-memory state of this layer for a per-entity savepoint — the transactional one (see
 	 * {@link io.evitadb.core.transaction.memory.TransactionalLayerMaintainer#openSavepoint()}) and, when this instance
 	 * is the warm-up buffer's plain (non-diff) changeset, the non-transactional
-	 * {@link io.evitadb.core.transaction.memory.WarmUpSavepoint} that brackets a bulk-indexing entity mutation.
+	 * {@link WarmUpSavepoint} that brackets a bulk-indexing entity mutation.
 	 *
 	 * Only the dirty-index tracking and the trapped storage-part cache are captured — the IN-MEMORY state a single
 	 * entity mutation can touch while the savepoint is open: the index executor marks indexes dirty through
@@ -550,7 +549,7 @@ public class DataStoreChanges
 	}
 
 	/**
-	 * Returns set containing {@link StoragePartKey keys} that lead to the data structures in memory that were modified
+	 * Returns set containing keys that lead to the data structures in memory that were modified
 	 * (are dirty) and needs to be persisted into the persistent storage. This is performance optimization that minimizes
 	 * I/O operations for frequently changed data structures such as indexes and these are stored once in a while in
 	 * the moments when it has a sense.
@@ -651,7 +650,7 @@ public class DataStoreChanges
 	 * unchanged and silently orphan the diff layers of the ones that did change.
 	 *
 	 * @return snapshot of this transaction's dirty index keys, never `null`
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when no flush has taken a snapshot on this layer, or when
+	 * @throws GenericEvitaInternalError when no flush has taken a snapshot on this layer, or when
 	 *                                                        the snapshot was already consumed
 	 */
 	@Nonnull

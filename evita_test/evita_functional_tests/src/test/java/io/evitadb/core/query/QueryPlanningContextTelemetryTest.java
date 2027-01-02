@@ -28,26 +28,38 @@ import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.core.cache.CacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.query.sort.NestedContextSorter;
+import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.session.EvitaSession;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.EntityIndexKey;
 import io.evitadb.index.EntityIndex;
+import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.test.TestTags;
+import io.evitadb.utils.RandomUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pins the guarantee that query telemetry costs a query that did not ask for it *nothing* — not even the strings
@@ -58,6 +70,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * supplier overloads are what close that hole, and they only close it as long as every call site uses them — which is
  * why the eager `String` overloads no longer exist. This test asserts the property those overloads are there to
  * provide: with telemetry off, the supplier is never invoked.
+ *
+ * The verification scope cases pin the same guarantee for plan verification: the dry runs it covers record
+ * nothing, and closing the scope restores the live telemetry with its open step, even after a sorter threw.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
@@ -187,6 +202,202 @@ class QueryPlanningContextTelemetryTest {
 	}
 
 	/**
+	 * Plan verification runs the query again through dry executions that must leave the live telemetry tree alone.
+	 * While a verification scope is open the planning context records nothing, and the planning and execution
+	 * contexts derived from it are verification dry runs; closing the scope restores the live stack together with
+	 * the step that was open when it started.
+	 */
+	@Nested
+	@DisplayName("Verification scope")
+	class VerificationScopeTest {
+
+		/**
+		 * Pins the normal path of the scope: a step pushed inside it is neither described nor recorded, and the same
+		 * push after the scope closed lands under the step that was open before.
+		 */
+		@Test
+		@DisplayName("nothing is recorded inside the scope and recording resumes after it")
+		void shouldRecordNothingInsideScopeAndResumeAfterIt() {
+			final QueryTelemetry root = QueryTelemetry.root(QueryPhase.OVERALL);
+			final QueryPlanningContext context = contextWithTelemetry(root);
+			context.pushStep(QueryPhase.PLANNING);
+			final QueryTelemetry planning = context.getCurrentStep();
+			assertNotNull(planning);
+			final CountingSupplier suppressed = new CountingSupplier("Reference name: `brand`");
+
+			try (final QueryPlanningContext.VerificationScope ignored = context.suppressVerificationTelemetry()) {
+				context.pushStep(QueryPhase.FETCHING_REFERENCES, suppressed);
+				assertNull(context.getCurrentStep(), "No step may be open while verification suspends telemetry!");
+				context.popStep();
+			}
+
+			assertEquals(0, suppressed.invocations(), "A suspended step must not build its description!");
+			assertEquals(0, planning.getSteps().size(), "A suspended step must not reach the live tree!");
+			assertSame(planning, context.getCurrentStep());
+			final CountingSupplier recorded = new CountingSupplier("Reference name: `brand`");
+			context.pushStep(QueryPhase.FETCHING_REFERENCES, recorded);
+			context.popStep();
+			assertEquals(1, recorded.invocations());
+			assertEquals(1, planning.getSteps().size(), "The live step must record again once the scope closed!");
+			assertEquals(1, root.getSteps().size());
+		}
+
+		/**
+		 * Pins re-entry: a scope opened while another is open must not resume live telemetry when it closes, because
+		 * the enclosing verification is still running.
+		 */
+		@Test
+		@DisplayName("closing a nested scope keeps the enclosing scope suspended")
+		void shouldKeepScopeOpenWhenNestedScopeCloses() {
+			final QueryTelemetry root = QueryTelemetry.root(QueryPhase.OVERALL);
+			final QueryPlanningContext context = contextWithTelemetry(root);
+			context.pushStep(QueryPhase.PLANNING);
+			final QueryTelemetry planning = context.getCurrentStep();
+			assertNotNull(planning);
+
+			try (final QueryPlanningContext.VerificationScope outer = context.suppressVerificationTelemetry()) {
+				try (final QueryPlanningContext.VerificationScope inner = context.suppressVerificationTelemetry()) {
+					assertNull(context.getCurrentStep());
+				}
+				assertNull(context.getCurrentStep(), "The enclosing verification must stay suspended!");
+				context.pushStep(QueryPhase.FETCHING_REFERENCES);
+				context.popStep();
+			}
+
+			assertSame(planning, context.getCurrentStep());
+			assertEquals(0, planning.getSteps().size(), "No step of the enclosing verification may be recorded!");
+		}
+
+		/**
+		 * Pins the inheritance of a nested planning context, which a nested query creates while it is planned during
+		 * verification: it must neither seed its own telemetry root nor hand out live executions.
+		 */
+		@Test
+		@DisplayName("a nested planning context created during verification inherits it")
+		void shouldInheritVerificationInNestedPlanningContext() {
+			final QueryPlanningContext context = contextWithTelemetry(QueryTelemetry.root(QueryPhase.OVERALL));
+
+			try (final QueryPlanningContext.VerificationScope ignored = context.suppressVerificationTelemetry()) {
+				final QueryPlanningContext nested = nestedContextOf(context);
+				assertNull(nested.getCurrentStep(), "A nested context must not record during verification!");
+				try (final QueryExecutionContext execution = nested.createExecutionContext()) {
+					assertTrue(execution.isDryRun(), "A nested context must hand out verification executions!");
+				}
+			}
+
+			final QueryPlanningContext nested = nestedContextOf(context);
+			assertNotNull(nested.getCurrentStep(), "A nested context created after verification records again!");
+			try (final QueryExecutionContext execution = nested.createExecutionContext()) {
+				assertFalse(execution.isDryRun());
+			}
+		}
+
+		/**
+		 * Pins the annotation target that sorters use for their tallies: only a live execution exposes the open
+		 * step, whichever of the two ways an execution becomes a verification dry run applies.
+		 */
+		@Test
+		@DisplayName("only a live execution exposes the open step for annotations")
+		void shouldReportCurrentTelemetryStepOnlyForLiveExecution() {
+			final QueryPlanningContext context = contextWithTelemetry(QueryTelemetry.root(QueryPhase.OVERALL));
+			context.pushStep(QueryPhase.PLANNING);
+			final QueryTelemetry planning = context.getCurrentStep();
+			assertNotNull(planning);
+
+			try (
+				final QueryExecutionContext live = context.createExecutionContext();
+				final QueryExecutionContext frozen = context.createExecutionContext(
+					false, RandomUtils.getFrozenRandom()
+				)
+			) {
+				assertSame(planning, live.getCurrentTelemetryStep());
+				assertNull(frozen.getCurrentTelemetryStep(), "A verification run must not annotate the live step!");
+			}
+			try (
+				final QueryPlanningContext.VerificationScope ignored = context.suppressVerificationTelemetry();
+				final QueryExecutionContext verifying = context.createExecutionContext()
+			) {
+				assertNull(verifying.getCurrentTelemetryStep(), "A verification run must not annotate the live step!");
+			}
+		}
+
+		/**
+		 * Pins the premise of a nested dry run and what it yields: it exists only on behalf of a verification run,
+		 * plans against the same planning context and records nothing.
+		 */
+		@Test
+		@DisplayName("a nested dry run requires a verification execution and records nothing")
+		void shouldRejectNestedDryRunOfLiveExecution() {
+			final QueryTelemetry root = QueryTelemetry.root(QueryPhase.OVERALL);
+			final QueryPlanningContext context = contextWithTelemetry(root);
+			context.pushStep(QueryPhase.PLANNING);
+			final QueryTelemetry planning = context.getCurrentStep();
+			assertNotNull(planning);
+
+			try (
+				final QueryExecutionContext captured = context.createExecutionContext();
+				final QueryExecutionContext live = context.createExecutionContext();
+				final QueryExecutionContext verifying = context.createExecutionContext(
+					false, RandomUtils.getFrozenRandom()
+				)
+			) {
+				final GenericEvitaInternalError failure = assertThrows(
+					GenericEvitaInternalError.class, () -> captured.createNestedDryRun(live)
+				);
+				assertEquals("A nested dry run requires a verification execution!", failure.getMessage());
+				try (final QueryExecutionContext nested = captured.createNestedDryRun(verifying)) {
+					assertTrue(nested.isDryRun());
+					assertSame(context, nested.getQueryContext());
+					nested.pushStep(QueryPhase.EXECUTION_SORT_AND_SLICE);
+					nested.popStep();
+				}
+			}
+
+			assertSame(planning, context.getCurrentStep());
+			assertEquals(0, planning.getSteps().size(), "A nested dry run must not reach the live tree!");
+		}
+
+		/**
+		 * Verifies that a throwing captured sorter leaves its containing planning frame open.
+		 *
+		 * @param verifying whether the sorter is translated during verification
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("a throwing nested sorter preserves the live planning frame")
+		void shouldPreserveThePlanningFrameWhenNestedOrderingThrows(boolean verifying) {
+			final QueryTelemetry root = QueryTelemetry.root(QueryPhase.OVERALL);
+			final QueryPlanningContext context = contextWithTelemetry(root);
+			context.pushStep(QueryPhase.PLANNING);
+			final QueryTelemetry planning = context.getCurrentStep();
+			assertNotNull(planning);
+			final IllegalStateException failure = new IllegalStateException("nested sort failed");
+			final CountingSupplier stepDescription = new CountingSupplier("nested ordering");
+			final Sorter failingSorter = (sorting, result, skipped) -> {
+				assertEquals(verifying, sorting.queryContext().isDryRun());
+				throw failure;
+			};
+
+			assertSame(failure, assertThrows(IllegalStateException.class, () -> {
+				try (
+					final QueryPlanningContext.VerificationScope ignored =
+						verifying ? context.suppressVerificationTelemetry() : null;
+					final QueryExecutionContext execution = context.createExecutionContext()
+				) {
+					new NestedContextSorter(execution, stepDescription, List.of(failingSorter))
+						.sortAndSlice(new BaseBitmap(1));
+				}
+			}));
+
+			assertSame(planning, context.getCurrentStep());
+			assertEquals(verifying ? 0 : 1, stepDescription.invocations());
+			assertEquals(verifying ? 0 : 1, planning.getSteps().size());
+			context.popStep();
+			assertSame(root, context.getCurrentStep());
+		}
+	}
+
+	/**
 	 * Builds a {@link QueryPlanningContext} seeded with `telemetry` — passing `null` reproduces the state of a query
 	 * that did not ask for telemetry, which is how {@link Catalog} and
 	 * {@link io.evitadb.core.collection.EntityCollection} construct the context for the overwhelming majority of
@@ -208,6 +419,29 @@ class QueryPlanningContextTelemetryTest {
 			Mockito.mock(EvitaSession.class),
 			Mockito.mock(EvitaRequest.class),
 			telemetry,
+			noIndexes,
+			Map.of(),
+			Mockito.mock(CacheSupervisor.class)
+		);
+	}
+
+	/**
+	 * Builds a planning context nested in `parent`, the way a nested query creates one, with a telemetry root of its
+	 * own - whether that root is recorded is what the parent's verification state decides.
+	 *
+	 * @param parent the planning context of the enclosing query
+	 * @return the nested planning context
+	 */
+	@Nonnull
+	private static QueryPlanningContext nestedContextOf(@Nonnull QueryPlanningContext parent) {
+		final Map<EntityIndexKey, EntityIndex> noIndexes = Map.of();
+		return new QueryPlanningContext(
+			parent,
+			Mockito.mock(Catalog.class),
+			null,
+			Mockito.mock(EvitaSession.class),
+			Mockito.mock(EvitaRequest.class),
+			QueryTelemetry.root(QueryPhase.OVERALL),
 			noIndexes,
 			Map.of(),
 			Mockito.mock(CacheSupervisor.class)

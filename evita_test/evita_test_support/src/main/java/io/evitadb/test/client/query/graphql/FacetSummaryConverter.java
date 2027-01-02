@@ -58,7 +58,7 @@ import java.util.stream.Collectors;
 import static java.util.Optional.ofNullable;
 
 /**
- * Converts {@link FacetSummary} and {@link FacetSummaryOfReference}s require constraints from {@link io.evitadb.api.query.Query}
+ * Converts {@link FacetSummary} and {@link FacetSummaryOfReference}s require constraints from {@link Query}
  * into GraphQL output fields.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023

@@ -24,7 +24,6 @@
 package io.evitadb.externalApi.graphql.api.catalog.dataApi.model;
 
 import io.evitadb.externalApi.api.catalog.dataApi.model.EntityDescriptor;
-import io.evitadb.externalApi.api.catalog.dataApi.model.PriceDescriptor;
 import io.evitadb.externalApi.api.model.ObjectDescriptor;
 import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.entity.PriceForSaleDescriptor;
@@ -124,28 +123,12 @@ public interface GraphQLEntityDescriptor extends EntityDescriptor {
 	PropertyDescriptor ALL_PRICES_FOR_SALE = PropertyDescriptor.builder()
 		.name("allPricesForSale")
 		.description("""
-            All prices for which the entity could be sold. This method can be used only when appropriate
-            price related constraints are present or appropriate arguments are passed so that `currency` and `priceList`
-            priority can be extracted.
-            The moment is either extracted from the query/arguments as well (if present) or current date and time is used.
-            """)
+			All prices for which the entity could be sold. Provide the currency and price list priority through
+			query filters or field arguments. The price validity moment comes from the query or field arguments
+			when supplied. Otherwise it defaults to the current date and time.
+			""")
 		.type(nonNullListRef(PriceForSaleDescriptor.THIS))
 		.build();
-	// TOBEDONE #538: deprecated, remove
-	PropertyDescriptor PRICE = PropertyDescriptor.builder()
-		.name("price")
-		.description("""
-            Single price corresponding to defined arguments picked up from set of all `prices`.
-            If more than one price is found, the valid one is picked. Validity is check based on query, if desired
-            validity is not specified in query, current time is used. 
-            """)
-		.deprecate("""
-			This field doesn't correctly return price according to computed price for sale and it doesn't
-			respect price inner record handling. Use `accompanyingPrice` fields within the `priceForSale` field instead.
-			""")
-		.type(nullableRef(PriceDescriptor.THIS))
-		.build();
-
 	ObjectDescriptor THIS_NON_HIERARCHICAL = ObjectDescriptor.implementing(THIS_CLASSIFIER)
 		.name("NonHierarchical*")
 		.build();

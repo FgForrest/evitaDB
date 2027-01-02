@@ -108,6 +108,20 @@ public class DelegatingLocalCatalogSchemaMutationConverter implements SchemaMuta
 		// catalog schema mutations
 		TO_JAVA_CONVERTERS.put(MODIFYCATALOGSCHEMADESCRIPTIONMUTATION, new ToJava(GrpcLocalCatalogSchemaMutation::getModifyCatalogSchemaDescriptionMutation, ModifyCatalogSchemaDescriptionMutationConverter.INSTANCE));
 		TO_JAVA_CONVERTERS.put(MODIFYCATALOGSCHEMACONFLICTRESOLUTIONMUTATION, new ToJava(GrpcLocalCatalogSchemaMutation::getModifyCatalogSchemaConflictResolutionMutation, ModifyCatalogSchemaConflictResolutionMutationConverter.INSTANCE));
+		TO_JAVA_CONVERTERS.put(
+			ALLOWEVOLUTIONMODEINCATALOGSCHEMAMUTATION,
+			new ToJava(
+				GrpcLocalCatalogSchemaMutation::getAllowEvolutionModeInCatalogSchemaMutation,
+				AllowEvolutionModeInCatalogSchemaMutationConverter.INSTANCE
+			)
+		);
+		TO_JAVA_CONVERTERS.put(
+			DISALLOWEVOLUTIONMODEINCATALOGSCHEMAMUTATION,
+			new ToJava(
+				GrpcLocalCatalogSchemaMutation::getDisallowEvolutionModeInCatalogSchemaMutation,
+				DisallowEvolutionModeInCatalogSchemaMutationConverter.INSTANCE
+			)
+		);
 		// global attribute schema mutations
 		TO_JAVA_CONVERTERS.put(CREATEGLOBALATTRIBUTESCHEMAMUTATION, new ToJava(GrpcLocalCatalogSchemaMutation::getCreateGlobalAttributeSchemaMutation, CreateGlobalAttributeSchemaMutationConverter.INSTANCE));
 		TO_JAVA_CONVERTERS.put(MODIFYATTRIBUTESCHEMADEFAULTVALUEMUTATION, new ToJava(GrpcLocalCatalogSchemaMutation::getModifyAttributeSchemaDefaultValueMutation, ModifyAttributeSchemaDefaultValueMutationConverter.INSTANCE));

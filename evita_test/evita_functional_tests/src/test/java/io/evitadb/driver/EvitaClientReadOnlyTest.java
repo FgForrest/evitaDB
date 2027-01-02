@@ -62,7 +62,6 @@ import io.evitadb.api.query.Query;
 import io.evitadb.api.query.require.AttributeContent;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.FacetStatisticsDepth;
-import io.evitadb.api.query.require.QueryTelemetryContent;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
@@ -1313,9 +1312,8 @@ class EvitaClientReadOnlyTest implements TestConstants, EvitaTestSupport {
 	}
 
 	/**
-	 * Tests that a query asking for the formula plan gets the plan back from the server. The client sends the
-	 * telemetry level as a query parameter, so the level travels only if a gRPC query parameter can carry it - the
-	 * default level never needs to, because it is an implicit argument the client leaves out.
+	 * Tests that a query asking for the formula plan gets the plan back from the server. The `plan()` child travels
+	 * inside the query text the client sends, so the server must parse it back and render the plan for it.
 	 *
 	 * @param evitaClient the EvitaClient instance injected by the test framework
 	 * @param products map of product entities available for testing
@@ -1340,7 +1338,7 @@ class EvitaClientReadOnlyTest implements TestConstants, EvitaTestSupport {
 					query(
 						collection(Entities.PRODUCT),
 						filterBy(entityLocaleEquals(locale)),
-						require(queryTelemetry(QueryTelemetryContent.PLAN))
+						require(queryTelemetry(plan()))
 					),
 					EntityReference.class
 				);

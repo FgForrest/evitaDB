@@ -26,6 +26,7 @@ package io.evitadb.store.wal.supplier;
 import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.KryoException;
 import com.esotericsoftware.kryo.util.Pool;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -39,6 +40,7 @@ import io.evitadb.store.offsetIndex.model.StorageRecord;
 import io.evitadb.store.offsetIndex.model.StorageRecord.StorageRecordWithChecksum;
 import io.evitadb.store.settings.StorageSettings;
 import io.evitadb.store.shared.model.FileLocation;
+import io.evitadb.store.wal.AbstractMutationLog;
 import io.evitadb.stream.RandomAccessFileInputStream;
 import io.evitadb.utils.Assert;
 import lombok.Getter;
@@ -50,15 +52,18 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
 import static io.evitadb.store.wal.AbstractMutationLog.CUMULATIVE_CRC32_SIZE;
 import static io.evitadb.store.wal.AbstractMutationLog.TRANSACTION_PREFIX_SIZE;
+import static io.evitadb.store.wal.AbstractMutationLog.WAL_TAIL_LENGTH;
 import static java.util.Optional.empty;
 import static java.util.Optional.of;
 import static java.util.Optional.ofNullable;
@@ -86,12 +91,21 @@ import static java.util.Optional.ofNullable;
 abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Supplier<T>, Closeable
 	permits MutationSupplier, ReverseMutationSupplier {
 	/**
+	 * Held while a mutation is read and while the supplier is marked as closed. A session can be closed by another
+	 * thread than the one that reads its history, and {@link #kryo} must not return to the pool during a read.
+	 */
+	private final ReentrantLock readCloseLock = new ReentrantLock();
+	/**
+	 * Set by the first close, no mutation is read afterwards. Guarded by {@link #readCloseLock}.
+	 */
+	private boolean closed;
+	/**
 	 * The version the caller asserts is already durably written, or {@code null} for a greedy read that makes no
 	 * such assertion.
 	 *
 	 * It is a promise, not a filter. A caller that names a version is telling the supplier the transaction is on
 	 * disk, and the supplier holds it to that: failing to reach the named version is reported as a
-	 * {@link io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException} rather than as an exhausted
+	 * {@link WriteAheadLogCorruptedException} rather than as an exhausted
 	 * stream (see {@code MutationSupplier#get()}), because a caller that already believes the version was written
 	 * cannot tell a silent end-of-stream apart from "nothing left to process". A greedy read gets no such
 	 * treatment - for it a torn tail is simply where the data ends. The version is additionally an upper bound:
@@ -367,13 +381,18 @@ abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Su
 					// the cumulative computation — hence both reset (initialize) and update (register)
 					this.cumulativeChecksum.update(initialChecksum);
 
-					final long walFileLength = this.walFile.length();
+					final long walFileLength = this.observableInput.getInputStream().getLength();
 					initialTransactionMutation = readAndRecordTransactionMutation(this.filePosition, walFileLength);
 					// scan forward past transactions with versions older than the requested one
 					while (initialTransactionMutation.map(it -> it.getVersion() < version).orElse(false)) {
 						this.filePosition = calculateNextTransactionStartPosition(
 							this.filePosition, initialTransactionMutation.get()
 						);
+						// Only a trailer or an unfinished write fits after this position.
+						if (walFileLength - this.filePosition <= WAL_TAIL_LENGTH) {
+							initialTransactionMutation = empty();
+							break;
+						}
 						// read the cumulative checksum preceding the next transaction
 						this.observableInput.seekWithUnknownLength(this.filePosition - CUMULATIVE_CRC32_SIZE);
 						final long actualCumulativeChecksum = this.observableInput.simpleLongRead();
@@ -407,6 +426,10 @@ abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Su
 				// a mutation-history query whose time frame starts after the last committed transaction resolves
 				// to. There is nothing in that range by construction, so the answer is an empty stream - raising
 				// would turn an ordinary "no results" page into an error.
+				if (initialTransactionMutation.isEmpty() && (requestedVersion == null || version <= requestedVersion) &&
+					hasMissingNextWalFile()) {
+					throw missingNextWalFile();
+				}
 				if (initialTransactionMutation.isEmpty() && requestedVersion != null && version <= requestedVersion) {
 					throw missingBoundedVersion(
 						"Catalog version " + requestedVersion + " was not found in any " + this.walKind.fileLabel +
@@ -466,29 +489,61 @@ abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Su
 	}
 
 	/**
-	 * Returns the next mutation from the WAL file. Implemented by subclasses to provide forward
-	 * or reverse iteration order.
+	 * Reads the next mutation. Called with {@link #readCloseLock} held, on a supplier that is not closed.
 	 *
-	 * @return the next mutation, or {@code null} if all transactions have been exhausted
+	 * @return the next mutation, or `null` when the history is exhausted
+	 */
+	@Nullable
+	protected abstract T readNext();
+
+	/**
+	 * Returns the next mutation. A read after the close fails, because `null` would tell the reader that it has got
+	 * the complete history.
+	 *
+	 * @return the next mutation, or `null` when the history is exhausted
+	 * @throws InstanceTerminatedException if the supplier has been closed
 	 */
 	@Nullable
 	@Override
-	public abstract T get();
+	public final T get() {
+		this.readCloseLock.lock();
+		try {
+			if (this.closed) {
+				throw new InstanceTerminatedException("mutation history");
+			}
+			return readNext();
+		} finally {
+			this.readCloseLock.unlock();
+		}
+	}
 
 	/**
-	 * Releases all resources held by this supplier: returns the Kryo instance to the pool,
-	 * closes the WAL file input stream, and invokes the optional close callback.
+	 * Waits until the mutation being read is complete, then closes the input, returns the Kryo to the pool and runs
+	 * the optional close callback. Only the first call does so.
 	 */
 	@Override
-	public void close() {
-		if (this.kryo != null) {
-			this.catalogKryoPool.free(this.kryo);
+	public final void close() {
+		this.readCloseLock.lock();
+		try {
+			if (this.closed) {
+				return;
+			}
+			this.closed = true;
+		} finally {
+			this.readCloseLock.unlock();
 		}
-		if (this.observableInput != null) {
-			this.observableInput.close();
-		}
-		if (this.onClose != null) {
-			this.onClose.run();
+		// no read is running and none can start, so the resources can be released without the lock
+		try {
+			if (this.observableInput != null) {
+				this.observableInput.close();
+			}
+		} finally {
+			if (this.kryo != null) {
+				this.catalogKryoPool.free(this.kryo);
+			}
+			if (this.onClose != null) {
+				this.onClose.run();
+			}
 		}
 	}
 
@@ -536,13 +591,14 @@ abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Su
 		// behave exactly like the non-existent-file path, whose `false` every caller already handles.
 		if (nextWalFile.exists() && nextWalFile.length() > CUMULATIVE_CRC32_SIZE + TRANSACTION_PREFIX_SIZE) {
 			try {
+				final RandomAccessFile nextOpenedWalFile = new RandomAccessFile(nextWalFile, "r");
 				this.walFile = nextWalFile;
 				this.walFileIndex += delta;
 				// position after the initial 8-byte cumulative checksum
 				this.filePosition = CUMULATIVE_CRC32_SIZE;
 				this.observableInput = new ObservableInput<>(
 					new RandomAccessFileInputStream(
-						new RandomAccessFile(nextWalFile, "r"),
+						nextOpenedWalFile,
 						true
 					),
 					// cumulative-capable: readWithChecksum()/markCumulativeChecksumStart() below fold
@@ -569,6 +625,46 @@ abstract sealed class AbstractMutationSupplier<T extends Mutation> implements Su
 		} else {
 			return false;
 		}
+	}
+
+	/**
+	 * Checks whether both the file just read and its successor are gone.
+	 * A file that still exists without a successor is the end of the log.
+	 *
+	 * @return whether both files are missing
+	 */
+	protected boolean hasMissingNextWalFile() {
+		// drainPendingWalRemovals deletes oldest first and leaves the active file.
+		return Files.notExists(this.walFile.toPath()) &&
+			Files.notExists(this.storageFolder.resolve(this.walFileNameProvider.apply(this.walFileIndex + 1)));
+	}
+
+	/**
+	 * Reports a gap in forward history using the source of the requested version.
+	 *
+	 * @return the failure to surface to the reader
+	 */
+	@Nonnull
+	protected RuntimeException missingNextWalFile() {
+		return missingBoundedVersion(
+			"Cannot continue reading " + this.walKind.fileLabel + " after `" + this.walFile.getName() +
+				"`: file `" + this.walFileNameProvider.apply(this.walFileIndex + 1) + "` is missing.",
+			"the next WAL file is missing"
+		);
+	}
+
+	/**
+	 * Checks whether a mismatched checksum belongs to a transaction written with checksums disabled.
+	 *
+	 * @param checksum the computed cumulative checksum
+	 * @param storedChecksum the cumulative checksum read from the WAL
+	 * @return whether the transaction can be read without checksum verification
+	 */
+	protected boolean acceptUncheckedTransaction(@Nonnull Checksum checksum, long storedChecksum) {
+		final FileLocation span = Objects.requireNonNull(this.transactionMutation).getTransactionSpan();
+		return AbstractMutationLog.acceptUncheckedTransaction(
+			getObservableInput(), checksum, storedChecksum, span.startingPosition(), span.endPosition()
+		);
 	}
 
 	/**

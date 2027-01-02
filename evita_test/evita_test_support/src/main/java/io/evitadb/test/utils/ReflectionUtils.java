@@ -26,6 +26,8 @@ package io.evitadb.test.utils;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.Objects;
 
 /**
@@ -58,20 +60,20 @@ public class ReflectionUtils {
 		while (currentClass != null && !Object.class.equals(currentClass)) {
 			try {
 				// Try to get the field from the current class
-				java.lang.reflect.Field field = currentClass.getDeclaredField(fieldName);
+				Field field = currentClass.getDeclaredField(fieldName);
 
 				// Make the field accessible regardless of its modifiers
 				field.setAccessible(true);
 
 				// If the field is final, we need to modify the modifiers
-				if (java.lang.reflect.Modifier.isFinal(field.getModifiers())) {
+				if (Modifier.isFinal(field.getModifiers())) {
 					try {
 						// Get the modifiers field from the Field class
-						java.lang.reflect.Field modifiersField = java.lang.reflect.Field.class.getDeclaredField("modifiers");
+						Field modifiersField = Field.class.getDeclaredField("modifiers");
 						modifiersField.setAccessible(true);
 
 						// Remove the final modifier
-						modifiersField.setInt(field, field.getModifiers() & ~java.lang.reflect.Modifier.FINAL);
+						modifiersField.setInt(field, field.getModifiers() & ~Modifier.FINAL);
 					} catch (NoSuchFieldException | IllegalAccessException e) {
 						// In Java 9+ the above approach doesn't work, so we'll use an alternative approach
 						// This is a fallback - we'll try to set the field anyway
@@ -131,7 +133,7 @@ public class ReflectionUtils {
 		while (currentClass != null && !Object.class.equals(currentClass)) {
 			try {
 				// Try to get the field from the current class
-				java.lang.reflect.Field field = currentClass.getDeclaredField(fieldName);
+				Field field = currentClass.getDeclaredField(fieldName);
 
 				// Make the field accessible regardless of its modifiers
 				field.setAccessible(true);

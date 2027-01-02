@@ -27,12 +27,20 @@ import javax.annotation.Nonnull;
 import java.io.Serial;
 
 /**
- * This exception is thrown when loaded catalog has STORAGE_PROTOCOL_VERSION different from the current one.
+ * A catalog holds data this version cannot open: an obsolete, unknown or development storage protocol, a catalog
+ * header or offset-index fragment in a format this version does not read, or content an in-place upgrade cannot
+ * convert. It reports a format this version does not support, not damaged data.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 public class ObsoleteStorageProtocolException extends UnexpectedIOException {
 	@Serial private static final long serialVersionUID = 3484826018541951731L;
+	/**
+	 * Rebuild instructions for catalogs containing data written by releases below the supported version floor.
+	 */
+	public static final String CATALOG_REBUILD_ADVICE =
+		"This version reads only catalogs written by evitaDB 2026.1 or newer. " +
+			"Rebuild it from source data with evitaDB 2026.1 or newer.";
 
 	public ObsoleteStorageProtocolException(@Nonnull String privateMessage, @Nonnull String publicMessage, @Nonnull Throwable cause) {
 		super(privateMessage, publicMessage, cause);

@@ -65,6 +65,8 @@ import lombok.Getter;
 import lombok.Setter;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
+import io.evitadb.core.query.algebra.identity.IdentityToken;
+import io.evitadb.core.query.algebra.identity.TokenRole;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -171,10 +173,9 @@ public class HierarchyIndex
 	 * bitmap and none of them asserts node presence — so the deferred computation could only ever have produced
 	 * empty, and {@link #getAllHierarchyNodesFormula} already collapses an empty bitmap to that same constant.
 	 *
-	 * The two exceptions are {@link #listHierarchyNodesFromParentDownTo} and
-	 * {@link #getHierarchyNodeCountFromParentDownTo}, which owe the caller a rejection for a parent the hierarchy
-	 * does not hold. They resolve the store through {@link #assertNodeInIndex}, so an index that never received a
-	 * node rejects an unknown parent exactly as one holding a tree does.
+	 * The one exception is {@link #listHierarchyNodesFromParentDownTo}, which owes the caller a rejection for a
+	 * parent the hierarchy does not hold. It resolves the store through {@link #assertNodeInIndex}, so an index that
+	 * never received a node rejects an unknown parent exactly as one holding a tree does.
 	 *
 	 * A first write that is later rolled back leaves an empty store behind on the pre-commit instance, because a
 	 * write inside a transaction has to have somewhere to put its diff. It is bounded by what construction used to
@@ -194,10 +195,7 @@ public class HierarchyIndex
 	 *
 	 * Memoizing the bitmap keeps the expensive part — the `O(nodes)` walk in
 	 * {@link #createAllHierarchyNodesBitmap()} — and the {@link ConstantFormula} built around it per call is a
-	 * handful of bytes over the shared bitmap. It is cheap in CPU too, but only because the same instance is handed
-	 * out every time: the memo is a `BaseBitmap` with no transactional id, so the formula's cache key comes from
-	 * hashing its contents, and {@link io.evitadb.index.bitmap.Bitmap#getContentHash} memoizes that `O(nodes)` walk
-	 * on the bitmap. See `FilterIndex#memoizedAllRecords` for the measured figures.
+	 * handful of bytes over the shared bitmap. Its key is built lazily from the detached content identity.
 	 *
 	 * Do not turn this back into a `Formula` field.
 	 */
@@ -318,8 +316,8 @@ public class HierarchyIndex
 	}
 
 	/**
-	 * Initializes root nodes from an existing bitmap during the bootstrap phase.
-	 * This method must be called only once, before any nodes are added to the index.
+	 * Registers `rootNodes` as roots of an index that holds no node. Its only caller, {@link #rebuildRootNodes},
+	 * clears stale placements first, so the index is either one that has no node yet or one that was just cleared.
 	 *
 	 * The index is marked dirty even when `rootNodes` is empty and no store is therefore allocated, so a later
 	 * flush still owes an (empty) storage part — which is why {@link #createStoragePart} carries a branch for an
@@ -328,12 +326,11 @@ public class HierarchyIndex
 	 * @param rootNodes bitmap of entity primary keys to register as root hierarchy nodes
 	 * @throws GenericEvitaInternalError if the index already contains items
 	 */
-	@Override
-	public void initRootNodes(@Nonnull Bitmap rootNodes) {
+	private void seedRootNodes(@Nonnull Bitmap rootNodes) {
 		final HierarchyNodeStore existing = this.nodeStore;
 		Assert.isPremiseValid(
 			existing == null || existing.itemIndex().isEmpty(),
-			"This method should be called only for bootstrap!"
+			"Roots can be seeded only into a hierarchy index that holds no node!"
 		);
 
 		this.dirty.setToTrue();
@@ -351,8 +348,34 @@ public class HierarchyIndex
 		if (!isTransactionAvailable()) {
 			// the constructor seeds the memo with an empty bitmap, and the roots registered above have just made it
 			// wrong - outside a transaction the memo is what every all-nodes read is served from
+			recordWarmUpSavepointTouch();
 			resetMemoizedValues();
 		}
+	}
+
+	/**
+	 * Clears stale placements before seeding roots. Clearing the existing transactional structures in place
+	 * keeps both operations in the current writer and allows a live rollback to discard both.
+	 *
+	 * The index is marked dirty even when `rootNodes` is empty, so the next flush still writes a storage part - an
+	 * empty one that replaces whatever tree was persisted before.
+	 *
+	 * @param rootNodes the current entity primary keys to register as roots
+	 */
+	@Override
+	public void rebuildRootNodes(@Nonnull Bitmap rootNodes) {
+		final HierarchyNodeStore store = this.nodeStore;
+		if (store != null && !store.itemIndex().isEmpty()) {
+			store.roots().clear();
+			store.levelIndex().clear();
+			store.itemIndex().clear();
+			store.orphans().clear();
+			if (!isTransactionAvailable()) {
+				recordWarmUpSavepointTouch();
+				resetMemoizedValues();
+			}
+		}
+		seedRootNodes(rootNodes);
 	}
 
 	/**
@@ -514,15 +537,14 @@ public class HierarchyIndex
 	@Override
 	@Nonnull
 	public Formula getListHierarchyNodesFromRootFormula(@Nonnull HierarchyFilteringPredicate hierarchyFilteringPredicate) {
-		final HierarchyNodeStore store = this.nodeStore;
-		if (store == null) {
-			// nothing to defer: an absent store provably answers empty, and owns no transactional id to key a memo
-			// on - the equivalence argument is on the nodeStore field
+		if (this.nodeStore == null) {
+			// nothing to defer: an absent store provably answers empty - the equivalence argument is on the nodeStore
+			// field
 			return EmptyFormula.INSTANCE;
 		}
 		return new DeferredFormula(
 			new HierarchyRootsDownBitmapSupplier(
-				this, new long[]{store.roots().getId(), store.levelIndex().getId()},
+				this,
 				hierarchyFilteringPredicate
 			)
 		);
@@ -556,35 +578,6 @@ public class HierarchyIndex
 	}
 
 	/**
-	 * Returns a bitmap of all hierarchy nodes reachable from the roots down to a specified depth,
-	 * filtered by the provided predicate.
-	 *
-	 * @param levels                      maximum depth to traverse (1 = roots + direct children)
-	 * @param hierarchyFilteringPredicate predicate determining which nodes and subtrees to include
-	 * @return bitmap of matching hierarchy node primary keys
-	 */
-	@Override
-	@Nonnull
-	public Bitmap listHierarchyNodesFromRootDownTo(int levels, @Nonnull HierarchyFilteringPredicate hierarchyFilteringPredicate) {
-		final HierarchyNodeStore store = this.nodeStore;
-		if (store == null) {
-			// no node has ever been written to this index, so the hierarchy is empty by construction
-			return EmptyBitmap.INSTANCE;
-		}
-		final CompositeIntArray result = new CompositeIntArray();
-		for (Integer nodeId : store.roots().getArray()) {
-			if (hierarchyFilteringPredicate.test(nodeId)) {
-				result.add(nodeId);
-				final TransactionalIntArray children = store.levelIndex().get(nodeId);
-				if (children != null) {
-					addRecursively(store, hierarchyFilteringPredicate, result, children, levels - 1);
-				}
-			}
-		}
-		return new BaseBitmap(result.toArray());
-	}
-
-	/**
 	 * Returns a deferred formula that lazily evaluates all hierarchy nodes in the subtree rooted at
 	 * `parentNode`, including the parent node itself, filtered by the provided predicate.
 	 *
@@ -597,16 +590,16 @@ public class HierarchyIndex
 	@Override
 	@Nonnull
 	public Formula getListHierarchyNodesFromParentIncludingItselfFormula(int parentNode, @Nonnull HierarchyFilteringPredicate excludedNodeTrees) {
-		final HierarchyNodeStore store = this.nodeStore;
-		if (store == null) {
-			// nothing to defer: an absent store provably answers empty, and owns no transactional id to key a memo
-			// on - the equivalence argument is on the nodeStore field
+		if (this.nodeStore == null) {
+			// nothing to defer: an absent store provably answers empty - the equivalence argument is on the nodeStore
+			// field
 			return EmptyFormula.INSTANCE;
 		}
 		return new DeferredFormula(
 			new HierarchyByParentIncludingSelfBitmapSupplier(
-				this, new long[]{store.roots().getId(), store.levelIndex().getId()},
-				parentNode, excludedNodeTrees
+				this,
+				parentNode,
+				excludedNodeTrees
 			)
 		);
 	}
@@ -644,40 +637,6 @@ public class HierarchyIndex
 	}
 
 	/**
-	 * Returns a bitmap of all hierarchy nodes in the subtree rooted at `parentNode` down to a specified
-	 * depth, including the parent node itself, filtered by the provided predicate.
-	 *
-	 * @param parentNode                  the primary key of the node to use as the subtree root
-	 * @param levels                      maximum depth to traverse (1 = parent + direct children)
-	 * @param hierarchyFilteringPredicate predicate determining which nodes and subtrees to include
-	 * @return bitmap of matching hierarchy node primary keys, or an empty bitmap if the parent is excluded or is
-	 * not present in the index
-	 */
-	@Override
-	@Nonnull
-	public Bitmap listHierarchyNodesFromParentIncludingItselfDownTo(int parentNode, int levels, @Nonnull HierarchyFilteringPredicate hierarchyFilteringPredicate) {
-		final HierarchyNodeStore store = this.nodeStore;
-		if (store == null) {
-			// no node has ever been written to this index, so the hierarchy is empty by construction
-			return EmptyBitmap.INSTANCE;
-		}
-		final CompositeIntArray result = new CompositeIntArray();
-		if (hierarchyFilteringPredicate.test(parentNode)) {
-			if (!store.itemIndex().containsKey(parentNode)) {
-				// a primary key this hierarchy does not hold heads no subtree of it, so it must not reach the result
-				// - the depth-unlimited sibling rejects it the same way
-				return EmptyBitmap.INSTANCE;
-			}
-			result.add(parentNode);
-			final TransactionalIntArray children = store.levelIndex().get(parentNode);
-			if (children != null) {
-				addRecursively(store, hierarchyFilteringPredicate, result, children, levels - 1);
-			}
-		}
-		return new BaseBitmap(result.toArray());
-	}
-
-	/**
 	 * Returns a deferred formula that lazily evaluates all hierarchy nodes in the subtree rooted at
 	 * `parentNode`, excluding the parent node itself, filtered by the provided predicate.
 	 *
@@ -690,16 +649,16 @@ public class HierarchyIndex
 	@Override
 	@Nonnull
 	public Formula getListHierarchyNodesFromParentFormula(int parentNode, @Nonnull HierarchyFilteringPredicate excludedNodeTrees) {
-		final HierarchyNodeStore store = this.nodeStore;
-		if (store == null) {
-			// nothing to defer: an absent store provably answers empty, and owns no transactional id to key a memo
-			// on - the equivalence argument is on the nodeStore field
+		if (this.nodeStore == null) {
+			// nothing to defer: an absent store provably answers empty - the equivalence argument is on the nodeStore
+			// field
 			return EmptyFormula.INSTANCE;
 		}
 		return new DeferredFormula(
 			new HierarchyByParentBitmapSupplier(
-				this, new long[]{store.roots().getId(), store.levelIndex().getId()},
-				parentNode, excludedNodeTrees
+				this,
+				parentNode,
+				excludedNodeTrees
 			)
 		);
 	}
@@ -768,16 +727,14 @@ public class HierarchyIndex
 	@Nonnull
 	@Override
 	public Formula getRootHierarchyNodesFormula(@Nonnull HierarchyFilteringPredicate excludedNodeTrees) {
-		final HierarchyNodeStore store = this.nodeStore;
-		if (store == null) {
-			// nothing to defer: an absent store provably answers empty, and owns no transactional id to key a memo
-			// on - the equivalence argument is on the nodeStore field
+		if (this.nodeStore == null) {
+			// nothing to defer: an absent store provably answers empty - the equivalence argument is on the nodeStore
+			// field
 			return EmptyFormula.INSTANCE;
 		}
 		return new DeferredFormula(
 			new HierarchyRootsBitmapSupplier(
 				this,
-				new long[]{store.roots().getId(), store.levelIndex().getId()},
 				excludedNodeTrees
 			)
 		);
@@ -815,15 +772,14 @@ public class HierarchyIndex
 	@Nonnull
 	@Override
 	public Formula getHierarchyNodesForParentFormula(int parentNode, @Nonnull HierarchyFilteringPredicate excludedNodeTrees) {
-		final HierarchyNodeStore store = this.nodeStore;
-		if (store == null) {
-			// nothing to defer: an absent store provably answers empty, and owns no transactional id to key a memo
-			// on - the equivalence argument is on the nodeStore field
+		if (this.nodeStore == null) {
+			// nothing to defer: an absent store provably answers empty - the equivalence argument is on the nodeStore
+			// field
 			return EmptyFormula.INSTANCE;
 		}
 		return new DeferredFormula(
 			new HierarchyForParentBitmapSupplier(
-				this, new long[]{store.roots().getId(), store.levelIndex().getId()},
+				this,
 				parentNode,
 				excludedNodeTrees
 			)
@@ -1195,6 +1151,8 @@ public class HierarchyIndex
 	/**
 	 * Method returns formula that contains all nodes attached to the tree (i.e. every node except the `orphans`).
 	 *
+	 * The key is derived from the index version, so the node set is not copied into it.
+	 *
 	 * A **fresh** formula is returned on every call. What is memoized is the bitmap behind it — see
 	 * {@link #memoizedAllNodes} for why an index must never hand out the same formula instance twice.
 	 *
@@ -1203,7 +1161,8 @@ public class HierarchyIndex
 	@Nonnull
 	public Formula getAllHierarchyNodesFormula() {
 		final Bitmap allNodes = getAllHierarchyNodes();
-		return allNodes.isEmpty() ? EmptyFormula.INSTANCE : new ConstantFormula(allNodes);
+		return allNodes.isEmpty() ? EmptyFormula.INSTANCE : new ConstantFormula(
+			allNodes, IdentityToken.derived(getId(), TokenRole.HIERARCHY_ALL_NODES));
 	}
 
 	/**
@@ -1271,33 +1230,6 @@ public class HierarchyIndex
 			final TransactionalIntArray children = store.levelIndex().get(parentNode);
 			if (children != null) {
 				sum += countRecursively(store, hierarchyFilteringPredicate, children, Integer.MAX_VALUE);
-			}
-		}
-		return sum;
-	}
-
-	/**
-	 * Returns count of children of the `parentNode` down to specified count of `levels` excluding the subtrees defined
-	 * in `hierarchyFilteringPredicate`.
-	 *
-	 * @param parentNode                  the primary key of the parent whose descendants are counted
-	 * @param levels                      maximum depth to traverse (0 = direct children only)
-	 * @param hierarchyFilteringPredicate predicate determining which nodes and subtrees are counted
-	 * @return the subtree size, in which the direct children of `parentNode` are counted **twice** — once
-	 * unfiltered and once again through the predicate-driven recursion. That arithmetic is the established
-	 * expectation of this method; the sibling {@link #getHierarchyNodeCountFromParent} counts each node once.
-	 * @throws EvitaInvalidUsageException if the parent node is not present in the index — including on an index
-	 *                                    that has never received a node, which holds it just as little
-	 */
-	public int getHierarchyNodeCountFromParentDownTo(int parentNode, int levels, @Nonnull HierarchyFilteringPredicate hierarchyFilteringPredicate) {
-		final HierarchyNodeStore store = assertNodeInIndex(this.nodeStore, parentNode);
-		int sum = 0;
-		if (hierarchyFilteringPredicate.test(parentNode)) {
-			final TransactionalIntArray children = store.levelIndex().get(parentNode);
-			// requested node might be in the orphans
-			if (children != null) {
-				sum += children.getLength();
-				sum += countRecursively(store, hierarchyFilteringPredicate, children, levels);
 			}
 		}
 		return sum;
@@ -1845,7 +1777,7 @@ public class HierarchyIndex
 
 	/**
 	 * Creates a {@link TraverserFactory} that produces child-visiting {@link Runnable} lambdas for
-	 * use in hierarchy traversal. The factory uses an {@link java.util.concurrent.atomic.AtomicReference}
+	 * use in hierarchy traversal. The factory uses an {@link AtomicReference}
 	 * to hold a reference to itself, enabling the produced runnables to recursively create runnables
 	 * for the next depth level without explicit recursion — each runnable retrieves the factory from
 	 * the holder at call time to generate the traversal continuation for its own children.

@@ -80,7 +80,7 @@ public class Containers {
 		final Containers containers = new Containers();
 		containers.containerArrays = new ArrayList<>(this.containerArrays.size());
 		for (final Container[] array : this.containerArrays) {
-			final Container[] values = Arrays.copyOf(array, array.length);
+			final Container[] values = array.clone();
 			containers.containerArrays.add(values);
 			for (int i = 0; i < values.length; i++) {
 				if (values[i] != null) {

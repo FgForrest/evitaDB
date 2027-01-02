@@ -32,7 +32,7 @@ import java.util.Locale;
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nonNull;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.entity.DisallowLocaleInEntitySchemaMutation}.
+ * Descriptor representing {@link DisallowLocaleInEntitySchemaMutation}.
  *
  * Note: this descriptor has static structure.
  *

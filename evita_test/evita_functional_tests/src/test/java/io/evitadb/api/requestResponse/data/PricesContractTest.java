@@ -28,12 +28,14 @@ import io.evitadb.api.query.require.AccompanyingPriceContent;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PricesContract.AccompanyingPrice;
 import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleWithAccompanyingPrices;
+import io.evitadb.api.requestResponse.data.PricesContract.SumPriceForDiscount;
 import io.evitadb.api.requestResponse.data.structure.AbstractBuilderTest;
 import io.evitadb.api.requestResponse.data.structure.CumulatedPrice;
 import io.evitadb.api.requestResponse.data.structure.InitialPricesBuilder;
 import io.evitadb.api.requestResponse.data.structure.Price;
 import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
 import io.evitadb.api.requestResponse.data.structure.Prices;
+import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
@@ -60,6 +62,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.PRICE;
@@ -1631,7 +1634,7 @@ class PricesContractTest extends AbstractBuilderTest {
 		final PriceContract noneSelling = PricesContract.computePriceForSale(
 			noneSet, PriceInnerRecordHandling.NONE,
 			CZK, MOMENT_2020, new String[]{REFERENCE, VIP, LOGGED_ONLY, BASIC},
-			java.util.Objects::nonNull
+			Objects::nonNull
 		).orElseThrow();
 		final Map<String, Optional<PriceContract>> noneAcc = PricesContract.calculateAccompanyingPrices(
 			noneSelling, noneSet, PriceInnerRecordHandling.NONE, CZK, MOMENT_2020, requested
@@ -1651,7 +1654,7 @@ class PricesContractTest extends AbstractBuilderTest {
 		final PriceContract lowestSelling = PricesContract.computePriceForSale(
 			lowestSet, PriceInnerRecordHandling.LOWEST_PRICE,
 			CZK, MOMENT_2020, new String[]{REFERENCE, VIP, LOGGED_ONLY, BASIC},
-			java.util.Objects::nonNull
+			Objects::nonNull
 		).orElseThrow();
 		final Map<String, Optional<PriceContract>> lowestAcc = PricesContract.calculateAccompanyingPrices(
 			lowestSelling, lowestSet, PriceInnerRecordHandling.LOWEST_PRICE, CZK, MOMENT_2020, requested
@@ -1665,7 +1668,7 @@ class PricesContractTest extends AbstractBuilderTest {
 		final PriceContract sumSelling = PricesContract.computePriceForSale(
 			lowestSet, PriceInnerRecordHandling.SUM,
 			CZK, MOMENT_2020, new String[]{REFERENCE, VIP, LOGGED_ONLY, BASIC},
-			java.util.Objects::nonNull
+			Objects::nonNull
 		).orElseThrow();
 		final Map<String, Optional<PriceContract>> sumAcc = PricesContract.calculateAccompanyingPrices(
 			sumSelling, lowestSet, PriceInnerRecordHandling.SUM, CZK, MOMENT_2020, requested
@@ -1714,6 +1717,49 @@ class PricesContractTest extends AbstractBuilderTest {
 		);
 		assertEquals(CZK, acc.currency(),
 			"accompanying price must honour the requested currency, not leak in EUR siblings");
+	}
+
+	/**
+	 * Discount references must be indexed and match the original inner id, even when the selling map uses key zero.
+	 */
+	@Test
+	@DisplayName("uses indexed exact-id references and fills missing mixed-VAT components from the sale")
+	void shouldUseSellingComponentWhenAnIndexedExactReferenceIsMissing() {
+		final PriceContract zeroVat = new Price(
+			new PriceKey(1, BASIC, CZK), null, new BigDecimal("5.005"), BigDecimal.ZERO,
+			new BigDecimal("5.005"), null, true
+		);
+		final PriceContract standardVat = new Price(
+			new PriceKey(2, BASIC, CZK), 2, new BigDecimal("7.005"), new BigDecimal("21"),
+			new BigDecimal("8.47605"), null, true
+		);
+		final PriceContract unindexed = new Price(
+			new PriceKey(3, REFERENCE, CZK), null, new BigDecimal("6"), BigDecimal.ZERO,
+			new BigDecimal("6"), null, false
+		);
+		final PriceContract mismatched = new Price(
+			new PriceKey(4, REFERENCE, CZK), 3, new BigDecimal("7"), BigDecimal.ZERO,
+			new BigDecimal("7"), null, true
+		);
+		final PriceContract indexed = new Price(
+			new PriceKey(5, REFERENCE, CZK), 2, new BigDecimal("8.005"), new BigDecimal("21"),
+			new BigDecimal("9.68605"), null, true
+		);
+
+		final SumPriceForDiscount discount = PricesContract.computeSumPriceForDiscount(
+			List.of(zeroVat, standardVat, unindexed, mismatched, indexed), CZK, null,
+			new String[]{BASIC}, Map.of(REFERENCE, 0), QueryPriceMode.WITH_TAX, 2
+		);
+		assertNotNull(discount);
+		assertEquals(Map.of(0, zeroVat, 2, standardVat), discount.sellingComponents());
+		assertEquals(List.of(zeroVat, indexed), discount.referenceComponents());
+		assertEquals(
+			1349, PricePredicate.toIndexedPrice(discount.sellingComponents().values(), 2, QueryPriceMode.WITH_TAX)
+		);
+		assertEquals(1470, PricePredicate.toIndexedPrice(discount.referenceComponents(), 2, QueryPriceMode.WITH_TAX));
+		assertEquals(
+			1302, PricePredicate.toIndexedPrice(discount.referenceComponents(), 2, QueryPriceMode.WITHOUT_TAX)
+		);
 	}
 
 	/**
@@ -1971,7 +2017,7 @@ class PricesContractTest extends AbstractBuilderTest {
 
 		// reject anything more expensive than 100 with-tax — this excludes the variant-3 LOGGED_ONLY
 		// candidate (priceWithTax = 96.8 * 2 = 193.6) but spares variants 1 and 2
-		final java.util.function.Predicate<PriceContract> filterPredicate = price ->
+		final Predicate<PriceContract> filterPredicate = price ->
 			price.priceWithTax().compareTo(new BigDecimal("100")) <= 0;
 
 		final PriceRangeForSale range = PricesContract.computePriceRangeForSale(
@@ -2276,6 +2322,50 @@ class PricesContractTest extends AbstractBuilderTest {
 					prices.getPriceForSale(CZK, null, BASIC).orElseThrow().priceWithoutTax()
 				)
 			);
+		}
+
+		/**
+		 * Unindexed accompanying amounts can exceed the range of an indexed price.
+		 */
+		@Test
+		@DisplayName("selects the lower stored accompanying amount above the integer range")
+		void shouldSelectLowerUnindexedReferenceAmount() {
+			final PriceContract higher = price(11, REFERENCE, null, "90000000.013", FIRST_HALF_OF_2010, false);
+			final PriceContract lower = price(12, REFERENCE, null, "90000000.009", SECOND_HALF_OF_2010, false);
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1, List.of(price(1, BASIC, null, "100", null, true), higher, lower),
+				PriceInnerRecordHandling.NONE, true
+			);
+			final PriceForSaleWithAccompanyingPrices result = prices.getPriceForSaleWithAccompanyingPrices(
+				CZK, null, new String[]{BASIC}, new AccompanyingPrice[]{new AccompanyingPrice("ref", REFERENCE)}
+			).orElseThrow();
+			assertSame(lower, result.getAccompanyingPrice("ref").orElseThrow());
+		}
+
+		/**
+		 * The two reference quotes of inner record 1 tie when rounded to two decimal places, and the higher stored
+		 * amount carries the lower price id, so a selection at indexed precision would sum the other quote.
+		 */
+		@Test
+		@DisplayName("sums the lower stored accompanying amount of a bundle component")
+		void shouldSumLowerStoredAccompanyingAmountOfBundleComponent() {
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1,
+				List.of(
+					price(1, BASIC, 1, "100", null, true),
+					price(3, BASIC, 2, "50", null, true),
+					price(11, REFERENCE, 1, "1.013", FIRST_HALF_OF_2010, false),
+					price(12, REFERENCE, 1, "1.009", SECOND_HALF_OF_2010, false),
+					price(13, REFERENCE, 2, "60", null, false)
+				),
+				PriceInnerRecordHandling.SUM, true
+			);
+
+			final PriceContract reference = prices.getPriceForSaleWithAccompanyingPrices(
+				CZK, null, new String[]{BASIC}, new AccompanyingPrice[]{new AccompanyingPrice("ref", REFERENCE)}
+			).orElseThrow().getAccompanyingPrice("ref").orElseThrow();
+
+			assertEquals(0, new BigDecimal("61.009").compareTo(reference.priceWithoutTax()));
 		}
 
 		@Test

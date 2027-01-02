@@ -23,8 +23,10 @@
 
 package io.evitadb.externalApi.api.catalog.dataApi.constraint;
 
+import io.evitadb.api.query.descriptor.ConstraintCreator;
 import io.evitadb.api.query.descriptor.ConstraintDomain;
 import io.evitadb.api.query.descriptor.ConstraintPropertyType;
+import io.evitadb.api.query.descriptor.ConstraintValueStructure;
 import io.evitadb.externalApi.exception.ExternalApiInternalError;
 import io.evitadb.utils.Assert;
 import lombok.AccessLevel;
@@ -89,7 +91,8 @@ public class ConstraintProcessingUtils {
 		ConstraintDomain.HIERARCHY, ConstraintPropertyType.HIERARCHY,
 		ConstraintDomain.FACET, ConstraintPropertyType.FACET,
 		ConstraintDomain.SEGMENT, ConstraintPropertyType.GENERIC,
-		ConstraintDomain.GROUP_ENTITY, ConstraintPropertyType.GROUP
+		ConstraintDomain.GROUP_ENTITY, ConstraintPropertyType.GROUP,
+		ConstraintDomain.QUERY_TELEMETRY, ConstraintPropertyType.GENERIC
 	);
 
 	private static final Map<ConstraintPropertyType, ConstraintDomain> PROPERTY_TYPE_TO_DOMAIN = Map.of(
@@ -144,5 +147,23 @@ public class ConstraintProcessingUtils {
 	public static ConstraintDomain getDomainForPropertyType(@Nonnull ConstraintPropertyType propertyType) {
 		return Optional.ofNullable(PROPERTY_TYPE_TO_DOMAIN.get(propertyType))
 			.orElseThrow(() -> new ExternalApiInternalError("Property type `" + propertyType + "` doesn't have assigned default domain."));
+	}
+
+	/**
+	 * Returns true when the creator describes a container whose children are optional - a container that is a
+	 * complete constraint even without any child, as `queryTelemetry` is. The REST API lets such a container also
+	 * take the boolean form of a constraint without parameters: its schema publishes it next to the object form
+	 * (`OpenApiConstraintSchemaBuilder`), and the shared
+	 * {@link io.evitadb.externalApi.api.catalog.dataApi.resolver.constraint.ConstraintResolver} resolves `true` to
+	 * the container without children and `false` to no constraint at all. GraphQL does not offer the form, because it
+	 * cannot combine an input object with a scalar. A container whose children are required has no meaning without
+	 * them, so the boolean form is not offered for it.
+	 *
+	 * @param creator creator of the constraint to examine
+	 * @return true when the constraint is a container with optional children
+	 */
+	public static boolean isContainerWithOptionalChildren(@Nonnull ConstraintCreator creator) {
+		return creator.valueStructure() == ConstraintValueStructure.CONTAINER &&
+			!creator.childParameters().getFirst().required();
 	}
 }

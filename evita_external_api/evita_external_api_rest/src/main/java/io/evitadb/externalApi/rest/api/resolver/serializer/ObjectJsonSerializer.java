@@ -25,21 +25,24 @@ package io.evitadb.externalApi.rest.api.resolver.serializer;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.dataType.ChainableType;
 import io.evitadb.dataType.ComplexDataObject;
+import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.EvitaDataTypes;
-import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.Range;
 import io.evitadb.dataType.data.ComplexDataObjectToJsonConverter;
 import io.evitadb.dataType.expression.ExpressionNode;
 import io.evitadb.externalApi.api.catalog.dataApi.model.PriceDescriptor;
 import io.evitadb.externalApi.rest.exception.RestInternalError;
-import lombok.Getter;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
 import java.nio.file.Path;
@@ -57,14 +60,49 @@ import java.util.UUID;
 /**
  * Serializes Java object or Collections of objects into JsonNode
  *
+ * Every 64-bit integer is written as a string, because JavaScript clients lose precision on JSON numbers above
+ * 2^53. Response DTOs go through {@link #serializeDto(Object)}, which writes their `Long` and `long` properties, and
+ * the `Long` members of their lists and maps, as strings too.
+ *
  * @author Martin Veska (veska@fg.cz), FG Forrest a.s. (c) 2022
  */
 public class ObjectJsonSerializer {
-	@Getter private final ObjectMapper objectMapper;
+
+	/**
+	 * The shared REST mapper. It also parses requests, so it is never reconfigured here; it only builds the nodes of
+	 * complex data objects.
+	 */
+	private final ObjectMapper objectMapper;
+	/** Copy configured for serializing response DTOs. */
+	private final ObjectMapper dtoMapper;
 	private final JsonNodeFactory jsonNodeFactory;
+
+	/**
+	 * Keeps the shared mapper as it is and derives from it the private copy {@link #serializeDto(Object)} uses. Build
+	 * one per handler or serializer, never per request - every instance copies the mapper.
+	 *
+	 * @param objectMapper the shared REST mapper
+	 */
 	public ObjectJsonSerializer(@Nonnull ObjectMapper objectMapper) {
 		this.objectMapper = objectMapper;
+		this.dtoMapper = objectMapper.copy().registerModule(
+			new SimpleModule()
+				.addSerializer(Long.class, ToStringSerializer.instance)
+				.addSerializer(Long.TYPE, ToStringSerializer.instance)
+		);
 		this.jsonNodeFactory = new JsonNodeFactory(true);
+	}
+
+	/**
+	 * Converts a response DTO to a JSON tree with REST's scalar rules. The mapper copy preserves the shared
+	 * configuration and isolates the long serializer from request parsing and payload conversion.
+	 *
+	 * @param dto response value to serialize
+	 * @return the encoded JSON tree
+	 */
+	@Nonnull
+	public JsonNode serializeDto(@Nullable Object dto) {
+		return this.dtoMapper.valueToTree(dto);
 	}
 
 	/**
@@ -109,7 +147,9 @@ public class ObjectJsonSerializer {
 		if (value instanceof ComplexDataObject complexDataObject) return serialize(complexDataObject);
 		if (value instanceof Range<?> range) return serialize(range);
 		if (value instanceof UUID uuid) return this.jsonNodeFactory.textNode(serialize(uuid));
-		if (value instanceof Predecessor predecessor) return this.jsonNodeFactory.numberNode(serialize(predecessor));
+		if (value instanceof ChainableType predecessor) {
+			return this.jsonNodeFactory.numberNode(predecessor.predecessorPk());
+		}
 		if (value instanceof PriceContract price) return serialize(price);
 		if (value instanceof ExpressionNode expression) return this.jsonNodeFactory.textNode(serialize(expression));
 		if (value instanceof Path path) return this.jsonNodeFactory.textNode(serialize(path));
@@ -150,7 +190,7 @@ public class ObjectJsonSerializer {
 	}
 
 	/**
-	 * Serialize {@link java.lang.reflect.Array} of values into JSON {@link ArrayNode}
+	 * Serialize {@link Array} of values into JSON {@link ArrayNode}
 	 *
 	 * @param values array of values
 	 * @return values in form of JsonNode
@@ -247,21 +287,21 @@ public class ObjectJsonSerializer {
 		return rangeNode;
 	}
 
-	private int serialize(@Nonnull Predecessor predecessor) {
-		return predecessor.predecessorPk();
-	}
-
 	private JsonNode serialize(@Nonnull PriceContract price) {
 		final ObjectNode priceNode = this.jsonNodeFactory.objectNode();
 		priceNode.putIfAbsent(PriceDescriptor.PRICE_ID.name(),serializeObject(price.priceId()));
 		priceNode.putIfAbsent(PriceDescriptor.PRICE_LIST.name(),serializeObject(price.priceList()));
 		priceNode.putIfAbsent(PriceDescriptor.CURRENCY.name(),serializeObject(price.currency()));
-		priceNode.putIfAbsent(PriceDescriptor.INNER_RECORD_ID.name(),price.innerRecordId() != null?serializeObject(price.innerRecordId()):null);
+		final Integer innerRecordId = price.innerRecordId();
+		priceNode.putIfAbsent(
+			PriceDescriptor.INNER_RECORD_ID.name(), innerRecordId == null ? null : serializeObject(innerRecordId)
+		);
 		priceNode.putIfAbsent(PriceDescriptor.INDEXED.name(),serializeObject(price.indexed()));
 		priceNode.putIfAbsent(PriceDescriptor.PRICE_WITHOUT_TAX.name(), serializeObject(price.priceWithoutTax()));
 		priceNode.putIfAbsent(PriceDescriptor.PRICE_WITH_TAX.name(),serializeObject(price.priceWithTax()));
 		priceNode.putIfAbsent(PriceDescriptor.TAX_RATE.name(),serializeObject(price.taxRate()));
-		priceNode.putIfAbsent(PriceDescriptor.VALIDITY.name(), price.validity() != null?serializeObject(price.validity()):null);
+		final DateTimeRange validity = price.validity();
+		priceNode.putIfAbsent(PriceDescriptor.VALIDITY.name(), validity == null ? null : serializeObject(validity));
 		return priceNode;
 	}
 }

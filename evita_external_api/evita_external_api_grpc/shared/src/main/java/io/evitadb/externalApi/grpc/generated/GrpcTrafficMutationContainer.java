@@ -44,6 +44,7 @@ private static final long serialVersionUID = 0L;
     super(builder);
   }
   private GrpcTrafficMutationContainer() {
+    scope_ = 0;
   }
 
   @java.lang.Override
@@ -74,6 +75,7 @@ private static final long serialVersionUID = 0L;
           com.google.protobuf.AbstractMessage.InternalOneOfEnum {
     ENTITYMUTATION(1),
     SCHEMAMUTATION(2),
+    CATALOGSCHEMAMUTATION(3),
     MUTATION_NOT_SET(0);
     private final int value;
     private MutationCase(int value) {
@@ -93,6 +95,7 @@ private static final long serialVersionUID = 0L;
       switch (value) {
         case 1: return ENTITYMUTATION;
         case 2: return SCHEMAMUTATION;
+        case 3: return CATALOGSCHEMAMUTATION;
         case 0: return MUTATION_NOT_SET;
         default: return null;
       }
@@ -154,7 +157,8 @@ private static final long serialVersionUID = 0L;
   public static final int SCHEMAMUTATION_FIELD_NUMBER = 2;
   /**
    * <pre>
-   * The schema mutation operation.
+   * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+   * collection creation, renaming and removal, and supported changes to existing global attributes.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -166,7 +170,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * The schema mutation operation.
+   * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+   * collection creation, renaming and removal, and supported changes to existing global attributes.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -181,7 +186,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * The schema mutation operation.
+   * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+   * collection creation, renaming and removal, and supported changes to existing global attributes.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -192,6 +198,80 @@ private static final long serialVersionUID = 0L;
        return (io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation) mutation_;
     }
     return io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation.getDefaultInstance();
+  }
+
+  public static final int CATALOGSCHEMAMUTATION_FIELD_NUMBER = 3;
+  /**
+   * <pre>
+   * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+   * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+   * @return Whether the catalogSchemaMutation field is set.
+   */
+  @java.lang.Override
+  public boolean hasCatalogSchemaMutation() {
+    return mutationCase_ == 3;
+  }
+  /**
+   * <pre>
+   * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+   * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+   * @return The catalogSchemaMutation.
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation getCatalogSchemaMutation() {
+    if (mutationCase_ == 3) {
+       return (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_;
+    }
+    return io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+   * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder getCatalogSchemaMutationOrBuilder() {
+    if (mutationCase_ == 3) {
+       return (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_;
+    }
+    return io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance();
+  }
+
+  public static final int SCOPE_FIELD_NUMBER = 4;
+  private int scope_ = 0;
+  /**
+   * <pre>
+   * Scope of the top-level recorded operation. The oneof still identifies the payload used to decode it.
+   * Servers that predate this field return `TRAFFIC_MUTATION_SCOPE_UNSPECIFIED`.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope scope = 4;</code>
+   * @return The enum numeric value on the wire for scope.
+   */
+  @java.lang.Override public int getScopeValue() {
+    return scope_;
+  }
+  /**
+   * <pre>
+   * Scope of the top-level recorded operation. The oneof still identifies the payload used to decode it.
+   * Servers that predate this field return `TRAFFIC_MUTATION_SCOPE_UNSPECIFIED`.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope scope = 4;</code>
+   * @return The scope.
+   */
+  @java.lang.Override public io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope getScope() {
+    io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope result = io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope.forNumber(scope_);
+    return result == null ? io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope.UNRECOGNIZED : result;
   }
 
   private byte memoizedIsInitialized = -1;
@@ -214,6 +294,12 @@ private static final long serialVersionUID = 0L;
     if (mutationCase_ == 2) {
       output.writeMessage(2, (io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation) mutation_);
     }
+    if (mutationCase_ == 3) {
+      output.writeMessage(3, (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_);
+    }
+    if (scope_ != io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope.TRAFFIC_MUTATION_SCOPE_UNSPECIFIED.getNumber()) {
+      output.writeEnum(4, scope_);
+    }
     getUnknownFields().writeTo(output);
   }
 
@@ -231,6 +317,14 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(2, (io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation) mutation_);
     }
+    if (mutationCase_ == 3) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(3, (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_);
+    }
+    if (scope_ != io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope.TRAFFIC_MUTATION_SCOPE_UNSPECIFIED.getNumber()) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeEnumSize(4, scope_);
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -246,6 +340,7 @@ private static final long serialVersionUID = 0L;
     }
     io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer other = (io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer) obj;
 
+    if (scope_ != other.scope_) return false;
     if (!getMutationCase().equals(other.getMutationCase())) return false;
     switch (mutationCase_) {
       case 1:
@@ -255,6 +350,10 @@ private static final long serialVersionUID = 0L;
       case 2:
         if (!getSchemaMutation()
             .equals(other.getSchemaMutation())) return false;
+        break;
+      case 3:
+        if (!getCatalogSchemaMutation()
+            .equals(other.getCatalogSchemaMutation())) return false;
         break;
       case 0:
       default:
@@ -270,6 +369,8 @@ private static final long serialVersionUID = 0L;
     }
     int hash = 41;
     hash = (19 * hash) + getDescriptor().hashCode();
+    hash = (37 * hash) + SCOPE_FIELD_NUMBER;
+    hash = (53 * hash) + scope_;
     switch (mutationCase_) {
       case 1:
         hash = (37 * hash) + ENTITYMUTATION_FIELD_NUMBER;
@@ -278,6 +379,10 @@ private static final long serialVersionUID = 0L;
       case 2:
         hash = (37 * hash) + SCHEMAMUTATION_FIELD_NUMBER;
         hash = (53 * hash) + getSchemaMutation().hashCode();
+        break;
+      case 3:
+        hash = (37 * hash) + CATALOGSCHEMAMUTATION_FIELD_NUMBER;
+        hash = (53 * hash) + getCatalogSchemaMutation().hashCode();
         break;
       case 0:
       default:
@@ -423,6 +528,10 @@ private static final long serialVersionUID = 0L;
       if (schemaMutationBuilder_ != null) {
         schemaMutationBuilder_.clear();
       }
+      if (catalogSchemaMutationBuilder_ != null) {
+        catalogSchemaMutationBuilder_.clear();
+      }
+      scope_ = 0;
       mutationCase_ = 0;
       mutation_ = null;
       return this;
@@ -459,6 +568,9 @@ private static final long serialVersionUID = 0L;
 
     private void buildPartial0(io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer result) {
       int from_bitField0_ = bitField0_;
+      if (((from_bitField0_ & 0x00000008) != 0)) {
+        result.scope_ = scope_;
+      }
     }
 
     private void buildPartialOneofs(io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer result) {
@@ -471,6 +583,10 @@ private static final long serialVersionUID = 0L;
       if (mutationCase_ == 2 &&
           schemaMutationBuilder_ != null) {
         result.mutation_ = schemaMutationBuilder_.build();
+      }
+      if (mutationCase_ == 3 &&
+          catalogSchemaMutationBuilder_ != null) {
+        result.mutation_ = catalogSchemaMutationBuilder_.build();
       }
     }
 
@@ -518,6 +634,9 @@ private static final long serialVersionUID = 0L;
 
     public Builder mergeFrom(io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer other) {
       if (other == io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationContainer.getDefaultInstance()) return this;
+      if (other.scope_ != 0) {
+        setScopeValue(other.getScopeValue());
+      }
       switch (other.getMutationCase()) {
         case ENTITYMUTATION: {
           mergeEntityMutation(other.getEntityMutation());
@@ -525,6 +644,10 @@ private static final long serialVersionUID = 0L;
         }
         case SCHEMAMUTATION: {
           mergeSchemaMutation(other.getSchemaMutation());
+          break;
+        }
+        case CATALOGSCHEMAMUTATION: {
+          mergeCatalogSchemaMutation(other.getCatalogSchemaMutation());
           break;
         }
         case MUTATION_NOT_SET: {
@@ -571,6 +694,18 @@ private static final long serialVersionUID = 0L;
               mutationCase_ = 2;
               break;
             } // case 18
+            case 26: {
+              input.readMessage(
+                  getCatalogSchemaMutationFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              mutationCase_ = 3;
+              break;
+            } // case 26
+            case 32: {
+              scope_ = input.readEnum();
+              bitField0_ |= 0x00000008;
+              break;
+            } // case 32
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -785,7 +920,8 @@ private static final long serialVersionUID = 0L;
         io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation, io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutationOrBuilder> schemaMutationBuilder_;
     /**
      * <pre>
-     * The schema mutation operation.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -797,7 +933,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -819,7 +956,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -839,7 +977,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -857,7 +996,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -884,7 +1024,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -907,7 +1048,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -917,7 +1059,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -935,7 +1078,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * The schema mutation operation.
+     * Operation encoded with the entity schema mutation payload. This includes entity schema changes,
+     * collection creation, renaming and removal, and supported changes to existing global attributes.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation schemaMutation = 2;</code>
@@ -957,6 +1101,271 @@ private static final long serialVersionUID = 0L;
       mutationCase_ = 2;
       onChanged();
       return schemaMutationBuilder_;
+    }
+
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder> catalogSchemaMutationBuilder_;
+    /**
+     * <pre>
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     * @return Whether the catalogSchemaMutation field is set.
+     */
+    @java.lang.Override
+    public boolean hasCatalogSchemaMutation() {
+      return mutationCase_ == 3;
+    }
+    /**
+     * <pre>
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     * @return The catalogSchemaMutation.
+     */
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation getCatalogSchemaMutation() {
+      if (catalogSchemaMutationBuilder_ == null) {
+        if (mutationCase_ == 3) {
+          return (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_;
+        }
+        return io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance();
+      } else {
+        if (mutationCase_ == 3) {
+          return catalogSchemaMutationBuilder_.getMessage();
+        }
+        return io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance();
+      }
+    }
+    /**
+     * <pre>
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    public Builder setCatalogSchemaMutation(io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation value) {
+      if (catalogSchemaMutationBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        mutation_ = value;
+        onChanged();
+      } else {
+        catalogSchemaMutationBuilder_.setMessage(value);
+      }
+      mutationCase_ = 3;
+      return this;
+    }
+    /**
+     * <pre>
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    public Builder setCatalogSchemaMutation(
+        io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.Builder builderForValue) {
+      if (catalogSchemaMutationBuilder_ == null) {
+        mutation_ = builderForValue.build();
+        onChanged();
+      } else {
+        catalogSchemaMutationBuilder_.setMessage(builderForValue.build());
+      }
+      mutationCase_ = 3;
+      return this;
+    }
+    /**
+     * <pre>
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    public Builder mergeCatalogSchemaMutation(io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation value) {
+      if (catalogSchemaMutationBuilder_ == null) {
+        if (mutationCase_ == 3 &&
+            mutation_ != io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance()) {
+          mutation_ = io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.newBuilder((io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_)
+              .mergeFrom(value).buildPartial();
+        } else {
+          mutation_ = value;
+        }
+        onChanged();
+      } else {
+        if (mutationCase_ == 3) {
+          catalogSchemaMutationBuilder_.mergeFrom(value);
+        } else {
+          catalogSchemaMutationBuilder_.setMessage(value);
+        }
+      }
+      mutationCase_ = 3;
+      return this;
+    }
+    /**
+     * <pre>
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    public Builder clearCatalogSchemaMutation() {
+      if (catalogSchemaMutationBuilder_ == null) {
+        if (mutationCase_ == 3) {
+          mutationCase_ = 0;
+          mutation_ = null;
+          onChanged();
+        }
+      } else {
+        if (mutationCase_ == 3) {
+          mutationCase_ = 0;
+          mutation_ = null;
+        }
+        catalogSchemaMutationBuilder_.clear();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.Builder getCatalogSchemaMutationBuilder() {
+      return getCatalogSchemaMutationFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder getCatalogSchemaMutationOrBuilder() {
+      if ((mutationCase_ == 3) && (catalogSchemaMutationBuilder_ != null)) {
+        return catalogSchemaMutationBuilder_.getMessageOrBuilder();
+      } else {
+        if (mutationCase_ == 3) {
+          return (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_;
+        }
+        return io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance();
+      }
+    }
+    /**
+     * <pre>
+     * Operation encoded with the local catalog schema mutation payload, such as a catalog description change
+     * or global attribute creation. Catalog operations supported by the entity schema payload use `schemaMutation`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation catalogSchemaMutation = 3;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder> 
+        getCatalogSchemaMutationFieldBuilder() {
+      if (catalogSchemaMutationBuilder_ == null) {
+        if (!(mutationCase_ == 3)) {
+          mutation_ = io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.getDefaultInstance();
+        }
+        catalogSchemaMutationBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutationOrBuilder>(
+                (io.evitadb.externalApi.grpc.generated.GrpcLocalCatalogSchemaMutation) mutation_,
+                getParentForChildren(),
+                isClean());
+        mutation_ = null;
+      }
+      mutationCase_ = 3;
+      onChanged();
+      return catalogSchemaMutationBuilder_;
+    }
+
+    private int scope_ = 0;
+    /**
+     * <pre>
+     * Scope of the top-level recorded operation. The oneof still identifies the payload used to decode it.
+     * Servers that predate this field return `TRAFFIC_MUTATION_SCOPE_UNSPECIFIED`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope scope = 4;</code>
+     * @return The enum numeric value on the wire for scope.
+     */
+    @java.lang.Override public int getScopeValue() {
+      return scope_;
+    }
+    /**
+     * <pre>
+     * Scope of the top-level recorded operation. The oneof still identifies the payload used to decode it.
+     * Servers that predate this field return `TRAFFIC_MUTATION_SCOPE_UNSPECIFIED`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope scope = 4;</code>
+     * @param value The enum numeric value on the wire for scope to set.
+     * @return This builder for chaining.
+     */
+    public Builder setScopeValue(int value) {
+      scope_ = value;
+      bitField0_ |= 0x00000008;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Scope of the top-level recorded operation. The oneof still identifies the payload used to decode it.
+     * Servers that predate this field return `TRAFFIC_MUTATION_SCOPE_UNSPECIFIED`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope scope = 4;</code>
+     * @return The scope.
+     */
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope getScope() {
+      io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope result = io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope.forNumber(scope_);
+      return result == null ? io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope.UNRECOGNIZED : result;
+    }
+    /**
+     * <pre>
+     * Scope of the top-level recorded operation. The oneof still identifies the payload used to decode it.
+     * Servers that predate this field return `TRAFFIC_MUTATION_SCOPE_UNSPECIFIED`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope scope = 4;</code>
+     * @param value The scope to set.
+     * @return This builder for chaining.
+     */
+    public Builder setScope(io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope value) {
+      if (value == null) {
+        throw new NullPointerException();
+      }
+      bitField0_ |= 0x00000008;
+      scope_ = value.getNumber();
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Scope of the top-level recorded operation. The oneof still identifies the payload used to decode it.
+     * Servers that predate this field return `TRAFFIC_MUTATION_SCOPE_UNSPECIFIED`.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcTrafficMutationScope scope = 4;</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearScope() {
+      bitField0_ = (bitField0_ & ~0x00000008);
+      scope_ = 0;
+      onChanged();
+      return this;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

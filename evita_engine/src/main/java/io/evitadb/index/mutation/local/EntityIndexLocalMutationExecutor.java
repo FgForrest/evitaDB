@@ -315,20 +315,30 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * Contains index of calculated {@link RepresentativeReferenceKey} that include representative attribute values
 	 * for each reference that allows duplicates. This prevents from recalculating these values multiple times
 	 * during a single entity upsert (calculation is quite expensive). Map contains two key variants in case any
-	 * of the representative attributes changes during the upsert.
+	 * of the representative attributes changes during the upsert. An upsert that moves an existing entity to another
+	 * scope clears it when the scope is re-pointed - see {@link #setMemoizedScope(Scope)}.
 	 */
 	private final Map<ComparableReferenceKey, RepresentativeReferenceKeys>
 		memoizedRepresentativeAttributes = new LazyHashMap<>(8);
 	/**
 	 * Memoized factory that allows to retrieve existing attribute values from the current storage part.
 	 */
-	private EntityStoragePartExistingDataFactory storagePartExistingDataFactory;
+	@Nullable private EntityStoragePartExistingDataFactory storagePartExistingDataFactory;
+	/**
+	 * Whether the prepared upsert moves an existing entity to another scope. While it does, references enter the
+	 * destination indexes under partition keys taken from their rows as they are at the move, not from the lookahead
+	 * over the whole batch: the representative edits that follow the move apply in the destination afterwards. The
+	 * source side may reuse a partition an earlier write already selected - see
+	 * {@link #getSourceRepresentativeKey(ReferenceSchema, ReferenceContract)}.
+	 */
+	private boolean changingExistingEntityScope;
+
 	/**
 	 * Representative keys of the duplicate-allowing references the current batch inserts, as the lookahead finds them;
 	 * a reference whose current key is in this set is not migrated from its stored key. It is reset by
 	 * {@link #prepareFurtherBatch(List)}, so a further batch of this executor does not inherit the previous inserts.
 	 */
-	private Set<RepresentativeReferenceKey> createdReferences;
+	@Nullable private Set<RepresentativeReferenceKey> createdReferences;
 	/**
 	 * The partitions of references whose partitions may be virtual that this mutation left with one owner of two
 	 * (2 -> 1), each listed once, in the order they were left. Whether such a partition is a single-owner one again is
@@ -751,10 +761,26 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * scope-sensitive gates consulted while re-indexing into the target scope observe the target scope. Calling this at
 	 * the wrong moment leaves the executor pointing at the wrong indexes for the remainder of the batch.
 	 *
+	 * When the upsert moves an existing entity, this also drops the memoized representative keys and the existing-data
+	 * factory built from them: both were derived before the move, so indexing in the target scope derives them again.
+	 *
 	 * @param scope the new scope of the active entity
 	 */
 	public void setMemoizedScope(@Nonnull Scope scope) {
 		this.memoizedScope = scope;
+		if (this.changingExistingEntityScope && !this.memoizedRepresentativeAttributes.isEmpty()) {
+			this.memoizedRepresentativeAttributes.clear();
+			this.storagePartExistingDataFactory = null;
+		}
+	}
+
+	/**
+	 * Tells this executor that the upsert moves an existing entity to another scope, so its references enter the
+	 * destination under the partition keys of their rows as they are at the move. Must be called before the first local
+	 * mutation.
+	 */
+	public void prepareScopeChange() {
+		this.changingExistingEntityScope = true;
 	}
 
 	/**
@@ -815,6 +841,33 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
+	 * Fans out the write, using the selected partitions of same-target duplicate rows.
+	 *
+	 * @param indexType minimum reference-index level, which must be `FOR_FILTERING_AND_PARTITIONING`
+	 * @param consumer callback for each qualifying reference
+	 * @param referencePredicate additional filter after the schema-level check
+	 * @param referencePresenceExpected whether the reference must already exist
+	 * @param path entity, group or both iteration paths
+	 * @param writeKind whether the write can add to a partition or only remove from it
+	 * @param duplicateTarget target whose duplicate rows use their selected partition, or `null`
+	 */
+	public void fanOutPerReference(
+		@Nonnull ReferenceIndexType indexType,
+		@Nonnull ReferenceIndexConsumer consumer,
+		@Nonnull Predicate<ReferenceContract> referencePredicate,
+		boolean referencePresenceExpected,
+		@Nonnull ReferenceIndexMutator.IterationPath path,
+		@Nonnull PartitionWriteKind writeKind,
+		@Nullable ReferenceKey duplicateTarget
+	) {
+		assertPartitioningFanOut(indexType);
+		ReferenceIndexMutator.forEachReferenceIndex(
+			indexType, this, consumer, referencePredicate, referencePresenceExpected, path, writeKind,
+			duplicateTarget, null
+		);
+	}
+
+	/**
 	 * Fan-out helper used by handlers whose work is entity-scoped relative to the (possibly
 	 * shared) reduced index: entity-level attribute cardinality, set-semantic price leaves,
 	 * locale tracking. Thin wrapper around `ReferenceIndexMutator.forEachUniqueReferenceIndex`
@@ -850,7 +903,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * of a reference indexed for filtering must never reach the generic write consumers.
 	 *
 	 * @param indexType the reference-index level requested by the caller
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the level is not
+	 * @throws GenericEvitaInternalError when the level is not
 	 *                                                         {@link ReferenceIndexType#FOR_FILTERING_AND_PARTITIONING}
 	 */
 	private static void assertPartitioningFanOut(@Nonnull ReferenceIndexType indexType) {
@@ -1072,7 +1125,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * The removal branch cannot be read off the container here (nothing has been applied), so the caller states
 	 * it — and the two agree by construction, not by luck: {@link #popIndexImplicitMutations} branches on
 	 * `containerAccessor.isEntityRemovedEntirely()`, which is a `final` field
-	 * {@link io.evitadb.index.mutation.storagePart.ContainerizedLocalMutationExecutor} is built with from
+	 * {@link ContainerizedLocalMutationExecutor} is built with from
 	 * `entityMutation instanceof EntityRemoveMutation` at its single construction site in `EntityCollection`.
 	 * That is the same expression the caller evaluates. **If that flag ever becomes dynamic, this peek must take
 	 * the same signal instead of inferring it** — a disagreement would make the pre-pass capture a narrower
@@ -1844,14 +1897,46 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Retrieves the representative reference key for the given reference key. Depending on the cardinality
-	 * of the reference schema, the method calculates representative attributes for all existing references
-	 * of the specified type if duplicates are allowed. If no duplicates are allowed, a representative key
-	 * is created directly based on the specified reference key.
+	 * Resolves the representative partition to visit without migrating the row.
 	 *
-	 * @param referenceKey the key of the reference for which the representative key is to be retrieved
-	 * @return the representative reference key, which may carry additional representative attributes
-	 * if the reference supports duplicates
+	 * @param referenceKey row whose partition the fan-out will visit
+	 * @param referencePresenceExpected whether the row must exist in storage
+	 * @param duplicateTarget target whose sibling rows may have migrated ahead of storage, or `null`
+	 * @return the selected partition for a same-target sibling, or the key resolved from storage and lookahead
+	 */
+	@Nonnull
+	RepresentativeReferenceKey getFanOutRepresentativeKey(
+		@Nonnull ReferenceKey referenceKey,
+		boolean referencePresenceExpected,
+		@Nullable ReferenceKey duplicateTarget
+	) {
+		if (duplicateTarget != null && duplicateTarget.equalsInGeneral(referenceKey)) {
+			final RepresentativeReferenceKeys selected =
+				this.memoizedRepresentativeAttributes.get(new ComparableReferenceKey(referenceKey));
+			if (selected != null) {
+				return selected.current();
+			}
+		}
+		final RepresentativeReferenceKeys keys =
+			getRepresentativeReferenceKeys(referenceKey, referencePresenceExpected);
+		return referenceKey.isKnownInternalPrimaryKey() ? keys.stored() : keys.current();
+	}
+
+	/**
+	 * Computes the representative keys from the stored row and from the batch lookahead. Without duplicates both
+	 * are the plain reference key. With duplicates the stored key carries the stored row's representative attribute
+	 * values (defaults when there is no row yet) and the current key applies the run's representative attribute edits
+	 * to them; a reference the run inserts is also recorded as created.
+	 *
+	 * An existing reference the run edits and then removes keeps the stored key as its current key so both writes
+	 * address the same partition. An intervening removal of a same-target sibling either skips this row in fan-out
+	 * or reaches it through the memoized key if the reference is faceted. Other intervening mutations may read
+	 * the edited key from storage, so the removal must use that key in those cases.
+	 *
+	 * @param referenceKey the key of the reference whose representative keys are computed
+	 * @param referencePresenceExpected whether the reference must already be present in storage; an absent reference
+	 *                                  then throws
+	 * @return the stored and current representative keys for indexing this reference
 	 */
 	@Nonnull
 	public RepresentativeReferenceKeys getRepresentativeReferenceKeys(
@@ -1861,7 +1946,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		final EntitySchema entitySchema = getEntitySchema();
 		final ReferenceSchema referenceSchema = entitySchema.getReferenceOrThrowException(referenceKey.referenceName());
 		if (referenceSchema.getCardinality().allowsDuplicates()) {
-			// we need to calculate representative attributes for all existing references of this type
+			// representative values of this one reference: its stored row (if any), then this run's edits to it
 			final RepresentativeAttributeDefinition rad = referenceSchema.getRepresentativeAttributeDefinition();
 			final ReferencesStoragePart referencesStoragePart = getReferencesStoragePart();
 			final Optional<ReferenceContract> reference = referencePresenceExpected ?
@@ -1876,11 +1961,17 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			// this prevents from reindexing data when local mutations are gradually applied one by one
 			if (this.localMutations != null) {
 				boolean created = false;
+				// the reference is removed and no mutation that may read its edited key ran before the removal
+				boolean removedInSameRun = false;
+				// a mutation that may read the edited key ran after the edit changed it
+				boolean referenceRunInterrupted = false;
 				for (LocalMutation<?, ?> localMutation : this.localMutations) {
 					if (localMutation instanceof ReferenceMutation<?> rm) {
 						if (ReferenceKey.FULL_COMPARATOR.compare(rm.getReferenceKey(), referenceKey) == 0) {
 							if (localMutation instanceof InsertReferenceMutation) {
 								created = true;
+							} else if (localMutation instanceof RemoveReferenceMutation) {
+								removedInSameRun = !referenceRunInterrupted;
 							} else if (localMutation instanceof ReferenceAttributeMutation ram) {
 								final String attributeName = ram.getAttributeKey().attributeName();
 								final OptionalInt attributeNameIndex = rad.getAttributeNameIndex(attributeName);
@@ -1903,14 +1994,31 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 									}
 								}
 							}
+							continue;
+						}
+						if (localMutation instanceof RemoveReferenceMutation &&
+							rm.getReferenceKey().equalsInGeneral(referenceKey)) {
+							// Sibling removal either skips this row in fan-out or uses its memoized key.
+							continue;
 						}
 					}
+					// Once the edit changed the key, any other mutation may read the edited key: a scope move
+					// re-indexes the owner's references, and the fan-out of a reference or entity mutation re-reads
+					// every row through this non-memoized method (ReferenceIndexMutator). A later removal must not
+					// rewind the key then, or the row would stay in a partition other than the one they look for.
+					// currentRAV takes a copy of storedRAV on the first value change and keeps it through the loop.
+					//noinspection ArrayEquality
+					referenceRunInterrupted |= currentRAV != storedRAV;
 				}
 				if (created) {
 					if (this.createdReferences == null) {
 						this.createdReferences = CollectionUtils.createHashSet(16);
 					}
 					this.createdReferences.add(new RepresentativeReferenceKey(referenceKey, currentRAV));
+				} else if (removedInSameRun) {
+					// The edit and the removal must address the same partition. Moving the row first could move it
+					// into a surviving sibling's partition, and the removal would then delete the sibling's entry.
+					currentRAV = storedRAV;
 				}
 			}
 
@@ -2069,7 +2177,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param writeKind                  whether the write may put content into the partition or only takes content
 	 *                                   out of it
 	 * @return the existing (or, off the virtual writing, newly created) partition
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a reference
+	 * @throws GenericEvitaInternalError when the key holds an index that is not a reference
 	 *                                                         partition, or the mutation writes the partition
 	 *                                                         virtually and neither its index object nor its
 	 *                                                         registry row exists
@@ -2128,7 +2236,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param writeKind                  whether the write may put content into the partition or only takes content
 	 *                                   out of it
 	 * @return the existing or newly created partition
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a reference
+	 * @throws GenericEvitaInternalError when the key holds an index that is not a reference
 	 *                                                         partition, or the mutation writes the partition
 	 *                                                         virtually and the root mutation is finishing or the
 	 *                                                         reference has no referenced-type index in the scope
@@ -2215,7 +2323,8 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * before.
 	 *
 	 * Unless the registry of the reference holds a row, the lookup costs a lookup of the referenced-type index; the
-	 * scan of the target's family runs only when it does.
+	 * scan of the target's family runs only when it does. When stored array tuples have equal contents, the row of this
+	 * executor's owner takes precedence.
 	 *
 	 * @param scope                      the scope of the partition
 	 * @param representativeReferenceKey the representative reference key of the partition, of a reference whose
@@ -2236,7 +2345,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		) {
 			return null;
 		}
-		return ReferencePartitions.findRegisteredForWrite(typeIndex, representativeReferenceKey);
+		return ReferencePartitions.findRegisteredForWrite(typeIndex, representativeReferenceKey, this.ownerPrimaryKey);
 	}
 
 	/**
@@ -2318,7 +2427,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param representativeReferenceKey the representative reference key of the partition
 	 * @param writeSite                  names the write path acquiring the partition, for the error message
 	 * @return the virtual handle of the partition
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the reference has no referenced-type index in the
+	 * @throws GenericEvitaInternalError when the reference has no referenced-type index in the
 	 *                                                         scope to carry the partition's row
 	 */
 	@Nonnull
@@ -2418,7 +2527,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param scope                      the scope of the partition
 	 * @param representativeReferenceKey the representative reference key of the partition
 	 * @return the existing or newly created partition
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a reference
+	 * @throws GenericEvitaInternalError when the key holds an index that is not a reference
 	 *                                                         partition
 	 */
 	@Nonnull
@@ -2438,7 +2547,8 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * Looks up the partition of the representative reference key in the scope for a mutation that writes it virtually,
 	 * creating nothing: the index object when there is one - registered for modification tracking and for the
 	 * end-of-mutation sweep as {@link #getOrCreateIndex(EntityIndexKey)} registers it - and the virtual handle built
-	 * from the registry row of the key otherwise.
+	 * from the registry row of the key otherwise. When stored array tuples have equal contents, the row of this
+	 * executor's owner takes precedence.
 	 *
 	 * @param scope                      the scope of the partition
 	 * @param representativeReferenceKey the representative reference key of the partition
@@ -2457,7 +2567,9 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			scope, representativeReferenceKey.referenceName()
 		);
 		return typeIndex == null ?
-			null : ReferencePartitions.findRegisteredForWrite(typeIndex, representativeReferenceKey);
+			null : ReferencePartitions.findRegisteredForWrite(
+				typeIndex, representativeReferenceKey, this.ownerPrimaryKey
+			);
 	}
 
 	/**
@@ -2469,7 +2581,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param partitionPrimaryKey the primary key of the partition
 	 * @param writeSite           names the write path acquiring the partition, for the error message
 	 * @return the partition
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when neither the index object nor the registry row of the
+	 * @throws GenericEvitaInternalError when neither the index object nor the registry row of the
 	 *                                                         primary key exists, or the index object is not a
 	 *                                                         partition of the type index's reference and scope
 	 */
@@ -2514,7 +2626,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param scope         the scope
 	 * @param referenceName the reference of this collection's entity type
 	 * @return the type index, or `null` when the collection holds none
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when the key holds an index that is not a
+	 * @throws GenericEvitaInternalError when the key holds an index that is not a
 	 *                                                         referenced-type entity index
 	 */
 	@Nullable
@@ -2556,7 +2668,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * @param writeKind        whether the write may put content into the partitions or only takes content out of
 	 *                         them
 	 * @param consumer         receives each partition of the target, registered for modification
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when a primary key the type index lists names no
+	 * @throws GenericEvitaInternalError when a primary key the type index lists names no
 	 *                                                         partition of the reference in the scope
 	 * @throws ReferencePartitionReindexRequiredException     when a partition is a row of the former indexing of the
 	 *                                                         reference and the write may put content into it
@@ -3929,7 +4041,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		// reference. The scope is fixed for the whole loop and the schema is immutable, so all three facts can
 		// only change where the run boundary moves. The `indexedForFiltering` guards below keep the evaluation
 		// order identical to the per-reference form they replace
-		ReferenceSchemaContract lastResolvedReferenceSchema = null;
+		ReferenceSchema lastResolvedReferenceSchema = null;
 		boolean indexedForFiltering = false;
 		boolean indexedForEntityComponent = false;
 		boolean indexedForGroupComponent = false;
@@ -3948,21 +4060,34 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 					indexedForGroupComponent = indexedForFiltering &&
 						ReferenceIndexMutator.isIndexedForGroupComponent(lastResolvedReferenceSchema, scope);
 				}
-				final ReferenceSchemaContract referenceSchema = lastResolvedReferenceSchema;
-				final RepresentativeReferenceKey rrk = getRepresentativeReferenceKey(
-					epk, globalIndex, referenceKey, referenceSchema, true
-				);
+				final ReferenceSchema referenceSchema = lastResolvedReferenceSchema;
+				final RepresentativeReferenceKey rrk;
+				if (!this.changingExistingEntityScope) {
+					rrk = getRepresentativeReferenceKey(epk, globalIndex, referenceKey, referenceSchema, true);
+				} else if (indexedForFiltering) {
+					rrk = getSourceRepresentativeKey(referenceSchema, reference);
+				} else {
+					rrk = null;
+				}
 				if (indexedForFiltering) {
 					final Integer groupId = extractActiveGroupPrimaryKey(reference);
 					// histogram: remove histogram entries before facet/component cleanup
 					ReferenceIndexMutator.removeHistogramFromIndex(
 						this, referenceKey, groupId, epk, scope
 					);
-					// global: always — remove facet from global index
-					ReferenceIndexMutator.referenceRemovalGlobal(
-						epk, referenceSchema, globalIndex, referenceKey,
-						this
-					);
+					// Every row is leaving this scope, so each stored group can be removed directly.
+					if (referenceSchema.getCardinality().allowsDuplicates()) {
+						if (referenceSchema.isFacetedInScope(scope)) {
+							ReferenceIndexMutator.removeFacetInIndexInternal(
+								globalIndex, referenceSchema, epk, reference
+							);
+						}
+						reportReferenceTouched(referenceSchema, scope);
+					} else {
+						ReferenceIndexMutator.referenceRemovalGlobal(
+							epk, referenceSchema, globalIndex, referenceKey, this
+						);
+					}
 					// entity component: entity type index + entity reduced index (only when configured)
 					if (indexedForEntityComponent) {
 						final ReferencedTypeEntityIndex referenceTypeIndex =
@@ -4252,6 +4377,53 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
+	 * Uses the partition already selected by an earlier write when the move leaves the sole indexed scope.
+	 * That write may have looked ahead to a representative edit scheduled after the move.
+	 *
+	 * @param referenceSchema schema defining the representative attributes and their indexed scopes
+	 * @param reference reference row as the move unindexes it from the source scope
+	 * @return the partition that currently holds the owner in the source scope
+	 */
+	@Nonnull
+	private RepresentativeReferenceKey getSourceRepresentativeKey(
+		@Nonnull ReferenceSchema referenceSchema,
+		@Nonnull ReferenceContract reference
+	) {
+		if (referenceSchema.getCardinality().allowsDuplicates() && referenceSchema.getIndexedInScopes().size() == 1 &&
+			!this.memoizedRepresentativeAttributes.isEmpty()) {
+			final RepresentativeReferenceKeys selected = this.memoizedRepresentativeAttributes.get(
+				new ComparableReferenceKey(reference.getReferenceKey())
+			);
+			if (selected != null) {
+				return selected.current();
+			}
+		}
+		return getScopeMoveRepresentativeKey(referenceSchema, reference);
+	}
+
+	/**
+	 * Takes the partition key from the reference row the scope move migrates - the same row whose attributes it
+	 * migrates. The local mutations that follow the move apply their representative edits once the row is in the
+	 * destination indexes.
+	 *
+	 * @param referenceSchema schema defining the representative attributes
+	 * @param reference reference row the scope move migrates
+	 * @return the partition key of that row
+	 */
+	@Nonnull
+	private static RepresentativeReferenceKey getScopeMoveRepresentativeKey(
+		@Nonnull ReferenceSchema referenceSchema,
+		@Nonnull ReferenceContract reference
+	) {
+		final ReferenceKey key = reference.getReferenceKey();
+		return referenceSchema.getCardinality().allowsDuplicates() ?
+			new RepresentativeReferenceKey(
+				key, referenceSchema.getRepresentativeAttributeDefinition().getRepresentativeValues(reference)
+			) :
+			new RepresentativeReferenceKey(key);
+	}
+
+	/**
 	 * Indexes all references and reference attributes of a given entity within the specified scope and schema by
 	 * updating the global index and any relevant entity indexes. Reference attributes are held in these indexes:
 	 *
@@ -4279,7 +4451,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		// only change where the run boundary moves. The guards below keep the evaluation order identical to the
 		// per-reference form they replace - `faceted` in particular is only ever evaluated under the same
 		// condition that guarded it before
-		ReferenceSchemaContract lastResolvedReferenceSchema = null;
+		ReferenceSchema lastResolvedReferenceSchema = null;
 		boolean indexedForFiltering = false;
 		boolean indexedForEntityComponent = false;
 		boolean indexedForGroupComponent = false;
@@ -4301,10 +4473,15 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 					faceted = indexedForEntityComponent &&
 						lastResolvedReferenceSchema.isFacetedInScope(scope);
 				}
-				final ReferenceSchemaContract referenceSchema = lastResolvedReferenceSchema;
-				final RepresentativeReferenceKey rrk = getRepresentativeReferenceKey(
-					epk, globalIndex, referenceKey, referenceSchema, true
-				);
+				final ReferenceSchema referenceSchema = lastResolvedReferenceSchema;
+				final RepresentativeReferenceKey rrk;
+				if (!this.changingExistingEntityScope) {
+					rrk = getRepresentativeReferenceKey(epk, globalIndex, referenceKey, referenceSchema, true);
+				} else if (indexedForFiltering) {
+					rrk = getScopeMoveRepresentativeKey(referenceSchema, reference);
+				} else {
+					rrk = null;
+				}
 				if (indexedForFiltering) {
 					final Integer groupId = extractActiveGroupPrimaryKey(reference);
 					// global: always — add facet to global index
@@ -4487,8 +4664,12 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * - {@link ReferenceAttributeMutation} → {@link #updateReferenceOnAttributeChange}
 	 * - {@link InsertReferenceMutation} → {@link #updateReferenceOnInsert}
 	 * - {@link RemoveReferenceMutation} → {@link #updateReferenceOnRemoval}
+	 *
+	 * @param referenceMutation the row mutation being applied
+	 * @param entityIndex the global index of the current scope
+	 * @return whether the mutation should also be propagated to sibling indexes
 	 */
-	public void updateReferences(
+	public boolean updateReferences(
 		@Nonnull ReferenceMutation<?> referenceMutation,
 		@Nonnull GlobalEntityIndex entityIndex
 	) {
@@ -4537,12 +4718,15 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				entityIndex, epk, referenceKey, referenceSchema,
 				entityComponentEnabled, scope
 			);
-			case RemoveReferenceMutation __ -> updateReferenceOnRemoval(
-				entityIndex, epk, referenceKey, referenceSchema,
-				entityComponentEnabled, groupIndexingEnabled, scope
-			);
+			case RemoveReferenceMutation __ -> {
+				return updateReferenceOnRemoval(
+					entityIndex, epk, referenceKey, referenceSchema,
+					entityComponentEnabled, groupIndexingEnabled, scope
+				);
+			}
 			default -> throw new GenericEvitaInternalError("Unknown mutation: " + referenceMutation.getClass());
 		}
+		return true;
 	}
 
 	/**
@@ -4780,15 +4964,47 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Handles {@link RemoveReferenceMutation} after the reference's histogram values were taken out: removes the facet
-	 * from global and entity-component indexes and cleans up group indexes.
+	 * Finds the other live rows with the same target as `key`. A reference that forbids duplicates can
+	 * still have such rows in data written by an older version.
 	 *
-	 * Unlike other mutation handlers, this method does not defer facet expression re-evaluation.
-	 * The facet index entry is removed synchronously by
-	 * {@link ReferenceIndexMutator#referenceRemovalGlobal}, so there is no stale expression
-	 * state to re-evaluate.
+	 * @param key exact key of the row being removed
+	 * @return other live rows for the same target
 	 */
-	private void updateReferenceOnRemoval(
+	@Nonnull
+	private List<ReferenceContract> findOtherRowsOfTarget(@Nonnull ReferenceKey key) {
+		final ReferencesStoragePart storage = getReferencesStoragePart();
+		final ReferenceContract[] rows = storage.getReferences();
+		List<ReferenceContract> others = null;
+		for (int i = storage.findReferenceGroupStart(key.referenceName(), key.primaryKey()); i < rows.length; i++) {
+			final ReferenceContract row = rows[i];
+			final ReferenceKey otherKey = row.getReferenceKey();
+			if (!otherKey.equalsInGeneral(key)) {
+				break;
+			}
+			if (row.exists() && otherKey.internalPrimaryKey() != key.internalPrimaryKey()) {
+				if (others == null) {
+					others = new ArrayList<>(2);
+				}
+				others.add(row);
+			}
+		}
+		return others == null ? List.of() : others;
+	}
+
+	/**
+	 * Withdraws the removed row after its histogram values have been taken out. A shared facet stays visible
+	 * while any other row of the same target still belongs to that group.
+	 *
+	 * @param entityIndex global index of the current scope
+	 * @param epk owner primary key
+	 * @param referenceKey key of the removed row
+	 * @param referenceSchema schema of the removed reference
+	 * @param entityComponentEnabled whether the referenced entity component is indexed
+	 * @param groupIndexingEnabled whether the reference group component is indexed
+	 * @param scope current indexed scope
+	 * @return whether the facet must also be withdrawn from sibling indexes
+	 */
+	private boolean updateReferenceOnRemoval(
 		@Nonnull GlobalEntityIndex entityIndex,
 		int epk,
 		@Nonnull ReferenceKey referenceKey,
@@ -4801,11 +5017,26 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		final RepresentativeReferenceKey rrk = getRepresentativeReferenceKey(
 			epk, entityIndex, referenceKey, referenceSchema, true
 		);
-		// global: always — remove facet from global index
-		ReferenceIndexMutator.referenceRemovalGlobal(
-			epk, referenceSchema, entityIndex, referenceKey,
-			this
-		);
+		// Allowed duplicates have separate representative partitions. Older forbidden duplicates share one.
+		final List<ReferenceContract> survivors = referenceSchema.getCardinality().allowsDuplicates() ||
+			referenceKey.isUnknownReference() ? List.of() : findOtherRowsOfTarget(referenceKey);
+		boolean removeFacet = true;
+		if (!survivors.isEmpty()) {
+			final Integer group = extractActiveGroupPrimaryKey(
+				getReferencesStoragePart().findReferenceOrThrowException(referenceKey)
+			);
+			for (final ReferenceContract survivor : survivors) {
+				if (Objects.equals(group, extractActiveGroupPrimaryKey(survivor))) {
+					removeFacet = false;
+					break;
+				}
+			}
+		}
+		if (removeFacet) {
+			ReferenceIndexMutator.referenceRemovalGlobal(epk, referenceSchema, entityIndex, referenceKey, this);
+		} else {
+			reportReferenceTouched(referenceSchema, scope);
+		}
 		// entity component: entity type index + entity reduced index
 		if (entityComponentEnabled) {
 			final ReferencedTypeEntityIndex referenceTypeIndex =
@@ -4815,12 +5046,19 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			final ReferencePartition partition = getPartitionForWrite(
 				scope, rrk, "updateReferenceOnRemoval", PartitionWriteKind.REMOVING
 			);
-			ReferenceIndexMutator.referenceRemovalPerComponent(
-				epk, entitySchema, referenceSchema, this,
-				referenceTypeIndex, partition, referenceKey,
-				referenceKey.primaryKey(),
-				getStoragePartExistingDataFactory()
-			);
+			if (survivors.isEmpty()) {
+				ReferenceIndexMutator.referenceRemovalPerComponent(
+					epk, entitySchema, referenceSchema, this,
+					referenceTypeIndex, partition, referenceKey,
+					referenceKey.primaryKey(),
+					getStoragePartExistingDataFactory()
+				);
+			} else {
+				ReferenceIndexMutator.removeSurplusReference(
+					epk, referenceSchema, this, referenceTypeIndex, partition, referenceKey,
+					getStoragePartExistingDataFactory(), survivors, removeFacet
+				);
+			}
 		}
 		// group component: remove from group indexes (if reference had a group)
 		if (groupIndexingEnabled) {
@@ -4829,6 +5067,28 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 				scope, getStoragePartExistingDataFactory()
 			);
 		}
+		return removeFacet;
+	}
+
+	/**
+	 * Checks for a live sibling in the deferred action after the storage write, and re-evaluates if one remains.
+	 * The caller checks that the reference has a facet trigger.
+	 *
+	 * @param entityIndex global index of the current scope
+	 * @param epk owner of the facets
+	 * @param removedRow identity of the row being withdrawn
+	 */
+	void deferFacetExpressionReEvaluation(
+		@Nonnull GlobalEntityIndex entityIndex, int epk, @Nonnull ReferenceKey removedRow
+	) {
+		deferExpressionReEvaluation(() -> {
+			if (!findOtherRowsOfTarget(removedRow).isEmpty()) {
+				ReferenceIndexMutator.reEvaluateFacetExpressionsInAllIndexes(
+					entityIndex, this, epk,
+					trigger -> removedRow.referenceName().equals(trigger.getReferenceName()), true
+				);
+			}
+		});
 	}
 
 	/**
@@ -4836,8 +5096,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * The deferred action runs after storage write so expressions can read updated data.
 	 *
 	 * This is used by mutations that modify reference data without removing the facet
-	 * index entry (SetGroup, RemoveGroup, Insert). {@link RemoveReferenceMutation} does
-	 * not need this because it removes the facet entry synchronously.
+	 * index entry (SetGroup, RemoveGroup, Insert).
 	 *
 	 * @param entityIndex   the global entity index
 	 * @param epk           entity primary key

@@ -82,7 +82,7 @@ import java.util.stream.Stream;
  * {@link CatalogContract} engine layer interacts with the underlying durable storage.
  *
  * Responsibilities of this interface include:
- * - Reading and writing the {@link io.evitadb.spi.store.catalog.header.model.CatalogHeader} (the root metadata record)
+ * - Reading and writing the {@link CatalogHeader} (the root metadata record)
  * - Managing the catalog-level offset-index file (via {@link #getStoragePartPersistenceService(long)})
  * - Creating and providing access to per-collection {@link EntityCollectionPersistenceService} instances
  * - Appending to and reading from the Write-Ahead-Log (WAL) via {@link #appendWalAndDiscardDeferringSync} and the
@@ -527,14 +527,34 @@ public non-sealed interface CatalogPersistenceService<S extends LogRecordReferen
 	);
 
 	/**
-	 * Replaces file of the `entityType` with contents of `newEntityType`
-	 * collection file.
+	 * Copies the stored collection to its new name and retires the source storage after publication.
+	 *
+	 * @param catalogVersion version whose collection data is copied
+	 * @param entityType collection name under which to find the stored source
+	 * @param entityTypePrimaryKey primary key of the collection being copied
+	 * @param newEntityType collection name the copy takes
+	 * @return persistence service for the copy
 	 */
 	@Nonnull
 	<W extends StorageDescriptor> EntityCollectionPersistenceService<W, U> replaceCollectionWith(
 		long catalogVersion,
 		@Nonnull String entityType,
 		int entityTypePrimaryKey,
+		@Nonnull String newEntityType
+	);
+
+	/**
+	 * Copies a flushed collection to its new name using the generation named by its flush result.
+	 *
+	 * @param catalogVersion version whose collection data is copied
+	 * @param sourceHeader header of the stored source, including any compaction since publication
+	 * @param newEntityType collection name the copy takes
+	 * @return persistence service for the copy
+	 */
+	@Nonnull
+	<W extends StorageDescriptor> EntityCollectionPersistenceService<W, U> replaceCollectionWith(
+		long catalogVersion,
+		@Nonnull U sourceHeader,
 		@Nonnull String newEntityType
 	);
 

@@ -1,7 +1,7 @@
 ---
 title: Self-reference work runs on the entity executor
 date: 2026-11-24
-updated: 2026-11-24 08:26
+updated: 2026-12-08 12:50
 status: accepted
 kind: fix
 issues: [2002]
@@ -18,7 +18,8 @@ relates: [2026-08-31-cross-entity-histogram-removal-pre-pass,
   2026-10-08-trapped-storage-part-content-pre-images,
   2026-10-20-single-owner-partitions-as-registry-rows,
   2026-11-11-reference-histogram-net-change-per-run,
-  2026-11-23-cross-entity-dispatch-reads-array-histogram-sources-from-storage]
+  2026-11-23-cross-entity-dispatch-reads-array-histogram-sources-from-storage,
+  2026-12-08-reflected-reference-scope-change-reconciled-in-one-upsert]
 ---
 
 # Self-reference work runs on the entity executor

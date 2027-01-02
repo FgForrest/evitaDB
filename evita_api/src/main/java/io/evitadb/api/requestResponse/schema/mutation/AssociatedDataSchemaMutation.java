@@ -56,7 +56,7 @@ import javax.annotation.concurrent.ThreadSafe;
  * **Usage Pattern**
  *
  * Associated data mutations are always entity-scoped (they implement
- * {@link io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation}). Unlike attributes, associated
+ * {@link LocalEntitySchemaMutation}). Unlike attributes, associated
  * data does not appear in global catalog schemas or reference schemas.
  *
  * **Thread-Safety**

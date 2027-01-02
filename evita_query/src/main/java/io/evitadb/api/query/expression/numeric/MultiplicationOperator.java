@@ -31,7 +31,7 @@ import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.exception.UnsupportedDataTypeException;
 import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import io.evitadb.dataType.expression.ExpressionNode;
-
+import io.evitadb.exception.ExpressionEvaluationException;
 import lombok.EqualsAndHashCode;
 
 import javax.annotation.Nonnull;
@@ -68,7 +68,11 @@ public class MultiplicationOperator extends AbstractBinaryOperator {
 	public BigDecimal compute(@Nonnull ExpressionEvaluationContext context) {
 		final BigDecimal leftOperand = computeLeft(context, BigDecimal.class);
 		final BigDecimal rightOperand = computeRight(context, BigDecimal.class);
-		return leftOperand.multiply(rightOperand);
+		try {
+			return leftOperand.multiply(rightOperand);
+		} catch (ArithmeticException e) {
+			throw new ExpressionEvaluationException(e.getMessage(), "Cannot multiply the expression operands.", e);
+		}
 	}
 
 	@Nonnull

@@ -25,6 +25,7 @@ package io.evitadb.test.tester;
 
 import io.evitadb.test.tester.GraphQLSchemaTester.Request;
 import io.restassured.http.Header;
+import io.restassured.http.Headers;
 import io.restassured.response.ValidatableResponse;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -64,7 +65,7 @@ public class GraphQLSchemaTester extends JsonExternalApiTester<Request> {
 	private ValidatableResponse executeAndThen(@Nonnull Request request) {
 		return given()
 				.relaxedHTTPSValidation()
-				.headers(new io.restassured.http.Headers(new ArrayList<>(request.getHeaders().values())))
+				.headers(new Headers(new ArrayList<>(request.getHeaders().values())))
 				.log()
 				.ifValidationFails().
 			when()

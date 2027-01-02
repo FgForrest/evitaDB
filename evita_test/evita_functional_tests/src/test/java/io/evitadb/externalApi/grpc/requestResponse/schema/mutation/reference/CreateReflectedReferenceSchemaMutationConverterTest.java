@@ -34,11 +34,14 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedHistogramI
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedReferenceIndexType;
 import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.expression.Expression;
+import io.evitadb.externalApi.grpc.generated.GrpcCreateReflectedReferenceSchemaMutation;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
 
+import static io.evitadb.externalApi.grpc.generated.GrpcEntityScope.SCOPE_ARCHIVED;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -68,6 +71,32 @@ class CreateReflectedReferenceSchemaMutationConverterTest {
 	@BeforeAll
 	static void setup() {
 		converter = CreateReflectedReferenceSchemaMutationConverter.INSTANCE;
+	}
+
+	/**
+	 * Verifies the scope-only representation accepted from older clients and sent in CDC.
+	 */
+	@Test
+	@DisplayName("round-trips an archived indexing scope supplied by an older client")
+	void shouldRoundTripScopeOnlyIndexing() {
+		final GrpcCreateReflectedReferenceSchemaMutation request =
+			GrpcCreateReflectedReferenceSchemaMutation.newBuilder()
+				.setName("tags")
+				.setReferencedEntityType("tag")
+				.setReflectedReferenceName("originalTags")
+				.addIndexedInScopes(SCOPE_ARCHIVED)
+				.build();
+
+		final CreateReflectedReferenceSchemaMutation mutation = converter.convert(request);
+		assertArrayEquals(
+			new ScopedReferenceIndexType[]{
+				new ScopedReferenceIndexType(Scope.ARCHIVED, ReferenceIndexType.FOR_FILTERING)
+			},
+			mutation.getIndexedInScopes()
+		);
+		final GrpcCreateReflectedReferenceSchemaMutation encoded = converter.convert(mutation);
+		assertEquals(SCOPE_ARCHIVED, encoded.getIndexedInScopes(0));
+		assertEquals(SCOPE_ARCHIVED, encoded.getScopedIndexTypes(0).getScope());
 	}
 
 	/**

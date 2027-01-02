@@ -30,7 +30,7 @@ import io.evitadb.api.requestResponse.cdc.CaptureSite;
 import javax.annotation.Nonnull;
 
 /**
- * DTO for {@link io.evitadb.api.requestResponse.cdc.CaptureSite}.
+ * DTO for {@link CaptureSite}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2025
  */

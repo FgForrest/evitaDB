@@ -41,13 +41,14 @@ import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.utils.ListBuilder.list;
 import static io.evitadb.utils.MapBuilder.map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.evitadb.test.TestTags.REST;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
 
 /**
- * Tests for {@link io.evitadb.externalApi.rest.api.catalog.dataApi.resolver.constraint.RequireConstraintResolver}.
+ * Tests for {@link RequireConstraintResolver}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */
@@ -56,7 +57,7 @@ import static io.evitadb.test.TestTags.QUERY;
 @Tag(QUERY)
 class RequireConstraintResolverTest extends AbstractConstraintResolverTest {
 
-	private io.evitadb.externalApi.rest.api.catalog.dataApi.resolver.constraint.RequireConstraintResolver resolver;
+	private RequireConstraintResolver resolver;
 
 	@BeforeEach
 	void init() {
@@ -90,6 +91,24 @@ class RequireConstraintResolverTest extends AbstractConstraintResolverTest {
 				map().build()
 			)
 		);
+	}
+
+	@Test
+	void shouldResolveQueryTelemetryInBooleanAndObjectForm() {
+		// the boolean form the released `queryTelemetry` without parameters was written in
+		assertEquals(queryTelemetry(), this.resolver.resolve(Entities.PRODUCT, "queryTelemetry", true));
+		// the object form keyed by the parts of the profile, with and without them
+		assertEquals(queryTelemetry(), this.resolver.resolve(Entities.PRODUCT, "queryTelemetry", map().build()));
+		assertEquals(
+			queryTelemetry(plan()),
+			this.resolver.resolve(Entities.PRODUCT, "queryTelemetry", map().e("plan", true).build())
+		);
+		assertEquals(
+			queryTelemetry(),
+			this.resolver.resolve(Entities.PRODUCT, "queryTelemetry", map().e("plan", false).build())
+		);
+		// `false` leaves the constraint out, as it did for the released constraint without parameters
+		assertNull(this.resolver.resolve(Entities.PRODUCT, "queryTelemetry", false));
 	}
 
 	@Test

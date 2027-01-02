@@ -23,6 +23,8 @@
 
 package io.evitadb.externalApi.api.catalog.dataApi.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.utils.StringUtils;
 
@@ -72,6 +74,7 @@ import java.util.List;
  *                           root step only and `null` on every other node
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */
+@JsonInclude(Include.NON_NULL)
 public record QueryTelemetryDto(@Nonnull String operation,
 								long start,
                                 @Nonnull List<QueryTelemetryDto> steps,
@@ -122,7 +125,7 @@ public record QueryTelemetryDto(@Nonnull String operation,
 			StringUtils.formatNano(selfTime),
 			// null for every step the engine recorded no measurement on, which today is every step but the root
 			QueryTelemetryMetricsDto.from(queryTelemetry),
-			// null unless the query asked for the plan with `queryTelemetry(PLAN)`, and then only on the phases
+			// null unless the query asked for the plan with `queryTelemetry(plan())`, and then only on the phases
 			// that own a formula - the filter alternatives and the root
 			FormulaPlanDto.from(queryTelemetry.getPlan()),
 			// only the root step carries the wall-clock stamp that anchors the whole tree in time

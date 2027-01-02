@@ -24,6 +24,7 @@
 package io.evitadb.spike;
 
 import com.esotericsoftware.kryo.Kryo;
+import com.esotericsoftware.kryo.Serializer;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.api.configuration.StorageOptions;
@@ -67,6 +68,7 @@ import io.evitadb.store.settings.StorageSettings;
 import io.evitadb.store.shared.kryo.KryoFactory;
 import io.evitadb.store.shared.kryo.SharedClassesConfigurer;
 import io.evitadb.store.shared.kryo.VersionedKryoFactory;
+import io.evitadb.utils.Assert;
 import io.evitadb.utils.IOUtils;
 import org.mockito.Mockito;
 
@@ -481,7 +483,7 @@ final class SortIndexBenchSupport {
 	}
 
 	static <T extends StoragePart> int writeBytes(
-		@Nonnull Kryo kryo, @Nonnull com.esotericsoftware.kryo.Serializer<T> serializer, @Nonnull T part
+		@Nonnull Kryo kryo, @Nonnull Serializer<T> serializer, @Nonnull T part
 	) {
 		final ByteArrayOutputStream os = new ByteArrayOutputStream(4_096);
 		try (final Output output = new Output(os, 4_096)) {
@@ -541,6 +543,7 @@ final class SortIndexBenchSupport {
 	 */
 	@Nonnull
 	static SerializedFull serializeFull(@Nonnull List<StoragePart> fullEmission) {
+		Assert.isTrue(root(fullEmission).isPaged(), "The sort index benchmark requires a PAGED fixture.");
 		final SerializerBundle bundle = new SerializerBundle();
 		final List<byte[]> leafBytes = new ArrayList<>();
 		byte[] rootBytes = null;
@@ -561,7 +564,7 @@ final class SortIndexBenchSupport {
 
 	@Nonnull
 	private static <T extends StoragePart> byte[] toBytes(
-		@Nonnull Kryo kryo, @Nonnull com.esotericsoftware.kryo.Serializer<T> serializer, @Nonnull T part
+		@Nonnull Kryo kryo, @Nonnull Serializer<T> serializer, @Nonnull T part
 	) {
 		final ByteArrayOutputStream os = new ByteArrayOutputStream(4_096);
 		try (final Output output = new Output(os, 4_096)) {
@@ -590,6 +593,7 @@ final class SortIndexBenchSupport {
 	@Nonnull
 	static List<StoragePart> incrementalChurnParts(@Nonnull List<ValueBlock> blocks) {
 		final List<StoragePart> fullEmission = emit(buildOwner(blocks));
+		Assert.isTrue(root(fullEmission).isPaged(), "The sort index benchmark requires a PAGED fixture.");
 		final ObservableOutputKeeper outputKeeper = ObservableOutputKeeper._internalBuild(Mockito.mock(Scheduler.class));
 		final OffsetIndexRecordTypeRegistry recordRegistry = new OffsetIndexRecordTypeRegistry();
 		final StorageSettings storageSettings = new StorageSettings(
@@ -627,7 +631,9 @@ final class SortIndexBenchSupport {
 		final long rootPK = AttributeIndexStoragePart.computeUniquePartId(
 			ENTITY_INDEX_PK, AttributeIndexType.SORT, ATTRIBUTE_KEY, offsetIndex.getReadOnlyKeyCompressor()
 		);
-		return offsetIndex.get(PERSISTED_VERSION, rootPK, SortIndexStoragePart.class);
+		final SortIndexStoragePart root = offsetIndex.get(PERSISTED_VERSION, rootPK, SortIndexStoragePart.class);
+		Assert.isPremiseValid(root != null, "The persisted sort fixture must contain its root part.");
+		return root;
 	}
 
 	private static int streamId(@Nonnull OffsetIndex offsetIndex) {

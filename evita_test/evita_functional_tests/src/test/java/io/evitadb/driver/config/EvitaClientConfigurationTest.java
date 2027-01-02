@@ -359,15 +359,13 @@ class EvitaClientConfigurationTest {
 					.certificateKeyPassword("secret")
 					.certificateFolderPath(Path.of("/my/certs"))
 					.trustStorePassword("myTrustPass")
-					.rootCaCertificatePath(Path.of("/certs/root-ca.crt"))
 					.useGeneratedCertificate(false)
 					.trustCertificate(true)
 					.build();
 
 			assertFalse(config.tls().tlsEnabled());
 			assertTrue(config.tls().mtlsEnabled());
-			// rootCaCertificatePath overwrites serverCertificatePath
-			assertEquals(Path.of("/certs/root-ca.crt"), config.tls().serverCertificatePath());
+			assertEquals(Path.of("/certs/server.crt"), config.tls().serverCertificatePath());
 			assertEquals(Path.of("client.crt"), config.tls().certificateFileName());
 			assertEquals(Path.of("client.key"), config.tls().certificateKeyFileName());
 			assertEquals("secret", config.tls().certificateKeyPassword());
@@ -568,18 +566,6 @@ class EvitaClientConfigurationTest {
 					.build();
 
 			assertEquals(config.tls().serverCertificatePath(), config.serverCertificatePath());
-		}
-
-		@SuppressWarnings("deprecation")
-		@Test
-		@DisplayName("should delegate deprecated rootCaCertificatePath() to tls().serverCertificatePath()")
-		void shouldDelegateRootCaCertificatePathAccessor() {
-			final EvitaClientConfiguration config =
-				EvitaClientConfiguration.builder()
-					.tls(ClientTlsOptions.builder().serverCertificatePath(Path.of("/certs/ca.crt")).build())
-					.build();
-
-			assertEquals(config.tls().serverCertificatePath(), config.rootCaCertificatePath());
 		}
 
 		@SuppressWarnings("deprecation")

@@ -142,7 +142,10 @@ public class ModifyEntitySchemaNameMutation
 	public Stream<ConflictKey> collectConflictKeys(
 		@Nonnull ConflictGenerationContext context
 	) {
-		return Stream.of(new CollectionConflictKey(this.name), new CollectionConflictKey(this.newName));
+		return Stream.concat(
+			Stream.of(new CollectionConflictKey(this.name), new CollectionConflictKey(this.newName)),
+			CreateEntitySchemaMutation.nameVariantConflictKeys(this.newName)
+		);
 	}
 
 	@Nonnull

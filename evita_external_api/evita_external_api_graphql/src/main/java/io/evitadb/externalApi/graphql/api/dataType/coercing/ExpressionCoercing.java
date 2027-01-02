@@ -82,7 +82,7 @@ public class ExpressionCoercing implements Coercing<ExpressionNode, String> {
         @Nonnull Locale locale
     ) throws CoercingParseLiteralException {
         if (!(input instanceof StringValue stringValue)) {
-            throw new CoercingParseValueException("ExpressionFactory input value is not a string.");
+			throw new CoercingParseLiteralException("ExpressionFactory input value is not a string.");
         }
         try {
             return ExpressionFactory.parse(stringValue.getValue());

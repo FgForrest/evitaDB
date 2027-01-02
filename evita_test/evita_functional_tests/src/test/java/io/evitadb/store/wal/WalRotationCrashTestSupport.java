@@ -32,6 +32,7 @@ import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 
 /**
  * Leaves a write-ahead log in the state a crash between a rotation and the first append into the new file leaves it
@@ -110,16 +111,38 @@ public final class WalRotationCrashTestSupport {
 		 * @throws IOException when either file cannot be written, or the next file already exists
 		 */
 		public void write() throws IOException {
-			final ByteBuffer trailer = ByteBuffer.allocate(AbstractMutationLog.WAL_TAIL_LENGTH)
-				.order(ByteOrder.LITTLE_ENDIAN)
-				.putLong(this.firstVersion)
-				.putLong(this.lastVersion)
-				.putLong(this.finalCumulativeChecksum);
-			Files.write(this.activeWalFile, trailer.array(), StandardOpenOption.APPEND);
+			writeTrailer(AbstractMutationLog.WAL_TAIL_LENGTH);
 			final ByteBuffer header = ByteBuffer.allocate(AbstractMutationLog.CUMULATIVE_CRC32_SIZE)
 				.order(ByteOrder.LITTLE_ENDIAN)
 				.putLong(this.finalCumulativeChecksum);
 			Files.write(this.nextWalFile, header.array(), StandardOpenOption.CREATE_NEW);
+		}
+
+		/**
+		 * Writes only the beginning of the trailer to the rotated file and creates no next file - the state of a
+		 * crash that came while rotation was finalizing the file, or right after it did. The log must be closed by
+		 * now.
+		 *
+		 * @param byteCount how many bytes of the trailer reached the file, at most the whole trailer
+		 * @throws IOException when the file cannot be written
+		 */
+		public void writeTrailer(int byteCount) throws IOException {
+			Files.write(this.activeWalFile, Arrays.copyOf(trailer(), byteCount), StandardOpenOption.APPEND);
+		}
+
+		/**
+		 * Returns the whole trailer rotation closes the file with.
+		 *
+		 * @return first version, last version and the final cumulative checksum, as they are stored in the file
+		 */
+		@Nonnull
+		private byte[] trailer() {
+			return ByteBuffer.allocate(AbstractMutationLog.WAL_TAIL_LENGTH)
+				.order(ByteOrder.LITTLE_ENDIAN)
+				.putLong(this.firstVersion)
+				.putLong(this.lastVersion)
+				.putLong(this.finalCumulativeChecksum)
+				.array();
 		}
 
 	}

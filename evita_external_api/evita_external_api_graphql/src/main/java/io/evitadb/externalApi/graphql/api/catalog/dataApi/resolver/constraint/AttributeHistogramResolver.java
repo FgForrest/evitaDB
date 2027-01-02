@@ -51,7 +51,7 @@ import static io.evitadb.utils.CollectionUtils.createHashMap;
 /**
  * Custom constraint resolver which resolves additional constraints from output fields defined by client, rather
  * than using main query.
- * Resolves {@link io.evitadb.api.query.require.AttributeHistogram}s based on which extra result fields client specified.
+ * Resolves {@link AttributeHistogram}s based on which extra result fields client specified.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023
  */

@@ -35,7 +35,6 @@ import io.netty.util.AsciiString;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
 import io.opentelemetry.context.propagation.TextMapGetter;
-import lombok.Setter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -77,33 +76,49 @@ public class JsonApiTracingContext implements ExternalApiTracingContext<HttpRequ
 		};
 
 	/**
-	 * Names of the headers the client context is read from. Initialized with **no** header names — the builder starts
-	 * every list empty, so a context nobody has configured recognises no forwarded-URI, label or client-id header at
-	 * all; the documented defaults (`X-Forwarded-Uri`, `X-EvitaDB-Label`, `X-EvitaDB-ClientID`, …) live in the
-	 * {@link HeaderOptions#HeaderOptions()} constructor and reach this field only through the configuration.
+	 * Names of the headers the client context is read from.
 	 *
-	 * The value is installed by {@link #configureHeaders(HeaderOptions)} while the API is being set up, and read from
-	 * request threads afterwards.
+	 * A context created without header options - the {@link java.util.ServiceLoader} prototype included - holds the
+	 * empty builder result and recognises no forwarded-address, forwarded-URI, label or client-id header at all; the
+	 * documented defaults (`X-Forwarded-Uri`, `X-EvitaDB-Label`, `X-EvitaDB-ClientID`, …) live in the
+	 * {@link HeaderOptions#HeaderOptions()} constructor and reach a context only through
+	 * {@link #withHeaders(HeaderOptions)}.
+	 *
+	 * Never replaced: a different configuration gets a new context, so request threads read the names without any
+	 * synchronization.
 	 */
-	@Setter private HeaderOptions headerOptions = HeaderOptions.builder().build();
+	private final HeaderOptions headerOptions;
 	/**
 	 * Tracing context for handling the actual tracing logic.
 	 */
 	private final TracingContext tracingContext;
 
 	/**
-	 * No-arg constructor required by {@link java.util.ServiceLoader}.
-	 * Loads the {@link TracingContext} via {@link TracingContextProvider}.
+	 * Creates the prototype for {@link java.util.ServiceLoader} using the registered tracing context.
 	 */
 	public JsonApiTracingContext() {
-		this.tracingContext = TracingContextProvider.getContext();
+		this(TracingContextProvider.getContext());
 	}
 
 	/**
-	 * Constructor accepting an explicit {@link TracingContext} — useful for testing.
+	 * Creates a context with empty header lists - not the defaults, see {@link #headerOptions} - and the supplied
+	 * tracing context.
+	 *
+	 * @param tracingContext the underlying tracing context
 	 */
 	JsonApiTracingContext(@Nonnull TracingContext tracingContext) {
+		this(tracingContext, HeaderOptions.builder().build());
+	}
+
+	/**
+	 * Creates a context with the supplied tracing context and header options.
+	 *
+	 * @param tracingContext the underlying tracing context
+	 * @param headerOptions  the header names to read
+	 */
+	private JsonApiTracingContext(@Nonnull TracingContext tracingContext, @Nonnull HeaderOptions headerOptions) {
 		this.tracingContext = tracingContext;
+		this.headerOptions = headerOptions;
 	}
 
 	@Nonnull
@@ -112,9 +127,16 @@ public class JsonApiTracingContext implements ExternalApiTracingContext<HttpRequ
 		return HttpRequest.class;
 	}
 
+	/**
+	 * Creates a JSON API tracing context using the same underlying tracing context.
+	 *
+	 * @param headerOptions the header names to read
+	 * @return a new configured JSON API tracing context
+	 */
+	@Nonnull
 	@Override
-	public void configureHeaders(@Nonnull HeaderOptions headerOptions) {
-		this.headerOptions = headerOptions;
+	public JsonApiTracingContext withHeaders(@Nonnull HeaderOptions headerOptions) {
+		return new JsonApiTracingContext(this.tracingContext, headerOptions);
 	}
 
 	@Override

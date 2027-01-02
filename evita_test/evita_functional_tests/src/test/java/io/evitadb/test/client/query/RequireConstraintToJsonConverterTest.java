@@ -32,6 +32,7 @@ import io.evitadb.api.query.require.FacetGroupsNegation;
 import io.evitadb.api.query.require.PriceType;
 import io.evitadb.api.query.require.Require;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.EntityDataLocator;
+import io.evitadb.externalApi.api.catalog.dataApi.constraint.GenericDataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.HierarchyDataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ManagedEntityTypePointer;
 import io.evitadb.test.Entities;
@@ -105,6 +106,24 @@ class RequireConstraintToJsonConverterTest extends AbstractConstraintToJsonConve
 				new EntityDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT)),
 				facetGroupsConjunction(Entities.BRAND, filterBy(entityPrimaryKeyInSet(1, 2)))
 			).get()
+		);
+	}
+
+	@Test
+	void shouldConvertQueryTelemetryInBooleanAndObjectForm() {
+		final GenericDataLocator dataLocator = new GenericDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT));
+
+		// a container that is complete without children takes the boolean form the APIs accept for it
+		assertEquals(
+			new JsonConstraint("queryTelemetry", jsonNodeFactory.booleanNode(true)),
+			this.baseConverter.convert(dataLocator, queryTelemetry()).get()
+		);
+
+		final ObjectNode parts = jsonNodeFactory.objectNode();
+		parts.putIfAbsent("plan", jsonNodeFactory.booleanNode(true));
+		assertEquals(
+			new JsonConstraint("queryTelemetry", parts),
+			this.baseConverter.convert(dataLocator, queryTelemetry(plan())).get()
 		);
 	}
 

@@ -212,7 +212,7 @@ class LongRunningTransactionalLongBPlusTreeTest implements TimeBoundedTestSuppor
 										original.search(key).orElseThrow().add(extra);
 										reference.put(
 											key,
-											io.evitadb.utils.ArrayUtils.insertIntIntoOrderedArray(extra, existing)
+											ArrayUtils.insertIntIntoOrderedArray(extra, existing)
 										);
 										code.append("M:").append(key).append(' ');
 									}

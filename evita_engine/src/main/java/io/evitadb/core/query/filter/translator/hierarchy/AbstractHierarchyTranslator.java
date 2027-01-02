@@ -33,6 +33,7 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
+import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.FormulaPostProcessor;
 import io.evitadb.core.query.algebra.attribute.AttributeFormula;
 import io.evitadb.core.query.algebra.hierarchy.HierarchyFormula;
@@ -43,6 +44,7 @@ import io.evitadb.core.query.common.translator.SelfTraversingTranslator;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.SplitTargetPartitions;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
+import io.evitadb.core.query.filter.translator.reference.HavingTranslatorHelper;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.hierarchy.predicate.FilteringFormulaHierarchyEntityPredicate;
@@ -53,6 +55,7 @@ import io.evitadb.utils.Assert;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -66,6 +69,25 @@ import static io.evitadb.api.query.QueryConstraints.*;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 public abstract class AbstractHierarchyTranslator<T extends FilterConstraint> implements FilteringConstraintTranslator<T>, SelfTraversingTranslator {
+
+	/**
+	 * Resolves the reference leading to the hierarchy. Its index prerequisite is not checked here: index selection
+	 * checks it only for a hierarchy it visits, and a hierarchy it does not visit - under `or`, or in a segment
+	 * filter - is translated over data without it, so the translation must not refuse it either.
+	 *
+	 * @param constraint hierarchy constraint naming the reference, if any
+	 * @param entitySchema schema of the entity that declares the reference
+	 * @return the reference schema, NULL for a hierarchy of the queried entity itself
+	 */
+	@Nullable
+	protected static ReferenceSchemaContract resolveHierarchyReferenceSchema(
+		@Nonnull HierarchyFilterConstraint constraint,
+		@Nonnull EntitySchemaContract entitySchema
+	) {
+		return constraint.getReferenceName()
+			.map(entitySchema::getReferenceOrThrowException)
+			.orElse(null);
+	}
 
 	/**
 	 * Encodes the processing scopes as an additional cache key of
@@ -111,7 +133,18 @@ public abstract class AbstractHierarchyTranslator<T extends FilterConstraint> im
 	 * Creates a hierarchy exclusion predicate if the exclusion filter is defined and stores it to
 	 * {@link QueryPlanningContext} for later use, under the constraint that declared it - the requirement phase
 	 * asks for the visibility of the hierarchy it describes, never for whatever a sibling constraint declared.
-	 * All parent and specification filters of the hierarchy level share its resolved locale.
+	 * All parent and specification filters of the hierarchy level share its resolved locale. A schema check
+	 * translates the node filters without publishing a predicate to subsequent data planners.
+	 *
+	 * @param hierarchyFilterConstraint constraint declaring the node filters
+	 * @param parentPks keys of the parent nodes, NULL when checking the filters without a tree
+	 * @param queryContext context carrying the hierarchy's capability requests
+	 * @param requestedScopes scopes of the searched tree
+	 * @param havingFilter conditions applied to nodes
+	 * @param havingAnyFilter conditions that a node or its descendant must meet
+	 * @param exclusionFilter conditions excluding nodes
+	 * @param referenceSchema reference leading to the tree, NULL for the queried entity's own tree
+	 * @return the node predicate, NULL when there are no node filters
 	 */
 	@Nullable
 	protected static HierarchyFilteringPredicate createAndStoreHavingPredicate(
@@ -162,7 +195,9 @@ public abstract class AbstractHierarchyTranslator<T extends FilterConstraint> im
 				}
 			}
 
-			queryContext.setHierarchyHavingPredicate(hierarchyFilterConstraint, requestedScopes, predicate);
+			if (!queryContext.isConstraintCheckOnly()) {
+				queryContext.setHierarchyHavingPredicate(hierarchyFilterConstraint, requestedScopes, predicate);
+			}
 			return predicate;
 		}
 	}
@@ -182,6 +217,14 @@ public abstract class AbstractHierarchyTranslator<T extends FilterConstraint> im
 	 * Both branches read the partitions of the nodes split by representation (see {@link SplitTargetPartitions}): the
 	 * owners of the materialized partitions are OR'ed with one constant over the owners of all the registered
 	 * single-owner partitions of the nodes, which the query reads out of the registry rather than resolving them.
+	 *
+	 * A schema-only check requires the reference's entity index component in each affected scope and skips
+	 * partition resolution.
+	 *
+	 * @param hierarchyWithinConstraint hierarchy constraint selecting the nodes
+	 * @param filterByVisitor visitor supplying the owner schema and processing scopes
+	 * @param hierarchyNodesFormulaSupplier nodes selected over data, used when there is no index alternative
+	 * @return the formula for the owners referencing selected nodes, empty in check mode
 	 */
 	@Nonnull
 	protected static Formula createFormulaForReferencingEntities(
@@ -195,6 +238,14 @@ public abstract class AbstractHierarchyTranslator<T extends FilterConstraint> im
 		// nor a requirement of this constraint
 		final EntitySchemaContract entitySchema = filterByVisitor.getSchema();
 		final ReferenceSchemaContract referenceSchema = entitySchema.getReferenceOrThrowException(referenceName);
+		if (filterByVisitor.isConstraintCheckOnly()) {
+			final Set<Scope> scopes = filterByVisitor.getProcessingScope().getScopes();
+			final Set<Scope> queryScopes = filterByVisitor.getQueryContext().getScopes();
+			for (final Scope scope : scopes.isEmpty() ? EnumSet.of(Scope.DEFAULT_SCOPE) : scopes) {
+				HavingTranslatorHelper.assertEntityComponentIndexed(entitySchema, referenceSchema, scope, queryScopes);
+			}
+			return EmptyFormula.INSTANCE;
+		}
 		final TargetIndexes<?> targetIndexes = filterByVisitor.findTargetIndexSet(hierarchyWithinConstraint);
 		if (targetIndexes == null) {
 			final Formula hierarchyNodesFormula = hierarchyNodesFormulaSupplier.get();

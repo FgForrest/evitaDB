@@ -59,6 +59,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -419,7 +420,7 @@ public class SortAnchorExtractor {
 		}
 
 		// cardinality stats (min / median / max).
-		java.util.Arrays.sort(cardSamples);
+		Arrays.sort(cardSamples);
 		final long median = cardSamples.length == 0 ? 0 :
 			cardSamples[cardSamples.length / 2];
 

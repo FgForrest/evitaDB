@@ -27,16 +27,14 @@ import io.evitadb.spi.store.catalog.persistence.CatalogStorageFootprint;
 import io.evitadb.store.catalog.CatalogStorageFootprintMeasurer;
 import io.evitadb.spi.store.engine.CatalogFolderOperations;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
+import io.evitadb.spi.store.engine.model.EngineState;
 import io.evitadb.store.engine.CatalogFolderAllocator;
 import io.evitadb.utils.FileUtils;
 import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
 import java.nio.file.Path;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 
 /**
  * Builds {@link CatalogFolderContext} instances for tests that exercise engine components in isolation, without
@@ -50,11 +48,6 @@ import java.util.function.IntSupplier;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 public final class TestCatalogFolderContexts {
-
-	/**
-	 * Per-catalog folder generation counters, standing in for the engine-scoped sequence service.
-	 */
-	private static final Map<String, AtomicInteger> GENERATIONS = new ConcurrentHashMap<>(8);
 
 	private TestCatalogFolderContexts() {
 	}
@@ -74,8 +67,8 @@ public final class TestCatalogFolderContexts {
 	 * Creates a context over the passed directory whose bindings come from the supplied resolver.
 	 *
 	 * Needed wherever a test has to reproduce a state in which a catalog's binding and the folder its data is
-	 * actually in disagree — a catalog whose folder vanished, or one that outlived a rename. The identity
-	 * resolver cannot express either.
+	 * actually in disagree, such as a catalog whose folder vanished or one that outlived a rename. Each
+	 * context seeds its own counter from the fixture directories.
 	 *
 	 * @param storageDirectory root directory holding the catalog folders
 	 * @param folderResolver   answers which folder each catalog name is bound to
@@ -86,13 +79,9 @@ public final class TestCatalogFolderContexts {
 		@Nonnull Path storageDirectory,
 		@Nonnull CatalogFolderResolver folderResolver
 	) {
+		final FileSystemFolderOperations folderOperations = new FileSystemFolderOperations(storageDirectory);
 		return new CatalogFolderContext(
-			folderResolver,
-			new FileSystemFolderOperations(storageDirectory),
-			storageDirectory,
-			// a real ascending counter rather than a constant, so a test that allocates twice for one name gets
-			// two distinct folders exactly as production does
-			catalogName -> GENERATIONS.computeIfAbsent(catalogName, __ -> new AtomicInteger()).incrementAndGet()
+			folderResolver, folderOperations, storageDirectory, folderOperations.observedFolderGenerationPeak()
 		);
 	}
 
@@ -137,7 +126,7 @@ public final class TestCatalogFolderContexts {
 		@Override
 		public CatalogFolderId allocateCatalogFolder(
 			@Nonnull String catalogName,
-			@Nonnull IntSupplier generationSupplier
+			@Nonnull LongSupplier generationSupplier
 		) {
 			return CatalogFolderAllocator.allocate(this.storageDirectory, catalogName, generationSupplier);
 		}
@@ -147,7 +136,7 @@ public final class TestCatalogFolderContexts {
 		public CatalogFolderId adoptCatalogFolder(
 			@Nonnull CatalogFolderId folderId,
 			@Nonnull String catalogName,
-			@Nonnull IntSupplier generationSupplier
+			@Nonnull LongSupplier generationSupplier
 		) {
 			return CatalogFolderAllocator.adopt(
 				this.storageDirectory, folderId, catalogName, generationSupplier
@@ -166,10 +155,14 @@ public final class TestCatalogFolderContexts {
 			CatalogFolderAllocator.clearProvisionalMarker(this.storageDirectory.resolve(folderId.id()));
 		}
 
-		@Nonnull
+		/**
+		 * Seeds storage-only fixtures from disk because their resolver has no persisted snapshot.
+		 *
+		 * @return highest canonical generation in the fixture directory, or zero when empty
+		 */
 		@Override
-		public Map<String, Integer> observedFolderGenerationPeaks() {
-			return CatalogFolderAllocator.observedPeaks(this.storageDirectory);
+		public long observedFolderGenerationPeak() {
+			return CatalogFolderAllocator.observedPeak(this.storageDirectory, EngineState.builder().build());
 		}
 
 	}

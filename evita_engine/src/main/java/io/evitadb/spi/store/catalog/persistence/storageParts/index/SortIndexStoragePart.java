@@ -100,11 +100,11 @@ public class SortIndexStoragePart implements AttributeIndexStoragePart, RecordWi
 	 *
 	 * A reader of a released format returns an inline owner part with a dense column aligned with
 	 * {@link #sortedRecordsValues}, including lengths of one, whenever it can attribute every block length: the 2026.2
-	 * reader always, the 2026.1 and 2025.5 readers when their unordered sparse map matches the value column exactly.
+	 * reader always, the 2026.1 reader when its unordered sparse map matches the value column exactly.
 	 * Its positions preserve blocks of released keys that are equal today until the migration merges them. That dense
 	 * column is the very {@link #sortedRecordsValues} array, and the migration recognizes it by that identity. Every
 	 * other part carries the sparse column - built from a value map by the current reader, kept in stored order by a
-	 * 2026.1 or 2025.5 reader that cannot attribute its blocks - and its order cannot be aligned with the values.
+	 * 2026.1 reader that cannot attribute its blocks - and its order cannot be aligned with the values.
 	 */
 	@Getter private final Serializable[] cardinalityValues;
 	/**

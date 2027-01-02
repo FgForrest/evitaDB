@@ -96,6 +96,18 @@ public final class PlanRecordingExecutor extends ScheduledThreadPoolExecutor {
 	}
 
 	/**
+	 * Returns a task by its zero-based position in the sequence of plans, including any repeated plans.
+	 *
+	 * @param index the position of the plan to retrieve
+	 * @return the runnable originally submitted at that position
+	 * @throws IndexOutOfBoundsException when that position has not been planned
+	 */
+	@Nonnull
+	public Runnable getPlanned(int index) {
+		return this.planned.get(index);
+	}
+
+	/**
 	 * Counts how many times exactly this task instance has been planned.
 	 *
 	 * @param task the task instance to look for, compared by identity

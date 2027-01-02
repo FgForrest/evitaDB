@@ -32,7 +32,7 @@ import io.evitadb.api.query.order.PriceDiscount;
 import lombok.RequiredArgsConstructor;
 
 /**
- * This {@link Serializer} implementation reads/writes {@link io.evitadb.api.query.order.PriceDiscount} from/to binary format.
+ * This {@link Serializer} implementation reads/writes {@link PriceDiscount} from/to binary format.
  *
  * @author Jan Novotný, FG Forrest a.s. (c) 2024
  */

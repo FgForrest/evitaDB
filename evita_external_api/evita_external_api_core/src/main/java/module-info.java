@@ -57,6 +57,8 @@ module evita.external.api.core {
 	exports io.evitadb.externalApi.api.system;
 	exports io.evitadb.externalApi.api.system.model.cdc;
 	exports io.evitadb.externalApi.api.system.model.progress;
+	exports io.evitadb.externalApi.api.system.management;
+	exports io.evitadb.externalApi.api.system.model.task;
 	exports io.evitadb.externalApi.certificate;
 	exports io.evitadb.externalApi.api.catalog.schemaApi.model.mutation.sortableAttributeCompound;
 	exports io.evitadb.externalApi.api.catalog.schemaApi.resolver.mutation.sortableAttributeCompound;
@@ -79,7 +81,7 @@ module evita.external.api.core {
 	requires org.slf4j;
 	requires com.fasterxml.jackson.databind;
 	requires com.esotericsoftware.kryo;
-	requires zero.allocation.hashing;
+	requires net.openhft.hashing;
 
 	requires evita.api;
 	requires evita.common;

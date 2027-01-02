@@ -32,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Tag;
 
@@ -187,7 +188,7 @@ class MutationEntitySchemaAccessorTest {
 			final EntitySchemaContract baseSchema = EntitySchema._internalBuild("product");
 			final EntitySchemaProvider baseProvider = Mockito.mock(EntitySchemaProvider.class);
 			Mockito.when(baseProvider.getEntitySchema("product")).thenReturn(Optional.of(baseSchema));
-			Mockito.when(baseProvider.getEntitySchemas()).thenReturn(java.util.List.of(baseSchema));
+			Mockito.when(baseProvider.getEntitySchemas()).thenReturn(List.of(baseSchema));
 
 			final MutationEntitySchemaAccessor accessor = new MutationEntitySchemaAccessor(baseProvider);
 			assertEquals(1, accessor.getEntitySchemas().size());
@@ -223,7 +224,7 @@ class MutationEntitySchemaAccessorTest {
 			final EntitySchemaContract baseSchema = EntitySchema._internalBuild("product");
 			final EntitySchemaProvider baseProvider = Mockito.mock(EntitySchemaProvider.class);
 			Mockito.when(baseProvider.getEntitySchema("product")).thenReturn(Optional.of(baseSchema));
-			Mockito.when(baseProvider.getEntitySchemas()).thenReturn(java.util.List.of(baseSchema));
+			Mockito.when(baseProvider.getEntitySchemas()).thenReturn(List.of(baseSchema));
 
 			final MutationEntitySchemaAccessor accessor = new MutationEntitySchemaAccessor(baseProvider);
 			final EntitySchemaContract newSchema = EntitySchema._internalBuild("product");
@@ -256,7 +257,7 @@ class MutationEntitySchemaAccessorTest {
 		void shouldMergeBaseAndAddedSchemas() {
 			final EntitySchemaContract baseSchema = EntitySchema._internalBuild("product");
 			final EntitySchemaProvider baseProvider = Mockito.mock(EntitySchemaProvider.class);
-			Mockito.when(baseProvider.getEntitySchemas()).thenReturn(java.util.List.of(baseSchema));
+			Mockito.when(baseProvider.getEntitySchemas()).thenReturn(List.of(baseSchema));
 			Mockito.when(baseProvider.getEntitySchema("product")).thenReturn(Optional.of(baseSchema));
 
 			final MutationEntitySchemaAccessor accessor = new MutationEntitySchemaAccessor(baseProvider);
@@ -272,7 +273,7 @@ class MutationEntitySchemaAccessorTest {
 		void shouldPreferAddedOverBase() {
 			final EntitySchemaContract baseSchema = EntitySchema._internalBuild("product");
 			final EntitySchemaProvider baseProvider = Mockito.mock(EntitySchemaProvider.class);
-			Mockito.when(baseProvider.getEntitySchemas()).thenReturn(java.util.List.of(baseSchema));
+			Mockito.when(baseProvider.getEntitySchemas()).thenReturn(List.of(baseSchema));
 			Mockito.when(baseProvider.getEntitySchema("product")).thenReturn(Optional.of(baseSchema));
 
 			final MutationEntitySchemaAccessor accessor = new MutationEntitySchemaAccessor(baseProvider);
@@ -291,7 +292,7 @@ class MutationEntitySchemaAccessorTest {
 			final EntitySchemaContract categorySchema = EntitySchema._internalBuild("category");
 			final EntitySchemaProvider baseProvider = Mockito.mock(EntitySchemaProvider.class);
 			Mockito.when(baseProvider.getEntitySchemas()).thenReturn(
-				java.util.List.of(productSchema, categorySchema)
+				List.of(productSchema, categorySchema)
 			);
 			Mockito.when(baseProvider.getEntitySchema("product")).thenReturn(Optional.of(productSchema));
 			Mockito.when(baseProvider.getEntitySchema("category")).thenReturn(Optional.of(categorySchema));

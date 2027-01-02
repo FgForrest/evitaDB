@@ -40,9 +40,8 @@ import static io.evitadb.externalApi.api.model.TypePropertyDataTypeDescriptor.no
  * Two properties here carry the whole of what makes a plan readable, and both are easy to mistake for noise.
  * {@link #REF_TO} is what stops a shared sub-formula from being counted twice - the plan is a DAG, computed once per
  * *instance*, so without it a reader would see the same expensive subtree three times. {@link #ACTUAL_COST} and
- * {@link #RESULT_COUNT} are nullable because the engine costs every candidate plan but runs only one; `null` there
- * means "never computed", which is the normal state of a rejected alternative and is deliberately different from a
- * measured zero.
+ * {@link #RESULT_COUNT} are available only for computed nodes. A rejected alternative typically has neither
+ * measurement. A computed node can have a measured zero.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
@@ -59,10 +58,12 @@ public interface FormulaPlanDescriptor {
 	PropertyDescriptor REF_TO = PropertyDescriptor.builder()
 		.name("refTo")
 		.description("""
-			Null on the occurrence that describes the formula; equal to `id` on every later occurrence, which
-			carries no detail and no children and means "see the node with this id". The plan is a directed acyclic
-			graph rather than a tree - a sub-formula reachable by two paths is computed once - so a back-reference
-			is what keeps its cost from being counted more than once.
+			On repeat occurrences, the value is the `id` of the occurrence that describes the formula.
+			The original occurrence has no value for this field.
+			A repeat occurrence has values for `id`, `hash`, and `estimatedCost`.
+			Its `description`, `actualCost`, and `resultCount` have no value. It has zero children.
+			The plan is a directed acyclic graph. A sub-formula reachable by two paths is computed once, and the
+			back-reference keeps its cost from being counted more than once.
 			""")
 		.type(nullable(Integer.class))
 		.build();
@@ -78,7 +79,7 @@ public interface FormulaPlanDescriptor {
 	PropertyDescriptor DESCRIPTION = PropertyDescriptor.builder()
 		.name("description")
 		.description("""
-			Human readable description of the formula. Null on a back-reference node, which repeats no detail.
+			Human-readable description of the formula. Has a value only on the occurrence that describes the formula.
 			""")
 		.type(nullable(String.class))
 		.build();
@@ -93,17 +94,16 @@ public interface FormulaPlanDescriptor {
 	PropertyDescriptor ACTUAL_COST = PropertyDescriptor.builder()
 		.name("actualCost")
 		.description("""
-			Cost the formula really incurred once it ran, on the same scale as `estimatedCost`. Null when the
-			formula was never computed - which is the normal state for a plan alternative the engine rejected, and
-			for a branch of the winning plan it short-circuited past.
+			Cost the formula really incurred once it ran, on the same scale as `estimatedCost`. There is no value
+			when the formula was never computed, as with a rejected plan alternative or a short-circuited branch.
 			""")
 		.type(nullable(Long.class))
 		.build();
 	PropertyDescriptor RESULT_COUNT = PropertyDescriptor.builder()
 		.name("resultCount")
 		.description("""
-			Number of records this formula produced. Null when it was never computed - which is not the same as
-			zero, and a client that treats it as zero will report an unexecuted plan as one that matched nothing.
+			Number of records this formula produced. Has a value only when the formula was computed.
+			A count of zero means the formula ran and matched nothing.
 			""")
 		.type(nullable(Integer.class))
 		.build();
@@ -119,7 +119,7 @@ public interface FormulaPlanDescriptor {
 		.name("FormulaPlan")
 		.description("""
 			Single node of the formula plan the query engine built, describing what the engine computed rather than
-			how long it took. Returned only when the query asked for it with `queryTelemetry(PLAN)`.
+			how long it took. Returned only when the query asked for it with `queryTelemetry(plan())`.
 			""")
 		.staticProperties(
 			List.of(ID, REF_TO, HASH, DESCRIPTION, ESTIMATED_COST, ACTUAL_COST, RESULT_COUNT, CHILDREN)

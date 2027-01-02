@@ -49,6 +49,8 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -287,8 +289,8 @@ class Migration_2026_3_AuditTest {
 			ENTITY_INDEX_PK, ATTRIBUTE, String.class, null, 0, 0, new int[]{0}, 1L
 		);
 		final Class<?>[] types = {
-			String.class, BigDecimal.class, BigDecimalNumberRange.class, java.time.OffsetDateTime.class,
-			Integer.class, Boolean.class, java.time.LocalDateTime.class
+			String.class, BigDecimal.class, BigDecimalNumberRange.class, OffsetDateTime.class,
+			Integer.class, Boolean.class, LocalDateTime.class
 		};
 		final FilterIndexStoragePart[] siblings = {null, pagedPart, single(String.class)};
 
@@ -359,7 +361,7 @@ class Migration_2026_3_AuditTest {
 	@Test
 	@DisplayName("a type with no scale answers zero without consulting anything")
 	void shouldAnswerZeroScaleForTypesThatHaveNone() {
-		for (final Class<?> type : new Class<?>[]{String.class, Integer.class, java.time.OffsetDateTime.class}) {
+		for (final Class<?> type : new Class<?>[]{String.class, Integer.class, OffsetDateTime.class}) {
 			final OptionalInt scale = Migration_2026_3.resolveScale(
 				schemaWithDecimalPlaces(4), "variants", storageKey(), null, type
 			);

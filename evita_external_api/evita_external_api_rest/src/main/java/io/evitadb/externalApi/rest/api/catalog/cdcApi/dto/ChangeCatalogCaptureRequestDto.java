@@ -26,6 +26,8 @@ package io.evitadb.externalApi.rest.api.catalog.cdcApi.dto;
 import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureCriteria;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
+import io.evitadb.externalApi.rest.exception.RestInvalidArgumentException;
+import io.evitadb.utils.ArrayUtils;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -34,7 +36,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * REST API request DTO representing {@link io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest}
+ * REST API request DTO representing {@link ChangeCatalogCaptureRequest}
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2025
  */
@@ -48,9 +50,15 @@ public record ChangeCatalogCaptureRequestDto(
 
 	@Nonnull
 	public ChangeCatalogCaptureRequest toRequest() {
-		final Long sinceVersion = Optional.ofNullable(this.sinceVersion)
-			.map(Long::parseLong)
-			.orElse(null);
+		final Long sinceVersion;
+		try {
+			sinceVersion = this.sinceVersion == null ? null : Long.parseLong(this.sinceVersion);
+		} catch (NumberFormatException e) {
+			throw new RestInvalidArgumentException("`sinceVersion` must be a signed 64-bit integer.", e);
+		}
+		if (this.criteria != null && ArrayUtils.indexOf(null, this.criteria) >= 0) {
+			throw new RestInvalidArgumentException("`criteria` must not contain null entries.");
+		}
 		final Integer sinceIndex = this.sinceIndex;
 		final ChangeCatalogCaptureCriteria[] criteria = Optional.ofNullable(this.criteria)
 			.map(c -> Arrays.stream(c)

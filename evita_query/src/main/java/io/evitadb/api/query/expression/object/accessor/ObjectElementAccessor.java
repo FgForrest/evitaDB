@@ -55,7 +55,7 @@ import java.io.Serializable;
  * interface and registering it in the `META-INF/services` file or `module-info.java` file.
  *
  * Not every collection type supports both keyed and indexed access. The two `get` methods
- * have default implementations that throw {@link UnsupportedOperationException}, so
+ * have default implementations that throw {@link ExpressionEvaluationException}, so
  * implementations only need to override the access mode(s) they actually support.
  *
  * @see ObjectPropertyAccessor sibling interface for dot-property access (e.g. `object.property`)
@@ -77,40 +77,46 @@ public interface ObjectElementAccessor {
 	/**
 	 * Accesses an element by string key (e.g. map key lookup via `object['key']`).
 	 *
-	 * The default implementation throws {@link UnsupportedOperationException} because not
-	 * all collection types support keyed access. Implementations that do support it (such
-	 * as map accessors) should override this method.
+	 * The default implementation reports unsupported keyed access with an {@link ExpressionEvaluationException}.
+	 * Implementations such as map accessors override this method to support keyed access.
 	 *
 	 * @param object      the target object to access the element from
 	 * @param elementName the string key identifying the element
 	 * @return the element value, or `null` if the key is not present
-	 * @throws ExpressionEvaluationException if the access fails for a domain-specific reason
-	 * @throws UnsupportedOperationException if keyed access is not supported by this accessor
+	 * @throws ExpressionEvaluationException if keyed access is unsupported or the access fails for a
+	 *                                       domain-specific reason
 	 */
 	@Nullable
-	default Serializable get(@Nonnull Serializable object, @Nonnull String elementName) throws ExpressionEvaluationException {
-		throw new UnsupportedOperationException(
-			"Cannot access element `'" + elementName + "'` on object `" + object.getClass().getName() + "`. Not supported."
+	default Serializable get(
+		@Nonnull Serializable object, @Nonnull String elementName
+	) throws ExpressionEvaluationException {
+		throw new ExpressionEvaluationException(
+			"Cannot access element `'" + elementName + "'` on object `" +
+				object.getClass().getName() + "`. Not supported.",
+			"Keyed access is not supported for this value."
 		);
 	};
 
 	/**
 	 * Accesses an element by numeric index (e.g. array/list index via `object[0]`).
 	 *
-	 * The default implementation throws {@link UnsupportedOperationException} because not
-	 * all collection types support indexed access. Implementations that do support it (such
-	 * as array or list accessors) should override this method.
+	 * The default implementation reports unsupported indexed access with an {@link ExpressionEvaluationException}.
+	 * Implementations such as array and list accessors override this method to support indexed access.
 	 *
 	 * @param object       the target object to access the element from
 	 * @param elementIndex the zero-based index of the element
 	 * @return the element value, or `null` if the index maps to a null entry
-	 * @throws ExpressionEvaluationException if the access fails for a domain-specific reason
-	 * @throws UnsupportedOperationException if indexed access is not supported by this accessor
+	 * @throws ExpressionEvaluationException if indexed access is unsupported or the access fails for a
+	 *                                       domain-specific reason
 	 */
 	@Nullable
-	default Serializable get(@Nonnull Serializable object, int elementIndex) throws ExpressionEvaluationException {
-		throw new UnsupportedOperationException(
-			"Cannot access element `[" + elementIndex + "]` on object `" + object.getClass().getName() + "`. Not supported."
+	default Serializable get(
+		@Nonnull Serializable object, int elementIndex
+	) throws ExpressionEvaluationException {
+		throw new ExpressionEvaluationException(
+			"Cannot access element `[" + elementIndex + "]` on object `" +
+				object.getClass().getName() + "`. Not supported.",
+			"Indexed access is not supported for this value."
 		);
 	};
 }

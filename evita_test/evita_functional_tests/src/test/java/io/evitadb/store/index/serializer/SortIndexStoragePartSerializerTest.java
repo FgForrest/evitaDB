@@ -28,6 +28,7 @@ import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.requestResponse.schema.OrderBehaviour;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.attribute.SortIndex.ComparableArray;
 import io.evitadb.index.attribute.SortIndex.ComparatorSource;
 import io.evitadb.spi.store.catalog.persistence.storageParts.compressor.ReadWriteKeyCompressor;
@@ -65,7 +66,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * via {@link io.evitadb.store.index.serializer.util.SortedIntArrayCodec}; a part with a non-ascending block (a rare
  * migration-collapsed scaled-int part) falls back to a raw encoding flagged by a per-part boolean. View-mode parts
  * (filterable + sortable) carry no values/cardinalities and keep the raw encoding. The released-minor formats are read
- * by `SortIndexStoragePartSerializer_2025_5` / `_2026_1` (exercised end-to-end by the backward-compatibility test on
+ * by `SortIndexStoragePartSerializer_2026_1` (exercised end-to-end by the backward-compatibility test on
  * real old catalogs); the prior 2026.2 development format was never released, so it has no backward-compatible reader.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
@@ -556,7 +557,7 @@ class SortIndexStoragePartSerializerTest {
 			);
 
 			assertThrows(
-				io.evitadb.exception.GenericEvitaInternalError.class,
+				GenericEvitaInternalError.class,
 				() -> serialize(part)
 			);
 		}

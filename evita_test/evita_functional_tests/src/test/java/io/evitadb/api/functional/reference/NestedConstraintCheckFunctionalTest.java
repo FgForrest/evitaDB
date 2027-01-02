@@ -32,10 +32,13 @@ import io.evitadb.api.query.Query;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.requestResponse.EvitaRequest;
+import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
+import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
@@ -80,6 +83,7 @@ import static io.evitadb.test.TestTags.FILTER;
 import static io.evitadb.test.TestTags.ORDER;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -95,9 +99,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * ## The fixture
  *
  * `checkTag` is hierarchical (indexed in both scopes, live data only): tag 1 is a root, tag 2 its child. `checkBrand`
- * references the tags by `tags`, whose `weight` is filterable in the live scope only. `checkProduct` references the
- * brands by `brand` and - with no row at all - by `formerBrand`; both carry `priority`, sortable in the live scope
- * only. Every `code` is filterable in the live scope only; no `note` is filterable or sortable anywhere.
+ * references the tags by `tags`, whose `weight` is filterable in the live scope only, and has no `formerTag` rows.
+ * `checkProduct` references the brands by `brand` and has no `formerBrand` rows. Both carry `priority`, sortable in
+ * the live scope only. Every `code` is filterable in the live scope only. No `note` is filterable or sortable.
  *
  * | entity        | scope    | code | references                                   |
  * |---------------|----------|------|----------------------------------------------|
@@ -122,6 +126,10 @@ public class NestedConstraintCheckFunctionalTest {
 	private static final String ENTITY_BRAND = "checkBrand";
 	private static final String ENTITY_PRODUCT = "checkProduct";
 	private static final String REF_TAGS = "tags";
+	/**
+	 * Indexed reference to the tag hierarchy with no reference rows.
+	 */
+	private static final String REF_FORMER_TAG = "formerTag";
 	private static final String REF_BRAND = "brand";
 	private static final String REF_FORMER_BRAND = "formerBrand";
 	private static final String ATTRIBUTE_CODE = "code";
@@ -165,6 +173,10 @@ public class NestedConstraintCheckFunctionalTest {
 								ATTRIBUTE_WEIGHT, Integer.class, thatIs -> thatIs.filterableInScope(Scope.LIVE)
 							)
 							.withAttribute(ATTRIBUTE_NOTE, String.class, AttributeSchemaEditor::nullable)
+					)
+					.withReferenceToEntity(
+						REF_FORMER_TAG, ENTITY_TAG, Cardinality.ZERO_OR_MORE,
+						whichIs -> whichIs.indexedForFilteringAndPartitioningInScope(Scope.values())
 					)
 					.updateVia(session);
 				upsertBrand(session, 1, "x", 1);
@@ -213,6 +225,71 @@ public class NestedConstraintCheckFunctionalTest {
 	@DisplayName("Nested filter resolved as the nested query resolves it")
 	@Nested
 	class NestedFilterResolution {
+
+		/**
+		 * The tag hierarchy's node predicate records an execution step when the nested filter is evaluated. The
+		 * empty former-tag reference still requires nested planning and has no reduced indexes to filter. The same
+		 * nested filter over the populated tag reference records the execution step, so its absence is observable.
+		 *
+		 * @param evita instance containing the nested filter dataset
+		 */
+		@DisplayName("Should skip nested filter execution when the reference has no reduced indexes")
+		@UseDataSet(NESTED_CHECK)
+		@Test
+		void shouldSkipNestedFilterExecutionWhenReferenceHasNoReducedIndexes(@Nonnull Evita evita) {
+			final Query emptyReferenceQuery = query(
+				collection(ENTITY_BRAND),
+				filterBy(
+					referenceHaving(
+						REF_FORMER_TAG,
+						entityHaving(hierarchyWithinRootSelf(having(attributeEquals(ATTRIBUTE_CODE, "t1"))))
+					)
+				),
+				require(queryTelemetry())
+			);
+			final Query populatedReferenceQuery = query(
+				collection(ENTITY_BRAND),
+				filterBy(
+					referenceHaving(
+						REF_TAGS,
+						entityHaving(hierarchyWithinRootSelf(having(attributeEquals(ATTRIBUTE_CODE, "t1"))))
+					)
+				),
+				require(queryTelemetry())
+			);
+
+			final EvitaResponse<EntityReference> emptyReferenceResponse = evita.queryCatalog(
+				TEST_CATALOG,
+				session -> {
+					return session.query(emptyReferenceQuery, EntityReference.class);
+				}
+			);
+			final EvitaResponse<EntityReference> populatedReferenceResponse = evita.queryCatalog(
+				TEST_CATALOG,
+				session -> {
+					return session.query(populatedReferenceQuery, EntityReference.class);
+				}
+			);
+
+			assertEquals(0, emptyReferenceResponse.getTotalRecordCount());
+			final QueryTelemetry telemetry = emptyReferenceResponse.getExtraResult(QueryTelemetry.class);
+			assertNotNull(telemetry);
+			assertTrue(
+				containsPhase(telemetry, QueryPhase.PLANNING_FILTER_NESTED_QUERY),
+				telemetry::toString
+			);
+			assertFalse(
+				containsPhase(telemetry, QueryPhase.EXECUTION_FILTER_NESTED_QUERY),
+				telemetry::toString
+			);
+
+			final QueryTelemetry populatedTelemetry = populatedReferenceResponse.getExtraResult(QueryTelemetry.class);
+			assertNotNull(populatedTelemetry);
+			assertTrue(
+				containsPhase(populatedTelemetry, QueryPhase.EXECUTION_FILTER_NESTED_QUERY),
+				populatedTelemetry::toString
+			);
+		}
 
 		@DisplayName("Should fetch references filtered by an entity filter restricted to the scope it is evaluable in")
 		@UseDataSet(NESTED_CHECK)
@@ -747,6 +824,18 @@ public class NestedConstraintCheckFunctionalTest {
 					.toList();
 			}
 		);
+	}
+
+	/**
+	 * Checks whether a telemetry step or any of its descendants records the requested phase.
+	 *
+	 * @param telemetry the root of the telemetry subtree
+	 * @param phase the phase to look for
+	 * @return whether the phase occurs in the subtree
+	 */
+	private static boolean containsPhase(@Nonnull QueryTelemetry telemetry, @Nonnull QueryPhase phase) {
+		return telemetry.getOperation() == phase ||
+			telemetry.getSteps().stream().anyMatch(step -> containsPhase(step, phase));
 	}
 
 	/**

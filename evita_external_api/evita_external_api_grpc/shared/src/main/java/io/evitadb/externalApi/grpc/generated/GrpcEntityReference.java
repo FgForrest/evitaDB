@@ -136,31 +136,12 @@ private static final long serialVersionUID = 0L;
     return primaryKey_;
   }
 
-  public static final int VERSION_FIELD_NUMBER = 3;
-  private int version_ = 0;
-  /**
-   * <pre>
-   * Deprecated since 2024.10 - value is deprecated, it was available only for entity references
-   * used in entity body, in other use-cases it was left as zero - which was a mistake in the design.
-   * in order to get the entity version you need to fetch the entity itself (with entity body).
-   * </pre>
-   *
-   * <code>int32 version = 3 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEntityReference.version is deprecated.
-   *     See GrpcEntity.proto;l=26
-   * @return The version.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public int getVersion() {
-    return version_;
-  }
-
   public static final int REFERENCEVERSION_FIELD_NUMBER = 4;
   private com.google.protobuf.Int32Value referenceVersion_;
   /**
    * <pre>
-   * Contains version of this reference and gets increased with any entity type update. Allows to execute
-   * optimistic locking i.e. avoiding parallel modifications.
+   * Version supplied for references in an entity body. Unset when the reference carries only identity.
+   * Fetch the entity body to obtain the referenced entity's own version.
    * </pre>
    *
    * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
@@ -172,8 +153,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Contains version of this reference and gets increased with any entity type update. Allows to execute
-   * optimistic locking i.e. avoiding parallel modifications.
+   * Version supplied for references in an entity body. Unset when the reference carries only identity.
+   * Fetch the entity body to obtain the referenced entity's own version.
    * </pre>
    *
    * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
@@ -185,8 +166,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Contains version of this reference and gets increased with any entity type update. Allows to execute
-   * optimistic locking i.e. avoiding parallel modifications.
+   * Version supplied for references in an entity body. Unset when the reference carries only identity.
+   * Fetch the entity body to obtain the referenced entity's own version.
    * </pre>
    *
    * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
@@ -216,9 +197,6 @@ private static final long serialVersionUID = 0L;
     if (primaryKey_ != 0) {
       output.writeInt32(2, primaryKey_);
     }
-    if (version_ != 0) {
-      output.writeInt32(3, version_);
-    }
     if (((bitField0_ & 0x00000001) != 0)) {
       output.writeMessage(4, getReferenceVersion());
     }
@@ -237,10 +215,6 @@ private static final long serialVersionUID = 0L;
     if (primaryKey_ != 0) {
       size += com.google.protobuf.CodedOutputStream
         .computeInt32Size(2, primaryKey_);
-    }
-    if (version_ != 0) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeInt32Size(3, version_);
     }
     if (((bitField0_ & 0x00000001) != 0)) {
       size += com.google.protobuf.CodedOutputStream
@@ -265,8 +239,6 @@ private static final long serialVersionUID = 0L;
         .equals(other.getEntityType())) return false;
     if (getPrimaryKey()
         != other.getPrimaryKey()) return false;
-    if (getVersion()
-        != other.getVersion()) return false;
     if (hasReferenceVersion() != other.hasReferenceVersion()) return false;
     if (hasReferenceVersion()) {
       if (!getReferenceVersion()
@@ -287,8 +259,6 @@ private static final long serialVersionUID = 0L;
     hash = (53 * hash) + getEntityType().hashCode();
     hash = (37 * hash) + PRIMARYKEY_FIELD_NUMBER;
     hash = (53 * hash) + getPrimaryKey();
-    hash = (37 * hash) + VERSION_FIELD_NUMBER;
-    hash = (53 * hash) + getVersion();
     if (hasReferenceVersion()) {
       hash = (37 * hash) + REFERENCEVERSION_FIELD_NUMBER;
       hash = (53 * hash) + getReferenceVersion().hashCode();
@@ -437,7 +407,6 @@ private static final long serialVersionUID = 0L;
       bitField0_ = 0;
       entityType_ = "";
       primaryKey_ = 0;
-      version_ = 0;
       referenceVersion_ = null;
       if (referenceVersionBuilder_ != null) {
         referenceVersionBuilder_.dispose();
@@ -482,11 +451,8 @@ private static final long serialVersionUID = 0L;
       if (((from_bitField0_ & 0x00000002) != 0)) {
         result.primaryKey_ = primaryKey_;
       }
-      if (((from_bitField0_ & 0x00000004) != 0)) {
-        result.version_ = version_;
-      }
       int to_bitField0_ = 0;
-      if (((from_bitField0_ & 0x00000008) != 0)) {
+      if (((from_bitField0_ & 0x00000004) != 0)) {
         result.referenceVersion_ = referenceVersionBuilder_ == null
             ? referenceVersion_
             : referenceVersionBuilder_.build();
@@ -547,9 +513,6 @@ private static final long serialVersionUID = 0L;
       if (other.getPrimaryKey() != 0) {
         setPrimaryKey(other.getPrimaryKey());
       }
-      if (other.getVersion() != 0) {
-        setVersion(other.getVersion());
-      }
       if (other.hasReferenceVersion()) {
         mergeReferenceVersion(other.getReferenceVersion());
       }
@@ -589,16 +552,11 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000002;
               break;
             } // case 16
-            case 24: {
-              version_ = input.readInt32();
-              bitField0_ |= 0x00000004;
-              break;
-            } // case 24
             case 34: {
               input.readMessage(
                   getReferenceVersionFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField0_ |= 0x00000008;
+              bitField0_ |= 0x00000004;
               break;
             } // case 34
             default: {
@@ -767,81 +725,25 @@ private static final long serialVersionUID = 0L;
       return this;
     }
 
-    private int version_ ;
-    /**
-     * <pre>
-     * Deprecated since 2024.10 - value is deprecated, it was available only for entity references
-     * used in entity body, in other use-cases it was left as zero - which was a mistake in the design.
-     * in order to get the entity version you need to fetch the entity itself (with entity body).
-     * </pre>
-     *
-     * <code>int32 version = 3 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEntityReference.version is deprecated.
-     *     See GrpcEntity.proto;l=26
-     * @return The version.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public int getVersion() {
-      return version_;
-    }
-    /**
-     * <pre>
-     * Deprecated since 2024.10 - value is deprecated, it was available only for entity references
-     * used in entity body, in other use-cases it was left as zero - which was a mistake in the design.
-     * in order to get the entity version you need to fetch the entity itself (with entity body).
-     * </pre>
-     *
-     * <code>int32 version = 3 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEntityReference.version is deprecated.
-     *     See GrpcEntity.proto;l=26
-     * @param value The version to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setVersion(int value) {
-
-      version_ = value;
-      bitField0_ |= 0x00000004;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Deprecated since 2024.10 - value is deprecated, it was available only for entity references
-     * used in entity body, in other use-cases it was left as zero - which was a mistake in the design.
-     * in order to get the entity version you need to fetch the entity itself (with entity body).
-     * </pre>
-     *
-     * <code>int32 version = 3 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEntityReference.version is deprecated.
-     *     See GrpcEntity.proto;l=26
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearVersion() {
-      bitField0_ = (bitField0_ & ~0x00000004);
-      version_ = 0;
-      onChanged();
-      return this;
-    }
-
     private com.google.protobuf.Int32Value referenceVersion_;
     private com.google.protobuf.SingleFieldBuilderV3<
         com.google.protobuf.Int32Value, com.google.protobuf.Int32Value.Builder, com.google.protobuf.Int32ValueOrBuilder> referenceVersionBuilder_;
     /**
      * <pre>
-     * Contains version of this reference and gets increased with any entity type update. Allows to execute
-     * optimistic locking i.e. avoiding parallel modifications.
+     * Version supplied for references in an entity body. Unset when the reference carries only identity.
+     * Fetch the entity body to obtain the referenced entity's own version.
      * </pre>
      *
      * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
      * @return Whether the referenceVersion field is set.
      */
     public boolean hasReferenceVersion() {
-      return ((bitField0_ & 0x00000008) != 0);
+      return ((bitField0_ & 0x00000004) != 0);
     }
     /**
      * <pre>
-     * Contains version of this reference and gets increased with any entity type update. Allows to execute
-     * optimistic locking i.e. avoiding parallel modifications.
+     * Version supplied for references in an entity body. Unset when the reference carries only identity.
+     * Fetch the entity body to obtain the referenced entity's own version.
      * </pre>
      *
      * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
@@ -856,8 +758,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Contains version of this reference and gets increased with any entity type update. Allows to execute
-     * optimistic locking i.e. avoiding parallel modifications.
+     * Version supplied for references in an entity body. Unset when the reference carries only identity.
+     * Fetch the entity body to obtain the referenced entity's own version.
      * </pre>
      *
      * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
@@ -871,14 +773,14 @@ private static final long serialVersionUID = 0L;
       } else {
         referenceVersionBuilder_.setMessage(value);
       }
-      bitField0_ |= 0x00000008;
+      bitField0_ |= 0x00000004;
       onChanged();
       return this;
     }
     /**
      * <pre>
-     * Contains version of this reference and gets increased with any entity type update. Allows to execute
-     * optimistic locking i.e. avoiding parallel modifications.
+     * Version supplied for references in an entity body. Unset when the reference carries only identity.
+     * Fetch the entity body to obtain the referenced entity's own version.
      * </pre>
      *
      * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
@@ -890,21 +792,21 @@ private static final long serialVersionUID = 0L;
       } else {
         referenceVersionBuilder_.setMessage(builderForValue.build());
       }
-      bitField0_ |= 0x00000008;
+      bitField0_ |= 0x00000004;
       onChanged();
       return this;
     }
     /**
      * <pre>
-     * Contains version of this reference and gets increased with any entity type update. Allows to execute
-     * optimistic locking i.e. avoiding parallel modifications.
+     * Version supplied for references in an entity body. Unset when the reference carries only identity.
+     * Fetch the entity body to obtain the referenced entity's own version.
      * </pre>
      *
      * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
      */
     public Builder mergeReferenceVersion(com.google.protobuf.Int32Value value) {
       if (referenceVersionBuilder_ == null) {
-        if (((bitField0_ & 0x00000008) != 0) &&
+        if (((bitField0_ & 0x00000004) != 0) &&
           referenceVersion_ != null &&
           referenceVersion_ != com.google.protobuf.Int32Value.getDefaultInstance()) {
           getReferenceVersionBuilder().mergeFrom(value);
@@ -915,21 +817,21 @@ private static final long serialVersionUID = 0L;
         referenceVersionBuilder_.mergeFrom(value);
       }
       if (referenceVersion_ != null) {
-        bitField0_ |= 0x00000008;
+        bitField0_ |= 0x00000004;
         onChanged();
       }
       return this;
     }
     /**
      * <pre>
-     * Contains version of this reference and gets increased with any entity type update. Allows to execute
-     * optimistic locking i.e. avoiding parallel modifications.
+     * Version supplied for references in an entity body. Unset when the reference carries only identity.
+     * Fetch the entity body to obtain the referenced entity's own version.
      * </pre>
      *
      * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
      */
     public Builder clearReferenceVersion() {
-      bitField0_ = (bitField0_ & ~0x00000008);
+      bitField0_ = (bitField0_ & ~0x00000004);
       referenceVersion_ = null;
       if (referenceVersionBuilder_ != null) {
         referenceVersionBuilder_.dispose();
@@ -940,21 +842,21 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Contains version of this reference and gets increased with any entity type update. Allows to execute
-     * optimistic locking i.e. avoiding parallel modifications.
+     * Version supplied for references in an entity body. Unset when the reference carries only identity.
+     * Fetch the entity body to obtain the referenced entity's own version.
      * </pre>
      *
      * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
      */
     public com.google.protobuf.Int32Value.Builder getReferenceVersionBuilder() {
-      bitField0_ |= 0x00000008;
+      bitField0_ |= 0x00000004;
       onChanged();
       return getReferenceVersionFieldBuilder().getBuilder();
     }
     /**
      * <pre>
-     * Contains version of this reference and gets increased with any entity type update. Allows to execute
-     * optimistic locking i.e. avoiding parallel modifications.
+     * Version supplied for references in an entity body. Unset when the reference carries only identity.
+     * Fetch the entity body to obtain the referenced entity's own version.
      * </pre>
      *
      * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>
@@ -969,8 +871,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Contains version of this reference and gets increased with any entity type update. Allows to execute
-     * optimistic locking i.e. avoiding parallel modifications.
+     * Version supplied for references in an entity body. Unset when the reference carries only identity.
+     * Fetch the entity body to obtain the referenced entity's own version.
      * </pre>
      *
      * <code>.google.protobuf.Int32Value referenceVersion = 4;</code>

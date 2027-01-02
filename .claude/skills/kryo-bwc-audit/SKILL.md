@@ -1,16 +1,22 @@
 ---
 name: kryo-bwc-audit
-description: Audit Kryo persistence backward compatibility before releasing a SNAPSHOT. Finds every class serialized through SerialVersionBasedSerializer whose on-disk format changed since the previous released version, and verifies each has its serialVersionUID bumped exactly once with a matching backward-compatible (BWC) reader registered in every Kryo configurer that registers it. Invoke when preparing a release, after adding/removing a persisted field, or when asked to check that stored catalogs / WAL data will still load.
+description: "Audit Kryo persistence backward compatibility before releasing a SNAPSHOT. Finds every class serialized through SerialVersionBasedSerializer whose on-disk format changed since the previous released version, and verifies each has its serialVersionUID bumped exactly once with a matching backward-compatible (BWC) reader registered in every Kryo configurer that registers it. Invoke when preparing a release, after adding/removing a persisted field, or when asked to check that stored catalogs / WAL data will still load."
 allowed-tools: Read, Edit, Write, Grep, Glob, Bash(python3 *), Bash(git *), Bash(rg *), Bash(batcat *), Bash(cd *), Bash(ls *), Bash(mvn *), Bash(jar *)
 ---
 
 # Kryo Backward-Compatibility Audit
 
-evitaDB persists schemas (catalog storage) and mutations (WAL) through **Kryo**, wrapped in
+evitaDB persists schemas (catalog storage), mutations (WAL), and traffic recordings (query
+constraints and recording containers) through **Kryo**, wrapped in
 `io.evitadb.store.entity.serializer.SerialVersionBasedSerializer`. Every persisted class that
 changed its serialized layout since the last release must keep old data readable. This skill
 verifies that discipline mechanically, so a format change can't silently orphan on-disk data
-and crash catalog-open / WAL-replay with `StoredVersionNotSupportedException`.
+and crash catalog-open, WAL replay or the reading of an exported traffic recording with
+`StoredVersionNotSupportedException`.
+
+Query enums registered in `QuerySerializationKryoConfigurer` stay on `EnumSerializer` and carry no
+stamp: an enum's `serialVersionUID` is always `0L`. They are written as ordinals, so constants may
+only be appended. The audit cannot see an enum change.
 
 ## The mechanism (know this before trusting any verdict)
 
@@ -69,7 +75,8 @@ that registers the class, not just once globally.**
    It discovers **all** configurers that register via `SerialVersionBasedSerializer` (not a fixed
    list), so a class registered in several is checked in each.
 
-2. **Read the table + FINDINGS.** Exit code 0 = clean, 1 = at least one `***` problem. Every `***`
+2. **Read the table + FINDINGS.** Exit code 0 = clean, 1 = at least one `***` problem, and 2 = invalid
+   arguments or a **prev** or **fork** baseline that could not be detected or resolved to a commit. Every `***`
    verdict is a blocking problem; the tool **fails loud when it cannot verify** rather than passing
    silently. Verdicts:
    - `OK` — bumped where needed, readers present.

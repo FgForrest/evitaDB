@@ -32,15 +32,15 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 /**
- * Simple DTO that contains array of all {@link PriceRecord} that pair 1:1 to entity primary key in filtering formula
- * output. It also contains array of all entity primary keys that have no connection to the price.
+ * The price records matching the filtering formula's output, grouped by entity primary key, and the entity keys
+ * for which no price was found.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 @Data
 public class FilteredPriceRecordsLookupResult {
 	/**
-	 * Contains array of price records matching 1:1 filtering formula output entity primary keys.
+	 * Contains the price records matching the filtering formula's output. An entity may have several records.
 	 */
 	@Nonnull private final PriceRecordContract[] priceRecords;
 	/**

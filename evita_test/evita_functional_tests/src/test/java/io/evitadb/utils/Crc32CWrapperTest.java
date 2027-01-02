@@ -33,6 +33,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Random;
 import java.util.UUID;
 import java.util.zip.CRC32C;
 
@@ -1345,7 +1346,7 @@ class Crc32CWrapperTest {
 	@Test
 	@DisplayName("Should match the forceValue-based path across a large spread of random (cumulative, value) pairs")
 	void shouldMatchForceValueBasedPathAcrossRandomPairs() {
-		final java.util.Random rnd = new java.util.Random(2026_07_09L);
+		final Random rnd = new Random(2026_07_09L);
 		for (int i = 0; i < 20_000; i++) {
 			final long cumulative = rnd.nextLong() & 0xFFFFFFFFL;
 

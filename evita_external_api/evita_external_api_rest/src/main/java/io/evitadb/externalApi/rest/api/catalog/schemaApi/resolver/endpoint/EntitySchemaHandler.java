@@ -66,7 +66,7 @@ public abstract class EntitySchemaHandler extends JsonRestHandler<CollectionRest
 		);
 		return this.entitySchemaJsonSerializer.serialize(
 			(EntitySchemaContract) entitySchema,
-			exchange.session()::getEntitySchemaOrThrow
+			exchange.session()::getEntitySchemaOrThrowException
 		);
 	}
 }

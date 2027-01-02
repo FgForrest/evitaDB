@@ -28,6 +28,7 @@ import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.utils.MemoryMeasuringConstants;
+import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import javax.annotation.Nonnull;
@@ -126,7 +127,7 @@ public record ReferenceKey(
 	}
 
 	@Override
-	public boolean equals(Object o) {
+	public boolean equals(@Nullable Object o) {
 		if (!(o instanceof final ReferenceKey that)) return false;
 
 		if (!(this.primaryKey == that.primaryKey &&
@@ -181,7 +182,7 @@ public record ReferenceKey(
 	 * If the reference names are equal, it then compares by the {@link ReferenceKey#primaryKey()}.
 	 * Implements {@link Serializable} to allow usage in serialization contexts.
 	 */
-	@NoArgsConstructor(access = lombok.AccessLevel.PRIVATE)
+	@NoArgsConstructor(access = AccessLevel.PRIVATE)
 	public static class GenericReferenceKeyComparator implements Comparator<ReferenceKey>, Serializable {
 		@Serial private static final long serialVersionUID = -3461972704657163113L;
 
@@ -218,7 +219,7 @@ public record ReferenceKey(
 	 * This comparator ensures a stable and consistent ordering of reference keys that respects multiple tiers of
 	 * key values.
 	 */
-	@NoArgsConstructor(access = lombok.AccessLevel.PRIVATE)
+	@NoArgsConstructor(access = AccessLevel.PRIVATE)
 	public static class FullReferenceKeyComparator implements Comparator<ReferenceKey>, Serializable {
 		@Serial private static final long serialVersionUID = 690430745790727107L;
 

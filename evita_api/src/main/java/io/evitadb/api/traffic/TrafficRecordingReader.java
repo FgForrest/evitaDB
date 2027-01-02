@@ -110,8 +110,8 @@ import java.util.stream.Stream;
  * ```
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
- * @see io.evitadb.api.requestResponse.trafficRecording.TrafficRecording
- * @see io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest
+ * @see TrafficRecording
+ * @see TrafficRecordingCaptureRequest
  */
 public interface TrafficRecordingReader {
 

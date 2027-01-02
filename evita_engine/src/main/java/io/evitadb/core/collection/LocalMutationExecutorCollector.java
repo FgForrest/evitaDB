@@ -452,6 +452,8 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 	/**
 	 * Executes a given entity mutation within the context of the specified entity schema,
 	 * optionally checking consistency and generating implicit mutations.
+	 * Implicit mirrored writes have no separate WAL record. The root mutation supplies cardinality conflict
+	 * keys for explicit reference inserts and for limited reflections that can be populated on entity creation.
 	 *
 	 * @param <T>                       the type of the requested result
 	 * @param session                   the active session for query evaluation during index mutation
@@ -540,7 +542,7 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 			addToWAL = false;
 			// while implicit mutations are trapped in memory and stored on next flush
 			changeCollector.setTrapChanges(true);
-			// no record is created for implicit mutations
+			// The root mutation supplies any cardinality conflict keys for the mirrored write.
 			record = null;
 		}
 
@@ -568,7 +570,9 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 				localMutations = computeLocalMutationsForEntityRemoval(result.entity());
 				entityRemoval = true;
 			} else if (entityMutation instanceof EntityUpsertMutation) {
-				localMutations = entityMutation.getLocalMutations();
+				// the local mutations execute in the order ReferenceReplacementOrder chooses, while the submitted
+				// entityMutation keeps its order for the WAL, conflict keys, traffic recording and change capture
+				localMutations = ReferenceReplacementOrder.order(entitySchema, entityMutation.getLocalMutations());
 				entityRemoval = false;
 			} else {
 				throw new GenericEvitaInternalError(
@@ -580,7 +584,13 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 			// and so can already flip a condition for a freshly created entity) and the apply loop below. See
 			// #preMutationConditionState for why the dispatched executor cannot derive this for itself.
 			capturePreMutationConditionState(session, entityIndexUpdater, localMutations, entityRemoval);
+			final boolean changingExistingEntityScope = changeCollector.isChangingExistingEntityScope();
 			if (!entityRemoval) {
+				// the index executor needs the storage executor's answer before `prepare` and the first local
+				// mutation, because the scope write may follow the reference edits it changes the indexing of
+				if (changingExistingEntityScope) {
+					entityIndexUpdater.prepareScopeChange();
+				}
 				entityIndexUpdater.prepare(localMutations);
 			}
 			if (addToWAL) {
@@ -590,8 +600,14 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 			applyBatch(orderedExecutors, localMutations);
 			final LocalMutation<?, ?>[] implicitLocalMutations = applyImplicitMutations(
 				session, changeCollector, entityIndexUpdater, orderedExecutors, localMutations,
-				generateImplicitMutations, entityRemoval
+				generateImplicitMutations, entityRemoval, checkConsistency
 			);
+
+			// the implicit batches above applied the replacement primaries in their owners' executors, so their
+			// assigned keys are known now and rekey the replacement mirrors before the consistency check runs
+			if (changingExistingEntityScope) {
+				changeCollector.finishMirrorReplacements();
+			}
 
 			// Verify consistency BEFORE dispatching any cross-entity index trigger mutations (index-trigger phase).
 			// The container consistency check is independent of the index-trigger phase; running it first means a
@@ -727,6 +743,7 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 	 *                           the preceding derived batch fulfilled
 	 * @param behaviors          implicit mutation behaviors of the current batch
 	 * @param entityRemoval      whether the root decomposed a full entity removal
+	 * @param checkConsistency   whether the originating mutation verifies consistency
 	 * @return the additional local mutations for the single index trigger dispatch, or null if none were requested
 	 */
 	@Nullable
@@ -737,7 +754,8 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 		@Nonnull LocalMutationExecutor[] orderedExecutors,
 		@Nonnull List<? extends LocalMutation<?, ?>> inputMutations,
 		@Nonnull EnumSet<ImplicitMutationBehavior> behaviors,
-		boolean entityRemoval
+		boolean entityRemoval,
+		boolean checkConsistency
 	) {
 		if (behaviors.isEmpty()) {
 			return null;
@@ -764,19 +782,21 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 					"An implicit mutation targeting its own entity must be an upsert."
 				);
 				final List<? extends LocalMutation<?, ?>> selfMutations = externalMutation.getLocalMutations();
-				final List<? extends LocalMutation<?, ?>> selfBatch =
-					omitAppliedSelfReferenceChanges(selfMutations, localBatch);
+				// the self batch executes in replacement order, while the recursive pop below still receives the
+				// submitted selfMutations
+				final List<? extends LocalMutation<?, ?>> selfBatch = ReferenceReplacementOrder.order(
+					changeCollector.getEntitySchema(), omitAppliedSelfReferenceChanges(selfMutations, localBatch)
+				);
 				capturePreMutationConditionState(session, entityIndexUpdater, selfBatch, false);
 				entityIndexUpdater.prepareFurtherBatch(selfBatch);
 				applyBatch(orderedExecutors, selfBatch);
 				// Keep the original self insert in the second pop to verify defaults on the locally inserted row.
 				final LocalMutation<?, ?>[] derivedSelfMutations = applyImplicitMutations(
 					session, changeCollector, entityIndexUpdater, orderedExecutors, selfMutations,
-					serverMutation.getImplicitMutationsBehavior(), false
+					serverMutation.getImplicitMutationsBehavior(), false, checkConsistency
 				);
-				// The check reads the shared executor's accumulated state, so it also covers the root's own changes -
-				// in replay too, where the root skips its own check and generated self upserts still request this one.
-				if (serverMutation.shouldVerifyConsistency()) {
+				// The shared executor includes the root's changes. WAL replay has already accepted the whole write.
+				if (checkConsistency && serverMutation.shouldVerifyConsistency()) {
 					changeCollector.verifyConsistency();
 				}
 				if (allImplicitLocalMutations == null) {
@@ -792,8 +812,9 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 					.applyMutations(
 						session,
 						externalMutation,
+						EntityCollection.NO_REQUESTED_SCOPES,
 						serverMutation.shouldRollbackOnError(),
-						serverMutation.shouldVerifyConsistency(),
+						checkConsistency && serverMutation.shouldVerifyConsistency(),
 						null,
 						serverMutation.getImplicitMutationsBehavior(),
 						this,

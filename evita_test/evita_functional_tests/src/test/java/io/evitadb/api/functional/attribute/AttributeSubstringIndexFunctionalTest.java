@@ -29,7 +29,6 @@ import io.evitadb.api.configuration.ServerOptions;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.query.require.DebugMode;
-import io.evitadb.api.query.require.QueryTelemetryContent;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
@@ -66,6 +65,7 @@ import static io.evitadb.api.query.QueryConstraints.entityLocaleEquals;
 import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.page;
+import static io.evitadb.api.query.QueryConstraints.plan;
 import static io.evitadb.api.query.QueryConstraints.queryTelemetry;
 import static io.evitadb.api.query.QueryConstraints.referenceHaving;
 import static io.evitadb.api.query.QueryConstraints.require;
@@ -86,7 +86,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * the test a parity test rather than a restatement of whatever the accelerated path happens to produce.
  *
  * Every corpus here is deliberately sized past the whole gate - not merely past
- * {@link io.evitadb.index.trigram.TrigramSubstringSearch#MINIMAL_ACCELERATED_DISTINCT_VALUE_COUNT} but past the
+ * {@link TrigramSubstringSearch#MINIMAL_ACCELERATED_DISTINCT_VALUE_COUNT} but past the
  * selectivity ratio the searched bound is priced against - because below either the accelerated collection declines
  * and quietly compares the scan against itself. Since the two paths agree by construction, nothing here would fail
  * if that happened; `shouldStayAboveTheGate` is what turns it from a silent pass into a loud one.
@@ -581,7 +581,7 @@ public class AttributeSubstringIndexFunctionalTest implements EvitaTestSupport {
 				require(
 					page(1, Integer.MAX_VALUE),
 					debug(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS),
-					queryTelemetry(QueryTelemetryContent.PLAN)
+					queryTelemetry(plan())
 				)
 			),
 			EntityReference.class

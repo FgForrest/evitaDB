@@ -60,6 +60,7 @@ import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static net.javacrumbs.jsonunit.assertj.JsonAssertions.assertThatJson;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -70,6 +71,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag(GRAPHQL)
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
+@DisplayName("System GraphQL subscriptions over WebSocket")
 public class SystemGraphQLSubscriptionsFunctionalTest extends SystemGraphQLEndpointFunctionalTest implements ExternalApiFunctionTestsSupport,
 	ExternalApiWebSocketFunctionTestsSupport {
 
@@ -95,6 +97,39 @@ public class SystemGraphQLSubscriptionsFunctionalTest extends SystemGraphQLEndpo
 	@DataSet(value = GRAPHQL_EMPTY_SYSTEM_FOR_SYSTEM_API, openWebApi = GraphQLProvider.CODE, readOnly = false, destroyAfterClass = true)
 	protected DataCarrier setUp(Evita evita) {
 		return new DataCarrier();
+	}
+
+	/**
+	 * Verifies that a system mutation sent over a WebSocket receives an error and does not change the engine.
+	 *
+	 * @param evita the engine
+	 * @param tester the GraphQL client
+	 */
+	@Test
+	@UseDataSet(GRAPHQL_EMPTY_SYSTEM_FOR_SYSTEM_API)
+	@DisplayName("A system mutation over WebSocket is rejected without creating the catalog")
+	void shouldLeaveCatalogAbsentWhenMutationIsSentOverWebSocket(
+		@Nonnull Evita evita, @Nonnull GraphQLTester tester
+	) {
+		final String catalogName = "createdOverWebSocket";
+		tester.testWebSocket(
+			SYSTEM_URL,
+			context -> {
+				context.writer().write(createConnectionInitMessage());
+				context.writer().write("""
+					{"type":"subscribe","id":"1","payload":{
+						"query":"mutation { createNewCatalog(name: \\"%s\\") { __typename } }"
+					}}
+					""".formatted(catalogName));
+			},
+			2,
+			receivedEvents -> {
+				assertConnectionAckEvent(receivedEvents.getFirst());
+				assertThatJson(receivedEvents.get(1)).node("id").isEqualTo("\"1\"");
+				assertThatJson(receivedEvents.get(1)).node("type").isEqualTo("error");
+				assertFalse(evita.getCatalogNames().contains(catalogName));
+			}
+		);
 	}
 
 	/**

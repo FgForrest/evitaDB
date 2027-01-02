@@ -383,8 +383,8 @@ public final class GrpcEvitaTrafficRecordingServiceGrpc {
     /**
      * <pre>
      * Procedure that returns stream of all past traffic records that match the request criteria.
-     * Order of the returned records is from the newest sessions to the oldest,
-     * traffic records within the session are ordered from the newest to the oldest.
+     * Order of the returned records is from the oldest sessions to the newest,
+     * traffic records within the session are ordered from the oldest to the newest.
      * </pre>
      */
     default void getTrafficRecordingHistory(io.evitadb.externalApi.grpc.generated.GetTrafficHistoryRequest request,
@@ -511,8 +511,8 @@ public final class GrpcEvitaTrafficRecordingServiceGrpc {
     /**
      * <pre>
      * Procedure that returns stream of all past traffic records that match the request criteria.
-     * Order of the returned records is from the newest sessions to the oldest,
-     * traffic records within the session are ordered from the newest to the oldest.
+     * Order of the returned records is from the oldest sessions to the newest,
+     * traffic records within the session are ordered from the oldest to the newest.
      * </pre>
      */
     public void getTrafficRecordingHistory(io.evitadb.externalApi.grpc.generated.GetTrafficHistoryRequest request,
@@ -627,8 +627,8 @@ public final class GrpcEvitaTrafficRecordingServiceGrpc {
     /**
      * <pre>
      * Procedure that returns stream of all past traffic records that match the request criteria.
-     * Order of the returned records is from the newest sessions to the oldest,
-     * traffic records within the session are ordered from the newest to the oldest.
+     * Order of the returned records is from the oldest sessions to the newest,
+     * traffic records within the session are ordered from the oldest to the newest.
      * </pre>
      */
     @io.grpc.ExperimentalApi("https://github.com/grpc/grpc-java/issues/10918")
@@ -739,8 +739,8 @@ public final class GrpcEvitaTrafficRecordingServiceGrpc {
     /**
      * <pre>
      * Procedure that returns stream of all past traffic records that match the request criteria.
-     * Order of the returned records is from the newest sessions to the oldest,
-     * traffic records within the session are ordered from the newest to the oldest.
+     * Order of the returned records is from the oldest sessions to the newest,
+     * traffic records within the session are ordered from the oldest to the newest.
      * </pre>
      */
     public java.util.Iterator<io.evitadb.externalApi.grpc.generated.GetTrafficHistoryResponse> getTrafficRecordingHistory(

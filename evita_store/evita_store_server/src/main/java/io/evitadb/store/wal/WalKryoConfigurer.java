@@ -132,7 +132,6 @@ import io.evitadb.store.wal.schema.catalog.*;
 import io.evitadb.store.wal.schema.entity.*;
 import io.evitadb.store.wal.schema.reference.*;
 import io.evitadb.store.wal.schema.sortableAttributeCompound.CreateSortableAttributeCompoundSchemaMutationSerializer;
-import io.evitadb.store.wal.schema.sortableAttributeCompound.CreateSortableAttributeCompoundSchemaMutationSerializer_2024_11;
 import io.evitadb.store.wal.schema.sortableAttributeCompound.ModifySortableAttributeCompoundSchemaDeprecationNoticeMutationSerializer;
 import io.evitadb.store.wal.schema.sortableAttributeCompound.ModifySortableAttributeCompoundSchemaDescriptionMutationSerializer;
 import io.evitadb.store.wal.schema.sortableAttributeCompound.ModifySortableAttributeCompoundSchemaNameMutationSerializer;
@@ -146,6 +145,9 @@ import java.util.function.Consumer;
 /**
  * This {@link Consumer} implementation takes default Kryo instance and registers additional serializers that are
  * required to (de)serialize WAL (Write Ahead Log).
+ *
+ * The engine WAL retains engine-level schema mutations written since evitaDB 2025.7 across catalog rebuilds.
+ * Its change-capture streams still need the duplicated UID aliases for the affected schema mutations.
  */
 public class WalKryoConfigurer implements Consumer<Kryo> {
 	public static final WalKryoConfigurer INSTANCE = new WalKryoConfigurer();
@@ -197,7 +199,6 @@ public class WalKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			CreateAttributeSchemaMutation.class,
 			new SerialVersionBasedSerializer<>(new CreateAttributeSchemaMutationSerializer(), CreateAttributeSchemaMutation.class)
-				.addBackwardCompatibleSerializer(-7082514745878566818L, new CreateAttributeSchemaMutationSerializer_2024_11())
 				.addBackwardCompatibleSerializer(-469815390440407270L, new CreateAttributeSchemaMutationSerializer_2026_1())
 				.addBackwardCompatibleSerializer(-469815390440407269L, new CreateAttributeSchemaMutationSerializer_2026_2()),
 			index++
@@ -205,7 +206,6 @@ public class WalKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			CreateGlobalAttributeSchemaMutation.class,
 			new SerialVersionBasedSerializer<>(new CreateGlobalAttributeSchemaMutationSerializer(), CreateGlobalAttributeSchemaMutation.class)
-				.addBackwardCompatibleSerializer(-7082514745878566818L, new CreateGlobalAttributeSchemaMutationSerializer_2024_11())
 				.addBackwardCompatibleSerializer(496202593310308290L, new CreateGlobalAttributeSchemaMutationSerializer_2026_1())
 				.addBackwardCompatibleSerializer(496202593310308291L, new CreateGlobalAttributeSchemaMutationSerializer_2026_2()),
 			index++
@@ -228,16 +228,16 @@ public class WalKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(RemoveAttributeSchemaMutation.class, new SerialVersionBasedSerializer<>(new RemoveAttributeSchemaMutationSerializer(), RemoveAttributeSchemaMutation.class), index++);
 		kryo.register(
 			SetAttributeSchemaFilterableMutation.class,
-			new SerialVersionBasedSerializer<>(new SetAttributeSchemaFilterableMutationSerializer(), SetAttributeSchemaFilterableMutation.class)
-				.addBackwardCompatibleSerializer(
-					2640270593395210307L, new SetAttributeSchemaFilterableMutationSerializer_2024_11()
-				),
+			new SerialVersionBasedSerializer<>(
+				new SetAttributeSchemaFilterableMutationSerializer(), SetAttributeSchemaFilterableMutation.class
+			),
 			index++
 		);
 		kryo.register(
 			SetAttributeSchemaGloballyUniqueMutation.class,
-			new SerialVersionBasedSerializer<>(new SetAttributeSchemaGloballyUniqueMutationSerializer(), SetAttributeSchemaGloballyUniqueMutation.class)
-				.addBackwardCompatibleSerializer(-2200571466479594746L, new SetAttributeSchemaGloballyUniqueMutationSerializer_2024_11()),
+			new SerialVersionBasedSerializer<>(
+				new SetAttributeSchemaGloballyUniqueMutationSerializer(), SetAttributeSchemaGloballyUniqueMutation.class
+			),
 			index++
 		);
 		kryo.register(SetAttributeSchemaLocalizedMutation.class, new SerialVersionBasedSerializer<>(new SetAttributeSchemaLocalizedMutationSerializer(), SetAttributeSchemaLocalizedMutation.class), index++);
@@ -245,14 +245,16 @@ public class WalKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(SetAttributeSchemaRepresentativeMutation.class, new SerialVersionBasedSerializer<>(new SetAttributeSchemaRepresentativeMutationSerializer(), SetAttributeSchemaRepresentativeMutation.class), index++);
 		kryo.register(
 			SetAttributeSchemaSortableMutation.class,
-			new SerialVersionBasedSerializer<>(new SetAttributeSchemaSortableMutationSerializer(), SetAttributeSchemaSortableMutation.class)
-				.addBackwardCompatibleSerializer(5362264895300132417L, new SetAttributeSchemaSortableMutationSerializer_2024_11()),
+			new SerialVersionBasedSerializer<>(
+				new SetAttributeSchemaSortableMutationSerializer(), SetAttributeSchemaSortableMutation.class
+			),
 			index++
 		);
 		kryo.register(
 			SetAttributeSchemaUniqueMutation.class,
-			new SerialVersionBasedSerializer<>(new SetAttributeSchemaUniqueMutationSerializer(), SetAttributeSchemaUniqueMutation.class)
-				.addBackwardCompatibleSerializer(9015269199183582415L, new SetAttributeSchemaUniqueMutationSerializer_2024_11()),
+			new SerialVersionBasedSerializer<>(
+				new SetAttributeSchemaUniqueMutationSerializer(), SetAttributeSchemaUniqueMutation.class
+			),
 			index++
 		);
 		kryo.register(UseGlobalAttributeSchemaMutation.class, new SerialVersionBasedSerializer<>(new UseGlobalAttributeSchemaMutationSerializer(), UseGlobalAttributeSchemaMutation.class), index++);
@@ -285,8 +287,9 @@ public class WalKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(SetEntitySchemaWithGeneratedPrimaryKeyMutation.class, new SerialVersionBasedSerializer<>(new SetEntitySchemaWithGeneratedPrimaryKeyMutationSerializer(), SetEntitySchemaWithGeneratedPrimaryKeyMutation.class), index++);
 		kryo.register(
 			SetEntitySchemaWithHierarchyMutation.class,
-			new SerialVersionBasedSerializer<>(new SetEntitySchemaWithHierarchyMutationSerializer(), SetEntitySchemaWithHierarchyMutation.class)
-				.addBackwardCompatibleSerializer(5706690342982246498L, new SetEntitySchemaWithHierarchyMutationSerializer_2024_11()),
+			new SerialVersionBasedSerializer<>(
+				new SetEntitySchemaWithHierarchyMutationSerializer(), SetEntitySchemaWithHierarchyMutation.class
+			),
 			index++
 		);
 		kryo.register(
@@ -298,7 +301,6 @@ public class WalKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			CreateReferenceSchemaMutation.class,
 			new SerialVersionBasedSerializer<>(new CreateReferenceSchemaMutationSerializer(), CreateReferenceSchemaMutation.class)
-				.addBackwardCompatibleSerializer(-1736213837309810284L, new CreateReferenceSchemaMutationSerializer_2024_11())
 				.addBackwardCompatibleSerializer(-5200773391501101688L, new CreateReferenceSchemaMutationSerializer_2026_1())
 				.addBackwardCompatibleSerializer(-4158068801437475008L, new CreateReferenceSchemaMutationSerializer_2026_2()),
 			index++
@@ -320,25 +322,22 @@ public class WalKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			SetReferenceSchemaFacetedMutation.class,
 			new SerialVersionBasedSerializer<>(new SetReferenceSchemaFacetedMutationSerializer(), SetReferenceSchemaFacetedMutation.class)
-				.addBackwardCompatibleSerializer(-8866197153007138452L, new SetReferenceSchemaFacetedMutationSerializer_2024_10())
-				.addBackwardCompatibleSerializer(4847175066828277710L, new SetReferenceSchemaFacetedMutationSerializer_2024_11())
 				.addBackwardCompatibleSerializer(4479269384430732059L, new SetReferenceSchemaFacetedMutationSerializer_2026_1()),
 			index++
 		);
 		kryo.register(
 			SetReferenceSchemaIndexedMutation.class,
 			new SerialVersionBasedSerializer<>(new SetReferenceSchemaIndexedMutationSerializer(), SetReferenceSchemaIndexedMutation.class)
-				.addBackwardCompatibleSerializer(6302709513348603359L, new SetReferenceSchemaIndexedMutationSerializer_2024_10())
-				.addBackwardCompatibleSerializer(-4329391051963284444L, new SetReferenceSchemaIndexedMutationSerializer_2024_11())
-				.addBackwardCompatibleSerializer(9004841790854082119L, new SetReferenceSchemaIndexedMutationSerializer_2025_5())
 				.addBackwardCompatibleSerializer(-5386807849414938326L, new SetReferenceSchemaIndexedMutationSerializer_2026_1()),
 			index++
 		);
 
 		kryo.register(
 			CreateSortableAttributeCompoundSchemaMutation.class,
-			new SerialVersionBasedSerializer<>(new CreateSortableAttributeCompoundSchemaMutationSerializer(), CreateSortableAttributeCompoundSchemaMutation.class)
-				.addBackwardCompatibleSerializer(5667962046673510848L, new CreateSortableAttributeCompoundSchemaMutationSerializer_2024_11()),
+			new SerialVersionBasedSerializer<>(
+				new CreateSortableAttributeCompoundSchemaMutationSerializer(),
+				CreateSortableAttributeCompoundSchemaMutation.class
+			),
 			index++
 		);
 		kryo.register(
@@ -373,32 +372,33 @@ public class WalKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(UpsertPriceMutation.class, new SerialVersionBasedSerializer<>(new UpsertPriceMutationSerializer(), UpsertPriceMutation.class), index++);
 		kryo.register(
 			InsertReferenceMutation.class,
-			new SerialVersionBasedSerializer<>(new InsertReferenceMutationSerializer(), InsertReferenceMutation.class)
-				.addBackwardCompatibleSerializer(6295749367283283232L, new InsertReferenceMutationSerializer_2025_6()),
+			new SerialVersionBasedSerializer<>(new InsertReferenceMutationSerializer(), InsertReferenceMutation.class),
 			index++
 		);
 		kryo.register(
 			ReferenceAttributeMutation.class,
-			new SerialVersionBasedSerializer<>(new ReferenceAttributeMutationSerializer(), ReferenceAttributeMutation.class)
-				.addBackwardCompatibleSerializer(-1403540167469945561L, new ReferenceAttributeMutationSerializer_2025_6()),
+			new SerialVersionBasedSerializer<>(
+				new ReferenceAttributeMutationSerializer(), ReferenceAttributeMutation.class
+			),
 			index++
 		);
 		kryo.register(
 			RemoveReferenceGroupMutation.class,
-			new SerialVersionBasedSerializer<>(new RemoveReferenceGroupMutationSerializer(), RemoveReferenceGroupMutation.class)
-				.addBackwardCompatibleSerializer(-564814790916765844L, new RemoveReferenceGroupMutationSerializer_2025_6()),
+			new SerialVersionBasedSerializer<>(
+				new RemoveReferenceGroupMutationSerializer(), RemoveReferenceGroupMutation.class
+			),
 			index++
 		);
 		kryo.register(
 			RemoveReferenceMutation.class,
-			new SerialVersionBasedSerializer<>(new RemoveReferenceMutationSerializer(), RemoveReferenceMutation.class)
-				.addBackwardCompatibleSerializer(5452632579216311397L, new RemoveReferenceMutationSerializer_2025_6()),
+			new SerialVersionBasedSerializer<>(new RemoveReferenceMutationSerializer(), RemoveReferenceMutation.class),
 			index++
 		);
 		kryo.register(
 			SetReferenceGroupMutation.class,
-			new SerialVersionBasedSerializer<>(new SetReferenceGroupMutationSerializer(), SetReferenceGroupMutation.class)
-				.addBackwardCompatibleSerializer(-8894714389485857588L, new SetReferenceGroupMutationSerializer_2025_6()),
+			new SerialVersionBasedSerializer<>(
+				new SetReferenceGroupMutationSerializer(), SetReferenceGroupMutation.class
+			),
 			index++
 		);
 		kryo.register(EntityRemoveMutation.class, new SerialVersionBasedSerializer<>(new EntityRemoveMutationSerializer(), EntityRemoveMutation.class), index++);
@@ -409,8 +409,6 @@ public class WalKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(
 			CreateReflectedReferenceSchemaMutation.class,
 			new SerialVersionBasedSerializer<>(new CreateReflectedReferenceSchemaMutationSerializer(), CreateReflectedReferenceSchemaMutation.class)
-				.addBackwardCompatibleSerializer(4075653645885678621L, new CreateReflectedReferenceSchemaMutationSerializer_2024_11())
-				.addBackwardCompatibleSerializer(-2419676866574635677L, new CreateReflectedReferenceSchemaMutationSerializer_2025_5())
 				.addBackwardCompatibleSerializer(-3833868605223655352L, new CreateReflectedReferenceSchemaMutationSerializer_2026_1()),
 			index++
 		);

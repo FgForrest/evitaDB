@@ -58,7 +58,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Verifies the correctness of the {@link ChampMap} clean-room CHAMP implementation. The suite is
  * adapted from the Scala standard-library {@code ChampMapSmokeTest} (whose primary purpose is to
  * exercise the canonicalization-on-delete logic — the sharp edge of CHAMP) and extended with
- * {@link java.util.Map} contract checks, insertion-order canonical-form proofs, hash-collision
+ * {@link Map} contract checks, insertion-order canonical-form proofs, hash-collision
  * scenarios and {@link ChampMap#merged} coverage.
  *
  * The canonicalization checks rely on {@link ChampMap#equals(Object)} being a *structural*
@@ -75,7 +75,7 @@ class ChampMapTest {
 
 	/**
 	 * Key (and value) type with a hash code independent of its identity, used to force deliberate
-	 * hash collisions when testing the {@link java.util.Map}-collision handling.
+	 * hash collisions when testing the {@link Map}-collision handling.
 	 */
 	private record CustomHashInt(int value, int hash) {
 

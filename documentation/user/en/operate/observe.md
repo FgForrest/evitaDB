@@ -5,7 +5,7 @@ perex: |
   optimize your application during development. All monitoring facilities are based on our operational experience and
   development of e-commerce projects.
 date: '17.1.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'java'
 ---
@@ -25,7 +25,7 @@ way as [documented on Logback site](https://logback.qos.ch/manual/configuration.
 passing `logback.configurationFile=/path/to/logback.xml` as a JVM argument.
 
 Our default Logback configuration can be found in GitHub repository:
-<SourceClass>https://github.com/FgForrest/evitaDB/blob/dev/evita_server/src/main/resources/META-INF/logback.xml</SourceClass>
+<SourceClass>evita_server/src/main/resources/META-INF/logback.xml</SourceClass>
 
 ### Access log
 
@@ -338,8 +338,8 @@ api:
         - rest_method
 ```
 
-evitaDB reserves no label names - each configured name is simply matched against whatever labels a query carries and
-becomes a metric dimension named after its Prometheus-sanitized form (characters outside `[a-zA-Z0-9_]` become `_`). A
+Apart from the four system labels listed below, evitaDB reserves no label names - each configured name is simply
+matched against whatever labels a query carries and becomes a metric dimension named after its Prometheus-sanitized form (characters outside `[a-zA-Z0-9_]` become `_`). A
 query that doesn't carry a configured label renders that dimension as `N/A`.
 
 Unlike `allowedEvents`, an unset or empty `exportedQueryLabels` means *nothing* is exported - this is the safe default,
@@ -426,8 +426,8 @@ And you will get a list of all available event groups:
 [
   {
     "id": "io.evitadb.cache",
-    "name": "evitaDB - Cache",
-    "description": "evitaDB events relating to internal database cache."
+    "name": "evitaDB - Formula cache",
+    "description": "Formula result cache statistics and confirmed verification mismatches."
   },
   {
     "id": "io.evitadb.externalApi.graphql.instance",
@@ -519,7 +519,7 @@ fails with an error that names the setting to raise.
 
 <Note type="info">
 
-Since the produced JFR files are binary and therefore not directly readable (the JDK offers a terminal utility *JMC*,
+Since the produced JFR files are binary and therefore not directly readable (the JDK offers the terminal utility `jfr`,
 but this is not ideal in terms of readability and orientation in the output), we plan to add a visualizer to evitaLab.
 
 </Note>

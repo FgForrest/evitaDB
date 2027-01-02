@@ -6,7 +6,7 @@
  *             |  __/\ V /| | || (_| | |_| | |_) |
  *              \___| \_/ |_|\__\__,_|____/|____/
  *
- *   Copyright (c) 2023-2025
+ *   Copyright (c) 2023-2026
  *
  *   Licensed under the Business Source License, Version 1.1 (the "License");
  *   you may not use this file except in compliance with the License.
@@ -34,6 +34,7 @@ import graphql.schema.CoercingSerializeException;
 import graphql.util.FpKit;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -74,7 +75,7 @@ public class ObjectCoercing implements Coercing<Object, Object> {
 		return input;
 	}
 
-	@Nonnull
+	@Nullable
 	@Override
 	public Object parseLiteral(
 		@Nonnull Value<?> input,
@@ -82,6 +83,10 @@ public class ObjectCoercing implements Coercing<Object, Object> {
 		@Nonnull GraphQLContext graphQLContext,
 		@Nonnull Locale locale
 	) throws CoercingParseLiteralException {
+		if (input instanceof NullValue) {
+			// only a null nested in a list or an object gets here, the library handles a null argument on its own
+			return null;
+		}
 		if (input instanceof FloatValue floatValue) {
 			return floatValue.getValue();
 		}
@@ -89,7 +94,15 @@ public class ObjectCoercing implements Coercing<Object, Object> {
 			return stringValue.getValue();
 		}
 		if (input instanceof IntValue intValue) {
-			return intValue.getValue().longValueExact();
+			final BigInteger integer = intValue.getValue();
+			// Match the numeric types of the JSON decoder for variables.
+			if (integer.bitLength() < Integer.SIZE) {
+				return integer.intValue();
+			}
+			if (integer.bitLength() >= Long.SIZE) {
+				throw new CoercingParseLiteralException("Integer `" + integer + "` is outside the long range.");
+			}
+			return integer.longValue();
 		}
 		if (input instanceof BooleanValue booleanValue) {
 			return booleanValue.isValue();

@@ -32,6 +32,7 @@ import com.linecorp.armeria.common.websocket.WebSocketWriter;
 import io.evitadb.externalApi.http.MimeTypes;
 import io.evitadb.test.tester.RestTester.Request;
 import io.restassured.http.Header;
+import io.restassured.http.Headers;
 import io.restassured.response.Response;
 import io.restassured.response.ValidatableResponse;
 import io.restassured.specification.RequestSpecification;
@@ -280,11 +281,13 @@ public class RestTester extends JsonExternalApiTester<Request> {
 	private ValidatableResponse executeAndThen(@Nonnull Request request) {
 		final RequestSpecification requestSpecification = given()
 			.relaxedHTTPSValidation()
-			.headers(new io.restassured.http.Headers(new ArrayList<>(request.getHeaders().values())))
+			.headers(new Headers(new ArrayList<>(request.getHeaders().values())))
 			.log()
 			.ifValidationFails();
 
-		if(request.getRequestBody() != null) {
+		if (request.getBinaryRequestBody() != null) {
+			requestSpecification.body(request.getBinaryRequestBody());
+		} else if (request.getRequestBody() != null) {
 			requestSpecification.body(request.getRequestBody());
 		}
 
@@ -323,6 +326,11 @@ public class RestTester extends JsonExternalApiTester<Request> {
 
 		@Nullable
 		private String requestBody;
+		/**
+		 * Binary request body, sent instead of {@link #requestBody} when set.
+		 */
+		@Nullable
+		private byte[] binaryRequestBody;
 		@Nullable
 		private Map<String,Object> requestParams;
 		@Nullable
@@ -332,6 +340,14 @@ public class RestTester extends JsonExternalApiTester<Request> {
 
 		public Request requestBody(@Nonnull String requestBody, @Nonnull Object... arguments) {
 			this.requestBody = String.format(requestBody, arguments);
+			return this;
+		}
+
+		/**
+		 * Sets a binary request body, e.g. a chunk of an uploaded file. Set the matching content type header too.
+		 */
+		public Request binaryRequestBody(@Nonnull byte[] requestBody) {
+			this.binaryRequestBody = requestBody;
 			return this;
 		}
 

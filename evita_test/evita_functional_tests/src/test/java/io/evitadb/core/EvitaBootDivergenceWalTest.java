@@ -28,6 +28,7 @@ import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.configuration.TransactionOptions;
 import io.evitadb.api.requestResponse.mutation.EngineMutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
+import io.evitadb.api.requestResponse.schema.mutation.engine.CreateCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.MarkCatalogMissingMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.RestoreCatalogSchemaMutation;
 import io.evitadb.core.engine.CatalogFolderReservation;
@@ -56,6 +57,8 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
+
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -270,12 +273,15 @@ class EvitaBootDivergenceWalTest implements EvitaTestSupport {
 		}
 	}
 
+	/**
+	 * Checks that boot adoption starts above generations that only a directory entry records.
+	 *
+	 * @throws IOException when the test folders cannot be prepared
+	 */
 	@Test
 	@DisplayName("should not adopt onto a generation a folder already on disk has taken")
 	void shouldSkipGenerationsAlreadyPresentOnDiskWhenAdopting() throws IOException {
-		// `c_4` is litter from an operation that died before persisting its generation peak, so nothing in
-		// the engine state knows the number was handed out. The disk scan is the term that catches it — and
-		// if it did not, adoption would try to rename onto an occupied name.
+		// The engine bootstrap has no reference to c_4. Scanning disk advances the shared seed past it.
 		createDiscoverableCatalogFolder("c");
 		Files.createDirectory(this.storageDirectory.resolve("c_4"));
 		seedEngineState(
@@ -337,8 +343,8 @@ class EvitaBootDivergenceWalTest implements EvitaTestSupport {
 		)) {
 			seed.appendWalAndStoreState(
 				version,
-				java.util.UUID.randomUUID(),
-				new io.evitadb.api.requestResponse.schema.mutation.engine.CreateCatalogSchemaMutation("seed"),
+				UUID.randomUUID(),
+				new CreateCatalogSchemaMutation("seed"),
 				txRef -> new EngineState<>(
 					PersistenceService.STORAGE_PROTOCOL_VERSION,
 					version,

@@ -36,6 +36,7 @@ import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceDecodeCo
 import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceDecodeCoverage.DecodedKeys;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
+import io.evitadb.spi.store.catalog.persistence.EntitySchemaContext;
 import io.evitadb.spi.store.catalog.persistence.ReferenceDecodeCoverageContext;
 import io.evitadb.store.kryo.ObservableInput;
 import io.evitadb.utils.Assert;
@@ -57,8 +58,8 @@ import java.util.function.Supplier;
  * This {@link Serializer} implementation reads/writes {@link Reference} from/to binary format.
  *
  * It is registered behind a {@link SerialVersionBasedSerializer}. When `ReferencesStoragePartSerializer` reads a part,
- * it binds the decode coverage once for all the part's references (`withDecodeCoverage`); every other read, including
- * one inside a part of the 2025.6 layout, takes the coverage from {@link ReferenceDecodeCoverageContext}.
+ * it binds the decode coverage once for all the part's references (`withDecodeCoverage`). Direct reads take coverage
+ * from {@link ReferenceDecodeCoverageContext}.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
@@ -91,7 +92,7 @@ public class ReferenceSerializer extends Serializer<Reference> {
 	 * The coverage the {@link #memoizedNameAdmission} decision was taken under, compared by identity - a different
 	 * coverage instance invalidates the decision even when the name repeats.
 	 */
-	private ReferenceDecodeCoverage memoizedCoverage;
+	@Nullable private ReferenceDecodeCoverage memoizedCoverage;
 	/**
 	 * What the {@link #memoizedCoverage} lets through for {@link #memoizedReferenceName}. Resolved once per run of
 	 * same-named references rather than per reference, which is what makes the narrowing cheap on a record holding
@@ -105,16 +106,16 @@ public class ReferenceSerializer extends Serializer<Reference> {
 	 * Held as the coverage's own immutable value rather than a bare array so that memoizing it across a run of
 	 * references cannot alias mutable state the coverage is hashed on.
 	 */
-	private DecodedKeys memoizedAdmittedKeys;
+	@Nullable private DecodedKeys memoizedAdmittedKeys;
 	/**
 	 * The entity schema {@link #memoizedReferenceSchema} was resolved from, compared by identity - a schema change
 	 * invalidates the resolution.
 	 */
-	private EntitySchema memoizedEntitySchema;
+	@Nullable private EntitySchema memoizedEntitySchema;
 	/**
 	 * The reference schema of {@link #memoizedReferenceName}, valid while {@link #memoizedEntitySchema} still matches.
 	 */
-	private ReferenceSchema memoizedReferenceSchema;
+	@Nullable private ReferenceSchema memoizedReferenceSchema;
 
 	@Override
 	public void write(Kryo kryo, Output output, Reference reference) {
@@ -206,8 +207,13 @@ public class ReferenceSerializer extends Serializer<Reference> {
 	/**
 	 * Supplies coverage resolved once by the enclosing part, restoring the previous binding even after
 	 * an exception. Direct reads retain the thread-context fallback. Kryo and its serializers are thread confined.
+	 *
+	 * @param coverage the bound coverage, or null for unrestricted decoding
+	 * @param reader supplies a non-null decoded result
+	 * @param <T> decoded result type
+	 * @return the result supplied by the reader
 	 */
-	@Nullable
+	@Nonnull
 	<T> T withDecodeCoverage(@Nullable ReferenceDecodeCoverage coverage, @Nonnull Supplier<T> reader) {
 		final boolean previousBound = this.partCoverageBound;
 		final ReferenceDecodeCoverage previousCoverage = this.partCoverage;
@@ -247,7 +253,7 @@ public class ReferenceSerializer extends Serializer<Reference> {
 		// deliberately resolved *after* the skip decision: the accessor builds three Optionals per call and a
 		// skipped reference has no use for the schema, so hoisting it above the filter made the narrowing pay a
 		// schema lookup for every reference it was created to avoid touching
-		final EntitySchema schema = io.evitadb.spi.store.catalog.persistence.EntitySchemaContext.getEntitySchema();
+		final EntitySchema schema = EntitySchemaContext.getEntitySchema();
 		// resolved once - the schema lookup used to run twice per reference (group type plus construction),
 		// and this method decodes every reference of every entity the query touches
 		final ReferenceSchema referenceSchema;

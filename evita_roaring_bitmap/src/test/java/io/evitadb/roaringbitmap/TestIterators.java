@@ -463,7 +463,7 @@ public class TestIterators {
 		// Adding this one leads to the issue
 		bitmap.add(Integer.MAX_VALUE - 3);
 		bitmap.forEach(
-			(io.evitadb.roaringbitmap.IntConsumer)
+			(IntConsumer)
 				e -> {
 					if (!bitmap.contains(e)) {
 						throw new IllegalStateException("Not expecting to find: " + e);
@@ -472,7 +472,7 @@ public class TestIterators {
 
 		bitmap.runOptimize(); // This is the line causing the issue
 		bitmap.forEach(
-			(io.evitadb.roaringbitmap.IntConsumer)
+			(IntConsumer)
 				e -> {
 					if (!bitmap.contains(e)) {
 						throw new IllegalStateException("Not expecting to find: " + e);

@@ -31,7 +31,7 @@ import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescript
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nullable;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaRelatedEntityGroupMutation}.
+ * Descriptor representing {@link ModifyReferenceSchemaRelatedEntityGroupMutation}.
  *
  * Note: this descriptor has static structure.
  *

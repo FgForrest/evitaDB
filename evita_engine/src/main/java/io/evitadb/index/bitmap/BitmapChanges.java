@@ -31,9 +31,9 @@ import javax.annotation.Nullable;
 import javax.annotation.concurrent.NotThreadSafe;
 
 /**
- * Collects insertions and removals recorded against a {@link TransactionalBitmap} during a transaction. On commit,
- * the diff is merged with the immutable baseline via {@link #getMergedBitmap()}. Results are memoized until the next
- * modification.
+ * Collects insertions and removals recorded against a {@link TransactionalBitmap} during a transaction.
+ * Reads merge the diff with the immutable baseline on demand. Only persistence and commit request run optimization.
+ * Both share the result until the next effective change.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
@@ -56,6 +56,10 @@ public class BitmapChanges implements Snapshotable<BitmapChanges.BitmapChangesMe
 	 * change.
 	 */
 	@Nullable private volatile PersistentRoaringBitmap memoizedMergedBitmap;
+	/**
+	 * Whether the current memo has already been prepared for persistence. Ignored when the memo is null.
+	 */
+	private boolean preparedForCommit;
 
 	/**
 	 * Creates a new diff layer over the given immutable baseline bitmap.
@@ -164,31 +168,67 @@ public class BitmapChanges implements Snapshotable<BitmapChanges.BitmapChangesMe
 	}
 
 	/**
-	 * This method computes a new bitmap from the immutable original bitmap and the set of insertions / removals made
-	 * upon it.
+	 * @return the read-only transaction view, without scanning every container for runs on intermediate reads
 	 */
 	@Nonnull
 	PersistentRoaringBitmap getMergedBitmap() {
+		return getMergedBitmap(false);
+	}
+
+	/**
+	 * The trunk flushes dirty pages before it merges their indexes into the new catalog version. Prepare the
+	 * bitmap on whichever path reaches it first and reuse it on the other.
+	 *
+	 * @return the read-only bitmap for persistence and commit, or the unchanged baseline for an empty diff
+	 */
+	@Nonnull
+	PersistentRoaringBitmap getBitmapForCommit() {
+		return getMergedBitmap(true);
+	}
+
+	/**
+	 * @param forCommit whether to prepare the final representation before returning the result
+	 * @return the baseline with insertions and removals applied
+	 */
+	@Nonnull
+	private PersistentRoaringBitmap getMergedBitmap(boolean forCommit) {
 		if (this.insertions.isEmpty() && this.removals.isEmpty()) {
-			// if there are no insertions / removals - return the original
 			return this.originalBitmap;
-		} else {
-			// compute results only when we can't reuse previous computation
-			final PersistentRoaringBitmap memoizedBitmap = this.memoizedMergedBitmap;
-			if (memoizedBitmap == null) {
-				// memoize costly computation and return
-				final PersistentRoaringBitmap mergedBitmap = PersistentRoaringBitmap.andNot(
-					PersistentRoaringBitmap.or(this.originalBitmap, this.insertions),
-					this.removals
-				);
-				// compress run containers for better memory and iteration performance
-				mergedBitmap.runOptimize();
-				this.memoizedMergedBitmap = mergedBitmap;
-				return mergedBitmap;
-			} else {
-				return memoizedBitmap;
-			}
 		}
+		final PersistentRoaringBitmap cached = this.memoizedMergedBitmap;
+		if (cached != null && (!forCommit || this.preparedForCommit)) {
+			return cached;
+		}
+		final PersistentRoaringBitmap merged = cached == null ?
+			PersistentRoaringBitmap.andNot(
+				PersistentRoaringBitmap.or(this.originalBitmap, this.insertions),
+				this.removals
+			) : cached;
+		final PersistentRoaringBitmap result;
+		if (forCommit && needsRunCheck(merged)) {
+			// A reader may still hold the previous view or an iterator over it. Only a fresh merge is private.
+			result = cached == null ? merged : merged.clone();
+			result.runOptimize();
+		} else {
+			result = merged;
+		}
+		this.preparedForCommit = forCommit;
+		this.memoizedMergedBitmap = result;
+		return result;
+	}
+
+	/**
+	 * A single run costs six bytes, so converting up to three two-byte array entries cannot save space.
+	 * An existing run may still need converting back after removals. Check cardinality only for a single
+	 * container so the guard never adds a second walk over a large bitmap.
+	 *
+	 * @param bitmap merged transaction view
+	 * @return whether the encoding could benefit from a run optimization pass
+	 */
+	private static boolean needsRunCheck(@Nonnull PersistentRoaringBitmap bitmap) {
+		return !bitmap.isEmpty() && (
+			bitmap.getContainerCount() > 1 || bitmap.getCardinality() > 3 || bitmap.hasRunCompression()
+		);
 	}
 
 	/**

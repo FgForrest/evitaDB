@@ -28,6 +28,7 @@ import io.evitadb.api.EvitaContract;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.AmbiguousPriceException;
 import io.evitadb.api.exception.MandatoryAttributesNotProvidedException;
+import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.exception.ReferenceCardinalityViolatedException;
 import io.evitadb.api.proxy.mock.*;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
@@ -35,6 +36,11 @@ import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.annotation.AttributeRef;
+import io.evitadb.api.requestResponse.data.annotation.EntityRef;
+import io.evitadb.api.requestResponse.data.annotation.PrimaryKey;
+import io.evitadb.api.requestResponse.data.annotation.PrimaryKeyRef;
+import io.evitadb.api.requestResponse.data.annotation.ReferenceRef;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation;
 import io.evitadb.api.requestResponse.data.mutation.LocalMutation;
 import io.evitadb.api.requestResponse.data.mutation.associatedData.RemoveAssociatedDataMutation;
@@ -42,6 +48,8 @@ import io.evitadb.api.requestResponse.data.mutation.attribute.RemoveAttributeMut
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.data.structure.EntityReferenceWithParent;
 import io.evitadb.api.requestResponse.data.structure.Price;
+import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -53,16 +61,21 @@ import io.evitadb.test.extension.DataCarrier;
 import io.evitadb.test.extension.EvitaParameterResolver;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Functions;
+import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.MethodOrderer.OrderAnnotation;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import javax.annotation.Nonnull;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
@@ -77,12 +90,14 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.generator.DataGenerator.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static io.evitadb.test.TestTags.ATTRIBUTE;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.PROXY;
 
@@ -497,16 +512,16 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 	}
 
 	/**
-	 * Sets a basic price valid at every moment in the price list and currency of price 1 of the new product, which has
+	 * Sets a basic price valid at every moment in the price list and currency of price 6 of the new product, which has
 	 * no validity either, and verifies that the setter accepts the collision, that producing the mutation refuses it,
 	 * and that the price can be removed again.
 	 *
-	 * @param newProduct the editor of the new product holding price 1 in the reference price list in CZK
+	 * @param newProduct the editor of the new product holding price 6 in the basic price list in CZK
 	 */
 	private static void assertCollidingPriceRefusedWithMutationOnly(@Nonnull ProductInterfaceEditor newProduct) {
 		newProduct.setBasicPrice(
 			new Price(
-				5, "reference", CURRENCY_CZK, null,
+				8, "basic", CURRENCY_CZK, null,
 				BigDecimal.ONE, BigDecimal.TEN, new BigDecimal("1.1"), null, true
 			)
 		);
@@ -515,7 +530,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 			newProduct::toMutation,
 			"Should refuse to build a mutation with two ambiguous prices."
 		);
-		assertTrue(newProduct.removePriceByIdAndReturnTrueIfRemoved(5, "reference", CURRENCY_CZK));
+		assertTrue(newProduct.removePriceByIdAndReturnTrueIfRemoved(8, "basic", CURRENCY_CZK));
 	}
 
 	private static void shouldAddDuplicatedReferenceWhenMissingInternal(
@@ -1265,13 +1280,12 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 								"Kategorie 2"
 							)
 					)
-					.setStoresByIds(Arrays.asList(1, 2, 3))
+					.setStoresByIds(Arrays.asList(1, 2))
 					.setStores(List.of(
-						evitaSession.getEntity(
-							StoreInterface.class,
-							3,
-							entityFetchAllContent()
-						).orElseThrow()));
+						evitaSession.getEntity(StoreInterface.class, 1, entityFetchAllContent()).orElseThrow(),
+						evitaSession.getEntity(StoreInterface.class, 2, entityFetchAllContent()).orElseThrow(),
+						evitaSession.getEntity(StoreInterface.class, 3, entityFetchAllContent()).orElseThrow()
+					));
 
 				assertCollidingPriceRefusedWithMutationOnly(newProduct);
 
@@ -1382,10 +1396,10 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 					)
 					.setStoresByIds(1, 2)
 					.setStores(
-						evitaSession.getEntity(
-							StoreInterface.class, 3,
-							entityFetchAllContent()
-						).orElseThrow());
+						evitaSession.getEntity(StoreInterface.class, 1, entityFetchAllContent()).orElseThrow(),
+						evitaSession.getEntity(StoreInterface.class, 2, entityFetchAllContent()).orElseThrow(),
+						evitaSession.getEntity(StoreInterface.class, 3, entityFetchAllContent()).orElseThrow()
+					);
 
 				assertCollidingPriceRefusedWithMutationOnly(newProduct);
 
@@ -3328,7 +3342,43 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 		);
 	}
 
+	/**
+	 * Validates either supported name for a boxed price ID before removing any matching price.
+	 *
+	 * @param usePriceIdName whether the editor method calls its parameter priceId rather than id
+	 * @param session session that creates the product editor
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	@UseDataSet(HUNDRED_PRODUCTS)
+	@Order(42)
+	@DisplayName("Rejects a null boxed price ID and preserves the price")
+	void shouldRejectNullBoxedPriceId(boolean usePriceIdName, @Nonnull EvitaSessionContract session) {
+		final ProductInterfaceEditor product = session.createNewEntity(ProductInterfaceEditor.class);
+		product.setBasicPrice(BigDecimal.ONE, BigDecimal.TEN, BigDecimal.ONE, CURRENCY_CZK, 1);
+
+		final Predicate<Integer> removePrices =
+			usePriceIdName ? product::removePricesWithPriceId : product::removePricesWithId;
+		final EvitaInvalidUsageException failure =
+			assertThrows(EvitaInvalidUsageException.class, () -> removePrices.test(null));
+		assertTrue(failure.getMessage().contains("Price ID"));
+		assertNotNull(product.getPrice("basic", CURRENCY_CZK, 1));
+
+		assertTrue(removePrices.test(1));
+		assertNull(product.getPrice("basic", CURRENCY_CZK, 1));
+		assertEquals(
+			failure.getMessage(),
+			assertThrows(EvitaInvalidUsageException.class, () -> removePrices.test(null)).getMessage()
+		);
+	}
+
+	/**
+	 * Removes the stored attributes and associated data and checks the resulting mutation list.
+	 *
+	 * @param evita engine hosting the test catalog
+	 */
 	@DisplayName("Should set and remove attributes and associated data")
+	@Tag(ATTRIBUTE)
 	@Order(42)
 	@Test
 	@UseDataSet(HUNDRED_PRODUCTS)
@@ -3376,6 +3426,7 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 					new String[]{"market-1", "market-2"},
 					loadedProduct.removeMarketsAttribute().toArray(new String[0])
 				);
+				assertNull(loadedProduct.removeMarketsAttribute());
 				assertEquals(new ReferencedFileSet(), loadedProduct.removeReferencedFileSet());
 				assertEquals(new Labels(), loadedProduct.removeLabels(CZECH_LOCALE));
 				assertArrayEquals(
@@ -4297,6 +4348,218 @@ public class EntityEditorProxyingFunctionalTest extends AbstractEntityProxyingFu
 			new int[]{1, 2, 3},
 			differentRelations.stream().mapToInt(RelatedProductInterface::getPrimaryKey).sorted().toArray()
 		);
+	}
+
+	/** Exercises assigning primary keys and editing a proxy after insertion. */
+	@Nested
+	@DisplayName("Primary keys on custom editors")
+	class PrimaryKeyTest {
+
+		/** Verifies primary key setters and getters before and after the first upsert. */
+		@Test
+		@DisplayName("Uses the last supplied key and refuses to change it after storing the entity")
+		void shouldUseLastKeyWhenInsertingAndKeepItAfterUpsert(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema("keyedItem").withGeneratedPrimaryKey()
+					.withAttribute("code", String.class, AttributeSchemaEditor::nullable)
+					.updateVia(session);
+				final KeyedItem editor = session.createNewEntity(KeyedItem.class);
+				editor.setId(5);
+				assertEquals(5, editor.getId());
+				assertSame(editor, editor.withBoxedId(6));
+				editor.setLongId(7);
+				assertSame(editor, editor.withBoxedLongId(8L));
+				assertEquals(8, editor.getId());
+				editor.setCode("stored");
+				session.upsertEntity(editor);
+				assertEquals("stored", session.getEntity("keyedItem", 8, attributeContentAll())
+					.orElseThrow().getAttribute("code"));
+				editor.setId(8);
+				assertThrows(EvitaInvalidUsageException.class, () -> editor.setId(9));
+				final KeyedItem stored = session.getEntity(KeyedItem.class, 8, attributeContentAll()).orElseThrow();
+				stored.setId(8);
+				assertThrows(EvitaInvalidUsageException.class, () -> stored.setId(9));
+			});
+		}
+
+		/** Verifies invalid keys and a schema that requires generated keys are enforced. */
+		@Test
+		@DisplayName("Rejects missing, out-of-range and schema-forbidden keys")
+		void shouldRejectKeyWhenInvalidOrSchemaRequiresGeneration(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema("keyedItem").withGeneratedPrimaryKey()
+					.verifySchemaStrictly()
+					.updateVia(session);
+				final KeyedItem editor = session.createNewEntity(KeyedItem.class);
+				assertThrows(EvitaInvalidUsageException.class, () -> editor.withBoxedId(null));
+				assertThrows(EvitaInvalidUsageException.class, () -> editor.setLongId((long) Integer.MAX_VALUE + 1));
+				assertThrows(InvalidMutationException.class, () -> editor.withBoxedLongId(10L));
+			});
+		}
+
+		/** Verifies a class field annotation routes its generated setter to the editor. */
+		@Test
+		@DisplayName("Stores a key passed to a generated class setter")
+		void shouldStoreSuppliedPrimaryKeyWhenUsingAClassContract(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema("keyedItem").withGeneratedPrimaryKey()
+					.withAttribute("code", String.class, AttributeSchemaEditor::nullable)
+					.updateVia(session);
+				final KeyedItemClass editor = session.createNewEntity(KeyedItemClass.class);
+				editor.setId(7L);
+				editor.setCode("seven");
+				assertEquals(7L, editor.getId());
+				session.upsertEntity(editor);
+				assertEquals("seven", session.getEntity("keyedItem", 7, attributeContentAll())
+					.orElseThrow().getAttribute("code"));
+			});
+		}
+
+		/**
+		 * Verifies that a setter's explicit attribute or reference mapping takes precedence over its getter.
+		 *
+		 * @param evita the evitaDB instance
+		 */
+		@Test
+		@DisplayName("Uses explicit setter mappings when the corresponding getters read the primary key")
+		void shouldUseExplicitSetterMappingInsteadOfGetterKeyMapping(@Nonnull Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema("linkedItem").withoutGeneratedPrimaryKey().updateVia(session);
+				session.createNewEntity("linkedItem", 8).upsertVia(session);
+				session.defineEntitySchema("keyedItem").withoutGeneratedPrimaryKey()
+					.withAttribute("identifier", Integer.class, AttributeSchemaEditor::nullable)
+					.withReferenceToEntity("linkedItem", "linkedItem", Cardinality.ZERO_OR_ONE)
+					.updateVia(session);
+				final MappedKeySetters editor = session.createNewEntity(MappedKeySetters.class, 1);
+				editor.setId(7);
+				editor.setLink(8);
+				final int id = session.upsertEntity(editor).getPrimaryKeyOrThrowException();
+				assertEquals(1, id);
+				final SealedEntity stored = session.getEntity("keyedItem", id, entityFetchAllContent()).orElseThrow();
+				assertEquals(7, stored.<Integer>getAttribute("identifier"));
+				assertTrue(stored.getReference("linkedItem", 8).isPresent());
+			});
+		}
+
+		/** Verifies a generated key remains attached to the editor for future writes. */
+		@Test
+		@DisplayName("Stores a second change using the key assigned to the original editor")
+		void shouldStoreAnotherChangeWhenThePrimaryKeyWasGenerated(Evita evita) {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema("keyedItem").withGeneratedPrimaryKey()
+					.withAttribute("code", String.class, AttributeSchemaEditor::nullable)
+					.updateVia(session);
+				final KeyedItem editor = session.createNewEntity(KeyedItem.class);
+				editor.setCode("first");
+				final int id = session.upsertEntity(editor).getPrimaryKeyOrThrowException();
+				assertEquals("first", session.getEntity("keyedItem", id, attributeContentAll())
+					.orElseThrow().getAttribute("code"));
+				editor.setCode("second");
+				assertEquals(id, session.upsertEntity(editor).getPrimaryKey());
+				assertEquals("second", session.getEntity("keyedItem", id, attributeContentAll())
+					.orElseThrow().getAttribute("code"));
+			});
+		}
+	}
+
+	/** Custom contract for writing an entity with a supplied or generated primary key. */
+	@EntityRef("keyedItem")
+	public interface KeyedItem extends Serializable {
+
+		/**
+		 * Reads the current key.
+		 *
+		 * @return the supplied or assigned primary key
+		 */
+		@PrimaryKey
+		int getId();
+
+		/**
+		 * Assigns a key.
+		 *
+		 * @param id the key to use
+		 */
+		@PrimaryKey
+		void setId(int id);
+
+		/**
+		 * Assigns a boxed key.
+		 *
+		 * @param id the key to use
+		 * @return the editor
+		 */
+		@PrimaryKeyRef
+		KeyedItem withBoxedId(Integer id);
+
+		/**
+		 * Assigns a key supplied as a long.
+		 *
+		 * @param id the key to use
+		 */
+		@PrimaryKeyRef
+		void setLongId(long id);
+
+		/**
+		 * Assigns a boxed long key.
+		 *
+		 * @param id the key to use
+		 * @return the editor
+		 */
+		@PrimaryKey
+		KeyedItem withBoxedLongId(@Nonnull Long id);
+
+		/**
+		 * Updates the entity code.
+		 *
+		 * @param code the new code
+		 */
+		@AttributeRef("code")
+		void setCode(@Nonnull String code);
+	}
+
+	/** Contract whose setter mappings differ from those of the opposite accessors. */
+	@EntityRef("keyedItem")
+	public interface MappedKeySetters extends Serializable {
+
+		/**
+		 * Reads the entity key.
+		 *
+		 * @return the entity key
+		 */
+		@PrimaryKeyRef
+		int getId();
+
+		/**
+		 * Writes an attribute.
+		 *
+		 * @param id the attribute value
+		 */
+		@AttributeRef("identifier")
+		void setId(int id);
+
+		/**
+		 * Reads the entity key.
+		 *
+		 * @return the entity key
+		 */
+		@PrimaryKeyRef
+		int getLink();
+
+		/**
+		 * Writes a reference to another item.
+		 *
+		 * @param link the target key
+		 */
+		@ReferenceRef("linkedItem")
+		void setLink(int link);
+	}
+
+	/** Class contract with an annotated key field. */
+	@EntityRef("keyedItem")
+	@Data
+	public static class KeyedItemClass implements Serializable {
+		@PrimaryKeyRef private long id;
+		@AttributeRef("code") private String code;
 	}
 
 }

@@ -6,7 +6,7 @@ perex: |
     product attributes, enabling customers to adjust their search criteria efficiently. They facilitate a more
     interactive and precise filtering experience, allowing users to modify the range of properties like price or size
     based on actual item availability.
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---
@@ -198,7 +198,7 @@ The simplified result looks like this:
 
 <NoteTitle toggles="true">
 
-##### The optimized result of `width` and `height` attribute histogram in JSON format
+##### The optimized result of `width` attribute histogram in JSON format
 
 </NoteTitle>
 

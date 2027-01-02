@@ -60,7 +60,7 @@ import java.util.stream.Stream;
  * {@link io.evitadb.api.requestResponse.data.mutation.parent.ParentMutation}, {@link PriceMutation},
  * {@link io.evitadb.api.requestResponse.data.mutation.price.SetPriceInnerRecordHandlingMutation} and
  * {@link SetEntityScopeMutation} therefore sees every mutation that can exist. A subtype outside these families
- * needs a branch in {@link io.evitadb.api.requestResponse.data.structure.Entity#mutateEntity}, and every new
+ * needs a branch in {@link Entity#mutateEntity}, and every new
  * concrete subtype needs a handler in the engine's `LocalMutationHandlerRegistry`. Both refuse a mutation they do
  * not know, so the first test applying one fails.
  *

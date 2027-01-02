@@ -11,9 +11,9 @@ Facet summary:
 		[ ] '2' (22)
 	parameterValues: 'Display type' [41]:
 		[ ] 'e-Ink' (41)
-	parameterValues: 'Connector' [28]:
-		[ ] 'Type C' (28)
-	parameterValues: 'Connector' [39]:
-		[ ] 'Micro USB' (8)
+	parameterValues: 'Connector' [31]:
+		[ ] 'Type C' (31)
+	parameterValues: 'Connector' [41]:
+		[ ] 'Micro USB' (10)
 		[ ] 'USB' (31)
 ```

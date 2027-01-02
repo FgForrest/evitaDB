@@ -132,7 +132,7 @@ public final class FragmentationProjection {
 	 * ship a record whose own fields cannot reproduce it. The trigger keeps using the store's version - see
 	 * `CompactionForecast` - so the two are answering deliberately different questions: *how wasteful is this data*
 	 * versus *is this file due for a rewrite*. That consequence is spelled out for clients on
-	 * {@link io.evitadb.api.statistics.FragmentationStatistics} itself, because it is the kind of thing a consumer
+	 * {@link FragmentationStatistics} itself, because it is the kind of thing a consumer
 	 * gets wrong by drawing the share and the thresholds on one gauge; do not let the two explanations drift.
 	 *
 	 * A store holding nothing at all is fully live rather than fully wasted: `0/0` has no answer, and of the two

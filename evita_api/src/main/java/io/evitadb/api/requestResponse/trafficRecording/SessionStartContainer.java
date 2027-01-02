@@ -27,6 +27,8 @@ import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRe
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.Serial;
+import java.io.Serializable;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -49,7 +51,8 @@ public record SessionStartContainer(
 	@Nullable Integer sessionRecordsCount,
 	long catalogVersion,
 	@Nonnull OffsetDateTime created
-) implements TransientTrafficRecording {
+) implements TransientTrafficRecording, Serializable {
+	@Serial private static final long serialVersionUID = -7182826369068505558L;
 
 	public SessionStartContainer(
 		@Nonnull UUID sessionId,

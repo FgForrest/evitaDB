@@ -47,7 +47,7 @@ import java.io.Serializable;
  *
  * - `size` — the number of entity slots to reserve on matching pages. Must be greater than zero.
  * - `onPage` — a boolean expression evaluated against `$pageNumber` (one-based integer). The gap is applied only
- *   when this expression returns `true`. The expression is parsed into an {@link io.evitadb.dataType.expression.Expression}
+ *   when this expression returns `true`. The expression is parsed into an {@link Expression}
  *   at constraint construction time, so any syntax errors are reported immediately rather than at query execution.
  *
  * ## Additive semantics
@@ -59,7 +59,7 @@ import java.io.Serializable;
  * ## Expression language
  *
  * The expression has access to only a single variable, `$pageNumber`. The full expression grammar is documented at
- * [the separate page](https://evitadb.io/documentation/user/en/query/expression-language.md).
+ * <a href="https://evitadb.io/documentation/use/expression-language">the EvitaEL reference</a>.
  *
  * ## Usage example
  *

@@ -44,6 +44,7 @@ import com.linecorp.armeria.common.util.TimeoutMode;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.CommitProgress;
 import io.evitadb.api.CommitProgress.CommitVersions;
+import io.evitadb.api.CommitProgressRecord;
 import io.evitadb.api.EvitaContract;
 import io.evitadb.api.EvitaManagementContract;
 import io.evitadb.api.EvitaSessionContract;
@@ -53,6 +54,7 @@ import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.configuration.ThreadPoolOptions;
 import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.InvalidMutationException;
+import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.exception.TransactionException;
 import io.evitadb.api.proxy.ProxyFactory;
 import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
@@ -141,6 +143,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -322,7 +325,7 @@ public class EvitaClient implements EvitaContract {
 	 *
 	 * It is built once rather than per session because it carries no session identity of its own: the session id
 	 * travels in the gRPC metadata, put there per call by
-	 * {@link io.evitadb.driver.interceptor.ClientSessionInterceptor} from the `SessionIdHolder` thread local. Since
+	 * {@link ClientSessionInterceptor} from the `SessionIdHolder` thread local. Since
 	 * sessions are created per `queryCatalog(...)` call, building it per session would put a stub construction on
 	 * a hot path for the benefit of `registerChangeCatalogCapture` alone, which most sessions never call.
 	 */
@@ -974,6 +977,16 @@ public class EvitaClient implements EvitaContract {
 		return this.active.get();
 	}
 
+	/**
+	 * Creates a session on the server. A read-write session sends the commit behaviour of its traits and keeps it
+	 * locally, so its implicit `close()` waits for that phase even when the server echoes its default - as an older
+	 * server does, and as any server does for a warming-up catalog. Traits without a commit behaviour, and every
+	 * read-only session, adopt the behaviour the server reports; a read-only session commits nothing.
+	 *
+	 * @param traits the catalog and options for the session
+	 * @return the new gRPC client session
+	 * @throws InstanceTerminatedException if the client is closed
+	 */
 	@Nonnull
 	@Override
 	public EvitaClientSession createSession(@Nonnull SessionTraits traits) {
@@ -986,9 +999,10 @@ public class EvitaClient implements EvitaContract {
 				traits.catalogName())
 			.setDryRun(traits.isDryRun());
 
+		final CommitBehavior requestedCommitBehaviour = traits.isReadWrite() ? traits.commitBehaviour() : null;
 		if (traits.isReadWrite()) {
-			if (traits.commitBehaviour() != null) {
-				sessionBuilder.setCommitBehavior(EvitaEnumConverter.toGrpcCommitBehavior(traits.commitBehaviour()));
+			if (requestedCommitBehaviour != null) {
+				sessionBuilder.setCommitBehavior(EvitaEnumConverter.toGrpcCommitBehavior(requestedCommitBehaviour));
 			}
 			grpcResponse = executeWithEvitaFutureService(
 				evitaService -> evitaService.createReadWriteSession(
@@ -1002,24 +1016,34 @@ public class EvitaClient implements EvitaContract {
 				)
 			);
 		}
+		// Read-write sessions use their traits for the local progress wait, including with servers that echo
+		// their default. Read-only sessions use the server's reported behaviour.
+		final CommitBehavior commitBehaviour = requestedCommitBehaviour == null ?
+			EvitaEnumConverter.toCommitBehavior(grpcResponse.getCommitBehaviour()) : requestedCommitBehaviour;
+		final UUID catalogId = ofNullable(grpcResponse.getCatalogId())
+			.filter(it -> !it.isBlank())
+			.map(UUIDUtil::uuid)
+			.orElseGet(UUIDUtil::randomUUID);
+		final Integer catalogSchemaVersion = grpcResponse.hasCatalogSchemaVersion() ?
+			grpcResponse.getCatalogSchemaVersion() : null;
+		final EvitaEntitySchemaCache schemaCache = this.entitySchemaCache.compute(
+			traits.catalogName(),
+			(name, current) -> current != null && current.isOf(catalogId, catalogSchemaVersion) ?
+				current : new EvitaEntitySchemaCache(name, catalogId, catalogSchemaVersion)
+		);
 		final EvitaClientSession evitaClientSession = new EvitaClientSession(
 			this,
 			this.management,
 			this.proxyFactory,
-			this.entitySchemaCache.computeIfAbsent(
-				traits.catalogName(),
-				EvitaEntitySchemaCache::new
-			),
+			schemaCache,
 			this.unaryChannel,
 			this.streamingChannel,
 			traits.catalogName(),
 			EvitaEnumConverter.toCatalogState(grpcResponse.getCatalogState()),
-			ofNullable(grpcResponse.getCatalogId())
-				.filter(it -> !it.isBlank())
-				.map(UUIDUtil::uuid)
-				.orElseGet(UUIDUtil::randomUUID),
+			catalogId,
+			grpcResponse.hasCatalogVersion() ? grpcResponse.getCatalogVersion() : null,
 			UUIDUtil.uuid(grpcResponse.getSessionId()),
-			EvitaEnumConverter.toCommitBehavior(grpcResponse.getCommitBehaviour()),
+			commitBehaviour,
 			traits,
 			evitaSession -> {
 				this.activeSessions.remove(evitaSession.getId());
@@ -1033,6 +1057,19 @@ public class EvitaClient implements EvitaContract {
 		this.activeSessions.put(evitaClientSession.getId(), evitaClientSession);
 		this.onSessionCreationCallback.accept(evitaClientSession);
 		return evitaClientSession;
+	}
+
+	/**
+	 * Removes the cache from new session lookup if it is still the catalog's current entry. Without a schema version
+	 * a cache that has replaced it is removed as well, because it may hold the same outdated schemas.
+	 *
+	 * @param schemaCache cache whose schemas are still held by sessions that already use it
+	 */
+	void removeSchemaCache(@Nonnull EvitaEntitySchemaCache schemaCache) {
+		this.entitySchemaCache.computeIfPresent(
+			schemaCache.getCatalogName(),
+			(name, current) -> current == schemaCache || current.isUnversioned() ? null : current
+		);
 	}
 
 	@Nonnull
@@ -1273,10 +1310,6 @@ public class EvitaClient implements EvitaContract {
 							// restart the response deadline from now so a silent stream unblocks the caller
 							// within `streamingTimeout` of the last event, regardless of how many have arrived
 							ClientRequestContext.current().setResponseTimeout(TimeoutMode.SET_FROM_NOW, streamingTimeout);
-
-							if (progressObserver != null) {
-								progressObserver.accept(grpcResponse.getProgressInPercent());
-							}
 						}
 
 						@Override
@@ -1287,19 +1320,13 @@ public class EvitaClient implements EvitaContract {
 						@SuppressWarnings("unchecked")
 						@Override
 						public void onCompleted() {
+							if (engineMutation instanceof TopLevelCatalogMutation<T> tlcm) {
+								EvitaClient.this.entitySchemaCache.remove(tlcm.getCatalogName());
+							}
 							if (this.catalogVersion > -1 && this.catalogSchemaVersion > -1) {
 								applyMutationProgress.complete(
 									new CommitVersions(this.catalogVersion, this.catalogSchemaVersion)
 								);
-
-								if (engineMutation instanceof TopLevelCatalogMutation<T> tlcm) {
-									ofNullable(EvitaClient.this.entitySchemaCache.get(tlcm.getCatalogName()))
-										.ifPresent(
-											it -> it.updateLastKnownCatalogVersion(
-												this.catalogVersion, this.catalogSchemaVersion
-											)
-										);
-								}
 							} else {
 								applyMutationProgress.complete(null);
 							}
@@ -1347,7 +1374,7 @@ public class EvitaClient implements EvitaContract {
 	 * exceptionally. That matches the embedded implementation, whose own rejecting handler throws from
 	 * `Evita#queryCatalogAsync` the same way.
 	 *
-	 * @throws io.evitadb.exception.EvitaInvalidUsageException if the client thread pool cannot accept the task.
+	 * @throws EvitaInvalidUsageException if the client thread pool cannot accept the task.
 	 *         The concrete type is `io.evitadb.driver.exception.EvitaClientPoolSaturatedException`, but that
 	 *         package is not exported by the driver's `module-info.java`, so consumers on the module path can
 	 *         only name the supertype - catch that unless you are on the class path.
@@ -1384,11 +1411,7 @@ public class EvitaClient implements EvitaContract {
 				new SessionFlags[]{SessionFlags.READ_WRITE} :
 				ArrayUtils.insertRecordIntoArrayOnIndex(SessionFlags.READ_WRITE, flags, flags.length)
 		);
-		try (final EvitaClientSession session = this.createSession(traits)) {
-			// run the updater within the session's root transaction frame so individual mutations run nested — a
-			// single caught mutation failure doesn't discard the surrounding transaction (1:1 with embedded)
-			return session.execute(updater);
-		}
+		return executeAndCloseUpdate(this.createSession(traits), updater);
 	}
 
 	@Nonnull
@@ -1408,25 +1431,21 @@ public class EvitaClient implements EvitaContract {
 				ArrayUtils.insertRecordIntoArrayOnIndex(SessionFlags.READ_WRITE, flags, flags.length)
 		);
 		final EvitaClientSession session = this.createSession(traits);
-		final CompletionStage<CommitVersions> closeFuture;
-		final T resultValue;
+		final boolean warmingUp = session.getCatalogState() == CatalogState.WARMING_UP;
+		final T result;
 		try {
-			// run the updater within the session's root transaction frame (1:1 with embedded — see updateCatalog)
-			resultValue = session.execute(updater);
-		} finally {
-			closeFuture = session.closeNow(commitBehaviour);
-		}
-
-		// join the transaction future and return
-		final CompletableFuture<T> result = new CompletableFuture<>();
-		closeFuture.whenComplete((txId, ex) -> {
-			if (ex != null) {
-				result.completeExceptionally(ex);
-			} else {
-				result.complete(resultValue);
+			result = session.execute(updater);
+		} catch (Throwable failure) {
+			final CommitProgress progress = closeAfterFailedUpdate(session, commitBehaviour, warmingUp, failure);
+			if (warmingUp && failure instanceof RuntimeException) {
+				// the updater's failure reaches the caller even when the updater has closed the session successfully
+				return progress.on(commitBehaviour).handle((versions, closeFailure) -> {
+					throw new CompletionException(failure);
+				});
 			}
-		});
-		return result;
+			throw failure;
+		}
+		return session.closeNow(commitBehaviour).thenApply(versions -> result);
 	}
 
 	@Override
@@ -1442,10 +1461,10 @@ public class EvitaClient implements EvitaContract {
 				new SessionFlags[]{SessionFlags.READ_WRITE} :
 				ArrayUtils.insertRecordIntoArrayOnIndex(SessionFlags.READ_WRITE, flags, flags.length)
 		);
-		try (final EvitaClientSession session = this.createSession(traits)) {
-			// run the updater within the session's root transaction frame (1:1 with embedded — see updateCatalog)
-			session.execute(updater);
-		}
+		executeAndCloseUpdate(this.createSession(traits), session -> {
+			updater.accept(session);
+			return null;
+		});
 	}
 
 	@Nonnull
@@ -1465,15 +1484,79 @@ public class EvitaClient implements EvitaContract {
 				ArrayUtils.insertRecordIntoArrayOnIndex(SessionFlags.READ_WRITE, flags, flags.length)
 		);
 		final EvitaClientSession session = this.createSession(traits);
-		final CommitProgress commitProgress;
+		final boolean warmingUp = session.getCatalogState() == CatalogState.WARMING_UP;
 		try {
-			// run the updater within the session's root transaction frame (1:1 with embedded — see updateCatalog)
 			session.execute(updater);
-		} finally {
-			commitProgress = session.closeNowWithProgress();
+		} catch (Throwable ex) {
+			return closeAfterFailedUpdate(session, commitBehaviour, warmingUp, ex);
 		}
+		return session.closeNowWithProgress();
+	}
 
-		return commitProgress;
+	/**
+	 * Runs a synchronous update and awaits the commit outcome, including the rollback of a dry run.
+	 *
+	 * @param session the session created for the update
+	 * @param updater application logic running within the session's transaction
+	 * @param <T> type of the update result
+	 * @return the result of the updater after the requested milestone
+	 */
+	private static <T> T executeAndCloseUpdate(
+		@Nonnull EvitaClientSession session, @Nonnull Function<EvitaSessionContract, T> updater
+	) {
+		try {
+			final T result;
+			try {
+				result = session.execute(updater);
+			} catch (Throwable failure) {
+				try {
+					session.closeWhen(session.getCommitBehavior());
+				} catch (Throwable closeFailure) {
+					// The updater may have already awaited this close and received the same exception.
+					if (closeFailure != failure) {
+						failure.addSuppressed(closeFailure);
+					}
+				}
+				throw failure;
+			}
+			session.closeWhen(session.getCommitBehavior());
+			return result;
+		} catch (CompletionException ex) {
+			throw ex.getCause() instanceof RollbackException rollback ? rollback : ex;
+		}
+	}
+
+	/**
+	 * Closes an asynchronous update while preserving the application's failure. Warm-up changes flush on close.
+	 * When the updater has closed the session itself, the milestones that close has already reached stay reached.
+	 * Only those still open fail, because a stored change must not be reported as lost.
+	 *
+	 * @param session the session created for the update
+	 * @param commitBehavior the close milestone requested by the caller
+	 * @param warmingUp whether the session was opened in warm-up mode
+	 * @param failure the failure thrown by the updater
+	 * @return progress whose unreached milestones fail with the updater's exception
+	 */
+	@Nonnull
+	private static CommitProgress closeAfterFailedUpdate(
+		@Nonnull EvitaClientSession session, @Nonnull CommitBehavior commitBehavior,
+		boolean warmingUp, @Nonnull Throwable failure
+	) {
+		final CommitProgressRecord failed = new CommitProgressRecord();
+		session.copyConfirmedCommitMilestonesTo(failed);
+		try {
+			final CompletionStage<CommitVersions> close = session.closeNow(commitBehavior);
+			if (warmingUp) {
+				close.whenComplete((versions, closeFailure) -> failed.completeExceptionally(failure));
+				return failed;
+			}
+		} catch (Throwable closeFailure) {
+			if (closeFailure != failure) {
+				failure.addSuppressed(closeFailure);
+			}
+		}
+		failed.completeExceptionally(failure);
+		return failed;
 	}
 
 	@Nonnull

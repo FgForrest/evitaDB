@@ -28,6 +28,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import io.evitadb.externalApi.configuration.AbstractApiOptions;
 import io.evitadb.externalApi.configuration.MtlsConfiguration;
 import io.evitadb.externalApi.configuration.TlsMode;
+import io.evitadb.externalApi.utils.RequestTimeoutUtil;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
@@ -52,7 +53,8 @@ public class GrpcOptions extends AbstractApiOptions {
 	/**
 	 * Default value of {@link #getStreamingRequestTimeoutInMillis()}.
 	 */
-	public static final long DEFAULT_STREAMING_REQUEST_TIMEOUT_IN_MILLIS = 300_000L;
+	public static final long DEFAULT_STREAMING_REQUEST_TIMEOUT_IN_MILLIS =
+		RequestTimeoutUtil.DEFAULT_STREAMING_REQUEST_TIMEOUT_IN_MILLIS;
 	/**
 	 * Allows to expose the Armeria specific docs service on the gRPC API.
 	 */

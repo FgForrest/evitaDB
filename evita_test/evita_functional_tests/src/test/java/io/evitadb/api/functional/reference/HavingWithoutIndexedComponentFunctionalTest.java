@@ -225,7 +225,7 @@ public class HavingWithoutIndexedComponentFunctionalTest {
 			final Map<String, String> actual = evita.queryCatalog(
 				TEST_CATALOG,
 				session -> {
-					final SealedEntitySchema productSchema = session.getEntitySchemaOrThrow(PRODUCT);
+					final SealedEntitySchema productSchema = session.getEntitySchemaOrThrowException(PRODUCT);
 					final Map<String, String> description = new TreeMap<>();
 					for (String referenceName : List.of(
 						REF_GROUP_BLIND, REF_LIVE_ONLY_GROUP, REF_UNINDEXED

@@ -42,6 +42,7 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceS
 import io.evitadb.core.Evita;
 import io.evitadb.test.Entities;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.utils.UUIDUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -124,6 +125,8 @@ class CatalogWarmUpTerminationTest implements EvitaTestSupport {
 	/** Name prefix of the fixture's own threads, so a stack dump of a stuck run says which test owns them. */
 	private static final String FIXTURE_THREAD_PREFIX = "catalog-warm-up-termination-test-";
 
+	/** Catalog name unique to this test invocation, since every engine in the JVM shares the catalog logger. */
+	private final String catalogName = "warmUpTerminationCatalog_" + UUIDUtil.randomUUID();
 	/** Releases the call parked inside the writer's session; counted down by the tests and again by the tear-down. */
 	private final CountDownLatch releaseRunningCall = new CountDownLatch(1);
 	/** Numbers the fixture threads. */
@@ -147,10 +150,10 @@ class CatalogWarmUpTerminationTest implements EvitaTestSupport {
 			}
 		);
 		this.evita = new Evita(newTestEvitaConfigurationBuilder(this.paths).build());
-		this.evita.defineCatalog(TEST_CATALOG);
+		this.evita.defineCatalog(this.catalogName);
 		// published by the close of this session - the last published state every test starts from
 		this.evita.updateCatalog(
-			TEST_CATALOG,
+			this.catalogName,
 			session -> {
 				session.defineEntitySchema(Entities.BRAND)
 					.withoutGeneratedPrimaryKey()
@@ -185,7 +188,7 @@ class CatalogWarmUpTerminationTest implements EvitaTestSupport {
 		void shouldNotPublishSchemaEvolvedByCallStillRunningWhenCatalogTerminates() throws IOException {
 			final CatalogWarmUpTerminationTest test = CatalogWarmUpTerminationTest.this;
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			final CountDownLatch evolved = new CountDownLatch(1);
 			final Future<?> runningCall = test.fixtureThreads.submit(
 				() -> writer.upsertEntity(evolvingUpsert(RUNNING_WRITE_PK, evolved, test.releaseRunningCall))
@@ -197,7 +200,7 @@ class CatalogWarmUpTerminationTest implements EvitaTestSupport {
 				"the running call must have evolved the schema before the catalog terminates"
 			);
 
-			final List<ILoggingEvent> warnings = captureCatalogWarnings(catalog::terminate);
+			final List<ILoggingEvent> warnings = captureCatalogWarnings(test.catalogName, catalog::terminate);
 			assertTrue(catalog.isTerminated());
 			test.snapshotStorage();
 			// what the call does once it is released is beside the point - it runs against a terminated catalog
@@ -210,7 +213,7 @@ class CatalogWarmUpTerminationTest implements EvitaTestSupport {
 			);
 			assertTrue(
 				warnings.stream().anyMatch(
-					event -> event.getFormattedMessage().contains(TEST_CATALOG)
+					event -> event.getFormattedMessage().contains(test.catalogName)
 						&& event.getFormattedMessage().contains("still running")
 				),
 				() -> "the skipped publication must be reported naming the catalog and the reason, but the warnings " +
@@ -231,7 +234,7 @@ class CatalogWarmUpTerminationTest implements EvitaTestSupport {
 			throws IOException, InterruptedException {
 			final CatalogWarmUpTerminationTest test = CatalogWarmUpTerminationTest.this;
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			// a finished call of the healthy writer - its product is what the termination publishes
 			writer.upsertEntity(writer.createNewEntity(Entities.PRODUCT, IDLE_WRITE_PK));
 
@@ -297,10 +300,10 @@ class CatalogWarmUpTerminationTest implements EvitaTestSupport {
 		void shouldPublishEntityOfFinishedCallWhenCatalogTerminates() throws IOException {
 			final CatalogWarmUpTerminationTest test = CatalogWarmUpTerminationTest.this;
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writer.upsertEntity(writer.createNewEntity(Entities.PRODUCT, IDLE_WRITE_PK));
 
-			final List<ILoggingEvent> warnings = captureCatalogWarnings(catalog::terminate);
+			final List<ILoggingEvent> warnings = captureCatalogWarnings(test.catalogName, catalog::terminate);
 			assertTrue(catalog.isTerminated());
 			test.snapshotStorage();
 
@@ -327,7 +330,7 @@ class CatalogWarmUpTerminationTest implements EvitaTestSupport {
 		void shouldPublishSchemaChangeFinishedBeforeCatalogTerminates() throws IOException {
 			final CatalogWarmUpTerminationTest test = CatalogWarmUpTerminationTest.this;
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writer.updateEntitySchema(
 				new ModifyEntitySchemaMutation(Entities.PRODUCT, brandReference(Entities.BRAND))
 			);
@@ -441,11 +444,15 @@ class CatalogWarmUpTerminationTest implements EvitaTestSupport {
 	/**
 	 * Runs the action and returns the warnings `Catalog` logged about the test catalog meanwhile.
 	 *
-	 * @param action the action to run
+	 * @param catalogName the unique name of the test catalog
+	 * @param action      the action to run
 	 * @return the captured warnings; never null
 	 */
 	@Nonnull
-	private static List<ILoggingEvent> captureCatalogWarnings(@Nonnull Runnable action) {
+	private static List<ILoggingEvent> captureCatalogWarnings(
+		@Nonnull String catalogName,
+		@Nonnull Runnable action
+	) {
 		final Logger logger = assertInstanceOf(
 			Logger.class, LoggerFactory.getLogger(Catalog.class), "Logback backend required to capture log output."
 		);
@@ -453,7 +460,7 @@ class CatalogWarmUpTerminationTest implements EvitaTestSupport {
 		final ListAppender<ILoggingEvent> appender = new ListAppender<>() {
 			@Override
 			protected void append(ILoggingEvent eventObject) {
-				if (eventObject.getLevel() == Level.WARN && eventObject.getFormattedMessage().contains(TEST_CATALOG)) {
+				if (eventObject.getLevel() == Level.WARN && eventObject.getFormattedMessage().contains(catalogName)) {
 					warnings.add(eventObject);
 				}
 			}
@@ -476,7 +483,7 @@ class CatalogWarmUpTerminationTest implements EvitaTestSupport {
 	 */
 	@Nonnull
 	private Catalog catalog() {
-		return assertInstanceOf(Catalog.class, this.evita.getCatalogInstance(TEST_CATALOG).orElseThrow());
+		return assertInstanceOf(Catalog.class, this.evita.getCatalogInstance(this.catalogName).orElseThrow());
 	}
 
 	/**
@@ -534,7 +541,7 @@ class CatalogWarmUpTerminationTest implements EvitaTestSupport {
 	private <T> T readSnapshot(@Nonnull Function<EvitaSessionContract, T> reader) {
 		try (final Evita snapshotEvita = new Evita(newTestEvitaConfigurationBuilder(this.snapshotPaths).build())) {
 			snapshotEvita.waitUntilFullyInitialized();
-			return snapshotEvita.queryCatalog(TEST_CATALOG, reader);
+			return snapshotEvita.queryCatalog(this.catalogName, reader);
 		}
 	}
 

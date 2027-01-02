@@ -333,7 +333,7 @@ class VirtualPartitionSortValueTest implements EvitaTestSupport {
 			"the remaining owner leaves the shared category too",
 			updateProduct(1, it -> it.removeReference(REFERENCE_CATEGORIES, SHARED_CATEGORY))
 		);
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(SHARED_CATEGORY));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(SHARED_CATEGORY), 1);
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -465,7 +465,7 @@ class VirtualPartitionSortValueTest implements EvitaTestSupport {
 			),
 			ReferenceCardinalityViolatedException.class
 		);
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(FREE_CATEGORY));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(FREE_CATEGORY), NEW_PRODUCT);
 
 		theHistory.step(
 			"the same population succeeds with the brand",
@@ -482,7 +482,7 @@ class VirtualPartitionSortValueTest implements EvitaTestSupport {
 
 		// a restored product populates its live row from its stored reference
 		theHistory.step("a product moves to the archive", session -> session.archiveEntity(ENTITY_PRODUCT, 4));
-		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(4));
+		theHistory.assertNoRow(ENTITY_PRODUCT, Scope.LIVE, category(4), 4);
 		theHistory.assertRow(ENTITY_PRODUCT, Scope.ARCHIVED, category(4), 4);
 		theHistory.step("the product comes back", session -> session.restoreEntity(ENTITY_PRODUCT, 4));
 		final int restored = theHistory.assertRow(ENTITY_PRODUCT, Scope.LIVE, category(4), 4);

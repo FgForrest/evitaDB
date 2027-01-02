@@ -636,7 +636,7 @@ public class ResponseConverter {
 			restoreMetrics(result, grpcQueryTelemetry.getMetrics());
 		}
 		// the plan is measured rather than derived too, so it is restored for the same reason - a driver caller
-		// asking for `queryTelemetry(PLAN)` gets the same tree an embedded caller would
+		// asking for `queryTelemetry(plan())` gets the same tree an embedded caller would
 		if (grpcQueryTelemetry.hasPlan()) {
 			result.recordPlan(restorePlan(grpcQueryTelemetry.getPlan()));
 		}

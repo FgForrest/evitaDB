@@ -32,10 +32,10 @@
 # Produces target/profiling/wal-replay/<tag>-<event>.collapsed plus a GC log and run log.
 set -euo pipefail
 
-ROOT=/www/oss/evita/evitaDB-dev
-JAVA=${JAVA_BIN:-${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk-amd64}/bin/java}
+ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+JAVA="${JAVA_BIN:-${JAVA_HOME:+${JAVA_HOME}/bin/}java}"
 JAR=$ROOT/evita_test/evita_performance_tests/target/benchmarks.jar
-AP=$HOME/.m2/repository/me/bechberger/ap-loader-all/4.0-10/ap-loader-all-4.0-10.jar
+AP="${AP_LOADER_JAR:-$HOME/.m2/repository/me/bechberger/ap-loader-all/4.0-10/ap-loader-all-4.0-10.jar}"
 OUT=$ROOT/evita_test/evita_performance_tests/target/profiling/wal-replay
 PRISTINE=${PRISTINE_DIR:-$ROOT/backups/extracted/pristine}
 WALSRC=${WAL_SOURCE_DIRS:-$ROOT/backups/extracted/walsource_full}

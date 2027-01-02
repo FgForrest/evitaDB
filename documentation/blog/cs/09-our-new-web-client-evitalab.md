@@ -1,11 +1,12 @@
 ---
 title: Náš nový webový klient, evitaLab
 perex: Je vždy trochu bolestivé řešit problémy s produkčními daty v databázi, pokud nemáte po ruce šikovný nástroj, který by vám umožnil snadno nahlédnout dovnitř, a místo toho musíte psát různé druhy dotazů v různých nástrojích, abyste získali potřebné informace. Cítíme to stejně. Proto jsme vytvořili snad užitečného GUI klienta pro evitaDB s názvem evitaLab, abyste měli parťáka, ať už si s evitaDB jen hrajete, nebo už ladíte produkční data.
+category: evitalab
 date: '21.10.2023'
 author: Lukáš Hornych
 motive: ../en/assets/images/09-our-new-web-client-evitalab.png
 proofreading: done
-commit: f9d877e085e43cd12c23e157b99d986cecaf6e2a
+commit: 5d364c31e78116ab2c31b2767329016e6aff8045
 ---
 Myšlenka evitaLab je jednoduchá: poskytnout společné prostředí pro všechny vaše instance evitaDB, ke kterým potřebujete přistupovat a spravovat je. V současné době jsou hlavní dostupné nástroje:
 
@@ -77,9 +78,9 @@ Bohužel, počáteční verze evitaLab neobsahuje žádné nástroje pro REST AP
 
 Protože evitaLab má být jakýmsi IDE pro všechny vaše instance evitaDB, umožňuje vám přidávat a ukládat připojení ke vzdáleným instancím evitaDB, abyste k nim mohli snadno přistupovat na pár kliknutí a získat přístup ke všem datům bez nutnosti pamatovat si různé URL adresy pro různé API. Jednoduchou konfigurací připojení získáte přednastavený přístup ke všem výše zmíněným funkcím.
 
-Kromě uživatelsky definovaných připojení může instance evitaLab, kterou používáte, pokud je hostována instancí evitaDB, volitelně předat předdefinovaná připojení pro ještě rychlejší start. Více o tom v sekci [Spuštění](#sputn).
+Kromě uživatelsky definovaných připojení může instance evitaLab, kterou používáte, pokud je hostována instancí evitaDB, volitelně předat předdefinovaná připojení pro ještě rychlejší start. Více o tom v sekci [Spuštění](#spuštění).
 
-Protože evitaLab je v současné podobě [typicky hostována instancí evitaDB](#sputn), ke které chcete přistupovat, nemusí dávat velký smysl mít možnost definovat vlastní připojení, protože instance evitaDB může automaticky předat sama sebe jako připojení do evitaLab. Toto je však spíše příprava na [budoucí plány](#budouc-plny), kdy bude evitaLab dostupná i jako samostatný klient.
+Protože evitaLab je v současné podobě [typicky hostována instancí evitaDB](#spuštění), ke které chcete přistupovat, nemusí dávat velký smysl mít možnost definovat vlastní připojení, protože instance evitaDB může automaticky předat sama sebe jako připojení do evitaLab. Toto je však spíše příprava na [budoucí plány](#budoucí-plány), kdy bude evitaLab dostupná i jako samostatný klient.
 
 ## Interaktivita dokumentace evitaDB
 
@@ -109,7 +110,7 @@ Umožňuje vám snadno se připojit k různým serverům evitaDB bez jakékoli n
 
 ## Budoucí plány
 
-Máme mnoho nápadů pro budoucnost evitaLab. Největší z nich jsou v tuto chvíli: GUI pro rozšířené výsledky v konzolích (mělo by simulovat některé části e-shopu) a samostatná desktopová aplikace. Bohužel evitaLab není hlavním produktem v naší rodině evitaDB, takže některé funkce mohou trvat déle, než budou implementovány. Pokud se ale cítíte jistí, podívejte se na [další sekci](#technick-informace) a neváhejte vytvořit issue nebo PR na našem [GitHubu](https://github.com/FgForrest/evitalab) s jakýmikoli vylepšeními. Každý podnět je velmi vítán, i ten malý, například oprava překlepů.
+Máme mnoho nápadů pro budoucnost evitaLab. Největší z nich jsou v tuto chvíli: GUI pro rozšířené výsledky v konzolích (mělo by simulovat některé části e-shopu) a samostatná desktopová aplikace. Bohužel evitaLab není hlavním produktem v naší rodině evitaDB, takže některé funkce mohou trvat déle, než budou implementovány. Pokud se ale cítíte jistí, podívejte se na [další sekci](#technické-informace) a neváhejte vytvořit issue nebo PR na našem [GitHubu](https://github.com/FgForrest/evitalab) s jakýmikoli vylepšeními. Každý podnět je velmi vítán, i ten malý, například oprava překlepů.
 
 ## Technické informace
 

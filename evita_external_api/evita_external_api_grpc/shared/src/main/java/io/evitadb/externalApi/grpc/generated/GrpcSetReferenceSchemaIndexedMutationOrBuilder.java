@@ -53,9 +53,8 @@ public interface GrpcSetReferenceSchemaIndexedMutationOrBuilder extends
 
   /**
    * <pre>
-   * Set to true when the filterable property should be inherited from the original.
-   * This property makes sense only for inherited reference attributes on reflected reference. For all other cases it
-   * must be left as false. When set to TRUE the value of `filterable` field is ignored.
+   * When true, indexing settings are inherited from the original reference and `scopedIndexTypes` is ignored.
+   * Only reflected references can inherit indexing settings.
    * </pre>
    *
    * <code>bool inherited = 2;</code>
@@ -65,103 +64,8 @@ public interface GrpcSetReferenceSchemaIndexedMutationOrBuilder extends
 
   /**
    * <pre>
-   * Whether the index for this reference should be created and maintained allowing to filter by
-   * `referenceHaving` filtering constraints. Index is also required when reference is `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter / sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-   * alongside other references if requested.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 3 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetReferenceSchemaIndexedMutation.indexedInScopes is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=333
-   * @return A list containing the indexedInScopes.
-   */
-  @java.lang.Deprecated java.util.List<io.evitadb.externalApi.grpc.generated.GrpcEntityScope> getIndexedInScopesList();
-  /**
-   * <pre>
-   * Whether the index for this reference should be created and maintained allowing to filter by
-   * `referenceHaving` filtering constraints. Index is also required when reference is `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter / sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-   * alongside other references if requested.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 3 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetReferenceSchemaIndexedMutation.indexedInScopes is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=333
-   * @return The count of indexedInScopes.
-   */
-  @java.lang.Deprecated int getIndexedInScopesCount();
-  /**
-   * <pre>
-   * Whether the index for this reference should be created and maintained allowing to filter by
-   * `referenceHaving` filtering constraints. Index is also required when reference is `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter / sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-   * alongside other references if requested.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 3 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetReferenceSchemaIndexedMutation.indexedInScopes is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=333
-   * @param index The index of the element to return.
-   * @return The indexedInScopes at the given index.
-   */
-  @java.lang.Deprecated io.evitadb.externalApi.grpc.generated.GrpcEntityScope getIndexedInScopes(int index);
-  /**
-   * <pre>
-   * Whether the index for this reference should be created and maintained allowing to filter by
-   * `referenceHaving` filtering constraints. Index is also required when reference is `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter / sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-   * alongside other references if requested.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 3 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetReferenceSchemaIndexedMutation.indexedInScopes is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=333
-   * @return A list containing the enum numeric values on the wire for indexedInScopes.
-   */
-  @java.lang.Deprecated java.util.List<java.lang.Integer>
-  getIndexedInScopesValueList();
-  /**
-   * <pre>
-   * Whether the index for this reference should be created and maintained allowing to filter by
-   * `referenceHaving` filtering constraints. Index is also required when reference is `faceted`.
-   *
-   * Do not mark reference as faceted unless you know that you'll need to filter / sort entities by this reference.
-   * Each indexed reference occupies (memory/disk) space in the form of index. When reference is not indexed,
-   * the entity cannot be looked up by reference attributes or relation existence itself, but the data is loaded
-   * alongside other references if requested.
-   * Deprecated since 2025.6 - deprecated in favor of `scopedIndexTypes`
-   * </pre>
-   *
-   * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcEntityScope indexedInScopes = 3 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetReferenceSchemaIndexedMutation.indexedInScopes is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=333
-   * @param index The index of the value to return.
-   * @return The enum numeric value on the wire of indexedInScopes at the given index.
-   */
-  @java.lang.Deprecated int getIndexedInScopesValue(int index);
-
-  /**
-   * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
-   * When `inherited` is true, this field is ignored.
+   * An empty list disables indexing when `inherited` is false.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 4;</code>
@@ -171,8 +75,7 @@ public interface GrpcSetReferenceSchemaIndexedMutationOrBuilder extends
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
-   * When `inherited` is true, this field is ignored.
+   * An empty list disables indexing when `inherited` is false.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 4;</code>
@@ -181,8 +84,7 @@ public interface GrpcSetReferenceSchemaIndexedMutationOrBuilder extends
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
-   * When `inherited` is true, this field is ignored.
+   * An empty list disables indexing when `inherited` is false.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 4;</code>
@@ -191,8 +93,7 @@ public interface GrpcSetReferenceSchemaIndexedMutationOrBuilder extends
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
-   * When `inherited` is true, this field is ignored.
+   * An empty list disables indexing when `inherited` is false.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 4;</code>
@@ -202,8 +103,7 @@ public interface GrpcSetReferenceSchemaIndexedMutationOrBuilder extends
   /**
    * <pre>
    * Scoped reference index types that define both the scope and the type of index for the reference.
-   * This replaces the deprecated `indexedInScopes` field with more granular control over indexing.
-   * When `inherited` is true, this field is ignored.
+   * An empty list disables indexing when `inherited` is false.
    * </pre>
    *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceIndexType scopedIndexTypes = 4;</code>

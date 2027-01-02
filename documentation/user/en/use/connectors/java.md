@@ -6,7 +6,7 @@ perex: |
   allowing you to switch between embedded and remote without changing your code. This is particularly useful during
   development or unit testing, when you can use the embedded database and switch to the remote database in production.
 date: '26.10.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 preferredLang: 'java'
 ---
 
@@ -30,13 +30,13 @@ In order to use a Java remote client you need only to add following dependency t
 <dependency>
     <groupId>io.evitadb</groupId>
     <artifactId>evita_java_driver</artifactId>
-    <version>2026.1.0</version>
+    <version>2026.3.0</version>
 </dependency>
 ```
 </CodeTabsBlock>
 <CodeTabsBlock>
 ```Gradle
-implementation 'io.evitadb:evita_java_driver:2026.1.0'
+implementation 'io.evitadb:evita_java_driver:2026.3.0'
 ```
 </CodeTabsBlock>
 </CodeTabs>
@@ -52,7 +52,9 @@ a pool of gRPC connections to handle parallel communication with the server.
 
 <Note type="info">
 The client instance is created regardless of whether the server is available. In order to verify that the server can be
-reached you need to call some method on it. The usual scenario would be [opening a new session](../../get-started/create-first-database.md?lang=java#open-session-to-catalog-and-insert-your-first-entity) to existing <Term location="/documentation/user/en/index.md">catalog</Term>.
+reached you need to call some method on it. The usual scenario would be
+[opening a new session](../../get-started/create-first-database.md?lang=java#open-session-to-catalog-and-insert-your-first-entity)
+to an existing [catalog](../data-model.md#catalog).
 </Note>
 
 <Note type="warning">
@@ -395,30 +397,21 @@ The following options are configured directly on
 ### Schema caching
 
 Both catalog and entity schemas are used quite often - every retrieved entity has a reference to its schema. At the same
-time, the schema is quite complex and doesn't change often. It is therefore beneficial to cache the schema on the client
-and avoid fetching it from the server every time it is needed.
+time, the schema is quite complex and doesn't change often. The client therefore caches the schemas it has fetched and
+shares them between sessions that see the same schemas. The cache is handled by the
+<SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaEntitySchemaCache.java</SourceClass>
+class.
 
-The cache is handled by the <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaEntitySchemaCache.java</SourceClass>
-class which handles two schema access scenarios:
+A session sees the schemas as they were when it was opened. If the session changes a schema, it sees the change
+immediately. Other sessions see the change if they are opened after the commit, no matter which client made it. The same
+applies to a schema that evolves automatically when a new entity is stored.
 
-#### Accessing last schema versions
-
-The client maintains the last known schema versions for each catalog. This cache is invalidated each time a schema is
-changed by that particular client, the collection is renamed or deleted, or the client fetches an entity that uses
-a schema version that is newer than the one cached as the last entity schema version.
-
-#### Accessing specific schema versions
-
-The client also maintains a cache of specific schema versions. Each time a client fetches an entity, the entity returned
-from the server side carries information about the schema version it refers to. The client tries to find the schema of
-that particular version in its cache, and if it is not found, it fetches it from the server and caches it. The cache is
-invalidated once in a while (every minute) and the old schemas that have not been used for a long time (4 hours) are
-removed.
+Schemas that have not been used for 4 hours are removed from the cache.
 
 <Note type="info">
 
-The above intervals are not currently configurable because we believe they are optimal for most use cases. If you need
-to change them, please contact us with your specific use case and we will consider adding the configuration option.
+The above interval is not currently configurable because we believe it is optimal for most use cases. If you need to
+change it, please contact us with your specific use case and we will consider adding the configuration option.
 
 </Note>
 

@@ -25,9 +25,12 @@ package io.evitadb.externalApi.rest.api.catalog;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.BooleanNode;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
+import io.evitadb.externalApi.api.catalog.dataApi.model.ResponseDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryDescriptor;
 import io.evitadb.externalApi.rest.RestProvider;
 import io.evitadb.externalApi.rest.api.testSuite.RestEndpointFunctionalTest;
 import io.evitadb.server.EvitaServer;
@@ -38,6 +41,7 @@ import io.evitadb.test.extension.DataCarrier;
 import io.evitadb.test.tester.RestOpenApiAssertions;
 import io.evitadb.test.tester.RestTester;
 import io.evitadb.test.tester.RestTester.Request;
+import org.hamcrest.Matchers;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -68,6 +72,7 @@ import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.REST;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -189,6 +194,34 @@ class CatalogRestQueriesFunctionalTest extends RestEndpointFunctionalTest {
 		}
 
 		/**
+		 * Checks that direct property references retain their description and deprecation annotations.
+		 */
+		@ParameterizedTest(name = "{0}")
+		@ValueSource(strings = {APPLICATION_JSON, APPLICATION_YAML})
+		@UseDataSet(REST_THOUSAND_PRODUCTS)
+		@DisplayName("Should describe referenced properties when serving the OpenAPI document")
+		void shouldDescribeReferencedPropertiesWhenServingDocument(
+			@Nonnull String mediaType, @Nonnull RestTester tester
+		) throws IOException {
+			final JsonNode specification = fetchSpecification(mediaType, tester);
+			final JsonNode plan = specification.at(SCHEMAS + "QueryTelemetry/properties/plan");
+			final JsonNode page = specification.at(SCHEMAS + "ProductResponse/properties/recordPage");
+			final JsonNode obsoleteBrand = specification.at(SCHEMAS + "Product/properties/obsoleteBrand");
+			assertAll(
+				() -> assertEquals("#" + SCHEMAS + "FormulaPlan", plan.path("$ref").asText()),
+				() -> assertTrue(page.path("$ref").isTextual(), "ProductResponse.recordPage must keep its reference"),
+				() -> assertEquals(QueryTelemetryDescriptor.PLAN.description(), plan.path("description").textValue(),
+					"QueryTelemetry.plan description"),
+				() -> assertEquals(ResponseDescriptor.RECORD_PAGE.description(), page.path("description").textValue(),
+					"ProductResponse.recordPage description"),
+				() -> assertEquals("#" + SCHEMAS + "ProductObsoleteBrandReference",
+					obsoleteBrand.path("$ref").asText()),
+				() -> assertEquals(BooleanNode.TRUE, obsoleteBrand.path("deprecated"),
+					"Product.obsoleteBrand deprecation")
+			);
+		}
+
+		/**
 		 * Fetches and parses an OpenAPI document using the requested representation's parser.
 		 */
 		@Nonnull
@@ -216,7 +249,7 @@ class CatalogRestQueriesFunctionalTest extends RestEndpointFunctionalTest {
 			.httpMethod(Request.METHOD_PUT)
 			.executeAndThen()
 			.statusCode(405)
-			.header("Allow", org.hamcrest.Matchers.equalTo("OPTIONS, GET"));
+			.header("Allow", Matchers.equalTo("OPTIONS, GET"));
 	}
 
 	@Test

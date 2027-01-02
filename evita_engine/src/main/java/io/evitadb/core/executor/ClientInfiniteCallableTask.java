@@ -30,6 +30,7 @@ import io.evitadb.api.task.TaskStatus.TaskTrait;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.concurrent.Callable;
 import java.util.function.Function;
 
@@ -55,7 +56,10 @@ public abstract class ClientInfiniteCallableTask<S, T> extends ClientCallableTas
 		super(catalogName, taskType, taskName, settings, callable, traits);
 	}
 
-	public ClientInfiniteCallableTask(@Nonnull String taskType, @Nonnull String taskName, @Nonnull S settings, @Nonnull Function<ClientCallableTask<S, T>, T> callable, @Nonnull TaskTrait... traits) {
+	public ClientInfiniteCallableTask(
+		@Nonnull String taskType, @Nonnull String taskName, @Nullable S settings,
+		@Nonnull Function<ClientCallableTask<S, T>, T> callable, @Nonnull TaskTrait... traits
+	) {
 		super(taskType, taskName, settings, callable, traits);
 	}
 

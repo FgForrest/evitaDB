@@ -23,6 +23,7 @@
 
 package io.evitadb.core.expression.proxy;
 
+import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataKey;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
@@ -31,6 +32,7 @@ import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReference;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
+import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.dataType.Scope;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.Reference;
@@ -40,6 +42,7 @@ import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.core.expression.proxy.ExpressionProxyInstantiator.InstantiationResult;
 import io.evitadb.exception.ExpressionEvaluationException;
 import io.evitadb.spi.store.catalog.persistence.accessor.EntityStoragePartAccessor;
+import io.evitadb.spi.store.catalog.persistence.storageParts.entity.AssociatedDataStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.AttributesStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.EntityBodyStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart;
@@ -174,8 +177,8 @@ class ExpressionProxyInstantiatorTest {
 			part = new AttributesStoragePart(ENTITY_PK, locale);
 		}
 		for (final AttributeValue value : values) {
-			final io.evitadb.api.requestResponse.schema.AttributeSchemaContract attrSchemaMock =
-				mock(io.evitadb.api.requestResponse.schema.AttributeSchemaContract.class);
+			final AttributeSchemaContract attrSchemaMock =
+				mock(AttributeSchemaContract.class);
 			doReturn(String.class).when(attrSchemaMock).getType();
 			when(attrSchemaMock.getIndexedDecimalPlaces()).thenReturn(0);
 			part.upsertAttribute(value.key(), attrSchemaMock, existing -> value);
@@ -192,7 +195,7 @@ class ExpressionProxyInstantiatorTest {
 	@Nonnull
 	private static ExpressionProxyDescriptor buildDescriptor(@Nonnull String expression) {
 		return ExpressionProxyFactory.buildDescriptor(
-			io.evitadb.api.query.expression.ExpressionFactory.parse(expression)
+			ExpressionFactory.parse(expression)
 		);
 	}
 
@@ -622,7 +625,7 @@ class ExpressionProxyInstantiatorTest {
 
 		// Create a body part that reports the entity has ENGLISH and GERMAN locales
 		final EntityBodyStoragePart bodyPart = new EntityBodyStoragePart(
-			1, ENTITY_PK, io.evitadb.dataType.Scope.LIVE, null,
+			1, ENTITY_PK, Scope.LIVE, null,
 			Set.of(Locale.ENGLISH, Locale.GERMAN),
 			Set.of(Locale.ENGLISH, Locale.GERMAN),
 			Set.of(), -1
@@ -674,7 +677,7 @@ class ExpressionProxyInstantiatorTest {
 
 		// Create a body part with ENGLISH and GERMAN locales
 		final EntityBodyStoragePart bodyPart = new EntityBodyStoragePart(
-			1, ENTITY_PK, io.evitadb.dataType.Scope.LIVE, null,
+			1, ENTITY_PK, Scope.LIVE, null,
 			Set.of(Locale.ENGLISH, Locale.GERMAN),
 			Set.of(),
 			Set.of(), -1
@@ -684,7 +687,7 @@ class ExpressionProxyInstantiatorTest {
 		when(accessor.getEntityStoragePart(ENTITY_TYPE, ENTITY_PK, EntityExistence.MUST_EXIST))
 			.thenReturn(bodyPart);
 		when(accessor.getAssociatedDataStoragePart(eq(ENTITY_TYPE), eq(ENTITY_PK), any(AssociatedDataKey.class)))
-			.thenReturn(mock(io.evitadb.spi.store.catalog.persistence.storageParts.entity.AssociatedDataStoragePart.class));
+			.thenReturn(mock(AssociatedDataStoragePart.class));
 		when(accessor.getAttributeStoragePart(ENTITY_TYPE, ENTITY_PK))
 			.thenReturn(createAttributesPart(null));
 		when(accessor.getAttributeStoragePart(eq(ENTITY_TYPE), eq(ENTITY_PK), any(Locale.class)))

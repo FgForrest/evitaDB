@@ -23,6 +23,9 @@
 
 package io.evitadb.externalApi.api.catalog.dataApi.dto;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.BooleanNode;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
@@ -40,6 +43,7 @@ import java.util.List;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -275,10 +279,10 @@ class QueryTelemetryDtoTest {
 	/**
 	 * The distinction the whole optional shape exists for. `ioFetchCount` of zero is a real measurement - a query
 	 * answered from indexes performs no storage reads - while an unrecorded `recordsReturned` means the engine never
-	 * counted it. A conversion that defaulted absent metrics to zero would report a query that returned nothing.
+	 * counted it. The DTO keeps unmeasured values null and the REST JSON omits them.
 	 */
 	@Test
-	@DisplayName("A metric measured as zero is published, one never measured stays null")
+	@DisplayName("Should preserve measured values and omit unmeasured metrics when writing JSON")
 	void shouldDistinguishMeasuredZeroFromUnmeasuredMetric() {
 		final QueryTelemetry root = createDeepTelemetryTree();
 		root
@@ -292,6 +296,12 @@ class QueryTelemetryDtoTest {
 		assertEquals(Boolean.FALSE, metrics.prefetched());
 		assertNull(metrics.recordsReturned());
 		assertNull(metrics.estimatedCardinality());
+
+		final JsonNode serialized = new ObjectMapper().valueToTree(metrics);
+		assertEquals(0L, serialized.required("ioFetchCount").asLong());
+		assertEquals(BooleanNode.FALSE, serialized.get("prefetched"));
+		assertFalse(serialized.has("recordsReturned"), "An unmeasured recordsReturned must be absent");
+		assertFalse(serialized.has("estimatedCardinality"), "An unmeasured estimatedCardinality must be absent");
 	}
 
 	/**

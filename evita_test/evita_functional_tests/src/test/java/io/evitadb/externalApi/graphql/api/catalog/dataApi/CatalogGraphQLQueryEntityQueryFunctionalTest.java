@@ -31,6 +31,7 @@ import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.order.Segments;
 import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.query.require.FacetStatisticsDepth;
+import io.evitadb.api.query.require.HierarchyStatistics;
 import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.StatisticsBase;
@@ -95,6 +96,7 @@ import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.Quer
 import io.evitadb.test.Entities;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
+import io.evitadb.test.client.query.graphql.GraphQLQueryConverter;
 import io.evitadb.test.extension.DataCarrier;
 import io.evitadb.test.tester.GraphQLTester;
 import io.evitadb.utils.Assert;
@@ -107,9 +109,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.Collator;
 import java.text.NumberFormat;
 import java.util.*;
@@ -2233,7 +2237,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 					                        data {
 					                            primaryKey
 					                      type
-					                         priceForSale(currency: CZK, priceList: "basic") {
+					                         priceForSale(currency: CZK, priceLists: ["basic"]) {
 					                             __typename
 					                             currency
 					                             priceList
@@ -2374,122 +2378,43 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 			.executeAndExpectErrorsAndThen();
 	}
 
+	/**
+	 * Verifies that conversion fetches both the filtered selling price and prices from an additional price list.
+	 */
 	@Test
+	@Tag(PRICE)
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should return price for products with filter inheritance")
-	void shouldReturnPriceForProductsWithFilterInheritance(GraphQLTester tester,
-		List<SealedEntity> originalProductEntities) {
-		final var entities = findEntitiesWithPrice(originalProductEntities, 2);
-
-		final var expectedBody = createBasicPageResponse(
-			entities,
-			this::createEntityDtoWithPrice
-		);
-
-		tester.test(TEST_CATALOG)
-			.document(
-				"""
-					            query {
-					                queryProduct(
-					                    filterBy: {
-					                        attributeCodeInSet: ["%s", "%s"]
-					                        priceInCurrency: CZK
-					                        priceInPriceLists: "basic"
-					                    }
-					                   ) {
-					                       __typename
-					                    recordPage {
-					                        __typename
-					                        data {
-					                            primaryKey
-					                      type
-					                         price(priceList: "basic") {
-					                             __typename
-					                             currency
-					                             priceList
-					                             priceWithTax
-					                         }
-					                        }
-					                    }
-					                }
-					            }
-					""",
-				entities.get(0).getAttribute(ATTRIBUTE_CODE),
-				entities.get(1).getAttribute(ATTRIBUTE_CODE)
-			)
-			.executeAndThen()
-			.statusCode(200)
-			.body(ERRORS_PATH, nullValue())
-			.body(PRODUCT_QUERY_PATH, equalTo(expectedBody));
-	}
-
-	@Test
-	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should return price for products outside of filter")
-	void shouldReturnPriceForProductsOutsideOfFilter(Evita evita, GraphQLTester tester,
-		List<SealedEntity> originalProductEntities) {
-		final int pk = findEntityPk(
-			originalProductEntities,
-			it -> it.getPrices().stream().anyMatch(
-					price -> price.priceList().equals(PRICE_LIST_BASIC) && price.currency().equals(CURRENCY_CZK)) &&
-				it.getPrices().stream().anyMatch(
-					price -> price.priceList().equals(PRICE_LIST_VIP) && price.currency().equals(CURRENCY_EUR))
-		);
-
-		final SealedEntity entity = getEntity(
-			evita,
-			query(
-				collection(Entities.PRODUCT),
-				filterBy(
-					entityPrimaryKeyInSet(pk),
-					priceInCurrency(CURRENCY_CZK),
-					priceInPriceLists(PRICE_LIST_BASIC)
-				),
-				require(
-					entityFetch(
-						priceContentAll()
-					)
-				)
+	@DisplayName("Should fetch additional prices in a converted query")
+	void shouldFetchAdditionalPricesInConvertedQuery(
+		Evita evita, GraphQLTester tester, List<SealedEntity> originalProductEntities
+	) {
+		final SealedEntity product = originalProductEntities.stream()
+			.filter(it -> it.getPriceForSale(CURRENCY_CZK, null, PRICE_LIST_BASIC).isPresent())
+			.filter(it -> !it.getPrices(CURRENCY_CZK, PRICE_LIST_VIP).isEmpty())
+			.findFirst()
+			.orElseThrow();
+		final List<String> expectedAdditionalPrices = product.getPrices(CURRENCY_CZK, PRICE_LIST_VIP).stream()
+			.map(price -> price.priceWithTax().toString())
+			.toList();
+		final String expectedPriceForSale = product.getPriceForSale(CURRENCY_CZK, null, PRICE_LIST_BASIC)
+			.orElseThrow().priceWithTax().toString();
+		final Query query = query(
+			collection(Entities.PRODUCT),
+			filterBy(
+				entityPrimaryKeyInSet(product.getPrimaryKey()),
+				priceInCurrency(CURRENCY_CZK),
+				priceInPriceLists(PRICE_LIST_BASIC)
 			),
-			SealedEntity.class
+			require(entityFetch(priceContentRespectingFilter(PRICE_LIST_VIP)))
 		);
-		final Collection<PriceContract> vipPrices = entity.getPrices(CURRENCY_EUR, PRICE_LIST_VIP);
-		assertEquals(1, vipPrices.size());
 
 		tester.test(TEST_CATALOG)
-			.document(
-				"""
-					            query {
-					                queryProduct(
-					                    filterBy: {
-					                        entityPrimaryKeyInSet: %d
-					                        priceInCurrency: CZK
-					                        priceInPriceLists: "basic"
-					                    }
-					                   ) {
-					                    recordPage {
-					                        data {
-					                         price(currency: EUR, priceList: "vip") {
-					                             priceId
-					                         }
-					                        }
-					                    }
-					                }
-					            }
-					""",
-				pk
-			)
-			.executeAndThen()
-			.statusCode(200)
+			.document(GraphQLQueryConverter.convert(evita, TEST_CATALOG, query))
+			.executeAndExpectOkAndThen()
 			.body(ERRORS_PATH, nullValue())
-			.body(
-				resultPath(PRODUCT_QUERY_DATA_PATH, GraphQLEntityDescriptor.PRICE),
-				equalTo(List.of(
-					map()
-						.e(PriceDescriptor.PRICE_ID.name(), vipPrices.iterator().next().priceId())
-						.build()
-				))
-			);
+			.body("data.queryProduct.recordPage.data[0].priceForSale.priceWithTax", equalTo(expectedPriceForSale))
+			.body("data.queryProduct.recordPage.data[0].prices.priceList", everyItem(equalTo(PRICE_LIST_VIP)))
+			.body("data.queryProduct.recordPage.data[0].prices.priceWithTax", equalTo(expectedAdditionalPrices));
 	}
 
 	@Test
@@ -2560,171 +2485,6 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 						.toList()
 				))
 			);
-	}
-
-	@Test
-	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should return price for products")
-	void shouldReturnPriceForProducts(GraphQLTester tester, List<SealedEntity> originalProductEntities) {
-		final var entities = findEntitiesWithPrice(originalProductEntities, 2);
-
-		final var expectedBody = createBasicPageResponse(
-			entities,
-			this::createEntityDtoWithPrice
-		);
-
-		tester.test(TEST_CATALOG)
-			.document(
-				"""
-					            query {
-					                queryProduct(
-					                    filterBy: {
-					                        attributeCodeInSet: ["%s", "%s"]
-					                    }
-					                ) {
-					                    __typename
-					                    recordPage {
-					                        __typename
-					                        data {
-					                            primaryKey
-					                      type
-					                         price(priceList: "basic", currency: CZK) {
-					                             __typename
-					                             currency
-					                             priceList
-					                             priceWithTax
-					                         }
-					                        }
-					                    }
-					                }
-					            }
-					""",
-				entities.get(0).getAttribute(ATTRIBUTE_CODE),
-				entities.get(1).getAttribute(ATTRIBUTE_CODE)
-			)
-			.executeAndThen()
-			.statusCode(200)
-			.body(ERRORS_PATH, nullValue())
-			.body(PRODUCT_QUERY_PATH, equalTo(expectedBody));
-	}
-
-	@Test
-	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should return formatted price with entity locale")
-	void shouldReturnFormattedPriceWithEntityLocale(GraphQLTester tester, List<SealedEntity> originalProductEntities) {
-		final var entities = findEntitiesWithPrice(originalProductEntities, 2);
-
-		final var expectedBody = createBasicPageResponse(
-			entities,
-			this::createEntityDtoWithFormattedPrice
-		);
-
-		tester.test(TEST_CATALOG)
-			.document(
-				"""
-					            query {
-					                queryProduct(
-					                    filterBy: {
-					                        attributeCodeInSet: ["%s", "%s"],
-					                        entityLocaleEquals: cs_CZ
-					                    }
-					                ) {
-					                    __typename
-					                    recordPage {
-					                        __typename
-					                        data {
-					                         price(priceList: "basic", currency: CZK) {
-					                             priceWithTax(formatted: true, withCurrency: true)
-					                         }
-					                        }
-					                    }
-					                }
-					            }
-					""",
-				entities.get(0).getAttribute(ATTRIBUTE_CODE),
-				entities.get(1).getAttribute(ATTRIBUTE_CODE)
-			)
-			.executeAndThen()
-			.statusCode(200)
-			.body(ERRORS_PATH, nullValue())
-			.body(PRODUCT_QUERY_PATH, equalTo(expectedBody));
-	}
-
-	@Test
-	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should return formatted price with custom locale")
-	void shouldReturnFormattedPriceWithCustomLocale(GraphQLTester tester, List<SealedEntity> originalProductEntities) {
-		final var entities = findEntitiesWithPrice(originalProductEntities, 2);
-
-		final var expectedBody = createBasicPageResponse(
-			entities,
-			this::createEntityDtoWithFormattedPrice
-		);
-
-		tester.test(TEST_CATALOG)
-			.document(
-				"""
-					            query {
-					                queryProduct(
-					                    filterBy: {
-					                        attributeCodeInSet: ["%s", "%s"]
-					                    }
-					                ) {
-					                    __typename
-					                    recordPage {
-					                        __typename
-					                        data {
-					                         price(priceList: "basic", currency: CZK, locale: cs_CZ) {
-					                             priceWithTax(formatted: true, withCurrency: true)
-					                         }
-					                        }
-					                    }
-					                }
-					            }
-					""",
-				entities.get(0).getAttribute(ATTRIBUTE_CODE),
-				entities.get(1).getAttribute(ATTRIBUTE_CODE)
-			)
-			.executeAndThen()
-			.statusCode(200)
-			.body(ERRORS_PATH, nullValue())
-			.body(PRODUCT_QUERY_PATH, equalTo(expectedBody));
-	}
-
-	@Test
-	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should return when formatting price without locale")
-	void shouldReturnErrorWhenFormattingPriceWithoutLocale(GraphQLTester tester,
-		List<SealedEntity> originalProductEntities) {
-		final var entities = findEntitiesWithPrice(originalProductEntities, 2);
-
-		tester.test(TEST_CATALOG)
-			.document(
-				"""
-					            query {
-					                queryProduct(
-					                    filterBy: {
-					                        attributeCodeInSet: ["%s", "%s"]
-					                    }
-					                ) {
-					                    __typename
-					                    recordPage {
-					                        __typename
-					                        data {
-					                         price(priceList: "basic", currency: CZK) {
-					                             priceWithTax(formatted: true, withCurrency: true)
-					                         }
-					                        }
-					                    }
-					                }
-					            }
-					""",
-				entities.get(0).getAttribute(ATTRIBUTE_CODE),
-				entities.get(1).getAttribute(ATTRIBUTE_CODE)
-			)
-			.executeAndThen()
-			.statusCode(200)
-			.body(ERRORS_PATH, hasSize(greaterThan(0)));
 	}
 
 	@Test
@@ -6928,8 +6688,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(2)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7005,8 +6765,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									node(filterBy(entityPrimaryKeyInSet(2))),
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(2)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7083,8 +6843,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(1)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7159,8 +6919,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 								parents(
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7238,11 +6998,11 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									siblings(
 										entityFetch(hierarchyContent(), attributeContent()),
 										stopAt(distance(2)),
-										statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-											new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+										statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+											new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 									),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7322,8 +7082,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"rootSiblings",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(1)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7397,15 +7157,15 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(2)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								),
 								siblings(
 									"rootSiblings",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(1)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7612,8 +7372,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(2)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7693,8 +7453,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									node(filterBy(entityPrimaryKeyInSet(2))),
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(2)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7775,8 +7535,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(1)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7855,8 +7615,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 								parents(
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -7938,11 +7698,11 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									siblings(
 										entityFetch(hierarchyContent(), attributeContent()),
 										stopAt(distance(2)),
-										statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-											new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+										statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+											new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 									),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -8023,8 +7783,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"rootSiblings",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(1)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -8104,15 +7864,15 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 									"megaMenu",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(2)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								),
 								siblings(
 									"rootSiblings",
 									entityFetch(hierarchyContent(), attributeContent()),
 									stopAt(distance(1)),
-									statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-										new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+									statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+										new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 								)
 							)
 						)
@@ -8242,8 +8002,8 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 										"megaMenu",
 										entityFetch(hierarchyContent(), attributeContent()),
 										stopAt(distance(2)),
-										statisticsType.isEmpty() ? new io.evitadb.api.query.require.HierarchyStatistics(base) :
-											new io.evitadb.api.query.require.HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
+										statisticsType.isEmpty() ? new HierarchyStatistics(base) :
+											new HierarchyStatistics(base, statisticsType.toArray(StatisticsType[]::new))
 									)
 								)
 							)
@@ -10045,7 +9805,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 		final BigDecimal baselineMax = baselineHistogram.getMax();
 		final BigDecimal rangeFrom = baselineMin;
 		final BigDecimal rangeTo = baselineMin.add(
-			baselineMax.subtract(baselineMin).divide(new BigDecimal("2"), java.math.RoundingMode.HALF_UP)
+			baselineMax.subtract(baselineMin).divide(new BigDecimal("2"), RoundingMode.HALF_UP)
 		);
 
 		final EvitaResponse<EntityReference> narrowedResponse = evita.queryCatalog(
@@ -10219,7 +9979,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 		baselineMax = baselineHistogram.getMax();
 		rangeFrom = baselineMin;
 		rangeTo = baselineMin.add(
-			baselineMax.subtract(baselineMin).divide(new BigDecimal("2"), java.math.RoundingMode.HALF_UP)
+			baselineMax.subtract(baselineMin).divide(new BigDecimal("2"), RoundingMode.HALF_UP)
 		);
 
 		// Step 2: baseline count for `histogramHaving` WITHOUT the group selector — the upper bound.
@@ -10978,11 +10738,12 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 
 	@Test
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should return formula plan in query telemetry")
+	@DisplayName("Should return formula plan in query telemetry when requested by the parts argument")
 	void shouldReturnQueryTelemetryWithFormulaPlan(GraphQLTester tester) {
-		// this API has no field argument for the level - selecting `plan` *is* the opt-in, resolved from the
-		// selection set by `QueryTelemetryResolver`. The plan is flattened exactly as the steps are, and for the
-		// same reason, so it too carries `level` and `childrenCount` in place of a recursive `children` field
+		// the plan is asked for through the `requirements` argument, which is typed from the `QUERY_TELEMETRY`
+		// constraint domain and resolves to `queryTelemetry(plan())` - the same constraint the other APIs send. The
+		// plan is flattened exactly as the steps are, so it too carries `level` and `childrenCount` in place of a
+		// recursive `children` field
 		tester.test(TEST_CATALOG)
 			// two constraints so the formula is a conjunction rather than a single node - an unfiltered query
 			// produces a one-node plan, which cannot show that the flattening carries structure at all
@@ -11000,7 +10761,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 							}
 						}
 						extraResults {
-							queryTelemetry {
+							queryTelemetry(requirements: { plan: true }) {
 								level
 								operation
 								plan {
@@ -11034,12 +10795,94 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 			.body(planPath(0, 1, FormulaPlanNodeDescriptor.LEVEL), equalTo(2));
 	}
 
+	@ParameterizedTest(name = "queryTelemetry{0}")
+	@ValueSource(strings = {"", "(requirements: {})", "(requirements: { plan: false })"})
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should not compute formula plan when not requested by the parts argument")
+	void shouldNotReturnFormulaPlanWhenNotRequested(String arguments, GraphQLTester tester) {
+		// selecting `plan` is not a request for it - the argument is, exactly as in every other API. Without it,
+		// with no parts, or with the part switched off, the query resolves to a bare `queryTelemetry()` and the
+		// engine never renders a plan, so every step reports `null` rather than an empty list
+		tester.test(TEST_CATALOG)
+			.document(
+				"""
+					{
+						queryProduct(
+							filterBy: {
+								entityPrimaryKeyInSet: [1, 2, 3, 4, 5, 6]
+								entityPrimaryKeyGreaterThan: 2
+							}
+						) {
+							recordPage(size: 5) {
+								data {
+									primaryKey
+								}
+							}
+							extraResults {
+								queryTelemetry%s {
+									level
+									operation
+									plan {
+										level
+										description
+									}
+								}
+							}
+						}
+					}
+					""",
+				arguments
+			)
+			.executeAndExpectOkAndThen()
+			.body(telemetryPath(), hasSize(greaterThan(1)))
+			.body(telemetryPath(0, QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
+			.body(telemetryPath() + "." + QueryTelemetryNodeDescriptor.PLAN.name(), everyItem(nullValue()));
+	}
+
 	@Test
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should omit formula plan from query telemetry when not selected")
-	void shouldOmitFormulaPlanWhenNotSelected(GraphQLTester tester) {
-		// the zero-cost guarantee stated on the wire: not selecting `plan` must resolve to the timings level, so
-		// the engine never builds a plan at all. The GraphQL half of what `QueryTelemetryResolverTest` unit-pins
+	@DisplayName("Should accept several query telemetry fields requesting the same parts")
+	void shouldAcceptMultipleQueryTelemetryFieldsWithSameParts(GraphQLTester tester) {
+		// the same extra-result field may be selected more than once - under aliases or through fragments - and
+		// occurrences asking for the same parts resolve to one constraint, so both receive the same profile
+		tester.test(TEST_CATALOG)
+			.document("""
+				{
+					queryProduct {
+						recordPage(size: 5) {
+							data {
+								primaryKey
+							}
+						}
+						extraResults {
+							queryTelemetry(requirements: { plan: true }) {
+								operation
+							}
+							otherTelemetry: queryTelemetry(requirements: { plan: true }) {
+								operation
+								plan {
+									level
+								}
+							}
+						}
+					}
+				}
+				""")
+			.executeAndExpectOkAndThen()
+			.body(telemetryPath(0, QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
+			.body(
+				resultPath(PRODUCT_QUERY_PATH, ResponseDescriptor.EXTRA_RESULTS, "otherTelemetry") + "[0]." +
+					QueryTelemetryNodeDescriptor.PLAN.name(),
+				hasSize(greaterThan(0))
+			);
+	}
+
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should return error for several query telemetry fields requesting different parts")
+	void shouldReturnErrorForMultipleQueryTelemetryFieldsWithDifferentParts(GraphQLTester tester) {
+		// a query carries a single `queryTelemetry` constraint, so occurrences with different arguments cannot all
+		// be honoured - the same rule the other parametrized extra results (e.g. the price histogram) apply
 		tester.test(TEST_CATALOG)
 			.document("""
 				{
@@ -11051,18 +10894,19 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 						}
 						extraResults {
 							queryTelemetry {
-								level
+								operation
+							}
+							otherTelemetry: queryTelemetry(requirements: { plan: true }) {
 								operation
 							}
 						}
 					}
 				}
 				""")
-			.executeAndExpectOkAndThen()
-			.body(telemetryPath(), hasSize(greaterThan(0)))
-			// the field was not selected, so it cannot appear in the response either way - what this pins is that
-			// the query still succeeds and the profile still arrives, i.e. the plan is genuinely optional
-			.body(telemetryPath(0, QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()));
+			.executeAndThen()
+			.statusCode(200)
+			.body(ERRORS_PATH, hasSize(greaterThan(0)))
+			.body(ERRORS_PATH + "[0].message", containsString("multiple different"));
 	}
 
 	/**

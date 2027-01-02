@@ -25,7 +25,6 @@ package io.evitadb.api.proxy.impl;
 
 import javax.annotation.Nonnull;
 import java.lang.reflect.Method;
-import java.util.Arrays;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -69,15 +68,15 @@ public class MethodArgumentsParser {
 				localeParameterPosition = OptionalInt.empty();
 				valueParameterPosition = -1;
 			}
-		} else if (method.getParameterCount() == 2 &&
-			Arrays.stream(parameterTypes)
-				.allMatch(it -> Locale.class.isAssignableFrom(it) || supportedTypePredicate.test(it))
-		) {
+		} else if (method.getParameterCount() == 2) {
 			int lp = -1;
 			for (int i = 0; i < parameterTypes.length; i++) {
 				if (Locale.class.isAssignableFrom(parameterTypes[i])) {
-					lp = i;
-					break;
+					if (lp == -1) {
+						lp = i;
+					}
+				} else if (!supportedTypePredicate.test(parameterTypes[i])) {
+					return empty();
 				}
 			}
 			if (lp == -1) {

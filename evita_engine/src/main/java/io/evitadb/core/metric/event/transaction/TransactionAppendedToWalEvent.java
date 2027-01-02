@@ -40,7 +40,7 @@ import javax.annotation.Nonnull;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
 @Name(AbstractTransactionEvent.PACKAGE_NAME + ".AppendedToWal")
-@Description("Event fired when a transaction passes the conflict resolution phase.")
+@Description("Event fired when a transaction is appended to the shared write-ahead log (WAL).")
 @Label("Transaction appended to WAL")
 @ExportDurationMetric(label = "Appending transaction to shared WAL duration in milliseconds")
 @ExportInvocationMetric(label = "Transactions appended to WAL")

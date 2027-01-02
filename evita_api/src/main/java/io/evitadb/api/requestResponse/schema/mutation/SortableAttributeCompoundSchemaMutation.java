@@ -23,16 +23,21 @@
 
 package io.evitadb.api.requestResponse.schema.mutation;
 
+import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySortableAttributeCompoundSchemaContract;
+import io.evitadb.api.requestResponse.schema.NamedSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
+import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
+import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
 import javax.annotation.concurrent.ThreadSafe;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -124,10 +129,14 @@ public interface SortableAttributeCompoundSchemaMutation extends SchemaMutation 
 	 * components except the sortable attribute compounds collection, which is reconstructed with the updated
 	 * compound replacing the old one.
 	 *
+	 * The existing compound is taken out by its own name, so a rename moves the compound to the new name rather than
+	 * adding it next to the original. A rename is refused when the new name conflicts with another compound.
+	 *
 	 * @param entitySchema   the entity schema containing the compound, never `null`
 	 * @param existingSchema the current version of the compound schema, never `null`
 	 * @param updatedSchema  the new version of the compound schema, never `null`
 	 * @return the original entity schema if no change occurred, or a new schema with the updated compound
+	 * @throws InvalidSchemaMutationException when the new name or a naming variant conflicts
 	 */
 	@Nonnull
 	default EntitySchemaContract replaceSortableAttributeCompoundIfDifferent(
@@ -136,9 +145,16 @@ public interface SortableAttributeCompoundSchemaMutation extends SchemaMutation 
 		@Nonnull EntitySortableAttributeCompoundSchemaContract updatedSchema
 	) {
 		if (existingSchema.equals(updatedSchema)) {
-			// we don't need to update entity schema - the associated data already contains the requested change
+			// The compound already has the requested definition.
 			return entitySchema;
 		} else {
+			final String existingName = existingSchema.getName();
+			if (!existingName.equals(updatedSchema.getName())) {
+				verifyCompoundRename(
+					entitySchema, entitySchema.getSortableAttributeCompounds(),
+					existingName, updatedSchema
+				);
+			}
 			return EntitySchema._internalBuild(
 				entitySchema.version() + 1,
 				entitySchema.getName(),
@@ -162,7 +178,7 @@ public interface SortableAttributeCompoundSchemaMutation extends SchemaMutation 
 						entitySchema.getSortableAttributeCompounds()
 							.values()
 							.stream()
-							.filter(it -> !updatedSchema.getName().equals(it.getName())),
+							.filter(it -> !existingName.equals(it.getName())),
 						Stream.of(updatedSchema)
 					)
 					.collect(
@@ -173,6 +189,39 @@ public interface SortableAttributeCompoundSchemaMutation extends SchemaMutation 
 					)
 			);
 		}
+	}
+
+	/**
+	 * Refuses a compound rename that would occupy another compound's name.
+	 *
+	 * @param owner the entity or reference whose names are being checked
+	 * @param compounds the compounds in that namespace
+	 * @param existingName the name being freed
+	 * @param updated the renamed compound with its new variants
+	 * @throws InvalidSchemaMutationException when the new name or a naming variant conflicts
+	 */
+	static void verifyCompoundRename(
+		@Nonnull NamedSchemaContract owner,
+		@Nonnull Map<String, ? extends SortableAttributeCompoundSchemaContract> compounds,
+		@Nonnull String existingName,
+		@Nonnull SortableAttributeCompoundSchemaContract updated
+	) {
+		final String newName = updated.getName();
+		final String message = "The sortable attribute compound `" + existingName + "` cannot be renamed to `" +
+			newName + "` in " + (owner instanceof EntitySchemaContract ? "entity" : "reference") +
+			" `" + owner.getName() + "` schema";
+		Assert.isTrue(
+			!compounds.containsKey(newName),
+			() -> new InvalidSchemaMutationException(message + ", because this name is already in use!")
+		);
+		InternalSchemaBuilderHelper.checkNamesAreUniqueInAllNamingConventions(
+			compounds.values().stream().filter(it -> !existingName.equals(it.getName())),
+			updated,
+			(it, variant) -> new InvalidSchemaMutationException(
+				message + ", because `" + it.getName() + "` has the same name `" + variant.getValue() +
+					"` in `" + variant.getKey() + "` convention!"
+			)
+		);
 	}
 
 }

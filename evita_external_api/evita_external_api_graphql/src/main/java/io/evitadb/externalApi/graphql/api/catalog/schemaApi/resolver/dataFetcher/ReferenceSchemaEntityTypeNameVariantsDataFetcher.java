@@ -68,7 +68,7 @@ public class ReferenceSchemaEntityTypeNameVariantsDataFetcher implements DataFet
 		return referenceSchema.getEntityTypeNameVariants(entityType -> {
 			final EvitaSessionContract evitaSession = environment.getGraphQlContext().get(GraphQLContextKey.EVITA_SESSION);
 			return requestExecutedEvent.measureInternalEvitaDBExecution(() ->
-				evitaSession.getEntitySchemaOrThrow(entityType));
+				evitaSession.getEntitySchemaOrThrowException(entityType));
 		});
 	}
 }

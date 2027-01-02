@@ -1,7 +1,7 @@
 ---
 title: Keep IDEA and Claude formatting in step with a shared .editorconfig and a diff-scoped hook, not Spotless
 date: 2026-08-02
-updated: 2026-11-14 11:15
+updated: 2026-12-09 12:18
 status: accepted
 kind: infrastructure
 issues: [1119]
@@ -9,7 +9,7 @@ prs: []
 areas: [.editorconfig, .claude/hooks, .claude/rules, .claude/settings.json]
 supersedes: []
 superseded-by: []
-relates: [2026-03-15-javadoc-summarizer, 2026-07-07-roaring-bitmap-vendoring, 2026-11-16-copy-on-write-path-routing]
+relates: [2026-03-15-javadoc-summarizer, 2026-07-07-roaring-bitmap-vendoring, 2026-11-16-copy-on-write-path-routing, 2026-12-09-share-agent-harness]
 ---
 
 # Keep IDEA and Claude formatting in step with a shared `.editorconfig`, not a formatter plugin
@@ -134,6 +134,10 @@ Spotless becomes worth revisiting only if **both** diffplug/spotless#2544 is fix
 `@SourceHash` stops being coupled to a paid API call.
 
 ## Key technical details
+
+[The shared coding-agent harness](2026-12-09-share-agent-harness.md) replaces the Bash edit hook below
+with `tools/check_editorconfig.py` and `tools/agent_edit_check.py`. The changed-line policy, SMART_TABS
+behavior and IDEA carve-outs still apply. The Bash and awk details below record the original implementation.
 
 - **`.editorconfig`** — the IDEA export, followed by hand-maintained sections the export cannot
   produce. **They must stay last**: EditorConfig resolves last-matching-section-wins.

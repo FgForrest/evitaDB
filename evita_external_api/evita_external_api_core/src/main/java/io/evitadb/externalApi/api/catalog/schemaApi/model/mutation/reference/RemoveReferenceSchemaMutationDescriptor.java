@@ -27,7 +27,7 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceS
 import io.evitadb.externalApi.api.model.ObjectDescriptor;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation}.
+ * Descriptor representing {@link RemoveReferenceSchemaMutation}.
  *
  * Note: this descriptor has static structure.
  *

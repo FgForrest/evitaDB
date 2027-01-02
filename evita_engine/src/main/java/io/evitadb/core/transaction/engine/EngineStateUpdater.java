@@ -32,7 +32,7 @@ import javax.annotation.Nonnull;
 import java.util.UUID;
 
 /**
- * Functional interface used by {@link io.evitadb.core.transaction.engine.EngineTransactionManager}
+ * Functional interface used by {@link EngineTransactionManager}
  * to transition the {@link ExpandedEngineState} during engine mutations.
  *
  * It extends {@link java.util.function.UnaryOperator} and therefore implements one method
@@ -54,7 +54,7 @@ import java.util.UUID;
  * - {@link #getTransactionId()} — unique id of the enclosing engine transaction.
  * - {@link #getEngineMutation()} — the concrete engine mutation being processed.
  *
- * See the JavaDoc in {@link io.evitadb.core.transaction.engine.EngineTransactionManager} for details
+ * See the JavaDoc in {@link EngineTransactionManager} for details
  * about locking and ordering guarantees.
  *
  * Note: The implementations are expected to be side-effect free except for computing the next state.
@@ -67,7 +67,7 @@ public interface EngineStateUpdater extends LongObjectFunction<ExpandedEngineSta
 	/**
 	 * Returns unique identifier of the engine transaction this updater belongs to.
 	 *
-	 * Used by {@link io.evitadb.core.transaction.engine.EngineTransactionManager} when appending the
+	 * Used by {@link EngineTransactionManager} when appending the
 	 * WAL record and correlating notifications with the transaction. The value must be stable for the
 	 * lifetime of the updater instance.
 	 *
@@ -77,10 +77,10 @@ public interface EngineStateUpdater extends LongObjectFunction<ExpandedEngineSta
 	UUID getTransactionId();
 
 	/**
-	 * Returns the concrete {@link io.evitadb.api.requestResponse.mutation.EngineMutation} that this
+	 * Returns the concrete {@link EngineMutation} that this
 	 * updater is associated with.
 	 *
-	 * {@link io.evitadb.core.transaction.engine.EngineTransactionManager} uses this information when:
+	 * {@link EngineTransactionManager} uses this information when:
 	 * - writing the WAL record
 	 * - notifying {@link io.evitadb.core.cdc.SystemChangeObserver}
 	 *

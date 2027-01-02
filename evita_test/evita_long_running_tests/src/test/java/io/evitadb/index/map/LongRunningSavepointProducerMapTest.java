@@ -51,7 +51,7 @@ import static io.evitadb.test.TestTags.TRANSACTION;
  * Generational randomized backfill proof that {@code ProducerMapChanges} — the producer-valued
  * {@link PersistentTransactionalProducerMap} diff layer — snapshots and restores correctly under a per-entity savepoint.
  * It extends {@code MapChanges} (already covered by {@code LongRunningSavepointFuzzFrameworkTest} via
- * {@link io.evitadb.index.map.TransactionalMap}) with a producer-only {@code valueMutatedKeys} dirty-key set, populated
+ * {@link TransactionalMap}) with a producer-only {@code valueMutatedKeys} dirty-key set, populated
  * by {@link PersistentTransactionalProducerMap#markValueMutated}. This test exercises both halves: the inherited map
  * put/remove diff AND the dirty-key set.
  *
@@ -263,7 +263,7 @@ class LongRunningSavepointProducerMapTest extends AbstractSavepointFuzzTest<Prod
  * `.equals`-comparable snapshot of a producer map's logical content and its producer-only dirty-key set.
  *
  * Declared at file scope rather than nested in the test class because it is that class's
- * {@link io.evitadb.core.transaction.memory.AbstractSavepointFuzzTest} type argument, and a class may not name its own
+ * {@link AbstractSavepointFuzzTest} type argument, and a class may not name its own
  * member type in its own `extends` clause.
  *
  * @param contents the key → value contents

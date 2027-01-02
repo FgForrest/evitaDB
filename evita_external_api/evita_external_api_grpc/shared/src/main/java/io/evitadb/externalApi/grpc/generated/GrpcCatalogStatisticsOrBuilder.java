@@ -80,19 +80,6 @@ public interface GrpcCatalogStatisticsOrBuilder extends
 
   /**
    * <pre>
-   * true if the catalog is corrupted (other data will be not available)
-   * Deprecated since 2025.7 - deprecated in favor of `catalogState` (compare against `CORRUPTED`)
-   * </pre>
-   *
-   * <code>bool corrupted = 3 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcCatalogStatistics.corrupted is deprecated.
-   *     See GrpcEvitaDataTypes.proto;l=494
-   * @return The corrupted.
-   */
-  @java.lang.Deprecated boolean getCorrupted();
-
-  /**
-   * <pre>
    * Current lifecycle state of the catalog. Reflects `CORRUPTED` when the catalog failed to load
    * consistently, or `UNKNOWN_CATALOG_STATE` if the state could not be determined.
    * </pre>

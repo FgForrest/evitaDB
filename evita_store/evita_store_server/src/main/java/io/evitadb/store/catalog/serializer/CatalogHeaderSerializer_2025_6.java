@@ -45,7 +45,7 @@ import java.util.UUID;
  * This serializer handles the old format where {@link LogFileRecordReference} did not include a cumulative checksum
  * field. It creates references with `cumulativeChecksum = 0L`.
  *
- * @deprecated introduced with #1062 and could be removed later when no version prior to 2026.1 is used
+ * @deprecated evitaDB 2026.1 wrote this format. Remove this reader when 2026.1 support ends.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 @Deprecated(since = "2026.1", forRemoval = true)

@@ -522,13 +522,9 @@ public final class AttributeIndexLoader implements ComponentLoader {
 	 * Both shapes are repaired here rather than inside the serializers, because a range-`PAGED` axis keeps its
 	 * thresholds in leaf-page records the root's serializer never reads.
 	 *
-	 * **The same repair elsewhere.** Three other structures carry second-granularity thresholds and are repaired on
-	 * their own load paths, on the same reasoning but with the type decided differently — change one and check all
-	 * four: {@code HistogramIndexMapLoader#reloadOwnerFilterIndex} for a histogram's RANGE axis (same two facts,
-	 * different part), {@code PriceIndexHeaderSerializer#readWithSecondGranularityValidity} for a price validity index
-	 * (rescaled unconditionally, because its thresholds are only ever a price validity `DateTimeRange`), and
-	 * {@code Migration_2025_6}, which must rescale eagerly rather than at load because it *rewrites* the part under
-	 * the current uid and would otherwise relabel second thresholds as millisecond ones irrecoverably.
+	 * A histogram's RANGE axis uses the same repair in {@code HistogramIndexMapLoader#reloadOwnerFilterIndex}.
+	 * {@code PriceIndexHeaderSerializer#readWithSecondGranularityValidity} always rescales legacy price validity
+	 * thresholds because they always represent a `DateTimeRange`.
 	 *
 	 * @param catalogVersion    the catalog version to read pages at
 	 * @param entityIndexId     the owning entity index pk (part of the page-stream key)

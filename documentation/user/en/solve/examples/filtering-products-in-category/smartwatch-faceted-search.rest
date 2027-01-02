@@ -1,0 +1,90 @@
+POST /rest/evita/Product/query
+
+{
+  "filterBy" : {
+    "entityLocaleEquals" : "en",
+    "hierarchyCategoriesWithin" : {
+      "ofParent" : {
+        "attributeUrlEquals" : "/en/smartwatches"
+      }
+    },
+    "priceInCurrency" : "EUR",
+    "priceInPriceLists" : [
+      "basic"
+    ],
+    "priceValidInNow" : true,
+    "userFilter" : [
+      {
+        "facetBrandHaving" : {
+          "entityPrimaryKeyInSet" : [
+            66465
+          ]
+        }
+      }
+    ]
+  },
+  "orderBy" : [
+    {
+      "attributeOrderNatural" : "ASC"
+    }
+  ],
+  "require" : {
+    "entityFetch" : {
+      "attributeContent" : [
+        "name"
+      ],
+      "priceContentRespectingFilter" : []
+    },
+    "referenceBrandSummary" : {
+      "statisticsDepth" : "IMPACT",
+      "requirements" : [
+        {
+          "entityFetch" : {
+            "attributeContent" : [
+              "name"
+            ]
+          }
+        }
+      ],
+      "orderBy" : [
+        {
+          "attributeNameNatural" : "ASC"
+        }
+      ]
+    },
+    "referenceParameterValuesSummary" : {
+      "statisticsDepth" : "IMPACT",
+      "requirements" : [
+        {
+          "entityFetch" : {
+            "attributeContent" : [
+              "name"
+            ]
+          }
+        },
+        {
+          "entityGroupFetch" : {
+            "attributeContent" : [
+              "name"
+            ]
+          }
+        }
+      ],
+      "filterGroupBy" : {
+        "attributeCodeEquals" : "material"
+      },
+      "orderBy" : [
+        {
+          "attributeOrderNatural" : "ASC"
+        }
+      ]
+    },
+    "priceHistogram" : {
+      "requestedBucketCount" : 10
+    },
+    "page" : {
+      "number" : 1,
+      "size" : 4
+    }
+  }
+}

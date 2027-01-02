@@ -40,8 +40,9 @@ public interface ConflictKey {
 	 *
 	 * The chain climbs from the finest granularity toward the coarsest **within a single entity / collection**:
 	 * reference-attribute → reference → entity; attribute / associated-data / price / price-inner-record-handling /
-	 * hierarchy → entity; entity → collection. A range-constrained delta additionally reaches the absolute
-	 * attribute-level key it can conflict with (see {@link AttributeDeltaConflictKey#parentConflictKey()}).
+	 * hierarchy → entity; entity → collection; collection schema → collection. A range-constrained delta additionally
+	 * reaches the absolute attribute-level key it can conflict with (see
+	 * {@link AttributeDeltaConflictKey#parentConflictKey()}).
 	 *
 	 * The walk deliberately stops at {@link CollectionConflictKey}: the collection → catalog step is not
 	 * field-derivable ({@link CollectionConflictKey} carries no catalog name), so catalog-wide containment is handled
@@ -59,15 +60,13 @@ public interface ConflictKey {
 	}
 
 	/**
-	 * Returns the entity type this key is scoped to, or {@code null} for a catalog-wide key that is not
-	 * bound to any single collection. Every key except {@link CatalogConflictKey} is a record carrying an
-	 * {@code entityType} component, so the record accessor satisfies this method automatically; the
-	 * catalog-wide key falls back to this {@code null} default.
+	 * Returns the entity type this key is scoped to. A catalog-wide key or a collection name variant key
+	 * has no entity type.
 	 *
 	 * Used by the conflict-reporting path to look up the entity schema and resolve which policy was in
 	 * force; it is not consulted during matching.
 	 *
-	 * @return the scoped entity type, or {@code null} for a catalog-wide key
+	 * @return the scoped entity type, or `null` when the key is independent of an entity type
 	 */
 	@Nullable
 	default String entityType() {

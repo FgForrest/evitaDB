@@ -24,7 +24,6 @@
 package io.evitadb.externalApi.grpc.requestResponse.schema.mutation.reference;
 
 import com.google.protobuf.StringValue;
-import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedHistogramIndexDefinition;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedBucketedPartially;
@@ -61,22 +60,9 @@ public class CreateReferenceSchemaMutationConverter implements SchemaMutationCon
 			SetReferenceSchemaIndexedMutationConverter.resolveIndexedInScopes(
 				mutation.getScopedIndexTypesList(),
 				mutation.getIndexedInScopesList(),
-				mutation.getFilterable()
-					? new ScopedReferenceIndexType[]{
-						new ScopedReferenceIndexType(
-							Scope.DEFAULT_SCOPE,
-							ReferenceIndexType.FOR_FILTERING
-						)
-					}
-					: ScopedReferenceIndexType.EMPTY
+				ScopedReferenceIndexType.EMPTY
 			);
-		final Scope[] facetedInScopes = mutation.getFacetedInScopesList().isEmpty() ?
-			(mutation.getFaceted() ? Scope.DEFAULT_SCOPES : Scope.NO_SCOPE)
-			:
-			mutation.getFacetedInScopesList()
-				.stream()
-				.map(EvitaEnumConverter::toScope)
-				.toArray(Scope[]::new);
+		final Scope[] facetedInScopes = EvitaEnumConverter.toScopes(mutation.getFacetedInScopesList());
 
 		// Handle indexed components
 		final ScopedReferenceIndexedComponents[] indexedComponentsInScopes =
@@ -132,7 +118,6 @@ public class CreateReferenceSchemaMutationConverter implements SchemaMutationCon
 			.setReferencedEntityType(mutation.getReferencedEntityType())
 			.setReferencedEntityTypeManaged(mutation.isReferencedEntityTypeManaged())
 			.setReferencedGroupTypeManaged(mutation.isReferencedGroupTypeManaged())
-			.setFilterable(mutation.isIndexed())
 			.addAllIndexedInScopes(
 				Arrays.stream(mutation.getIndexedInScopes())
 					.map(scopedIndexType -> EvitaEnumConverter.toGrpcScope(scopedIndexType.scope()))
@@ -146,7 +131,6 @@ public class CreateReferenceSchemaMutationConverter implements SchemaMutationCon
 						.build())
 					.toList()
 			)
-			.setFaceted(mutation.isFaceted())
 			.addAllFacetedInScopes(
 				Arrays.stream(mutation.getFacetedInScopes())
 					.map(EvitaEnumConverter::toGrpcScope)

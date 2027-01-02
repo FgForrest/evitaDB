@@ -608,7 +608,9 @@ class VirtualReferencePartitionOwnerReadTest implements EvitaTestSupport {
 		@Nonnull ExpectedPartition partition
 	) {
 		assertNotNull(typeIndex, partition + " needs a type index");
-		final VirtualReferencePartition registered = ReferencePartitions.findRegisteredForWrite(typeIndex, partition.key());
+		final VirtualReferencePartition registered = ReferencePartitions.findRegisteredForWrite(
+			typeIndex, partition.key(), partition.owners()[0]
+		);
 		assertNotNull(registered, partition + " must be a registry row");
 		return registered.getPrimaryKey();
 	}

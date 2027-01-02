@@ -137,7 +137,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 				session -> {
 					assertEquals(
 						Set.of(AttributeFilterAccelerator.SUBSTRING_SEARCH),
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.getAttribute(ATTRIBUTE_NAME).orElseThrow()
 							.getAccelerators()
 					);
@@ -171,7 +171,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 			AttributeFilterAcceleratorRefusalTest.this.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					session.getEntitySchemaOrThrow(Entities.PRODUCT)
+					session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 						.openForWrite()
 						.withAttribute(
 							ATTRIBUTE_NAME, String.class,
@@ -197,7 +197,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 				() -> AttributeFilterAcceleratorRefusalTest.this.evita.updateCatalog(
 					TEST_CATALOG,
 					session -> {
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.openForWrite()
 							.withAttribute(
 								ATTRIBUTE_NAME, String.class,
@@ -223,7 +223,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 				() -> AttributeFilterAcceleratorRefusalTest.this.evita.updateCatalog(
 					TEST_CATALOG,
 					session -> {
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.openForWrite()
 							.withAttribute(
 								"description", String.class,
@@ -245,7 +245,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 				() -> AttributeFilterAcceleratorRefusalTest.this.evita.updateCatalog(
 					TEST_CATALOG,
 					session -> {
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.openForWrite()
 							.withAttribute(
 								ATTRIBUTE_NAME, String.class,
@@ -311,7 +311,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 				() -> AttributeFilterAcceleratorRefusalTest.this.evita.updateCatalog(
 					TEST_CATALOG,
 					session -> {
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.openForWrite()
 							.withReferenceToEntity(
 								REFERENCE_CATEGORIES, Entities.CATEGORY, Cardinality.ZERO_OR_MORE,
@@ -338,7 +338,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 				TEST_CATALOG,
 				session -> {
 					assertTrue(
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.getReference(REFERENCE_CATEGORIES).orElseThrow()
 							.getAttribute(ATTRIBUTE_CODE).orElseThrow()
 							.isFilterable()
@@ -411,13 +411,13 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 						"the catalog schema must not keep the refused capability"
 					);
 					assertTrue(
-						session.getEntitySchemaOrThrow(Entities.CATEGORY)
+						session.getEntitySchemaOrThrowException(Entities.CATEGORY)
 							.getAttribute(ATTRIBUTE_NAME).orElseThrow()
 							.getAccelerators().isEmpty(),
 						"the empty collection must not keep the capability the populated one refused"
 					);
 					assertTrue(
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.getAttribute(ATTRIBUTE_NAME).orElseThrow()
 							.getAccelerators().isEmpty(),
 						"the populated collection must be unchanged"
@@ -467,13 +467,13 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 				session -> {
 					assertEquals(
 						Set.of(AttributeFilterAccelerator.SUBSTRING_SEARCH),
-						session.getEntitySchemaOrThrow(Entities.CATEGORY)
+						session.getEntitySchemaOrThrowException(Entities.CATEGORY)
 							.getAttribute(ATTRIBUTE_NAME).orElseThrow()
 							.getAccelerators()
 					);
 					assertEquals(
 						Set.of(AttributeFilterAccelerator.SUBSTRING_SEARCH),
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.getAttribute(ATTRIBUTE_NAME).orElseThrow()
 							.getAccelerators()
 					);
@@ -495,7 +495,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 			AttributeFilterAcceleratorRefusalTest.this.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					session.getEntitySchemaOrThrow(Entities.PRODUCT)
+					session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 						.openForWrite()
 						.withAttribute(ATTRIBUTE_CODE, String.class, whichIs -> whichIs.filterable().nullable())
 						.updateVia(session);
@@ -543,7 +543,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 			AttributeFilterAcceleratorRefusalTest.this.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					session.getEntitySchemaOrThrow(Entities.CATEGORY)
+					session.getEntitySchemaOrThrowException(Entities.CATEGORY)
 						.openForWrite()
 						.withAttribute(ATTRIBUTE_CODE, String.class, AttributeSchemaEditor::filterable)
 						.updateVia(session);
@@ -553,7 +553,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 			AttributeFilterAcceleratorRefusalTest.this.evita.queryCatalog(
 				TEST_CATALOG,
 				session -> {
-					final EntitySchemaContract schema = session.getEntitySchemaOrThrow(Entities.CATEGORY);
+					final EntitySchemaContract schema = session.getEntitySchemaOrThrowException(Entities.CATEGORY);
 					assertTrue(
 						schema.getAttribute(ATTRIBUTE_CODE).isPresent(),
 						"the unrelated attribute must have been added"
@@ -587,7 +587,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 			AttributeFilterAcceleratorRefusalTest.this.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					session.getEntitySchemaOrThrow(Entities.PRODUCT)
+					session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 						.openForWrite()
 						.withAttribute(
 							ATTRIBUTE_NAME, String.class,
@@ -603,7 +603,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 				TEST_CATALOG,
 				session -> {
 					assertTrue(
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.getAttribute(ATTRIBUTE_NAME).orElseThrow()
 							.getAccelerators().isEmpty()
 					);
@@ -642,7 +642,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 			AttributeFilterAcceleratorRefusalTest.this.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					session.getEntitySchemaOrThrow(Entities.PRODUCT)
+					session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 						.openForWrite()
 						.withAttribute(ATTRIBUTE_NAME, String.class, AttributeSchemaEditor::filterable)
 						.updateVia(session);
@@ -701,7 +701,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 			AttributeFilterAcceleratorRefusalTest.this.evita.queryCatalog(
 				TEST_CATALOG,
 				session -> {
-					final EntitySchemaContract schema = session.getEntitySchemaOrThrow(Entities.PRODUCT);
+					final EntitySchemaContract schema = session.getEntitySchemaOrThrowException(Entities.PRODUCT);
 					assertTrue(
 						schema.getAttribute("productCode").orElseThrow()
 							.getAcceleratorsInScope(Scope.LIVE)
@@ -778,7 +778,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 				() -> AttributeFilterAcceleratorRefusalTest.this.evita.updateCatalog(
 					TEST_CATALOG,
 					session -> {
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.openForWrite()
 							.withAttribute(
 								ATTRIBUTE_NAME, String.class,
@@ -802,7 +802,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 			AttributeFilterAcceleratorRefusalTest.this.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					session.getEntitySchemaOrThrow(Entities.PRODUCT)
+					session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 						.openForWrite()
 						.withAttribute(
 							ATTRIBUTE_NAME, String.class,
@@ -818,7 +818,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 				session -> {
 					assertEquals(
 						Set.of(AttributeFilterAccelerator.SUBSTRING_SEARCH),
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.getAttribute(ATTRIBUTE_NAME).orElseThrow()
 							.getAccelerators()
 					);
@@ -848,7 +848,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 						session.upsertEntity(
 							session.createNewEntity(Entities.PRODUCT, 1).setAttribute(ATTRIBUTE_NAME, "iPhone 15")
 						);
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.openForWrite()
 							.withAttribute(
 								ATTRIBUTE_NAME, String.class,
@@ -972,7 +972,7 @@ class AttributeFilterAcceleratorRefusalTest implements EvitaTestSupport {
 					// unrelated validation rule
 					assertEquals(
 						Set.of(),
-						session.getEntitySchemaOrThrow(Entities.PRODUCT)
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
 							.getAttribute(ATTRIBUTE_CODE).orElseThrow()
 							.getAcceleratorsInScope(Scope.LIVE)
 					);

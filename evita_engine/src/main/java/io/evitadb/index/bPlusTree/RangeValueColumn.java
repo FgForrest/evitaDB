@@ -550,7 +550,7 @@ final class RangeValueColumn<M extends Comparable<M>> implements ValueColumn<M> 
 	 * bounds are therefore always materialized**, never substituted by `null`: a sentinel is read back as the
 	 * bound it names rather than as an open side.
 	 *
-	 * Substituting `null` for a sentinel is what {@link io.evitadb.dataType.Range#consolidateRange} cannot survive.
+	 * Substituting `null` for a sentinel is what {@link Range#consolidateRange} cannot survive.
 	 * It clones the winner of an overlapping merge with the lower precise bound of one range and the upper precise
 	 * bound of the other, so it walks straight into the `(null, null)` pair `LongNumberRange`'s constructor
 	 * refuses — from one range saturating both sentinels, and equally from a *pair* meeting from opposite ends

@@ -1,11 +1,12 @@
 ---
 title: Tisíce integračních testů za méně než 30 sekund? Ano, je to možné.
 perex: Rychlý testovací balík je klíčovým aspektem, který motivuje vývojáře psát více testů a spouštět je častěji. Ideální testovací balík by měl skončit během několika sekund nebo v řádu jednotek minut.
+category: tooling
 date: '25.3.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 motive: ../en/assets/images/04-blazing-fast-integration-tests.png
 proofreading: needed
-commit: f640dfcd764f7ef87a771ce62b6f437743278ace
+commit: 793670e84a91663e50227f2e6c10e6b3865e0a9b
 ---
 Tento požadavek je snadno splněn pomocí čistých jednotkových testů, které nijak neinteragují s prostředím. Když však testy zahrnují komunikaci s externím systémem, například databází, je tuto podmínku často nemožné udržet. Než budete číst dál, zeptejte se sami sebe: jak dlouho běží vaše integrační testy?
 
@@ -35,7 +36,7 @@ která nám umožňuje spouštět testy plnou rychlostí na všech CPU hostitele
 využíváme CPU téměř na plnou kapacitu a I/O není překážkou. Pokud by testy běžely pouze v jednom vlákně, jejich spuštění by trvalo přibližně 90 sekund.
 
 Povolení paralelních testů je otázkou několika řádků v souboru 
-<SourceClass>evita_functional_tests/src/test/resources/junit-platform.properties</SourceClass>. 
+<SourceClass>evita_test/evita_functional_tests/src/test/resources/junit-platform.properties</SourceClass>.
 Nejtěžší je napsat testy tak, aby bylo možné je spouštět paralelně.
 
 ## Principy rychlých paralelních integračních testů
@@ -80,7 +81,7 @@ Bez tohoto principu by některé testy mohly (a budou) přepisovat obsah dataset
 #### Správa portů
 
 Během testů může běžet několik instancí evitaDB současně a některé z nich potřebují otevřít webová API, která jsou testována. Logicky tedy potřebujeme spravovat seznam síťových portů, které používá každá z instancí evitaDB, protože na jednom portu může naslouchat pouze jeden webový server. Tuto logiku řeší třída 
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/PortManager.java</SourceClass>, která udržuje seznam portů používaných jednotlivými testovacími datasety a eviduje uvolněné porty při zničení datasetu.
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/PortManager.java</SourceClass>, která udržuje seznam portů používaných jednotlivými testovacími datasety a eviduje uvolněné porty při zničení datasetu.
 
 ### Žádný globálně sdílený stav
 

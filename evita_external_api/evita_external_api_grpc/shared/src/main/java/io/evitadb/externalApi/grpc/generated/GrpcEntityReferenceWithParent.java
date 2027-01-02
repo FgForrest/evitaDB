@@ -135,27 +135,6 @@ private static final long serialVersionUID = 0L;
     return primaryKey_;
   }
 
-  public static final int VERSION_FIELD_NUMBER = 3;
-  private int version_ = 0;
-  /**
-   * <pre>
-   * Contains version of this entity and gets increased with any entity type update. Allows to execute
-   * optimistic locking i.e. avoiding parallel modifications.
-   * Deprecated since 2024.10 - value is deprecated, it was never available in the first place - it
-   * was a mistake in the design.
-   * in order to get the entity version you need to fetch the entity itself (with entity body).
-   * </pre>
-   *
-   * <code>int32 version = 3 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent.version is deprecated.
-   *     See GrpcEntity.proto;l=46
-   * @return The version.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public int getVersion() {
-    return version_;
-  }
-
   public static final int PARENT_FIELD_NUMBER = 4;
   private io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent parent_;
   /**
@@ -291,9 +270,6 @@ private static final long serialVersionUID = 0L;
     if (primaryKey_ != 0) {
       output.writeInt32(2, primaryKey_);
     }
-    if (version_ != 0) {
-      output.writeInt32(3, version_);
-    }
     if (((bitField0_ & 0x00000001) != 0)) {
       output.writeMessage(4, getParent());
     }
@@ -315,10 +291,6 @@ private static final long serialVersionUID = 0L;
     if (primaryKey_ != 0) {
       size += com.google.protobuf.CodedOutputStream
         .computeInt32Size(2, primaryKey_);
-    }
-    if (version_ != 0) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeInt32Size(3, version_);
     }
     if (((bitField0_ & 0x00000001) != 0)) {
       size += com.google.protobuf.CodedOutputStream
@@ -347,8 +319,6 @@ private static final long serialVersionUID = 0L;
         .equals(other.getEntityType())) return false;
     if (getPrimaryKey()
         != other.getPrimaryKey()) return false;
-    if (getVersion()
-        != other.getVersion()) return false;
     if (hasParent() != other.hasParent()) return false;
     if (hasParent()) {
       if (!getParent()
@@ -374,8 +344,6 @@ private static final long serialVersionUID = 0L;
     hash = (53 * hash) + getEntityType().hashCode();
     hash = (37 * hash) + PRIMARYKEY_FIELD_NUMBER;
     hash = (53 * hash) + getPrimaryKey();
-    hash = (37 * hash) + VERSION_FIELD_NUMBER;
-    hash = (53 * hash) + getVersion();
     if (hasParent()) {
       hash = (37 * hash) + PARENT_FIELD_NUMBER;
       hash = (53 * hash) + getParent().hashCode();
@@ -528,7 +496,6 @@ private static final long serialVersionUID = 0L;
       bitField0_ = 0;
       entityType_ = "";
       primaryKey_ = 0;
-      version_ = 0;
       parent_ = null;
       if (parentBuilder_ != null) {
         parentBuilder_.dispose();
@@ -578,17 +545,14 @@ private static final long serialVersionUID = 0L;
       if (((from_bitField0_ & 0x00000002) != 0)) {
         result.primaryKey_ = primaryKey_;
       }
-      if (((from_bitField0_ & 0x00000004) != 0)) {
-        result.version_ = version_;
-      }
       int to_bitField0_ = 0;
-      if (((from_bitField0_ & 0x00000008) != 0)) {
+      if (((from_bitField0_ & 0x00000004) != 0)) {
         result.parent_ = parentBuilder_ == null
             ? parent_
             : parentBuilder_.build();
         to_bitField0_ |= 0x00000001;
       }
-      if (((from_bitField0_ & 0x00000010) != 0)) {
+      if (((from_bitField0_ & 0x00000008) != 0)) {
         result.parentEntity_ = parentEntityBuilder_ == null
             ? parentEntity_
             : parentEntityBuilder_.build();
@@ -649,9 +613,6 @@ private static final long serialVersionUID = 0L;
       if (other.getPrimaryKey() != 0) {
         setPrimaryKey(other.getPrimaryKey());
       }
-      if (other.getVersion() != 0) {
-        setVersion(other.getVersion());
-      }
       if (other.hasParent()) {
         mergeParent(other.getParent());
       }
@@ -694,23 +655,18 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000002;
               break;
             } // case 16
-            case 24: {
-              version_ = input.readInt32();
-              bitField0_ |= 0x00000004;
-              break;
-            } // case 24
             case 34: {
               input.readMessage(
                   getParentFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField0_ |= 0x00000008;
+              bitField0_ |= 0x00000004;
               break;
             } // case 34
             case 42: {
               input.readMessage(
                   getParentEntityFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField0_ |= 0x00000010;
+              bitField0_ |= 0x00000008;
               break;
             } // case 42
             default: {
@@ -879,68 +835,6 @@ private static final long serialVersionUID = 0L;
       return this;
     }
 
-    private int version_ ;
-    /**
-     * <pre>
-     * Contains version of this entity and gets increased with any entity type update. Allows to execute
-     * optimistic locking i.e. avoiding parallel modifications.
-     * Deprecated since 2024.10 - value is deprecated, it was never available in the first place - it
-     * was a mistake in the design.
-     * in order to get the entity version you need to fetch the entity itself (with entity body).
-     * </pre>
-     *
-     * <code>int32 version = 3 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent.version is deprecated.
-     *     See GrpcEntity.proto;l=46
-     * @return The version.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public int getVersion() {
-      return version_;
-    }
-    /**
-     * <pre>
-     * Contains version of this entity and gets increased with any entity type update. Allows to execute
-     * optimistic locking i.e. avoiding parallel modifications.
-     * Deprecated since 2024.10 - value is deprecated, it was never available in the first place - it
-     * was a mistake in the design.
-     * in order to get the entity version you need to fetch the entity itself (with entity body).
-     * </pre>
-     *
-     * <code>int32 version = 3 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent.version is deprecated.
-     *     See GrpcEntity.proto;l=46
-     * @param value The version to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setVersion(int value) {
-
-      version_ = value;
-      bitField0_ |= 0x00000004;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Contains version of this entity and gets increased with any entity type update. Allows to execute
-     * optimistic locking i.e. avoiding parallel modifications.
-     * Deprecated since 2024.10 - value is deprecated, it was never available in the first place - it
-     * was a mistake in the design.
-     * in order to get the entity version you need to fetch the entity itself (with entity body).
-     * </pre>
-     *
-     * <code>int32 version = 3 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent.version is deprecated.
-     *     See GrpcEntity.proto;l=46
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearVersion() {
-      bitField0_ = (bitField0_ & ~0x00000004);
-      version_ = 0;
-      onChanged();
-      return this;
-    }
-
     private io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent parent_;
     private com.google.protobuf.SingleFieldBuilderV3<
         io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent, io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent.Builder, io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParentOrBuilder> parentBuilder_;
@@ -959,7 +853,7 @@ private static final long serialVersionUID = 0L;
      * @return Whether the parent field is set.
      */
     public boolean hasParent() {
-      return ((bitField0_ & 0x00000008) != 0);
+      return ((bitField0_ & 0x00000004) != 0);
     }
     /**
      * <pre>
@@ -1004,7 +898,7 @@ private static final long serialVersionUID = 0L;
       } else {
         parentBuilder_.setMessage(value);
       }
-      bitField0_ |= 0x00000008;
+      bitField0_ |= 0x00000004;
       onChanged();
       return this;
     }
@@ -1028,7 +922,7 @@ private static final long serialVersionUID = 0L;
       } else {
         parentBuilder_.setMessage(builderForValue.build());
       }
-      bitField0_ |= 0x00000008;
+      bitField0_ |= 0x00000004;
       onChanged();
       return this;
     }
@@ -1047,7 +941,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder mergeParent(io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent value) {
       if (parentBuilder_ == null) {
-        if (((bitField0_ & 0x00000008) != 0) &&
+        if (((bitField0_ & 0x00000004) != 0) &&
           parent_ != null &&
           parent_ != io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent.getDefaultInstance()) {
           getParentBuilder().mergeFrom(value);
@@ -1058,7 +952,7 @@ private static final long serialVersionUID = 0L;
         parentBuilder_.mergeFrom(value);
       }
       if (parent_ != null) {
-        bitField0_ |= 0x00000008;
+        bitField0_ |= 0x00000004;
         onChanged();
       }
       return this;
@@ -1077,7 +971,7 @@ private static final long serialVersionUID = 0L;
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent parent = 4;</code>
      */
     public Builder clearParent() {
-      bitField0_ = (bitField0_ & ~0x00000008);
+      bitField0_ = (bitField0_ & ~0x00000004);
       parent_ = null;
       if (parentBuilder_ != null) {
         parentBuilder_.dispose();
@@ -1100,7 +994,7 @@ private static final long serialVersionUID = 0L;
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent parent = 4;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent.Builder getParentBuilder() {
-      bitField0_ |= 0x00000008;
+      bitField0_ |= 0x00000004;
       onChanged();
       return getParentFieldBuilder().getBuilder();
     }
@@ -1171,7 +1065,7 @@ private static final long serialVersionUID = 0L;
      * @return Whether the parentEntity field is set.
      */
     public boolean hasParentEntity() {
-      return ((bitField0_ & 0x00000010) != 0);
+      return ((bitField0_ & 0x00000008) != 0);
     }
     /**
      * <pre>
@@ -1218,7 +1112,7 @@ private static final long serialVersionUID = 0L;
       } else {
         parentEntityBuilder_.setMessage(value);
       }
-      bitField0_ |= 0x00000010;
+      bitField0_ |= 0x00000008;
       onChanged();
       return this;
     }
@@ -1243,7 +1137,7 @@ private static final long serialVersionUID = 0L;
       } else {
         parentEntityBuilder_.setMessage(builderForValue.build());
       }
-      bitField0_ |= 0x00000010;
+      bitField0_ |= 0x00000008;
       onChanged();
       return this;
     }
@@ -1263,7 +1157,7 @@ private static final long serialVersionUID = 0L;
      */
     public Builder mergeParentEntity(io.evitadb.externalApi.grpc.generated.GrpcSealedEntity value) {
       if (parentEntityBuilder_ == null) {
-        if (((bitField0_ & 0x00000010) != 0) &&
+        if (((bitField0_ & 0x00000008) != 0) &&
           parentEntity_ != null &&
           parentEntity_ != io.evitadb.externalApi.grpc.generated.GrpcSealedEntity.getDefaultInstance()) {
           getParentEntityBuilder().mergeFrom(value);
@@ -1274,7 +1168,7 @@ private static final long serialVersionUID = 0L;
         parentEntityBuilder_.mergeFrom(value);
       }
       if (parentEntity_ != null) {
-        bitField0_ |= 0x00000010;
+        bitField0_ |= 0x00000008;
         onChanged();
       }
       return this;
@@ -1294,7 +1188,7 @@ private static final long serialVersionUID = 0L;
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSealedEntity parentEntity = 5;</code>
      */
     public Builder clearParentEntity() {
-      bitField0_ = (bitField0_ & ~0x00000010);
+      bitField0_ = (bitField0_ & ~0x00000008);
       parentEntity_ = null;
       if (parentEntityBuilder_ != null) {
         parentEntityBuilder_.dispose();
@@ -1318,7 +1212,7 @@ private static final long serialVersionUID = 0L;
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcSealedEntity parentEntity = 5;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcSealedEntity.Builder getParentEntityBuilder() {
-      bitField0_ |= 0x00000010;
+      bitField0_ |= 0x00000008;
       onChanged();
       return getParentEntityFieldBuilder().getBuilder();
     }

@@ -29,10 +29,12 @@ import io.evitadb.utils.Assert;
 import io.evitadb.utils.FileUtils;
 import io.evitadb.utils.FolderLock;
 import io.evitadb.utils.IOUtils;
+import io.evitadb.utils.UUIDUtil;
 
 import javax.annotation.Nonnull;
 import javax.annotation.concurrent.ThreadSafe;
 import java.io.Closeable;
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -64,6 +66,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 @ThreadSafe
 public class FileManagementService implements Closeable {
+	/**
+	 * Prefix of the local copies of export files made for a restore (see {@link ExportFileFetchTask}). Such a copy
+	 * belongs to a single restore task and is never needed after the process that made it ended, so copies left behind
+	 * by a crash are deleted when the service starts.
+	 */
+	private static final String RESTORE_COPY_PREFIX = "restore-copy-";
 	/**
 	 * Folder lock to prevent concurrent access to the export directory.
 	 */
@@ -100,6 +108,8 @@ public class FileManagementService implements Closeable {
 		}
 		// init folder lock
 		this.folderLock = new FolderLock(workDirectory);
+		// the lock is held, so no other process can be using the copies swept here
+		purgeLeftoverRestoreCopies(workDirectory);
 	}
 
 	/**
@@ -117,8 +127,32 @@ public class FileManagementService implements Closeable {
 	 */
 	@Nonnull
 	public Path createTempFile(@Nonnull String fileName) {
+		return createFile(this.storageOptions.workDirectory().resolve(fileName));
+	}
+
+	/**
+	 * Creates an empty managed file in the work directory for the local copy of an export file made for a restore
+	 * (see {@link #createManagedTempFile(String)} for what managed means). The name is unique per call, so concurrent
+	 * restores of one export file never share a copy, and it lets the service delete the copies a crashed process
+	 * left behind when it starts.
+	 *
+	 * @return non-null path to the created empty file
+	 */
+	@Nonnull
+	public Path createManagedRestoreCopy() {
+		return createManagedTempFile(RESTORE_COPY_PREFIX + UUIDUtil.randomUUID() + ".zip");
+	}
+
+	/**
+	 * Creates an empty file at the given path, deleting a file already there first.
+	 *
+	 * @param filePath non-null path of the file
+	 * @return the path of the created file
+	 * @throws UnexpectedIOException when an I/O error occurs while creating the file
+	 */
+	@Nonnull
+	private static Path createFile(@Nonnull Path filePath) {
 		try {
-			final Path filePath = this.storageOptions.workDirectory().resolve(fileName);
 			Files.deleteIfExists(filePath);
 			return Files.createFile(filePath);
 		} catch (IOException e) {
@@ -183,6 +217,23 @@ public class FileManagementService implements Closeable {
 			)
 		);
 		return tempFile;
+	}
+
+	/**
+	 * Deletes the local copies of export files a previous process made for restores and left behind when it ended
+	 * abnormally. The work directory is not catalog storage (see `module-boundaries.md`), so listing it here is
+	 * legitimate.
+	 *
+	 * @param workDirectory the work directory
+	 */
+	private static void purgeLeftoverRestoreCopies(@Nonnull Path workDirectory) {
+		final File[] leftovers = workDirectory.toFile()
+			.listFiles((dir, name) -> name.startsWith(RESTORE_COPY_PREFIX));
+		if (leftovers != null) {
+			for (File leftover : leftovers) {
+				FileUtils.deleteFileIfExists(leftover.toPath());
+			}
+		}
 	}
 
 	/**

@@ -64,6 +64,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
@@ -106,7 +107,7 @@ public class EntityViewPortRulesFunctionalTest {
 	@Nonnull
 	static Stream<Arguments> randomizedSegments() {
 		final Set<String> sortableAttributes = Set.of(ATTRIBUTE_NAME, ATTRIBUTE_EAN, ATTRIBUTE_QUANTITY);
-		final java.util.Random random = new java.util.Random(SEED);
+		final Random random = new Random(SEED);
 		// generate all ASCII characters from B ... T
 		final List<String> characters = IntStream.rangeClosed('B', 'T')
 			.mapToObj(i -> String.valueOf((char) i))

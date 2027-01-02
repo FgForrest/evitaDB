@@ -85,6 +85,7 @@ import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.TRAFFIC_ENGINE;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -274,13 +275,17 @@ class EvitaSessionServiceSourceQueryTrackingTest implements EvitaTestSupport {
 			SessionIdHolder.reset();
 		}
 
-		final List<String> recordedSourceQueries = exportRecordings()
-			.stream()
-			.filter(SourceQueryContainer.class::isInstance)
-			.map(SourceQueryContainer.class::cast)
-			.filter(container -> container.sessionId().equals(sessionId))
-			.map(SourceQueryContainer::sourceQuery)
-			.toList();
+		final List<String> recordedSourceQueries = await()
+			.atMost(30, TimeUnit.SECONDS)
+			.until(
+				() -> exportRecordings().stream()
+					.filter(SourceQueryContainer.class::isInstance)
+					.map(SourceQueryContainer.class::cast)
+					.filter(container -> container.sessionId().equals(sessionId))
+					.map(SourceQueryContainer::sourceQuery)
+					.toList(),
+				records -> !records.isEmpty()
+			);
 		assertEquals(
 			1, recordedSourceQueries.size(),
 			"Exactly one source query must be recorded for the session, recorded: " + recordedSourceQueries

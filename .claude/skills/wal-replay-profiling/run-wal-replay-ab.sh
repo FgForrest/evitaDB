@@ -41,11 +41,11 @@ JAR=$2
 FORKS=$3
 LOG=$4
 
-JAVA=${JAVA_BIN:-${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk-amd64}/bin/java}
-MAIN=/www/oss/evita/evitaDB-dev
-PRISTINE=$MAIN/backups/extracted/pristine
-WALSRC=$MAIN/backups/walsrc-$LABEL
-WORKDIR=$MAIN/backups/work-$LABEL
+JAVA="${JAVA_BIN:-${JAVA_HOME:+${JAVA_HOME}/bin/}java}"
+ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
+PRISTINE="${PRISTINE_DIR:-$ROOT/backups/extracted/pristine}"
+WALSRC="${WAL_SOURCE_DIRS:-$ROOT/backups/walsrc-$LABEL}"
+WORKDIR="${WORK_DIR:-$ROOT/backups/work-$LABEL}"
 
 if [ -z "${CATALOG_NAME:-}" ]; then
   echo "CATALOG_NAME env var is required (e.g. CATALOG_NAME=mycatalog $0 before jar.jar 1 out.log)" >&2

@@ -25,24 +25,37 @@
 package io.evitadb.store.catalog;
 
 import io.evitadb.api.index.EntityIndexType;
+import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
+import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.CatalogEvolutionMode;
+import io.evitadb.api.requestResponse.schema.builder.InternalEntitySchemaBuilder;
+import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
+import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.core.Evita;
+import io.evitadb.dataType.BigDecimalNumberRange;
+import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.ObsoleteStorageProtocolException;
 import io.evitadb.index.EntityIndexKey;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.test.TestConstants;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static io.evitadb.test.TestTags.INDEXING;
@@ -116,7 +129,8 @@ class LegacyRepresentativeKeyPreflightTest implements EvitaTestSupport {
 				final var before = this.harness.bootstrapRecords(paths, fixture);
 				final List<DefaultEntityCollectionPersistenceService> opened = new ArrayList<>();
 				LegacyRepresentativeKeyPreflight.verifyBeforeMigrationChain(
-					catalogParts.getCatalogHeader(version), catalogParts, header -> {
+					catalogParts.getCatalogHeader(version), before.getLast().storageProtocolVersion(), catalogParts,
+					header -> {
 						final var collection = service.createEntityCollectionPersistenceService(header);
 						opened.add(collection);
 						return collection;
@@ -155,6 +169,39 @@ class LegacyRepresentativeKeyPreflightTest implements EvitaTestSupport {
 		final EntityIndexStoragePart right = manifest(9, EntityIndexType.REFERENCED_ENTITY, Scope.LIVE,
 			"brand", 1, FAR, U2);
 		assertTrue(LegacyRepresentativeKeyPreflight.findCollidingManifests(List.of(left, right)).isEmpty());
+	}
+
+	/**
+	 * The early reader decodes a unique FILTER root only when a declaration that can own it may hold a range: a root of
+	 * the global index belongs to the entity's own attribute, a root of a reference index may belong to a same-named
+	 * reference attribute as well, and a name no declaration resolves is always read.
+	 */
+	@ParameterizedTest
+	@CsvSource({"GLOBAL,code,false", "REFERENCED_ENTITY,code,true", "GLOBAL,period,true", "GLOBAL,missing,true",
+		"REFERENCED_ENTITY,name,false"})
+	@DisplayName("Should read early FILTER roots only where an owning declaration may hold a range")
+	void shouldGateEarlyFilterReadsByOwningDeclarations(
+		@Nonnull EntityIndexType type, @Nonnull String attribute, boolean read
+	) {
+		final EntitySchema schema = (EntitySchema) new InternalEntitySchemaBuilder(
+			CatalogSchema._internalBuild(TestConstants.TEST_CATALOG, Map.of(), null,
+				EnumSet.allOf(CatalogEvolutionMode.class), EmptyEntitySchemaAccessor.INSTANCE),
+			EntitySchema._internalBuild("product")
+		)
+			.withAttribute("code", String.class, whichIs -> whichIs.unique())
+			.withAttribute("name", String.class, whichIs -> whichIs.unique())
+			.withAttribute("period", DateTimeRange.class, whichIs -> whichIs.unique())
+			.withReferenceTo("category", "category", Cardinality.ZERO_OR_MORE,
+				whichIs -> whichIs.withAttribute("code", BigDecimalNumberRange.class))
+			.toInstance();
+		final EntityIndexKey indexKey = type == EntityIndexType.GLOBAL ?
+			new EntityIndexKey(type, Scope.LIVE) :
+			new EntityIndexKey(type, Scope.LIVE, new RepresentativeReferenceKey(new ReferenceKey("category", 1)));
+
+		final boolean mayBeRange =
+			Migration_2026_3.mayBeRangeFilterAttribute(schema, indexKey, new AttributeIndexKey(null, attribute, null));
+
+		assertEquals(read, mayBeRange);
 	}
 
 	/** Builds an actual manifest with its complete partition identity and untouched positional values. */

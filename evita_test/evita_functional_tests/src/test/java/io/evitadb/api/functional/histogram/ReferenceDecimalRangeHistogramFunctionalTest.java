@@ -38,6 +38,7 @@ import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
 
 import static io.evitadb.api.query.Query.query;
@@ -128,7 +129,7 @@ public class ReferenceDecimalRangeHistogramFunctionalTest
 	 */
 	@Nonnull
 	private static BigDecimal scaleToSchema(@Nonnull BigDecimal value) {
-		return value.setScale(DECIMAL_RANGE_PLACES, java.math.RoundingMode.UNNECESSARY);
+		return value.setScale(DECIMAL_RANGE_PLACES, RoundingMode.UNNECESSARY);
 	}
 
 	@Test

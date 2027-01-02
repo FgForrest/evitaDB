@@ -6,7 +6,7 @@ perex: |
   usability. This article provides a set of best practices and examples for implementing this functionality in your 
   application.
 date: '11.5.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 ---
 
@@ -173,7 +173,7 @@ In order to render the product tiles, the query also includes the following cont
 
 1. <LS to="e,j,c">**`attributeContent("name")`**</LS><LS to="r">**`attributeContent: ["name"]`**</LS><LS to="g">**`attributes { name }`**</LS> - retrieves product name
 2. <LS to="e,j,c">**`referenceContentWithAttributes("stocks", attributeContent("quantityOnStock"))`**</LS><LS to="r">**`referenceStocksContentWithAttributes: { attributeContent: ["quantityOnStock"] }`**</LS><LS to="g">**`stocks { attributes { quantityOnStock } }`**</LS> - retrieves the quantity on stock
-3. <LS to="e,j,c">**`priceContentRespectingFilter("reference")`**</LS><LS to="r">**`priceContentRespectingFilter: ["reference"]`**</LS><LS to="g">**`priceForSale { ... }, price(priceList: "reference") { ... }`**</LS> - retrieves the price for sale and reference price to calculate the discount
+3. <LS to="e,j,c">**`priceContentRespectingFilter("reference")`**</LS><LS to="r">**`priceContentRespectingFilter: ["reference"]`**</LS><LS to="g">**`priceForSale { ... reference: accompanyingPrice(priceLists: ["reference"]) { ... } }`**</LS> - retrieves the price for sale and reference price to calculate the discount
 
 The query also requests only the first page with 16 products using the requirement `page(1, 16)`.
 
@@ -305,7 +305,7 @@ We apply the same rendering logic to the response and the result is as follows:
 
 <NoteTitle toggles="true">
 
-##### Why are the colors *Red*, *Gold* and *Pink* rendered as disabled?
+##### Why are colors such as *Red*, *Gold* and *Pink* rendered as disabled?
 </NoteTitle>
 
 The demo dataset references these values under two different parameter groups named *Color*, and a facet selected
@@ -367,6 +367,22 @@ since all product filters are mandatory).
 
 Buckets that are intersected by the user's selection are marked as `requested`, and you can visualize them in 
 a different way (for example, with a different color) to indicate the user's selection.
+
+## Combining facets with a price histogram
+
+The smartwatch listing on the evitaDB home page starts with *Apple* selected. In the demo catalog, the primary
+key of this brand is `66465`. The query fetches the first four watches and their current prices in euros from
+the `basic` price list. In the demo dataset, 85 products match the filter.
+
+You can also build the filter panel from the same response. For each brand and material, the summary shows
+how selecting that option would change the number of matches. For the price filter, the query requests a
+histogram with ten buckets.
+
+<SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
+
+[Apple smartwatches with brand and material filters](/documentation/user/en/solve/examples/filtering-products-in-category/smartwatch-faceted-search.evitaql)
+
+</SourceCodeTabs>
 
 ## Sorting options
 

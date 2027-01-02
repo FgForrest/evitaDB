@@ -34,7 +34,7 @@ import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescript
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nullable;
 
 /**
- * Descriptor for {@link io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation}.
+ * Descriptor for {@link EntityUpsertMutation}.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023
  */

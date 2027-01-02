@@ -2,6 +2,7 @@
 title: When an AI Agent Gets Its Hands on a Debugger
 perex: |
   Agentic programming is fascinating, but it has one fundamental weakness — the agent can't see what's actually happening inside a running application. We built an MCP server that gives AI agents full access to the Java debugger via the JDWP protocol. In this article, we'll look at how it works, how you can try it yourself, and why it helps us in developing evitaDB.
+category: tooling
 date: '9.4.2026'
 author: 'Jan Novotný'
 motive: assets/images/24-mcp-jdwp-java-plugin.png

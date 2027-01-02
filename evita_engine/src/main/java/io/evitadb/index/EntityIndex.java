@@ -889,7 +889,7 @@ public abstract non-sealed class EntityIndex implements
 	 * {@link #components} is the flush ordering, and its slots hold two different kinds of thing. `hierarchyIndex`
 	 * and `facetIndex` register **themselves**, so those slots point at structures charged above and following them
 	 * would bill the index tree twice. Every other slot holds a **dedicated wrapper** — an
-	 * {@link io.evitadb.index.component.AttributeIndexComponent} here, a
+	 * {@link AttributeIndexComponent} here, a
 	 * {@link io.evitadb.index.component.PriceIndexComponent} and the cardinality and histogram components in the
 	 * subclasses — which is an object of its own that nothing else holds, and which must be charged for its shell.
 	 * Charging it is not optional: they are small, but there is one per index and a catalog has hundreds of

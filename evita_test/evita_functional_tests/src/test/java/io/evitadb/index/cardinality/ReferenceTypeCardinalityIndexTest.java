@@ -24,6 +24,7 @@
 package io.evitadb.index.cardinality;
 
 import io.evitadb.core.buffer.TrappedChanges;
+import io.evitadb.dataType.array.CompositeIntArray;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
@@ -40,6 +41,8 @@ import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import javax.annotation.Nonnull;
 import java.util.Collections;
 import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.PrimitiveIterator.OfInt;
 
 import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterRollback;
@@ -281,6 +284,74 @@ class ReferenceTypeCardinalityIndexTest {
 			final int[] result =
 				index.getAllReferenceIndexes(100);
 			assertArrayEquals(new int[]{1, 2, 3}, result);
+		}
+
+		@Test
+		@DisplayName(
+			"getReferenceIndexPrimaryKeyIterator throws after the last key"
+		)
+		void shouldThrowWhenPrimaryKeyIteratorIsExhausted() {
+			final ReferenceTypeCardinalityIndex index =
+				new ReferenceTypeCardinalityIndex();
+			index.addRecord(1, 100);
+			index.addRecord(2, 100);
+
+			final OfInt it = index.getReferenceIndexPrimaryKeyIterator(100);
+
+			assertEquals(1, it.nextInt());
+			assertEquals(2, it.nextInt());
+			assertFalse(it.hasNext());
+			assertThrows(NoSuchElementException.class, it::nextInt);
+		}
+
+		@Test
+		@DisplayName(
+			"getReferenceIndexPrimaryKeyIterator yields the keys of getAllReferenceIndexes"
+		)
+		void shouldIterateSameKeysAsArrayAccessor() {
+			final ReferenceTypeCardinalityIndex index =
+				new ReferenceTypeCardinalityIndex();
+			index.addRecord(1, 100);
+			index.addRecord(2, 100);
+			index.addRecord(3, 100);
+			index.addRecord(7, 200);
+
+			final int[] first = CompositeIntArray.toArray(index.getReferenceIndexPrimaryKeyIterator(100));
+			final int[] second = CompositeIntArray.toArray(index.getReferenceIndexPrimaryKeyIterator(200));
+
+			assertArrayEquals(new int[]{1, 2, 3}, first);
+			assertArrayEquals(index.getAllReferenceIndexes(100), first);
+			assertArrayEquals(new int[]{7}, second);
+			assertArrayEquals(index.getAllReferenceIndexes(200), second);
+		}
+
+		@Test
+		@DisplayName(
+			"getReferenceIndexPrimaryKeyIterator for absent → empty"
+		)
+		void shouldIterateNothingForAbsentTarget() {
+			final ReferenceTypeCardinalityIndex index =
+				new ReferenceTypeCardinalityIndex();
+			index.addRecord(1, 100);
+
+			assertFalse(index.getReferenceIndexPrimaryKeyIterator(999).hasNext());
+		}
+
+		@Test
+		@DisplayName(
+			"getReferenceIndexPrimaryKeyIterator drops evicted partitions"
+		)
+		void shouldNotIterateEvictedPartition() {
+			final ReferenceTypeCardinalityIndex index =
+				new ReferenceTypeCardinalityIndex();
+			index.addRecord(1, 100);
+			index.addRecord(2, 100);
+
+			index.removeRecord(1, 100);
+			assertArrayEquals(new int[]{2}, CompositeIntArray.toArray(index.getReferenceIndexPrimaryKeyIterator(100)));
+
+			index.removeRecord(2, 100);
+			assertFalse(index.getReferenceIndexPrimaryKeyIterator(100).hasNext());
 		}
 
 		@Test
@@ -739,6 +810,42 @@ class ReferenceTypeCardinalityIndexTest {
 						new int[]{1},
 						original.getAllReferenceIndexes(100)
 					);
+				}
+			);
+		}
+
+		@Test
+		@DisplayName(
+			"partition key iterator reads the transaction's view and the committed one after rollback"
+		)
+		void shouldIterateTransactionalViewAndRevertOnRollback() {
+			final ReferenceTypeCardinalityIndex index =
+				new ReferenceTypeCardinalityIndex();
+			index.addRecord(1, 100);
+			index.addRecord(2, 100);
+
+			assertStateAfterRollback(
+				index,
+				original -> {
+					original.addRecord(3, 100);
+					original.removeRecord(1, 100);
+					original.addRecord(4, 200);
+
+					final int[] changed = CompositeIntArray.toArray(original.getReferenceIndexPrimaryKeyIterator(100));
+					assertArrayEquals(new int[]{2, 3}, changed);
+					assertArrayEquals(original.getAllReferenceIndexes(100), changed);
+					assertArrayEquals(
+						new int[]{4},
+						CompositeIntArray.toArray(original.getReferenceIndexPrimaryKeyIterator(200))
+					);
+				},
+				(original, committed) -> {
+					assertNull(committed);
+					assertArrayEquals(
+						new int[]{1, 2},
+						CompositeIntArray.toArray(original.getReferenceIndexPrimaryKeyIterator(100))
+					);
+					assertFalse(original.getReferenceIndexPrimaryKeyIterator(200).hasNext());
 				}
 			);
 		}

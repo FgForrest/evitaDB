@@ -2,8 +2,9 @@
 title: Vydání 2026.2 přináší vyšší výkon zápisu a cestu k milionům záznamů  
 perex: | 
   Verze evitaDB 2026.2 přináší zásadní změny na zápisové straně databáze. Nové granulární a persistentní datové struktury výrazně omezují množství kopírovaných dat, snižují tlak na garbage collector a spolu s ukládáním jen skutečně změněných částí indexů umožňují stabilní práci s datovými sadami v řádu milionů záznamů. Vedle vyšší propustnosti zápisu verze rozšiřuje možnosti řízení transakčních konfliktů, opravuje atomičnost operací nad entitami a přidává histogramy nad atributy referencí a nad rozsahovými hodnotami, které cílí na pokročilé filtrování v e-commerce aplikacích.
+category: release
 date: '28.07.2026'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 motive: ../en/assets/images/25-write-performance-focused-release.png
 proofreading: 'done'
 ---
@@ -65,7 +66,7 @@ Základní limitací histogramů bylo omezení jejich použití na atributy enti
 > a) fasetový filtr, pokud parametry (jejich skupiny) jsou označeny příznakem „výčtový typ“
 > b) histogram, pokud parametry (jejich skupiny) jsou označeny příznakem „intervalový typ“
  
-Touto formou je pak pro klienta velmi snadné vykreslovat skutečně komplexní filtrační možnosti, které umožní uživateli vymezit si vlastní mantinely pro zobrazované výsledky. Vzhledem k tomu, že potřebujeme výpočty provádět velmi rychle, je nutné, aby databáze udržovala řadu ukazatelů předpočítaných — a to vyžaduje zakomponovat takto komplexní zadání už do schématu databáze. Použili jsme k tomu [výrazový jazyk evitaEL](https://evitadb.io/documentation/query/expression-language), který v evitaDB existuje už od roku 2024 a dosud sloužil hlavně ke stránkování s mezerami. Nově se jím ve schématu reference popíše, odkud se hodnota do histogramu bere (například `$reference.referencedEntity.attributes['basicUnitValue']`), a databáze si z toho sama odvodí, které struktury je nutné při změně dat entit aktualizovat. Jedna reference přitom může nést histogramů hned několik, každý pod svým jménem. Celý mechanismus popisuje [dokumentace schématu](https://evitadb.io/documentation/use/schema#reference-histograms).
+Touto formou je pak pro klienta velmi snadné vykreslovat skutečně komplexní filtrační možnosti, které umožní uživateli vymezit si vlastní mantinely pro zobrazované výsledky. Vzhledem k tomu, že potřebujeme výpočty provádět velmi rychle, je nutné, aby databáze udržovala řadu ukazatelů předpočítaných — a to vyžaduje zakomponovat takto komplexní zadání už do schématu databáze. Použili jsme k tomu [výrazový jazyk evitaEL](https://evitadb.io/documentation/use/expression-language), který v evitaDB existuje už od roku 2024 a dosud sloužil hlavně ke stránkování s mezerami. Nově se jím ve schématu reference popíše, odkud se hodnota do histogramu bere (například `$reference.referencedEntity.attributes['basicUnitValue']`), a databáze si z toho sama odvodí, které struktury je nutné při změně dat entit aktualizovat. Jedna reference přitom může nést histogramů hned několik, každý pod svým jménem. Celý mechanismus popisuje [dokumentace schématu](https://evitadb.io/documentation/use/schema#reference-histograms).
 
 ## Histogramy nad rozsahovými hodnotami
 

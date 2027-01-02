@@ -41,9 +41,8 @@ import java.io.Serializable;
  * authorises the engine to destroy a directory it finds unreferenced; an unexplained folder is warned about and
  * left alone, because deleting an operator's hand-placed copy is unrecoverable.
  *
- * The catalog name is carried alongside the token rather than parsed back out of it. The token's textual shape
- * is deliberately unconstrained — an adopted foreign folder keeps its bare name — so it cannot be relied upon
- * to name its catalog, and the name is needed to decide when a catalog's generation sequence may be retired.
+ * The catalog name is carried alongside the token so boot classification can report which catalog the retired
+ * folder held. A folder token can still carry a previous catalog name after a rename.
  *
  * Unlike {@link CatalogFolderBinding}, a catalog name may appear more than once: several of a catalog's former
  * folders can await deletion at the same time. The tombstone array is therefore kept strictly ascending by

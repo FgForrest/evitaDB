@@ -5,7 +5,7 @@ perex: |
   exist in the database, the constant filter constraint is the place to go. Filtering entities by their primary keys is
   the fastest way to access entities in evitaDB.
 date: '26.5.2023'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 preferredLang: 'evitaql'
 ---
@@ -88,8 +88,8 @@ scope(
     </dd>
 </dl>
 
-The `scope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filtering/Scope.java</SourceClass></LS>
-<LS to="c"><SourceClass>EvitaDB.Client/Queries/Filtering/Scope.cs</SourceClass></LS>) filtering allows you to specify
+The `scope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/EntityScope.java</SourceClass></LS>
+<LS to="c"><SourceClass>EvitaDB.Client/Queries/Filter/EntityScope.cs</SourceClass></LS>) filtering allows you to specify
 the scope in which the result is searched. Two scopes are available:
 
 - `LIVE` - the default scope, which searches the live data for the result
@@ -103,9 +103,9 @@ exists are explained in the [dedicated blog post](https://evitadb.io/blog/15-sof
 By default, all queries behave as if the `scope(LIVE)` is present in the filter part, unless you explicitly specify
 the scope constraint yourself. This means that no entity from the archive scope will be returned. If the entity has
 a reference to an entity in the archive scope, the [`referenceHaving`](../filtering/references.md#reference-having)
-won't be satisfied if only entities in the `LIVE` scope are queried. If you change the scope to `scope(ARCHIVE)`, you
+won't be satisfied if only entities in the `LIVE` scope are queried. If you change the scope to `scope(ARCHIVED)`, you
 will only get entities from the archive scope. You can also mix entities from both scopes by specifying
-`scope(LIVE, ARCHIVE)`, and in such a case the [`referenceHaving`](../filtering/references.md#reference-having)
+`scope(LIVE, ARCHIVED)`, and in such a case the [`referenceHaving`](../filtering/references.md#reference-having)
 may also match entities from different scopes than the one being queried.
 
 The constraint selects the scopes of the whole entity level: the filter root or the body of an `entityHaving` /

@@ -26,8 +26,10 @@ package io.evitadb.api.requestResponse.data.mutation;
 import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.requestResponse.data.mutation.associatedData.UpsertAssociatedDataMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
 import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.mutation.CatalogBoundMutation;
+import io.evitadb.api.requestResponse.mutation.conflict.CatalogConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
@@ -35,8 +37,10 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.EntityConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.EntityResidualConflictKey;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
+import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
@@ -72,9 +76,14 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 	 *
 	 * Because there may be multiple mutations that target the same schema settings, concept of skipToken is introduced
 	 * that allows repeated schema checks to be skipped. Attribute and associated data upserts verify every value,
-	 * including mutations that share the same token.
+	 * including mutations that share the same token. A repeated reference insert is verified again
+	 * when it requests a wider cardinality than the current schema.
 	 *
-	 * @param catalogSchema to check entity against
+	 * @param catalogSchema the catalog schema used for validation
+	 * @param entitySchema the entity schema used for validation
+	 * @param localMutations the local mutations to verify
+	 * @return the required schema mutations, or empty when the schema needs no change
+	 * @throws InvalidMutationException when a mutation violates the schema
 	 */
 	@Nonnull
 	static Optional<LocalEntitySchemaMutation[]> verifyOrEvolveSchema(
@@ -87,11 +96,20 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 		for (LocalMutation<?, ?> localMutation : localMutations) {
 			if (localMutation instanceof final SchemaEvolvingLocalMutation<?, ?> evolvingMutation) {
 				final Serializable skipToken = evolvingMutation.getSkipToken(catalogSchema, entitySchemaBuilder);
-				// Every upsert value must match the schema even when mutations target the same field.
-				if (evolvingMutation instanceof UpsertAssociatedDataMutation ||
-					evolvingMutation instanceof UpsertAttributeMutation || !skipList.contains(skipToken)) {
+				if (skipList.add(skipToken) ||
+					evolvingMutation instanceof UpsertAssociatedDataMutation ||
+					evolvingMutation instanceof UpsertAttributeMutation) {
 					evolvingMutation.verifyOrEvolveSchema(catalogSchema, entitySchemaBuilder);
-					skipList.add(skipToken);
+				} else if (evolvingMutation instanceof InsertReferenceMutation insert) {
+					// A later insert can widen the same reference even when its skip token has already been seen.
+					final Cardinality requested = insert.getReferenceCardinality();
+					if (requested != null) {
+						final ReferenceSchemaContract referenceSchema = entitySchemaBuilder
+							.getReferenceOrThrowException(insert.getReferenceKey().referenceName());
+						if (requested.isWiderThan(referenceSchema.getCardinality())) {
+							insert.verifyOrEvolveSchema(catalogSchema, entitySchemaBuilder);
+						}
+					}
 				}
 			}
 		}
@@ -102,7 +120,7 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 	/**
 	 * Generates a stream of {@link ConflictKey} objects based on the provided parameters. The method collects
 	 * conflict keys from the specified local mutations and appends additional conflict keys if any mutation fails
-	 * to produce a key and relevant conflict policies are applied. Under {@link ConflictPolicy#ENTITY} the
+	 * to produce a key or the upsert carries no local mutations. Under {@link ConflictPolicy#ENTITY} the
 	 * appended key is not always the full {@link EntityConflictKey}: a forced creation emits the full key (it
 	 * contends on the entity's very existence, which subsumes every carved-out item), while a missing granular
 	 * key on its own only emits the finer {@link EntityResidualConflictKey} for the entity's shared surface.
@@ -138,21 +156,24 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 			}
 
 			atLeastOneKeyMissing = atLeastOneKeyMissing || !keyAdded;
+			// Collect schema claims after deciding whether the write needs a policy fallback.
+			if (localMutation instanceof InsertReferenceMutation insert) {
+				context.collectReferenceCardinalityKeys(insert.getReferenceKey(), keys);
+			}
 		}
 
-		// Add the coarse fallback key when either (a) some mutation produced no granular key, or
-		// (b) this is a forced creation (MUST_NOT_EXIST): two concurrent creations of the same
+		// Add the coarse fallback key for a missing granular key, an upsert with no local mutations,
+		// or a forced creation (MUST_NOT_EXIST). Two concurrent creations of the same
 		// primary key contend on the entity's very existence even when they touch disjoint fields
 		// and each emit only granular keys, so a fully-granular creation must still surface the
-		// entity-level conflict. NONE policy still emits nothing (coarsePolicy yields neither ENTITY nor COLLECTION),
-		// preserving the opt-out. Under ENTITY policy the fallback key itself is split: a forced creation
+		// entity-level conflict. NONE preserves the opt-out. Under ENTITY policy, a forced creation
 		// contends on the entity's very existence, which already subsumes every carved-out item, so the full
-		// entity key is emitted; otherwise the fallback is triggered solely by a missing granular key, meaning
-		// some mutation only touched the entity's shared, non-carved-out surface, so the finer residual key is
-		// emitted instead — it still conflicts with another shared-surface writer, but no longer with a writer
-		// of a disjoint carved-out item.
-		if (atLeastOneKeyMissing || expects == EntityExistence.MUST_NOT_EXIST) {
-			final ConflictPolicy coarsePolicy = context.coarsePolicy();
+		// entity key is emitted. Other upserts using the fallback take the residual key for the shared surface.
+		final ConflictPolicy coarsePolicy = context.coarsePolicy();
+		if (coarsePolicy == ConflictPolicy.CATALOG) {
+			// the write conflicts with any other one, whatever keys its local mutations have given
+			keys.add(new CatalogConflictKey(context.getCatalogName()));
+		} else if (atLeastOneKeyMissing || expects == EntityExistence.MUST_NOT_EXIST || localMutations.isEmpty()) {
 			if (entityPrimaryKey == null) {
 				if (coarsePolicy == ConflictPolicy.COLLECTION) {
 					keys.add(new CollectionConflictKey(entityType));
@@ -168,7 +189,9 @@ public non-sealed interface EntityMutation extends CatalogBoundMutation {
 			}
 		}
 
-		// Build a single stream instance
+		if (expects != EntityExistence.MUST_EXIST) {
+			context.collectCreationCardinalityKeys(keys);
+		}
 		return keys.build();
 	}
 

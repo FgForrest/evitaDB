@@ -26,6 +26,7 @@ package io.evitadb.externalApi.grpc.services;
 import com.google.protobuf.Empty;
 import com.linecorp.armeria.client.grpc.GrpcClientBuilder;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.core.Evita;
 import io.evitadb.driver.config.EvitaClientConfiguration;
 import io.evitadb.driver.interceptor.ClientSessionInterceptor;
@@ -43,6 +44,7 @@ import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.DataCarrier;
 import io.evitadb.test.extension.EvitaParameterResolver;
 import io.evitadb.utils.VersionUtils.SemVer;
+import io.grpc.Status.Code;
 import io.grpc.StatusRuntimeException;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.AfterEach;
@@ -51,6 +53,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.util.List;
@@ -100,6 +104,44 @@ class EvitaServiceFunctionalTest {
 	@AfterEach
 	public void afterEach() {
 		SessionIdHolder.reset();
+	}
+
+	/**
+	 * Uses an enum number unknown to this server, as a client generated from a newer protobuf definition could.
+	 *
+	 * @param clientBuilder the builder for clients connected to the server
+	 */
+	@Test
+	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
+	@DisplayName("An unknown change capture content value is an invalid argument")
+	void shouldRefuseChangeCaptureWhenContentEnumIsUnknown(@Nonnull GrpcClientBuilder clientBuilder) {
+		final EvitaServiceBlockingStub service = clientBuilder.build(EvitaServiceBlockingStub.class);
+		final StatusRuntimeException failure = assertThrows(
+			StatusRuntimeException.class, () -> service.registerSystemChangeCapture(
+				GrpcRegisterSystemChangeCaptureRequest.newBuilder().setContentValue(99).build()
+			).hasNext()
+		);
+		assertEquals(Code.INVALID_ARGUMENT, failure.getStatus().getCode());
+	}
+
+	/**
+	 * Sends a system capture criterion with an area number unknown to the server.
+	 *
+	 * @param clientBuilder the builder for clients connected to the server
+	 */
+	@Test
+	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
+	@DisplayName("An unknown system capture area is an invalid argument")
+	void shouldRefuseChangeCaptureWhenAreaEnumIsUnknown(@Nonnull GrpcClientBuilder clientBuilder) {
+		final EvitaServiceBlockingStub service = clientBuilder.build(EvitaServiceBlockingStub.class);
+		final StatusRuntimeException failure = assertThrows(
+			StatusRuntimeException.class, () -> service.registerSystemChangeCapture(
+				GrpcRegisterSystemChangeCaptureRequest.newBuilder()
+					.addCriteria(GrpcChangeSystemCaptureCriteria.newBuilder().setAreaValue(99))
+					.build()
+			).hasNext()
+		);
+		assertEquals(Code.INVALID_ARGUMENT, failure.getStatus().getCode());
 	}
 
 	@Test
@@ -180,6 +222,57 @@ class EvitaServiceFunctionalTest {
 
 		assertNotNull(response.get().getSessionId());
 		assertEquals(GrpcSessionType.READ_WRITE, response.get().getSessionType());
+	}
+
+	/**
+	 * Compares the session creation response with the version pair exposed by the embedded session.
+	 *
+	 * @param readWrite whether to request a read-write session
+	 * @param evita embedded database behind the service
+	 * @param clientBuilder builder for stubs connected to the service
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	@UseDataSet(GRPC_THOUSAND_PRODUCTS)
+	@DisplayName("Session creation reports both catalog versions")
+	void shouldReportOpeningVersionsWhenSessionIsCreated(
+		boolean readWrite, @Nonnull Evita evita, @Nonnull GrpcClientBuilder clientBuilder
+	) {
+		final EvitaServiceBlockingStub service = clientBuilder.build(EvitaServiceBlockingStub.class);
+		final GrpcEvitaSessionRequest request = GrpcEvitaSessionRequest.newBuilder()
+			.setCatalogName(TEST_CATALOG)
+			.build();
+		final GrpcEvitaSessionResponse response = readWrite ?
+			service.createReadWriteSession(request) : service.createReadOnlySession(request);
+		try (final EvitaSessionContract embedded = evita.createReadOnlySession(TEST_CATALOG)) {
+			assertTrue(response.hasCatalogVersion());
+			assertTrue(response.hasCatalogSchemaVersion());
+			assertEquals(embedded.getCatalogVersion(), response.getCatalogVersion());
+			assertEquals(embedded.getCatalogSchema().version(), response.getCatalogSchemaVersion());
+		} finally {
+			service.terminateSession(GrpcEvitaSessionTerminationRequest.newBuilder()
+				.setSessionId(response.getSessionId())
+				.build());
+		}
+	}
+
+	@Test
+	@DisplayName("Opening version fields distinguish explicit zero from legacy absence")
+	void shouldDistinguishZeroOpeningVersionsFromMissingVersions() throws Exception {
+		final GrpcEvitaSessionResponse legacy = GrpcEvitaSessionResponse.newBuilder()
+			.setSessionId("legacy-session")
+			.build();
+		final GrpcEvitaSessionResponse absent = GrpcEvitaSessionResponse.parseFrom(legacy.toByteArray());
+		assertFalse(absent.hasCatalogVersion());
+		assertFalse(absent.hasCatalogSchemaVersion());
+
+		final GrpcEvitaSessionResponse zero = GrpcEvitaSessionResponse.parseFrom(
+			legacy.toBuilder().setCatalogVersion(0L).setCatalogSchemaVersion(0).build().toByteArray()
+		);
+		assertTrue(zero.hasCatalogVersion());
+		assertTrue(zero.hasCatalogSchemaVersion());
+		assertEquals(0L, zero.getCatalogVersion());
+		assertEquals(0, zero.getCatalogSchemaVersion());
 	}
 
 	@Test

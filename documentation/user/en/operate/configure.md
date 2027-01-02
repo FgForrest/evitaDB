@@ -2,7 +2,7 @@
 title: Configuration
 perex: This article is a complete configuration guide for evitaDB instance.
 date: '14.7.2024'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'done'
 ---
 
@@ -89,16 +89,16 @@ transaction:                                      # [see Transaction configurati
   waitForTransactionAcceptanceInMillis: 20s
   flushFrequencyInMillis: 10s
   checkpointIntervalInMillis: 1s
+  conflictRingBufferSize: 65536
   conflictPolicy: ENTITY
 
 cache:                                            # [see Cache configuration](#cache-configuration)
   enabled: false
   reflection: CACHE
-  reevaluateEachSeconds: 60
-  anteroomRecordCount: 100K
   minimalComplexityThreshold: 10K
-  minimalUsageThreshold: 2
-  cacheSizeInBytes: null
+  cacheSizeInBytes: null                           # bytes; null selects the default budget, 0 disables the cache
+  dropEntriesAfterSecondsOfInactivity: 600          # seconds
+  verifyOneHitIn: 1000                             # randomly verify one in 1000 hits
 
 api:                                              # [see API configuration](#api-configuration)
   workerGroupThreads: 4
@@ -288,7 +288,7 @@ Yes there are - you can use standardized metric system shortcuts for counts and 
     </Thead>
     <Tbody>
         <Tr>
-            <Td>1s</Td>
+            <Td>s</Td>
             <Td>one second</Td>
             <Td>1s &rightarrow; 1 secs</Td>
         </Tr>
@@ -308,7 +308,7 @@ Yes there are - you can use standardized metric system shortcuts for counts and 
             <Td>1d &rightarrow; 86,400 secs</Td>
         </Tr>
         <Tr>
-            <Td>d</Td>
+            <Td>w</Td>
             <Td>one week</Td>
             <Td>1w &rightarrow; 604,800 secs</Td>
         </Tr>
@@ -967,6 +967,15 @@ This section contains configuration options for the storage layer of the databas
         <p>The setting has no effect when `storage.syncWrites` is `false`, since there is then no device flush to
             defer in the first place.</p>
     </dd>
+    <dt>conflictRingBufferSize</dt>
+    <dd>
+        <p>**Default:** `65536`</p>
+        <p>The capacity of each catalog's in-memory ring buffer, measured in versioned conflict keys.
+            It must be at least 2 because eviction needs a separate slot for the new oldest entry.
+            When the buffer fills, new keys displace the oldest ones. If the buffer no longer covers
+            the committing session's snapshot, the engine reconstructs the missing conflict keys from the write-ahead
+            log. See [conflict resolution](../deep-dive/transactions.md#1-conflict-resolution).</p>
+    </dd>
     <dt>conflictPolicy</dt>
     <dd>
         <p>**Default:** `{ policy: ENTITY }`</p>
@@ -1096,77 +1105,61 @@ When selecting conflict policies for your application, consider:
 
 ### Last Writer Wins Mode
 
-If you specify an empty array `[]` for the `conflictPolicy` configuration, no conflict detection is performed. This
-means that the last transaction to commit will overwrite any previous changes without any conflict checking. This mode
-provides maximum concurrency but should only be used when you're certain that concurrent conflicting writes cannot
-occur in your application.
+Set `conflictPolicy` to `{ policy: NONE }` or use the shorthand `conflictPolicy: NONE` to disable write conflict
+detection where this policy applies. Concurrent writes to the same data can both commit, and the later write can
+overwrite the earlier one.
 
 ## Cache configuration
 
-The cache speeds up responses for fully or partially identical queries. The cache might in some case increase
-the throughput of the system several times.
+The cross-query formula result cache is **disabled by default**. When enabled, it retains eligible computation
+results for reuse across queries. Its memory budget is a target based on estimated retained entry sizes; concurrent
+admissions can temporarily exceed it. Memory used by queries in progress is outside this budget. See
+[Formula result cache](../deep-dive/cache.md) for eligibility, admission and verification rules.
 
-<Note type="warning">
-In current version we recommend disabling the cache until [the issue #37](https://github.com/FgForrest/evitaDB/issues/37)
-is resolved.
-</Note>
+Cache options accept only non-negative thresholds, budgets, expiry periods and verification rates. These defaults
+are shared by embedded instances and the server YAML configuration.
 
 <dl>
-    <dt>enabled</dt>
-    <dd>
-        <p>**Default:** `false`</p>
-        <p>This setting enables or disables the use of the cache entirely.</p>
-    </dd>
     <dt>reflection</dt>
     <dd>
         <p>**Default:** `CACHE`</p>
-        <p>This setting enables or disables caching of Java reflection information. The `CACHE` mode is usually recommended 
-        unless you're running some kind of test.</p>
+        <p>Controls caching of Java reflection metadata. `CACHE` is recommended for normal operation;
+        `NO_CACHE` disables reflection caching independently of formula result caching.</p>
     </dd>
-    <dt>reevaluateEachSeconds</dt>
+    <dt>enabled</dt>
     <dd>
-        <p>**Default:** `60`</p>
-        <p>It defines the period for re-evaluating cache adepts to be propagated to cache or pruned.
-        The reevaluation may be also triggered by exceeding maximum allowed `anteroomRecordCount`, but no later than
-        `reevaluateEachSeconds` since the last re-evaluation (with the exception when there is no free thread in 
-        thread pool to serve this task). See [detailed caching process description](../deep-dive/cache.md).</p>
-    </dd>
-    <dt>anteroomRecordCount</dt>
-    <dd>
-        <p>**Default:** `100K`</p>
-        <p>It defines the maximum number of records in cache anteroom. When this count is reached the re-evaluation
-        process is automatically triggered leading to anteroom purge. The anteroom is also periodically purged
-        each `reevaluateEachSeconds`. See [detailed caching process description](../deep-dive/cache.md).</p>
+        <p>**Default:** `false`</p>
+        <p>Enables or disables cross-query caching of formula computation results. Use `false` to disable this cache.
+        The cache is active only when `enabled` is `true` and `cacheSizeInBytes` is not `0`.</p>
     </dd>
     <dt>minimalComplexityThreshold</dt>
     <dd>
-        <p>**Default:** `10K`</p>
-        <p>It specifies the minimum computational complexity that must be achieved to store the cached result in the 
-        cache. It's sort of a virtual number, so there's no guide as to how big it should be. If the cache fills up with
-        a lot of results of doubtful use, you might try to increase this threshold to higher values.</p>
-    </dd>
-    <dt>minimalUsageThreshold</dt>
-    <dd>
-        <p>**Default:** `2`</p>
-        <p>It specifies the minimum number of times a computed result can be reused before it is cached. If the cache is 
-        filling up with cached values with low hit ratios, you might try increasing this threshold to higher values.</p>
+        <p>**Default:** `10K` (`10000`)</p>
+        <p>The minimal estimated cost of a computation whose result may be cached, in the planner's cost units,
+        not elapsed time or bytes. `0` removes this cost floor; other eligibility and size limits still apply.
+        Raising this threshold restricts admission to more expensive computations.</p>
     </dd>
     <dt>cacheSizeInBytes</dt>
     <dd>
-        <p>**Default:** `null`, which means that evitaDB uses 25% of the free memory measured at the moment it starts and loads all data into it</p>
-        <p>evitaDB tries to estimate the memory size of each cached object and avoid exceeding this threshold.</p>
-
-        <Note type="question">
-
-        <NoteTitle toggles="true">
-
-        ##### How do we measure the object size?
-        </NoteTitle>
-
-        Measuring the exact amount of memory each object allocates is not easy in Java, and at the moment it's only 
-        an approximation from our side. According to our experience, our estimates are set higher than the reality and 
-        the system stops at around 90% of the set `cacheSizeInBytes` limit (but this experience is based on OS Linux, x86_64 architecture).
-        </Note>
+        <p>**Default:** `null` (25% of free heap measured when `CacheOptions` is initialized)</p>
+        <p>The target budget in bytes for estimated retained payloads, keys and entry overhead. The default is
+        calculated once from maximum heap minus currently used heap, before catalog loading is accounted for.
+        Omission and `null` select the default budget. YAML size suffixes such as `MB` use powers of 1024;
+        numeric suffixes such as `M` use powers of 1000. `0` disables formula result caching regardless of `enabled`;
+        negative values are rejected.</p>
+    </dd>
+    <dt>dropEntriesAfterSecondsOfInactivity</dt>
+    <dd>
+        <p>**Default:** `600`</p>
+        <p>The idle period in seconds after which an entry expires, also used as the maintenance period.
+        Expired entries are reclaimed during maintenance on a best-effort basis. `0` disables expiry and its timer.</p>
+    </dd>
+    <dt>verifyOneHitIn</dt>
+    <dd>
+        <p>**Default:** `1000`</p>
+        <p>The sampling rate for verifying cached results by recomputation: `1000` gives each hit a one-in-a-thousand
+        chance of verification, `1` verifies every hit and `0` disables verification. A confirmed mismatch fails
+        the detecting query and disables formula result caching for the lifetime of that engine instance.</p>
     </dd>
 </dl>
 
@@ -1294,7 +1287,7 @@ It allows configuring these settings:
     </NoteTitle>
 
       It is recommended to provide the private key password using command line argument (environment variable) 
-      `api.certificate.custom.privateKeyPasssword` and store id in a CI server secrets vault.
+      `api.certificate.custom.privateKeyPassword` and store id in a CI server secrets vault.
     </Note>
 
     <Note type="question">

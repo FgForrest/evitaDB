@@ -50,6 +50,8 @@ public class EntitySchemaDataFetcher implements DataFetcher<EntitySchemaContract
 	public EntitySchemaContract get(DataFetchingEnvironment environment) {
 		final ExecutedEvent requestExecutedEvent = environment.getGraphQlContext().get(GraphQLContextKey.METRIC_EXECUTED_EVENT);
 		final EvitaSessionContract evitaSession = environment.getGraphQlContext().get(GraphQLContextKey.EVITA_SESSION);
-		return requestExecutedEvent.measureInternalEvitaDBExecution(() -> evitaSession.getEntitySchemaOrThrow(this.entityType));
+		return requestExecutedEvent.measureInternalEvitaDBExecution(
+			() -> evitaSession.getEntitySchemaOrThrowException(this.entityType)
+		);
 	}
 }

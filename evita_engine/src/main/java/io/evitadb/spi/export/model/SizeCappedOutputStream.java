@@ -105,8 +105,9 @@ public final class SizeCappedOutputStream extends OutputStream {
 	 * successful export.
 	 */
 	public void checkFailure() {
-		if (this.failure != null) {
-			throw this.failure;
+		final ExportFileTooLargeException recordedFailure = this.failure;
+		if (recordedFailure != null) {
+			throw recordedFailure;
 		}
 	}
 
@@ -119,11 +120,12 @@ public final class SizeCappedOutputStream extends OutputStream {
 	 * @param cancellationDriven whether `caught` is, or wraps, the cancellation itself
 	 */
 	public void rethrowFailure(@Nonnull Exception caught, boolean cancellationDriven) {
-		if (this.failure != null && !cancellationDriven) {
-			if (caught != this.failure) {
-				this.failure.addSuppressed(caught);
+		final ExportFileTooLargeException recordedFailure = this.failure;
+		if (recordedFailure != null && !cancellationDriven) {
+			if (caught != recordedFailure) {
+				recordedFailure.addSuppressed(caught);
 			}
-			throw this.failure;
+			throw recordedFailure;
 		}
 	}
 

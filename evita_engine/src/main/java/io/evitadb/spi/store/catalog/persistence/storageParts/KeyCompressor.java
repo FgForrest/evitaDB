@@ -40,8 +40,8 @@ import static io.evitadb.api.requestResponse.data.AssociatedDataContract.Associa
 /**
  * A `KeyCompressor` maintains a bidirectional mapping between complex, frequently repeated key objects and compact
  * integer ids. During Kryo serialization the complex key (e.g. an
- * {@link io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey},
- * {@link io.evitadb.api.requestResponse.data.structure.Price.PriceKey}, or
+ * {@link AttributeKey},
+ * {@link PriceKey}, or
  * {@link io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataKey}) is replaced with its
  * assigned integer id, drastically reducing the size of serialized entity records when the same keys appear in
  * thousands of entity parts.

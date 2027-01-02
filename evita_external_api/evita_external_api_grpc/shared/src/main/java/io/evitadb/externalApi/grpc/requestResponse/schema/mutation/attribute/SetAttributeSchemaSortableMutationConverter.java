@@ -28,7 +28,7 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSortableMutation;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 
-import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toBooleanScopes;
+import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toScopes;
 import io.evitadb.externalApi.grpc.requestResponse.schema.mutation.SchemaMutationConverter;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -47,7 +47,7 @@ public class SetAttributeSchemaSortableMutationConverter implements SchemaMutati
 
 	@Nonnull
 	public SetAttributeSchemaSortableMutation convert(@Nonnull GrpcSetAttributeSchemaSortableMutation mutation) {
-		final Scope[] sortableInScopes = toBooleanScopes(mutation.getSortableInScopesList(), mutation.getSortable());
+		final Scope[] sortableInScopes = toScopes(mutation.getSortableInScopesList());
 
 		return new SetAttributeSchemaSortableMutation(
 			mutation.getName(),
@@ -59,7 +59,6 @@ public class SetAttributeSchemaSortableMutationConverter implements SchemaMutati
 	public GrpcSetAttributeSchemaSortableMutation convert(@Nonnull SetAttributeSchemaSortableMutation mutation) {
 		return GrpcSetAttributeSchemaSortableMutation.newBuilder()
 			.setName(mutation.getName())
-			.setSortable(mutation.isSortable())
 			.addAllSortableInScopes(
 				Arrays.stream(mutation.getSortableInScopes())
 					.map(EvitaEnumConverter::toGrpcScope)

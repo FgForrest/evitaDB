@@ -71,10 +71,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedDeque;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -84,7 +84,6 @@ import java.util.stream.Stream;
 
 import static io.evitadb.utils.Assert.isPremiseValid;
 import static io.evitadb.utils.Assert.notNull;
-import static java.util.Optional.ofNullable;
 
 /**
  * This class wraps the disk buffer file and provides methods for appending new sessions and reading the session records.
@@ -122,18 +121,13 @@ public class DiskRingBuffer {
 	 */
 	private final AtomicReference<TrafficRecordingIndex> sessionIndex = new AtomicReference<>();
 	/**
-	 * Atomic boolean used for locking the session index creation.
+	 * Serializes publishing the built index with changes from the disk writer.
 	 */
-	private final AtomicBoolean sessionIndexingRunning = new AtomicBoolean();
+	private final ReentrantLock indexUpdateLock = new ReentrantLock();
 	/**
-	 * Contains set of postponed index updates, that were captured during initial session index creation.
-	 * The reference is empty when no indexing is being done (i.e. almost always).
+	 * Disk changes waiting for the background index builder, guarded by the index update lock.
 	 */
-	private final AtomicReference<Deque<Consumer<TrafficRecordingIndex>>> postponedIndexUpdates = new AtomicReference<>();
-	/**
-	 * Transaction used for writing to the session index.
-	 */
-	private final AtomicReference<Transaction> transaction = new AtomicReference<>();
+	@Nullable private Deque<Consumer<TrafficRecordingIndex>> postponedIndexUpdates;
 	/**
 	 * Path to file used for storing traffic data when they are completed in the memory buffer.
 	 */
@@ -378,31 +372,28 @@ public class DiskRingBuffer {
 	 *               Must not be null.
 	 */
 	public void updateIndexTransactionally(@Nonnull Runnable lambda) {
-		final TrafficRecordingIndex index = this.sessionIndex.get();
-		if (index != null) {
-			final Transaction transaction = new Transaction(index);
-			isPremiseValid(
-				this.transaction.compareAndSet(null, transaction),
-				"Transaction already exists. This is not expected!"
-			);
-			try {
-				Transaction.executeInTransactionIfProvided(
-					transaction,
-					lambda
-				);
-			} catch (Exception ex) {
-				log.error("Error during transactional write: " + ex.getMessage());
-			} finally {
-				transaction.close();
-				ofNullable(transaction.getCommitedState())
-					.ifPresent(it -> this.sessionIndex.set((TrafficRecordingIndex) it));
-				isPremiseValid(
-					this.transaction.compareAndSet(transaction, null),
-					"Transaction was removed. This is not expected!"
-				);
+		this.indexUpdateLock.lock();
+		try {
+			final TrafficRecordingIndex index = this.sessionIndex.get();
+			if (index == null) {
+				lambda.run();
+				return;
 			}
-		} else {
-			lambda.run();
+			final Transaction transaction = new Transaction(index);
+			try {
+				Transaction.executeInTransactionIfProvided(transaction, lambda);
+			} catch (Exception ex) {
+				log.error("Error during transactional write: {}", ex.getMessage());
+			} finally {
+				try {
+					transaction.close();
+				} finally {
+					// Disk overwrites cannot be rolled back. Rebuild if the index transaction did not commit.
+					this.sessionIndex.set(transaction.getCommitedState());
+				}
+			}
+		} finally {
+			this.indexUpdateLock.unlock();
 		}
 	}
 
@@ -536,7 +527,6 @@ public class DiskRingBuffer {
 	 * @param durationInMillis  the duration of the session in milliseconds
 	 * @param recordingTypes    the set of recording types associated with the session
 	 * @param labels            the set of labels associated with the session
-	 * @param fetchCount        the number of fetch operations that occurred during the session
 	 * @param bytesFetchedTotal the total number of bytes fetched during the session
 	 */
 	public void sessionWritten(
@@ -546,39 +536,19 @@ public class DiskRingBuffer {
 		int durationInMillis,
 		@Nonnull Set<TrafficRecordingType> recordingTypes,
 		@Nonnull Set<Label> labels,
-		int fetchCount,
 		int bytesFetchedTotal
 	) {
-		// update index if present
-		this.sessionLocations.add(sessionLocation);
-		final TrafficRecordingIndex index = this.sessionIndex.get();
-		if (index != null) {
-			index.setupSession(
-				sessionLocation,
-				sessionId,
-				created,
-				durationInMillis,
-				fetchCount,
-				bytesFetchedTotal,
-				recordingTypes,
-				labels
-			);
-		} else {
-			ofNullable(this.postponedIndexUpdates.get())
-				.ifPresent(
-					postponedUpdates -> postponedUpdates.add(
-						theIndex -> theIndex.setupSession(
-							sessionLocation,
-							sessionId,
-							created,
-							durationInMillis,
-							fetchCount,
-							bytesFetchedTotal,
-							recordingTypes,
-							labels
-						)
-					)
-				);
+		this.indexUpdateLock.lock();
+		try {
+			if (this.sessionLocations.isEmpty()) {
+				this.ringBufferHead = sessionLocation.location().startingPosition();
+			}
+			this.sessionLocations.add(sessionLocation);
+			updateSessionIndex(index -> index.setupSession(
+				sessionLocation, sessionId, created, durationInMillis, bytesFetchedTotal, recordingTypes, labels
+			));
+		} finally {
+			this.indexUpdateLock.unlock();
 		}
 	}
 
@@ -599,10 +569,11 @@ public class DiskRingBuffer {
 		TrafficRecordingIndex sessionIndex = this.sessionIndex.get();
 		notNull(sessionIndex, () -> new IndexNotReady(calculateIndexingPercentage()));
 
-		final RandomAccessFileInputStream inputStream = this.getDiskBufferFileReadInputStream();
 		final Predicate<TrafficRecording> requestPredicate = TrafficRecorder.createRequestPredicate(
 			request, StreamDirection.FORWARD);
-		return sessionIndex.getSessionStream(request)
+		final Stream<SessionLocation> sessions = sessionIndex.getSessionStream(request);
+		final RandomAccessFileInputStream inputStream = this.getDiskBufferFileReadInputStream();
+		return sessions
 			.flatMap(
 				it -> this.readSessionRecords(
 					it.sequenceOrder(), it.sessionRecordsCount(), it.location(), inputStream, reader,
@@ -632,10 +603,11 @@ public class DiskRingBuffer {
 		TrafficRecordingIndex sessionIndex = this.sessionIndex.get();
 		notNull(sessionIndex, () -> new IndexNotReady(calculateIndexingPercentage()));
 
-		final RandomAccessFileInputStream inputStream = this.getDiskBufferFileReadInputStream();
 		final Predicate<TrafficRecording> requestPredicate = TrafficRecorder.createRequestPredicate(
 			request, StreamDirection.REVERSE);
-		return sessionIndex.getSessionReversedStream(request)
+		final Stream<SessionLocation> sessions = sessionIndex.getSessionReversedStream(request);
+		final RandomAccessFileInputStream inputStream = this.getDiskBufferFileReadInputStream();
+		return sessions
 			.flatMap(
 				it -> {
 					// this is inefficient, but we need to reverse the order of the records and there is no other simple way around
@@ -688,49 +660,81 @@ public class DiskRingBuffer {
 	public void indexData(
 		@Nonnull LongIntLongObjectFunction<RandomAccessFileInputStream, StorageRecord<TrafficRecording>> reader
 	) throws IndexNotReady {
-		if (this.sessionIndexingRunning.compareAndSet(false, true)) {
-			try (final RandomAccessFileInputStream diskBufferFileReadInputStream = this.getDiskBufferFileReadInputStream()) {
-				this.indexedSessions.set(0);
-				this.postponedIndexUpdates.set(new ArrayDeque<>(512));
-				final TrafficRecordingIndex index = new TrafficRecordingIndex();
-				for (SessionLocation sessionLocation : this.sessionLocations) {
-					// we need to set up the session in the index first, so that `index::sessionExists` returns true
-					// and also to allow write logic to remove the session early when overwritten by the new data
-					index.setupSession(sessionLocation);
-					this.readSessionRecords(
-							sessionLocation.sequenceOrder(),
-							sessionLocation.sessionRecordsCount(),
-							sessionLocation.location(),
-							diskBufferFileReadInputStream,
-							reader,
-							e -> {
-								// session would be invalid, remove it from the index
-								index.removeSession(sessionLocation.sequenceOrder());
-								log.error("Error while reading session records: {}", e.getMessage());
-								return null;
-							}
-						)
-						.forEach(tr -> index.indexRecording(sessionLocation.sequenceOrder(), tr));
-					this.indexedSessions.incrementAndGet();
-				}
-
-				// index is ready, process postponed updates
-				final Deque<Consumer<TrafficRecordingIndex>> theLambdasToExecute = this.postponedIndexUpdates.getAndSet(
-					null);
-				notNull(theLambdasToExecute, "Postponed index updates are null. This is not expected!");
-				theLambdasToExecute.forEach(lambda -> {
-					lambda.accept(index);
-					this.indexedSessions.incrementAndGet();
-				});
-
-				// when session index is ready, set it as the active index
-				this.sessionIndex.set(index);
-			} finally {
-				isPremiseValid(
-					this.sessionIndexingRunning.compareAndSet(true, false),
-					"Session indexing is not running. This is not expected!"
-				);
+		this.indexUpdateLock.lock();
+		try {
+			if (this.sessionIndex.get() != null || this.postponedIndexUpdates != null) {
+				return;
 			}
+			this.indexedSessions.set(0);
+			this.postponedIndexUpdates = new ArrayDeque<>(512);
+		} finally {
+			this.indexUpdateLock.unlock();
+		}
+		try (final RandomAccessFileInputStream input = this.getDiskBufferFileReadInputStream()) {
+			final TrafficRecordingIndex index = new TrafficRecordingIndex();
+			for (final SessionLocation sessionLocation : this.sessionLocations) {
+				index.setupSession(sessionLocation);
+				this.readSessionRecords(
+					sessionLocation.sequenceOrder(),
+					sessionLocation.sessionRecordsCount(),
+					sessionLocation.location(),
+					input,
+					reader,
+					e -> {
+						index.removeSession(sessionLocation.sequenceOrder());
+						log.error("Error while reading session records: {}", e.getMessage());
+						return null;
+					}
+				).forEach(tr -> index.indexRecording(sessionLocation.sequenceOrder(), tr));
+				this.indexedSessions.incrementAndGet();
+			}
+			publishIndex(index);
+		} finally {
+			this.indexUpdateLock.lock();
+			try {
+				this.postponedIndexUpdates = null;
+			} finally {
+				this.indexUpdateLock.unlock();
+			}
+		}
+	}
+
+	/**
+	 * Applies queued changes in order and publishes the index under the same lock as the disk writer.
+	 *
+	 * @param index the index reconstructed from disk
+	 */
+	private void publishIndex(@Nonnull TrafficRecordingIndex index) {
+		while (true) {
+			final Deque<Consumer<TrafficRecordingIndex>> updates;
+			this.indexUpdateLock.lock();
+			try {
+				updates = this.postponedIndexUpdates;
+				if (updates.isEmpty()) {
+					this.sessionIndex.set(index);
+					return;
+				}
+				this.postponedIndexUpdates = new ArrayDeque<>();
+			} finally {
+				this.indexUpdateLock.unlock();
+			}
+			// The writer can keep queuing changes while this batch is applied.
+			updates.forEach(update -> update.accept(index));
+		}
+	}
+
+	/**
+	 * Applies a physical change to the live index or queues it while the index is being built.
+	 * The caller holds the index update lock.
+	 *
+	 * @param update the addition or eviction to apply
+	 */
+	private void updateSessionIndex(@Nonnull Consumer<TrafficRecordingIndex> update) {
+		final TrafficRecordingIndex index = this.sessionIndex.get();
+		if (index != null) {
+			update.accept(index);
+		} else if (this.postponedIndexUpdates != null) {
+			this.postponedIndexUpdates.addLast(update);
 		}
 	}
 
@@ -738,7 +742,12 @@ public class DiskRingBuffer {
 	 * Method to release the memory index if it is no longer needed.
 	 */
 	public void releaseIndex() {
-		this.sessionIndex.set(null);
+		this.indexUpdateLock.lock();
+		try {
+			this.sessionIndex.set(null);
+		} finally {
+			this.indexUpdateLock.unlock();
+		}
 	}
 
 	/**
@@ -890,18 +899,13 @@ public class DiskRingBuffer {
 	}
 
 	/**
-	 * Calculates the percentage of indexed sessions in relation to the total number of sessions
-	 * including postponed index updates.
+	 * Estimates the percentage of current sessions that have been scanned.
 	 *
 	 * @return the indexing percentage as an integer value.
 	 */
 	private int calculateIndexingPercentage() {
-		return (int) (
-			((float) this.indexedSessions.get() /
-				(float) (this.sessionLocations.size() +
-					ofNullable(this.postponedIndexUpdates.get()).map(Deque::size).orElse(0))
-			) * 100.0
-		);
+		final int sessionCount = this.sessionLocations.size();
+		return sessionCount == 0 ? 0 : Math.min(99, (int) (100.0 * this.indexedSessions.get() / sessionCount));
 	}
 
 	/**
@@ -960,22 +964,17 @@ public class DiskRingBuffer {
 			hasSecondErasedSegment = erased2From <= erased2To;
 		}
 
-		SessionLocation head = this.sessionLocations.peekFirst();
-		while (head != null) {
-			final TrafficRecordingIndex index = this.sessionIndex.get();
-
-			// if the session overlaps the erased area, remove it
-			if (isWasted(erased1From, erased1To, hasSecondErasedSegment, erased2From, erased2To, head.location())) {
-				this.sessionLocations.removeFirst();
-				// remove the session from the index if present
-				if (index != null) {
-					index.removeSession(head.sequenceOrder());
-				}
-				// update the head to check the next session
+		this.indexUpdateLock.lock();
+		try {
+			SessionLocation head = this.sessionLocations.peekFirst();
+			while (head != null &&
+				isWasted(erased1From, erased1To, hasSecondErasedSegment, erased2From, erased2To, head.location())) {
+				final long sequence = this.sessionLocations.removeFirst().sequenceOrder();
+				updateSessionIndex(index -> index.removeSession(sequence));
 				head = this.sessionLocations.peekFirst();
-			} else {
-				break;
 			}
+		} finally {
+			this.indexUpdateLock.unlock();
 		}
 
 		//we're the single writer thread here

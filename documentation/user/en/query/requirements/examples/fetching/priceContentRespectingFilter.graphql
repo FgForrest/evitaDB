@@ -21,11 +21,11 @@
           priceWithoutTax
           priceWithTax
           taxRate
-        }
-        reference: price(priceList: "reference") {
-          priceWithoutTax
-          priceWithTax
-          taxRate
+          reference: accompanyingPrice(priceLists: ["reference"]) {
+            priceWithoutTax
+            priceWithTax
+            taxRate
+          }
         }
       }
     }

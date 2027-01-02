@@ -15,10 +15,10 @@ Facet summary:
 		[ ] 'Sell-off' (1)
 		[ ] 'Special offer' (11)
 		[ ] 'Valentine' (1)
-	parameterValues: 'Connector' [28]:
-		[ ] 'Type C' (28)
-	parameterValues: 'Connector' [39]:
-		[ ] 'Micro USB' (8)
+	parameterValues: 'Connector' [31]:
+		[ ] 'Type C' (31)
+	parameterValues: 'Connector' [41]:
+		[ ] 'Micro USB' (10)
 		[ ] 'USB' (31)
 	parameterValues: 'Display type' [41]:
 		[ ] 'e-Ink' (41)
@@ -26,9 +26,9 @@ Facet summary:
 		[ ] '2' (22)
 		[ ] '4' (8)
 		[ ] '8' (11)
-	parameterValues: 'Operating system' [37]:
-		[ ] 'Google Android 10 (Q)' (4)
-		[ ] 'Google Android 11 (R)' (8)
+	parameterValues: 'Operating system' [41]:
+		[ ] 'Google Android 10 (Q)' (6)
+		[ ] 'Google Android 11 (R)' (10)
 		[ ] 'Google Android 4.4' (2)
 		[ ] 'Linux' (17)
 		[ ] 'Proprietal' (6)

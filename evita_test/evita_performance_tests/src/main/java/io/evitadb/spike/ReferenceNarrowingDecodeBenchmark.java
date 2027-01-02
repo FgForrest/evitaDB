@@ -45,6 +45,7 @@ import io.evitadb.store.entity.EntityStoragePartConfigurer;
 import io.evitadb.store.shared.kryo.KryoFactory;
 import io.evitadb.store.shared.kryo.SharedClassesConfigurer;
 import io.evitadb.utils.NamingConvention;
+import org.openjdk.jmh.Main;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Fork;
@@ -113,7 +114,7 @@ public class ReferenceNarrowingDecodeBenchmark {
 	private static final String ATTRIBUTE_VARIANT = "variant";
 
 	public static void main(String[] args) throws Exception {
-		org.openjdk.jmh.Main.main(args);
+		Main.main(args);
 	}
 
 	/* =========================================================================================== */

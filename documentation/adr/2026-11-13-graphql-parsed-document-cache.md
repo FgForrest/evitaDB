@@ -9,7 +9,7 @@ prs: [1958]
 areas: [evita_external_api/evita_external_api_graphql]
 supersedes: []
 superseded-by: []
-relates: []
+relates: [2026-11-14-formula-cache-redesign]
 ---
 
 # Cache parsed and validated GraphQL documents per GraphQL instance in a Caffeine cache bounded by bytes

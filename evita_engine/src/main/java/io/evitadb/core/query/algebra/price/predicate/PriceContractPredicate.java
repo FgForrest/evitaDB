@@ -25,6 +25,8 @@ package io.evitadb.core.query.algebra.price.predicate;
 
 import io.evitadb.api.requestResponse.data.PriceContract;
 
+import javax.annotation.Nonnull;
+import java.util.Collection;
 import java.util.function.Predicate;
 
 /**
@@ -33,5 +35,13 @@ import java.util.function.Predicate;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
 public interface PriceContractPredicate extends PricePredicateContract, Predicate<PriceContract> {
+
+	/**
+	 * Tests the sum of the indexed amounts of the selected selling components.
+	 *
+	 * @param components stored selling components
+	 * @return whether the indexed bundle total satisfies the predicate
+	 */
+	boolean testSum(@Nonnull Collection<PriceContract> components);
 
 }

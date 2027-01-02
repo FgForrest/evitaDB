@@ -1340,7 +1340,7 @@ class CatalogChangeObserverTest implements EvitaTestSupport {
 	 * Reproduces the exact production state observed in the crash: an initialised ring buffer plus a
 	 * `versionSubscribersCount` whose only entry - one no subscriber tracks any more - sits strictly
 	 * below the buffer's effective start version. The cleanup removes that stale entry, emptying the map;
-	 * the old code then called {@link java.util.concurrent.ConcurrentSkipListMap#firstKey()} on the
+	 * the old code then called {@link ConcurrentSkipListMap#firstKey()} on the
 	 * now-empty map and threw {@link java.util.NoSuchElementException}. The cleanup now sweeps the head of
 	 * the map without asking it for a first key, so it terminates cleanly. An entry with a live count is a
 	 * lagging subscriber and is kept.

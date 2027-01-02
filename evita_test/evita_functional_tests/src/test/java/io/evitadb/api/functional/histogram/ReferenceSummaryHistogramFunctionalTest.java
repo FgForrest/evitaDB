@@ -407,7 +407,7 @@ public class ReferenceSummaryHistogramFunctionalTest extends AbstractReferenceSu
 				.toArray(Integer[]::new);
 			final int anchorGroupPk = anchorProduct.getReferences(REF_PARAM_VALUES).iterator().next()
 				.getGroup()
-				.map(io.evitadb.api.requestResponse.data.EntityReferenceContract::getPrimaryKey)
+				.map(EntityReferenceContract::getPrimaryKey)
 				.orElseThrow(() -> new AssertionError("Anchor product's reference must carry a group"));
 
 			final Map<Integer, Integer> unfiltered = runAndCollectOverallCounts(evita, null);
@@ -580,7 +580,7 @@ public class ReferenceSummaryHistogramFunctionalTest extends AbstractReferenceSu
 				product.ifPresent(p ->
 					p.getReferences(REF_PARAM_VALUES).forEach(r -> {
 						final int groupPk = r.getGroup()
-							.map(io.evitadb.api.requestResponse.data.EntityReferenceContract::getPrimaryKey)
+							.map(EntityReferenceContract::getPrimaryKey)
 							.orElseThrow();
 						counts.merge(groupPk, 1, Integer::sum);
 					})

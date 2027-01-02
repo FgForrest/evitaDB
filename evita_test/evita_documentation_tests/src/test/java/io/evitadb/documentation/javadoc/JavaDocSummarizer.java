@@ -133,6 +133,10 @@ public class JavaDocSummarizer implements EvitaTestSupport {
 	 * An empty line of a generated JavaDoc block.
 	 */
 	private static final String EMPTY_JAVADOC_LINE = "\t *";
+	private static final String JAVADOC_LINE_PREFIX = EMPTY_JAVADOC_LINE + " ";
+	private static final int JAVADOC_TAB_WIDTH = 4;
+	private static final int JAVADOC_PREFIX_COLUMNS = JAVADOC_TAB_WIDTH + 3;
+	private static final int JAVADOC_MAX_COLUMNS = 120;
 
 	/**
 	 * Entry point invoked via exec-maven-plugin.
@@ -612,8 +616,10 @@ public class JavaDocSummarizer implements EvitaTestSupport {
 	}
 
 	/**
-	 * Formats a summary string into a JavaDoc block with tab-indented lines. The link to the user documentation is
-	 * always preceded by an empty line, whether or not the model wrote one.
+	 * Formats a summary string into a tab-indented JavaDoc block. After escaping comment terminators, greedily wraps
+	 * prose at spaces to fit 120 columns, including the prefix and four-column tab stops. Overlong tokens get their
+	 * own lines and fenced code keeps its original line breaks. An empty line separates the user documentation link
+	 * from preceding content.
 	 *
 	 * @param summary             the summary the model generated
 	 * @param constraintClassName fully-qualified name of the constraint class, for the {@code @see} tag
@@ -623,7 +629,8 @@ public class JavaDocSummarizer implements EvitaTestSupport {
 	static List<String> formatJavaDoc(@Nonnull String summary, @Nonnull String constraintClassName) {
 		final List<String> result = new ArrayList<>(16);
 		result.add("\t/**");
-		for (String line : summary.split("\\r?\\n")) {
+		boolean inCodeBlock = false;
+		for (final String line : summary.split("\\r?\\n")) {
 			if (line.isEmpty()) {
 				result.add(EMPTY_JAVADOC_LINE);
 			} else {
@@ -631,13 +638,68 @@ public class JavaDocSummarizer implements EvitaTestSupport {
 					&& !EMPTY_JAVADOC_LINE.equals(result.get(result.size() - 1))) {
 					result.add(EMPTY_JAVADOC_LINE);
 				}
-				result.add("\t * " + line.replace("*/", "* /"));
+				final String escapedLine = line.replace("*/", "* /");
+				final boolean fenceLine = line.startsWith("```");
+				if (fenceLine) {
+					inCodeBlock = !inCodeBlock;
+				}
+				if (fenceLine || inCodeBlock) {
+					result.add(JAVADOC_LINE_PREFIX + escapedLine);
+				} else {
+					appendWrappedJavaDocLine(result, escapedLine);
+				}
 			}
 		}
 		result.add(EMPTY_JAVADOC_LINE);
-		result.add("\t * @see " + constraintClassName);
+		result.add(JAVADOC_LINE_PREFIX + "@see " + constraintClassName);
 		result.add("\t */");
 		return result;
+	}
+
+	/**
+	 * Appends the widest JavaDoc prose lines that fit, dropping the spaces at breaks and any trailing whitespace.
+	 *
+	 * @param result destination for the prefixed lines
+	 * @param line   escaped prose from one source line
+	 */
+	private static void appendWrappedJavaDocLine(@Nonnull List<String> result, @Nonnull String line) {
+		final String prose = line.stripTrailing();
+		if (prose.isEmpty()) {
+			result.add(EMPTY_JAVADOC_LINE);
+			return;
+		}
+
+		int start = 0;
+		while (start < prose.length()) {
+			int end = start;
+			int lastSpace = -1;
+			int column = JAVADOC_PREFIX_COLUMNS;
+			while (end < prose.length()) {
+				final int codePoint = prose.codePointAt(end);
+				if (codePoint == ' ') {
+					lastSpace = end;
+				}
+				column += codePoint == '\t' ? JAVADOC_TAB_WIDTH - column % JAVADOC_TAB_WIDTH : 1;
+				// With no space to break at, keep scanning to the end of the overlong token.
+				if (column > JAVADOC_MAX_COLUMNS && lastSpace >= 0) {
+					end = lastSpace;
+					break;
+				}
+				end += Character.charCount(codePoint);
+			}
+			// Consume every space at the break, including spaces already scanned before the chosen position.
+			int nextStart = end;
+			while (nextStart < prose.length() && prose.charAt(nextStart) == ' ') {
+				nextStart++;
+			}
+			while (end > start && Character.isWhitespace(prose.charAt(end - 1))) {
+				end--;
+			}
+			if (end > start) {
+				result.add(JAVADOC_LINE_PREFIX + prose.substring(start, end));
+			}
+			start = nextStart;
+		}
 	}
 
 	/**

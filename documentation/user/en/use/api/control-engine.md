@@ -3,7 +3,7 @@ title: Control Engine
 perex: |
     The evitaDB database engine can be fully controlled programmatically through its Control API. This API allows developers to manage catalogs, monitor the engine's health, and perform various administrative tasks directly from their applications. Our web console evitaLab uses this API for all its management functionalities. This document provides an overview of all supported engine-level operations available to you.
 date: '31.10.2025'
-author: 'Ing. Jan Novotný'
+author: 'Jan Novotný'
 proofreading: 'needed'
 preferredLang: 'java'
 ---
@@ -76,7 +76,7 @@ The following operations are supported at the engine level:
 
 </LS>
 <LS to="g,r">
-The engine is controlled through the <LS to="g">[system API](/documentation/user/en/use/connectors/graphql.md#graphql-api-instances)</LS><LS to="r">[system API](/documentation/user/en/use/connectors/rest.md#rest-api-instances)</LS>.
+The engine is controlled through the <LS to="g">[system API](../connectors/graphql.md#graphql-api-instances)</LS><LS to="r">[system API](../connectors/rest.md#rest-api-instances)</LS>.
 Every operation comes in two flavors, the same as in the Java API: a blocking one, which waits until the operation
 finishes and returns the resulting catalog, and an asynchronous one, which returns as soon as the engine has accepted
 the operation, with a handle carrying the `progressId` of the operation. The `progressId` is then used to subscribe to
@@ -163,6 +163,22 @@ subscription {
 }
 ```
 
+Clients that cannot subscribe can poll the current status of the operation instead:
+
+```plain
+query {
+  engineMutationProgress(progressId: "c2d0b1e4-8f3a-4c6e-9b1d-2a7f5e3c8d90") {
+    percentCompleted
+    finished
+    failed
+    errorCode
+    publicMessage
+  }
+}
+```
+
+It returns `null` for an unknown id or an outcome that is no longer retained.
+
 </LS>
 <LS to="r">
 
@@ -176,6 +192,15 @@ subscription payload:
 }
 ```
 
+Clients that cannot use WebSockets can poll the current status of the operation instead:
+`GET /catalogs-async/progress/{progressId}` returns `percentCompleted`, `finished`, and for a failed operation
+`failed: true` with its `errorCode` and `publicMessage`. It answers `404` for an unknown id or an outcome that is no
+longer retained.
+
+When an operation reports versions, both the WebSocket message and the polling response return `catalogVersion`
+as a decimal JSON string and `catalogSchemaVersion` as a JSON integer. Both omit the version fields when the
+operation does not report them.
+
 </LS>
 
 The first message carries the state of the operation at the moment of the subscription, the following ones its
@@ -184,7 +209,7 @@ A successful operation ends the stream with a message with `finished` set to `tr
 `catalogVersion` and `catalogSchemaVersion` for operations that report them, such as making a catalog alive, renaming
 or replacing it), a failed one with an error carrying the failure. Subscribing after the operation has finished still
 delivers its outcome, as long as the server retains it - see the
-[`engineMutationProgressRetentionInSeconds` and `engineMutationProgressRetentionLimit`](/documentation/user/en/operate/configure.md#server-configuration)
+[`engineMutationProgressRetentionInSeconds` and `engineMutationProgressRetentionLimit`](../../operate/configure.md#server-configuration)
 settings. The outcomes are kept in memory only: after a restart of the server, the `progressId` is unknown and the
 stream ends with an error - read the state of the catalog instead.
 

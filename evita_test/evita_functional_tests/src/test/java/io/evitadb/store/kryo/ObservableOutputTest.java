@@ -25,6 +25,9 @@ package io.evitadb.store.kryo;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Locale;
+
+import io.evitadb.exception.EvitaInternalError;
+import io.evitadb.exception.GenericEvitaInternalError;
 import org.mockito.Mockito;
 import com.esotericsoftware.kryo.io.Output;
 import com.esotericsoftware.kryo.io.Input;
@@ -620,7 +623,8 @@ public class ObservableOutputTest {
 			try (final ObservableOutput<ByteArrayOutputStream> output = pooledOutput(128)) {
 				writeRecord(output, new byte[32], false);
 				final int prefixSize = output.getOutputStream().size();
-				assertThrows(com.esotericsoftware.kryo.KryoException.class,
+				assertThrows(
+					KryoException.class,
 					() -> StorageRecord.writeRaw(output, (byte) 0, 1L, new byte[256]));
 				assertEquals(prefixSize, output.getWrittenBytesSinceReset());
 				assertEquals(0, output.getBuffer().length);
@@ -847,7 +851,7 @@ public class ObservableOutputTest {
 		@DisplayName("Pooled constructor should reject a frame size that cannot hold the checksum tail")
 		void shouldRejectPooledFrameSizeWithoutRoomForTail() {
 			assertThrows(
-				io.evitadb.exception.GenericEvitaInternalError.class,
+				GenericEvitaInternalError.class,
 				() -> new ObservableOutput<>(
 					new ByteArrayOutputStream(), ObservableOutput.TAIL_MANDATORY_SPACE, 0L, Checksum.NO_OP, null,
 					ObservableOutputBufferPool.INSTANCE
@@ -1408,7 +1412,7 @@ public class ObservableOutputTest {
 
 				// Should throw when cumulative checksum was never started
 				assertThrows(
-					io.evitadb.exception.EvitaInternalError.class,
+					EvitaInternalError.class,
 					out::getCumulativeChecksum,
 					"Should throw when cumulative checksum calculation is not active"
 				);
@@ -1421,7 +1425,7 @@ public class ObservableOutputTest {
 
 				// Should throw again after session has ended
 				assertThrows(
-					io.evitadb.exception.EvitaInternalError.class,
+					EvitaInternalError.class,
 					out::getCumulativeChecksum,
 					"Should throw after cumulative checksum session has ended"
 				);
@@ -1673,7 +1677,7 @@ public class ObservableOutputTest {
 			)) {
 				output.markStart();
 				assertThrows(
-					io.evitadb.exception.EvitaInternalError.class, () -> output.writeDirect(new byte[1], 0, 1)
+					EvitaInternalError.class, () -> output.writeDirect(new byte[1], 0, 1)
 				);
 				assertEquals(0, bytes.size());
 				output.reset();

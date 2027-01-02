@@ -47,9 +47,7 @@ import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
  * get their own enum next to this one, rather than a value that every entity-index switch would have to reject.
  *
  * **These constant names are persisted.** An entity index storage part stores its type as {@link Enum#name()}, so
- * renaming a constant changes the on-disk format and removing one makes catalogs that still name it unreadable -
- * `REFERENCED_HIERARCHY_NODE`, retired in 2024.12, is folded on read by `EntityIndexTypeSerializer` rather than being
- * resolvable here. Ordinals are not persisted and may move freely.
+ * renaming or removing a constant affects catalogs that store that name. Ordinals may move freely.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */

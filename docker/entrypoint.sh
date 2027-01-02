@@ -60,8 +60,9 @@ if [ "$1" = "" ]; then
     echo
 
     # start evitaDB
-    # the --add-opens set matches evita_server/run-server.sh: on JDK 21 the Byte Buddy inside evita-server.jar
-    # injects classes reflectively, so without java.lang every entity proxy of a schema expression fails
+    # the --add-opens set matches evita_server/run-server.sh and evita_server/dist/run.sh: on JDK 21 the Byte Buddy
+    # inside evita-server.jar injects classes reflectively, so without java.lang every entity proxy of a schema
+    # expression fails
     set -x
     exec java \
         -javaagent:${EVITA_BIN_DIR}${EVITA_JAR_NAME} \

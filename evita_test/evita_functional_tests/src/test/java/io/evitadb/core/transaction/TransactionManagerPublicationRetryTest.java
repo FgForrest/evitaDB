@@ -23,6 +23,10 @@
 
 package io.evitadb.core.transaction;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.evitadb.api.CommitProgress;
 import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.CommitProgressRecord;
@@ -40,38 +44,52 @@ import io.evitadb.api.requestResponse.schema.mutation.catalog.CreateEntitySchema
 import io.evitadb.core.Evita;
 import io.evitadb.core.cache.NoCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.executor.DelayedAsyncTask;
 import io.evitadb.core.session.EvitaSession;
 import io.evitadb.dataType.data.ReflectionCachingBehaviour;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.function.Functions;
 import io.evitadb.index.mutation.local.MissingHistogramValueBehavior;
+import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService;
 import io.evitadb.spi.store.catalog.wal.VersionSource;
+import io.evitadb.store.wal.AbstractMutationLog;
 import io.evitadb.test.Entities;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.test.utils.ReflectionUtils;
 import io.evitadb.utils.NamingConvention;
 import io.evitadb.utils.ReflectionLookup;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.TRANSACTION;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -198,6 +216,29 @@ class TransactionManagerPublicationRetryTest implements EvitaTestSupport {
 	}
 
 	/**
+	 * Makes a later transaction durable while a drain completes the visible round's pending commit.
+	 *
+	 * @throws Exception if a commit stage cannot be observed
+	 */
+	@Test
+	@DisplayName("should retry when a newer commit becomes durable during successful publication")
+	void shouldRetryWhenDurableVersionAdvancesDuringPublication() throws Exception {
+		holdFirstTrunkTask();
+		this.releasePublication.countDown();
+		assertTrue(this.terminationEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
+
+		final CommitProgress secondCommit = commitProduct(
+			2, __ -> assertDoesNotThrow(() -> awaitWal(commitProduct(3, null)))
+		);
+		final long secondVersion = awaitWal(secondCommit).catalogVersion();
+		final long nextDelay = this.transactionManager.drainWal();
+
+		assertEquals(secondVersion, liveVersion());
+		assertEquals(secondVersion + 1, this.transactionManager.getLastDurableCatalogVersion());
+		assertEquals(0, nextDelay, "A successful drain must retry when newer durable work is pending");
+	}
+
+	/**
 	 * Leaves later durable work in the WAL while an earlier round is finalized but has no retention entry.
 	 *
 	 * @throws Exception if a commit stage cannot be observed
@@ -210,12 +251,26 @@ class TransactionManagerPublicationRetryTest implements EvitaTestSupport {
 		final CommitProgress secondCommit = commitProduct(2, null);
 		final CommitVersions secondVersion = awaitWal(secondCommit);
 
-		assertTrue(
-			this.transactionManager.processTransactions(
-				secondVersion.catalogVersion(), 0, true, true, Functions.noOpLongConsumer()
-			).isEmpty(),
-			"The later durable transaction must stay in the WAL until its predecessor is visible"
+		final ReentrantLock replayLock = ReflectionUtils.getFieldValue(
+			this.transactionManager, "trunkIncorporationLock"
 		);
+		assertTrue(replayLock.tryLock(WAIT_SECONDS, TimeUnit.SECONDS), "The test must acquire the replay lock");
+		try {
+			assertTrue(
+				this.transactionManager.processTransactions(
+					secondVersion.catalogVersion(), 0, true, Functions.noOpLongConsumer()
+				).isEmpty(),
+				"The later durable transaction must stay in the WAL until its predecessor is visible"
+			);
+			// Force the scheduled tick to encounter the replay lock before this caller releases it.
+			final DelayedAsyncTask drainer = ReflectionUtils.getFieldValue(this.transactionManager, "walDrainingTask");
+			final AtomicReference<Future<?>> scheduled = ReflectionUtils.getFieldValue(drainer, "scheduledFuture");
+			final Future<?> firstTick = scheduled.get();
+			assertNotNull(firstTick, "Deferring replay must schedule the WAL drainer");
+			firstTick.get(WAIT_SECONDS, TimeUnit.SECONDS);
+		} finally {
+			replayLock.unlock();
+		}
 		assertEquals(this.firstVersion, this.transactionManager.getLastFinalizedCatalogVersion());
 		assertEquals(this.firstVersion - 1, liveVersion());
 
@@ -230,7 +285,7 @@ class TransactionManagerPublicationRetryTest implements EvitaTestSupport {
 	@Test
 	@DisplayName("should leave the finalized cursor unchanged when closing the WAL reader fails")
 	void shouldRetryAfterClosingTheWalReaderFails() throws Exception {
-		final CommitProgress firstCommit = holdFirstTrunkTask();
+		holdFirstTrunkTask();
 		final CommitProgress secondCommit = commitProduct(2, null);
 		final CommitVersions secondVersion = awaitWal(secondCommit);
 		final UnexpectedIOException failure = new UnexpectedIOException("WAL reader close failed");
@@ -238,7 +293,7 @@ class TransactionManagerPublicationRetryTest implements EvitaTestSupport {
 		assertSame(failure, assertThrows(
 			UnexpectedIOException.class,
 			() -> this.transactionManager.processTransactions(
-				secondVersion.catalogVersion(), 0, true, true, Functions.noOpLongConsumer(),
+				secondVersion.catalogVersion(), 0, true, Functions.noOpLongConsumer(),
 				(fromVersion, catalog) -> catalog.getCommittedLiveMutationStream(
 					fromVersion, secondVersion.catalogVersion(), VersionSource.INTERNAL
 				).onClose(() -> { throw failure; })
@@ -305,7 +360,7 @@ class TransactionManagerPublicationRetryTest implements EvitaTestSupport {
 		final CommitProgressRecord progress = assertInstanceOf(CommitProgressRecord.class, commitProduct(2, null));
 		final CommitVersions versions = awaitWal(progress);
 		final TransactionManager.ProcessResult round = this.transactionManager.processTransactions(
-			versions.catalogVersion(), 0, true, true, Functions.noOpLongConsumer()
+			versions.catalogVersion(), 0, true, Functions.noOpLongConsumer()
 		).orElseThrow();
 
 		final TransactionTimedOutException failure = assertThrows(
@@ -319,6 +374,70 @@ class TransactionManagerPublicationRetryTest implements EvitaTestSupport {
 		);
 		assertTrue(progress.onChangesVisible().toCompletableFuture().isCompletedExceptionally());
 		assertSame(failure, progress.onChangesVisible().toCompletableFuture().exceptionNow());
+	}
+
+	@Nested
+	@DisplayName("Durable log failures")
+	class DurableLogFailures {
+
+		/**
+		 * Repairs a durable transaction after repeated drain failures while the trunk worker is occupied.
+		 *
+		 * @throws Exception if a commit stage or a WAL byte cannot be accessed
+		 */
+		@Test
+		@DisplayName("should report a repeated WAL failure once and recover after the checksum is repaired")
+		void shouldRecoverWhenTheDamagedWalChecksumIsRepaired() throws Exception {
+			final TransactionManagerPublicationRetryTest fixture = TransactionManagerPublicationRetryTest.this;
+			fixture.holdFirstTrunkTask();
+			final CommitProgress secondCommit = fixture.commitProduct(2, null);
+			final long version = awaitWal(secondCommit).catalogVersion();
+			fixture.releasePublication.countDown();
+			assertTrue(fixture.terminationEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
+
+			final Path walPath;
+			try (final Stream<Path> paths = Files.walk(fixture.paths.storage())) {
+				walPath = paths.filter(path -> path.getFileName().toString().equals(
+					CatalogPersistenceService.getWalFileName(CATALOG_NAME, 0)
+				)).findFirst().orElseThrow();
+			}
+			final Logger logger = (Logger) LoggerFactory.getLogger(TransactionManager.class);
+			final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+			appender.start();
+			logger.addAppender(appender);
+			try (final RandomAccessFile wal = new RandomAccessFile(walPath.toFile(), "rw")) {
+				final long checksumPosition = wal.length() - AbstractMutationLog.CUMULATIVE_CRC32_SIZE;
+				wal.seek(checksumPosition);
+				final int original = wal.readUnsignedByte();
+				wal.seek(checksumPosition);
+				wal.write(original ^ 1);
+				try {
+					assertEquals(0, fixture.transactionManager.drainWal());
+					// Observe the report and two retry ticks while the checksum is still damaged.
+					for (int tick = 0; tick < 21; tick++) {
+						assertEquals(0, fixture.transactionManager.drainWal(), "The drainer must stay scheduled");
+					}
+					assertEquals(
+						1L, appender.list.stream()
+							.filter(event -> event.getLevel() == Level.ERROR)
+							.filter(event -> event.getFormattedMessage().contains(CATALOG_NAME))
+							.count()
+					);
+					assertEquals(fixture.firstVersion, fixture.liveVersion());
+				} finally {
+					wal.seek(checksumPosition);
+					wal.write(original);
+				}
+			} finally {
+				logger.detachAppender(appender);
+				appender.stop();
+			}
+			assertEquals(0, fixture.transactionManager.drainWal(), "The failed version should still be backed off");
+			for (int tick = 1; tick < 10 && fixture.liveVersion() < version; tick++) {
+				fixture.transactionManager.drainWal();
+			}
+			assertEquals(version, fixture.liveVersion());
+		}
 	}
 
 	/**

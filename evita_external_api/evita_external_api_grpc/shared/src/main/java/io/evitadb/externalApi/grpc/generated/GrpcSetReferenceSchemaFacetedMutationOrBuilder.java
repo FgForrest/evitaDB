@@ -53,28 +53,9 @@ public interface GrpcSetReferenceSchemaFacetedMutationOrBuilder extends
 
   /**
    * <pre>
-   * Whether the statistics data for this reference should be maintained and this allowing to get
-   * `referenceSummary` for this reference or use `facet_{reference name}_inSet`
-   * filtering query.
-   *
-   * Do not mark reference as faceted unless you want it among `FacetStatistics`. Each faceted reference
-   * occupies (memory/disk) space in the form of index.
-   * Reference that was marked as faceted is called Facet.
-   * Deprecated since 2024.12 - deprecated in favor of `facetedInScopes`
-   * </pre>
-   *
-   * <code>bool faceted = 2 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcSetReferenceSchemaFacetedMutation.faceted is deprecated.
-   *     See GrpcReferenceSchemaMutations.proto;l=287
-   * @return The faceted.
-   */
-  @java.lang.Deprecated boolean getFaceted();
-
-  /**
-   * <pre>
    * Set to true when the faceted property should be inherited from the original.
    * This property makes sense only for inherited reference attributes on reflected reference. For all other cases it
-   * must be left as false. When set to TRUE the value of `faceted` field is ignored.
+   * must be left as false. When true, `facetedInScopes` is ignored.
    * </pre>
    *
    * <code>bool inherited = 3;</code>

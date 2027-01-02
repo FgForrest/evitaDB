@@ -27,7 +27,9 @@ import io.evitadb.api.requestResponse.cdc.CaptureArea;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.core.buffer.RingBuffer.OutsideScopeException;
+import io.evitadb.exception.GenericEvitaInternalError;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -38,6 +40,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Queue;
 import java.util.Random;
 import java.util.UUID;
@@ -53,7 +56,10 @@ import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static io.evitadb.test.TestTags.ENGINE;
@@ -76,6 +82,42 @@ class ChangeCaptureRingBufferTest {
         assertEquals(i, capture.index());
         assertEquals("entity" + i, capture.entityType());
     };
+
+	/**
+	 * Tests the capacity required to advance the oldest-element boundary on eviction.
+	 */
+	@Nested
+	@DisplayName("Construction")
+	class Construction {
+
+		/**
+		 * Verifies that a single-slot buffer fails the capacity premise.
+		 */
+		@Test
+		@DisplayName("rejects a single-slot buffer")
+		void shouldRejectSingleSlotBuffer() {
+			final GenericEvitaInternalError exception = assertThrows(
+				GenericEvitaInternalError.class,
+				() -> new ChangeCaptureRingBuffer<>(null, 1L, 0, 10L, 1, ChangeCatalogCapture.class)
+			);
+			assertEquals(
+				"Ring buffer capacity must be at least 2 because eviction reads the next slot as the " +
+					"new oldest element.",
+				exception.getMessage()
+			);
+		}
+
+		/**
+		 * Verifies that the buffer accepts the minimum capacity.
+		 */
+		@Test
+		@DisplayName("accepts a two-slot buffer")
+		void shouldAcceptTwoSlotBuffer() {
+			assertDoesNotThrow(
+				() -> new ChangeCaptureRingBuffer<>(null, 1L, 0, 10L, 2, ChangeCatalogCapture.class)
+			);
+		}
+	}
 
     /**
      * Tests a half-empty buffer scenario where the buffer is not yet full.
@@ -210,6 +252,63 @@ class ChangeCaptureRingBufferTest {
         verifyCopyToOperationWithList(buffer, 2L, 0, 3, expectedCaptures2);
     }
 
+	/**
+	 * Verifies that `copyTo` reports the capture it copied last when the copy ends in the last slot of the array.
+	 */
+	@Test
+	@DisplayName("return the last copied capture when the copy ends in the last array slot")
+	void shouldReturnLastCopiedCaptureWhenCopyEndsInLastArraySlot() throws OutsideScopeException {
+		// given a two-slot buffer filled exactly up to the end of its array
+		final ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer = new ChangeCaptureRingBuffer<>(
+			null, 1L, 0, 10L, 2, ChangeCatalogCapture.class
+		);
+		final ChangeCatalogCapture firstCapture = createCapture(1L, 0, "entity0");
+		final ChangeCatalogCapture lastCapture = createCapture(1L, 1, "entity1");
+		buffer.offer(firstCapture);
+		buffer.offer(lastCapture);
+
+		// when copying both captures, and then only the one in the last slot
+		final Queue<ChangeCatalogCapture> copied = new ArrayDeque<>();
+		final Optional<ChangeCatalogCapture> lastOfBoth = buffer.copyTo(new WalPointer(1L, 0), copied);
+		final Optional<ChangeCatalogCapture> lastOfOne = buffer.copyTo(new WalPointer(1L, 1), new ArrayDeque<>());
+
+		// then both copies report the capture in the last slot - the publisher moves a subscriber whose queue the
+		// copy filled to the version of the capture reported here
+		assertEquals(List.of(firstCapture, lastCapture), List.copyOf(copied));
+		assertAll(
+			() -> assertEquals(Optional.of(lastCapture), lastOfBoth, "copy of both captures"),
+			() -> assertEquals(Optional.of(lastCapture), lastOfOne, "copy of the last-slot capture alone")
+		);
+	}
+
+	/**
+	 * Verifies that a copy of a wrapped buffer reports the last tail capture when its head segment copies nothing.
+	 */
+	@Test
+	@DisplayName("return the last tail capture when the head of a wrapped buffer copies nothing")
+	void shouldReturnTailCaptureWhenWrappedCopyHeadCopiesNothing() throws OutsideScopeException {
+		// given a three-slot buffer that wrapped: version 4 overwrote version 1 at the start of the array, so the tail
+		// segment (end of the array) holds versions 2 and 3 and the head segment (start of the array) version 4,
+		// which lies above the effective last version 3
+		final ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer = new ChangeCaptureRingBuffer<>(
+			null, 1L, 0, 3L, 3, ChangeCatalogCapture.class
+		);
+		buffer.offer(createCapture(1L, 0, "entity0"));
+		final ChangeCatalogCapture firstTailCapture = createCapture(2L, 0, "entity1");
+		final ChangeCatalogCapture lastTailCapture = createCapture(3L, 0, "entity2");
+		buffer.offer(firstTailCapture);
+		buffer.offer(lastTailCapture);
+		buffer.offer(createCapture(4L, 0, "entity3"));
+
+		// when copying from version 2 - the tail copy runs to the array end, the head copy stops at version 4
+		final Queue<ChangeCatalogCapture> copied = new ArrayDeque<>();
+		final Optional<ChangeCatalogCapture> lastCopied = buffer.copyTo(new WalPointer(2L, 0), copied);
+
+		// then the copy reports the last tail capture - the newest one it delivered
+		assertEquals(List.of(firstTailCapture, lastTailCapture), List.copyOf(copied));
+		assertEquals(Optional.of(lastTailCapture), lastCopied);
+	}
+
     /**
      * Tests the effectiveLastCatalogVersion property to ensure it limits the items returned.
      */
@@ -248,182 +347,6 @@ class ChangeCaptureRingBufferTest {
         try {
             buffer.copyTo(new WalPointer(1L, 0), result);
             assertEquals(5, result.size()); // Now should return all 5 items
-        } catch (OutsideScopeException e) {
-            fail("Should not throw OutsideScopeException");
-        }
-    }
-
-    /**
-     * Tests a half-empty buffer scenario using forEachSince.
-     */
-    @Test
-    @DisplayName("handle half-empty buffer scenario with forEachSince")
-    void shouldHandleHalfEmptyBufferWithForEachSince() {
-        // Create a buffer with size 5
-        final ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer = new ChangeCaptureRingBuffer<>(
-            null, 1L, 0, 10L, 5,
-            ChangeCatalogCapture.class
-        );
-
-        // Add 3 captures to the buffer (less than capacity)
-        final ChangeCatalogCapture capture1 = createCapture(1L, 0, "entity1");
-        final ChangeCatalogCapture capture2 = createCapture(1L, 1, "entity1");
-        final ChangeCatalogCapture capture3 = createCapture(1L, 2, "entity2");
-
-        buffer.offer(capture1);
-        buffer.offer(capture2);
-        buffer.offer(capture3);
-
-        // Verify buffer state
-        assertEquals(1L, buffer.getEffectiveStartCatalogVersion());
-        assertEquals(0, buffer.getEffectiveStartIndex());
-
-        // Iterate over data from the buffer starting from version 1, index 0
-        final List<ChangeCatalogCapture> captureList = List.of(capture1, capture2, capture3);
-        verifyForEachSinceOperationWithList(buffer, 1L, 0, 3, captureList);
-    }
-
-    /**
-     * Tests a buffer that wraps but is not yet full using forEachSince.
-     */
-    @Test
-    @DisplayName("handle wrapping but not full buffer scenario with forEachSince")
-    void shouldHandleWrappingButNotFullBufferWithForEachSince() {
-        // Create a buffer with size 5
-        final ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer = new ChangeCaptureRingBuffer<>(
-            null, 1L, 0, 10L, 5,
-            ChangeCatalogCapture.class
-        );
-
-        // Add 7 captures to the buffer (more than capacity, causing wrap)
-        for (int i = 0; i < 7; i++) {
-            buffer.offer(createCapture(1L, i, "entity" + i));
-        }
-
-        // Verify buffer state - the first two items should be removed
-        assertEquals(1L, buffer.getEffectiveStartCatalogVersion());
-        assertEquals(2, buffer.getEffectiveStartIndex()); // second index (we're indexing from zero)
-
-        // Iterate over data from the buffer starting from version 1, index 2
-        verifyForEachSinceOperation(buffer, 1L, 2, 5, DEFAULT_ASSERTIONS, 2, 7);
-
-        // Iterate over data from the buffer starting from version 1, index 4
-        verifyForEachSinceOperation(buffer, 1L, 4, 3, DEFAULT_ASSERTIONS, 4, 7);
-
-        // Try to iterate from an index that's no longer in the buffer
-        try {
-            buffer.forEachSince(new WalPointer(1L, 0), capture -> {});
-            fail("Should throw OutsideScopeException");
-        } catch (OutsideScopeException e) {
-            // Expected exception
-        }
-    }
-
-    /**
-     * Tests a buffer that wraps and is completely full using forEachSince.
-     */
-    @Test
-    @DisplayName("handle wrapping and full buffer scenario with forEachSince")
-    void shouldHandleWrappingAndFullBufferWithForEachSince() {
-        // Create a buffer with size 5
-        final ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer = new ChangeCaptureRingBuffer<>(
-			null, 1L, 0, 10L, 5,
-			ChangeCatalogCapture.class
-        );
-
-        // Add exactly 5 captures to fill the buffer
-        for (int i = 0; i < 5; i++) {
-            buffer.offer(createCapture(1L, i, "entity" + i));
-        }
-
-        // Verify buffer state
-        assertEquals(1L, buffer.getEffectiveStartCatalogVersion());
-        assertEquals(0, buffer.getEffectiveStartIndex());
-
-        // Add one more capture to cause the buffer to wrap and remove the oldest item
-        buffer.offer(createCapture(1L, 5, "entity5"));
-
-        // Verify buffer state - the first item should be removed
-        assertEquals(1L, buffer.getEffectiveStartCatalogVersion());
-        assertEquals(1, buffer.getEffectiveStartIndex());
-
-        // Iterate over data from the buffer starting from version 1, index 1
-        verifyForEachSinceOperation(buffer, 1L, 1, 5, DEFAULT_ASSERTIONS, 1, 6);
-    }
-
-    /**
-     * Tests the forEachSince method to verify it returns the correct count and order of items.
-     */
-    @Test
-    @DisplayName("iterate over data with correct count and order with forEachSince")
-    void shouldIterateOverDataWithCorrectCountAndOrderWithForEachSince() {
-        // Create a buffer with size 10
-        final ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer = new ChangeCaptureRingBuffer<>(
-			null, 1L, 0, 10L, 10,
-			ChangeCatalogCapture.class
-        );
-
-        // Add captures with different versions and indexes
-        buffer.offer(createCapture(1L, 0, "entity1"));
-        buffer.offer(createCapture(1L, 1, "entity1"));
-        buffer.offer(createCapture(2L, 0, "entity2"));
-        buffer.offer(createCapture(2L, 1, "entity2"));
-        buffer.offer(createCapture(3L, 0, "entity3"));
-
-        // Iterate over data from version 1, index 1
-        final List<ChangeCatalogCapture> expectedCaptures1 = new ArrayList<>();
-        expectedCaptures1.add(createCapture(1L, 1, "entity1"));
-        expectedCaptures1.add(createCapture(2L, 0, "entity2"));
-        expectedCaptures1.add(createCapture(2L, 1, "entity2"));
-        expectedCaptures1.add(createCapture(3L, 0, "entity3"));
-        verifyForEachSinceOperationWithList(buffer, 1L, 1, 4, expectedCaptures1);
-
-        // Iterate over data from version 2, index 0
-        final List<ChangeCatalogCapture> expectedCaptures2 = new ArrayList<>();
-        expectedCaptures2.add(createCapture(2L, 0, "entity2"));
-        expectedCaptures2.add(createCapture(2L, 1, "entity2"));
-        expectedCaptures2.add(createCapture(3L, 0, "entity3"));
-        verifyForEachSinceOperationWithList(buffer, 2L, 0, 3, expectedCaptures2);
-    }
-
-    /**
-     * Tests the effectiveLastCatalogVersion property to ensure it limits the items returned by forEachSince.
-     */
-    @Test
-    @DisplayName("respect effective last catalog version with forEachSince")
-    void shouldRespectEffectiveLastCatalogVersionWithForEachSince() {
-        // Create a buffer with size 10 and effectiveLastCatalogVersion of 2
-        final ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer = new ChangeCaptureRingBuffer<>(
-			null, 1L, 0, 2L, 10,
-			ChangeCatalogCapture.class
-        );
-
-        // Add captures with different versions
-        buffer.offer(createCapture(1L, 0, "entity1"));
-        buffer.offer(createCapture(1L, 1, "entity1"));
-        buffer.offer(createCapture(2L, 0, "entity2"));
-        buffer.offer(createCapture(2L, 1, "entity2"));
-        buffer.offer(createCapture(3L, 0, "entity3")); // This should not be returned due to effectiveLastCatalogVersion
-
-        // Iterate over data from version 1, index 0
-        verifyForEachSinceOperation(buffer, 1L, 0, 4, (i, capture) -> {
-            if (i < 2) {
-                assertEquals(1L, capture.version());
-            } else {
-                assertEquals(2L, capture.version());
-                i -= 2;
-            }
-            assertEquals(i, capture.index());
-        }, 0, 4);
-
-        // Update effectiveLastCatalogVersion to include version 3
-        buffer.setEffectiveLastCatalogVersion(3L);
-
-        // Iterate over data again and verify it returns 5 items now
-        final AtomicInteger count = new AtomicInteger(0);
-        try {
-            buffer.forEachSince(new WalPointer(1L, 0), capture -> count.incrementAndGet());
-            assertEquals(5, count.get()); // Now should return all 5 items
         } catch (OutsideScopeException e) {
             fail("Should not throw OutsideScopeException");
         }
@@ -540,70 +463,6 @@ class ChangeCaptureRingBufferTest {
         }
     }
 
-    /**
-     * Helper method to verify the buffer forEachSince operation with expected captures.
-     *
-     * @param buffer           the buffer to iterate over
-     * @param version          the version to start iterating from
-     * @param index            the index to start iterating from
-     * @param expectedSize     the expected number of items to be iterated
-     * @param expectedCaptures the list of expected captures
-     */
-    private static void verifyForEachSinceOperationWithList(
-        @Nonnull ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer,
-        long version,
-        int index,
-        int expectedSize,
-        @Nonnull List<ChangeCatalogCapture> expectedCaptures
-    ) {
-        final List<ChangeCatalogCapture> result = new ArrayList<>();
-        try {
-            buffer.forEachSince(new WalPointer(version, index), result::add);
-            assertEquals(expectedSize, result.size());
-
-            // Verify the order of items
-            for (int i = 0; i < expectedCaptures.size(); i++) {
-                assertEquals(expectedCaptures.get(i), result.get(i));
-            }
-        } catch (OutsideScopeException e) {
-            fail("Should not throw OutsideScopeException");
-        }
-    }
-
-    /**
-     * Helper method to verify the buffer forEachSince operation.
-     *
-     * @param buffer     the buffer to iterate over (must not be null)
-     * @param version    the version to start iterating from
-     * @param index      the index to start iterating from
-     * @param expectedSize the expected number of items to be iterated
-     * @param validator  callback to validate each captured change (must not be null)
-     * @param startIndex start index (inclusive) in expected sequence
-     * @param endIndexExcl end index (exclusive) in expected sequence
-     */
-    private static void verifyForEachSinceOperation(
-        @Nonnull ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer,
-        long version,
-        int index,
-        int expectedSize,
-        @Nonnull BiConsumer<Integer, ChangeCatalogCapture> validator,
-        int startIndex,
-        int endIndexExcl
-    ) {
-        final List<ChangeCatalogCapture> result = new ArrayList<>();
-        try {
-            buffer.forEachSince(new WalPointer(version, index), result::add);
-            assertEquals(expectedSize, result.size());
-
-            // Verify the order of items
-            for (int i = startIndex; i < endIndexExcl; i++) {
-                ChangeCatalogCapture capture = result.get(i - startIndex);
-                validator.accept(i, capture);
-            }
-        } catch (OutsideScopeException e) {
-            fail("Should not throw OutsideScopeException");
-        }
-    }
     /**
      * Tests the clearAllUntil method on an empty buffer.
      * Verifies that calling clearAllUntil on an empty buffer doesn't cause any issues.
@@ -780,6 +639,128 @@ class ChangeCaptureRingBufferTest {
             fail("Should not throw OutsideScopeException");
         }
     }
+
+	/**
+	 * Verifies that releasing the whole wrapped tail keeps the head captures the buffer still claims to cover.
+	 */
+	@Test
+	@DisplayName("keep head captures when clearAllUntil releases the whole wrapped tail")
+	void shouldKeepHeadCapturesWhenClearAllUntilReleasesWholeWrappedTail() throws OutsideScopeException {
+		// given a two-slot buffer that wrapped: version 3 overwrote version 1 at the start of the array, so the tail
+		// segment (end of the array) holds version 2 and the head segment (start of the array) version 3
+		final ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer = new ChangeCaptureRingBuffer<>(
+			null, 1L, 0, 10L, 2, ChangeCatalogCapture.class
+		);
+		buffer.offer(createCapture(1L, 0, "entity0"));
+		buffer.offer(createCapture(2L, 0, "entity1"));
+		final ChangeCatalogCapture headCapture = createCapture(3L, 0, "entity2");
+		buffer.offer(headCapture);
+
+		// when releasing every capture below version 3 - the whole tail segment and nothing of the head
+		buffer.clearAllUntil(3L);
+
+		// then a copy from version 3 lies inside the covered range, so it never turns to the WAL and must still
+		// deliver the head capture
+		assertEquals(3L, buffer.getEffectiveStartCatalogVersion());
+		final Queue<ChangeCatalogCapture> copied = new ArrayDeque<>();
+		buffer.copyTo(new WalPointer(3L, 0), copied);
+		assertEquals(List.of(headCapture), List.copyOf(copied));
+	}
+
+	/**
+	 * Verifies that a release ending inside the head of a wrapped buffer drops, after the whole tail, the head
+	 * captures below the boundary as well.
+	 */
+	@Test
+	@DisplayName("drop head captures below the boundary when clearAllUntil ends inside the wrapped head")
+	void shouldDropHeadCapturesBelowBoundaryWhenClearAllUntilEndsInsideWrappedHead() throws OutsideScopeException {
+		// given a three-slot buffer that wrapped: versions 4 and 5 overwrote versions 1 and 2 at the start of the array,
+		// so the tail segment (end of the array) holds version 3 and the head segment versions 4 and 5
+		final ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer = new ChangeCaptureRingBuffer<>(
+			null, 1L, 0, 10L, 3, ChangeCatalogCapture.class
+		);
+		for (int i = 0; i < 4; i++) {
+			buffer.offer(createCapture(i + 1L, 0, "entity" + i));
+		}
+		final ChangeCatalogCapture retainedCapture = createCapture(5L, 0, "entity4");
+		buffer.offer(retainedCapture);
+
+		// when releasing every capture below version 5 - the whole tail segment and the first head capture
+		buffer.clearAllUntil(5L);
+
+		// then the buffer covers version 5 onwards and holds exactly its capture
+		assertEquals(5L, buffer.getEffectiveStartCatalogVersion());
+		final Queue<ChangeCatalogCapture> copied = new ArrayDeque<>();
+		buffer.copyTo(new WalPointer(5L, 0), copied);
+		assertEquals(List.of(retainedCapture), List.copyOf(copied));
+	}
+
+	/**
+	 * Verifies that a release above every capture empties a wrapped buffer whose data ends at the end of its array,
+	 * and that the emptied buffer takes new captures again.
+	 */
+	@Test
+	@DisplayName("empty a wrapped buffer and take new captures when clearAllUntil exceeds every capture")
+	void shouldEmptyWrappedBufferWhenClearAllUntilExceedsEveryCapture() throws OutsideScopeException {
+		// given a two-slot buffer that wrapped all the way round: versions 3 and 4 overwrote versions 1 and 2, so its
+		// data starts at the start of the array and ends at the end of it
+		final ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer = new ChangeCaptureRingBuffer<>(
+			null, 1L, 0, 10L, 2, ChangeCatalogCapture.class
+		);
+		for (int i = 0; i < 4; i++) {
+			buffer.offer(createCapture(i + 1L, 0, "entity" + i));
+		}
+
+		// when releasing every capture below version 5 - all of them
+		buffer.clearAllUntil(5L);
+
+		// then the buffer covers version 5 onwards and holds nothing - its end moved back to its start, so the
+		// emptied slots are not read as captures ...
+		assertEquals(5L, buffer.getEffectiveStartCatalogVersion());
+		final Queue<ChangeCatalogCapture> copiedFromEmpty = new ArrayDeque<>();
+		assertEquals(Optional.empty(), buffer.copyTo(new WalPointer(5L, 0), copiedFromEmpty));
+		assertTrue(copiedFromEmpty.isEmpty());
+
+		// ... and a capture offered afterwards is copied from it again
+		final ChangeCatalogCapture newCapture = createCapture(5L, 0, "entity4");
+		buffer.offer(newCapture);
+		final Queue<ChangeCatalogCapture> copied = new ArrayDeque<>();
+		assertEquals(Optional.of(newCapture), buffer.copyTo(new WalPointer(5L, 0), copied));
+		assertEquals(List.of(newCapture), List.copyOf(copied));
+	}
+
+	/**
+	 * Verifies that after a full clear a copy from the newest discarded capture, or from before it, is refused also
+	 * once new captures were offered, while a copy from the position right after it is served from the buffer.
+	 */
+	@Test
+	@DisplayName("refuse a copy from a capture clearAll discarded and serve the captures offered afterwards")
+	void shouldRefuseCopyFromDiscardedCaptureWhenBufferWasCleared() throws OutsideScopeException {
+		// given a buffer holding two captures of version 1 and one of version 2
+		final ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer = new ChangeCaptureRingBuffer<>(
+			null, 1L, 0, 10L, 5, ChangeCatalogCapture.class
+		);
+		buffer.offer(createCapture(1L, 0, "entity0"));
+		buffer.offer(createCapture(1L, 1, "entity1"));
+		buffer.offer(createCapture(2L, 0, "entity2"));
+
+		// when clearing everything and then offering a capture of version 3
+		buffer.clearAll();
+		final ChangeCatalogCapture newCapture = createCapture(3L, 0, "entity3");
+		buffer.offer(newCapture);
+
+		// then the newest discarded capture is the start of the buffer, which a copy from it or from before it must
+		// read from another source ...
+		assertEquals(2L, buffer.getEffectiveStartCatalogVersion());
+		assertEquals(0, buffer.getEffectiveStartIndex());
+		assertThrows(OutsideScopeException.class, () -> buffer.copyTo(new WalPointer(2L, 0), new ArrayDeque<>()));
+		assertThrows(OutsideScopeException.class, () -> buffer.copyTo(new WalPointer(1L, 1), new ArrayDeque<>()));
+
+		// ... while a copy from the position right after it delivers the capture offered after the clear
+		final Queue<ChangeCatalogCapture> copied = new ArrayDeque<>();
+		assertEquals(Optional.of(newCapture), buffer.copyTo(new WalPointer(2L, 1), copied));
+		assertEquals(List.of(newCapture), List.copyOf(copied));
+	}
 
     /**
      * Tests the clearAllAfter method on an empty buffer.

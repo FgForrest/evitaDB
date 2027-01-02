@@ -33,6 +33,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.annotation.Nonnull;
 import java.util.concurrent.*;
@@ -387,8 +389,8 @@ class PrefixRoutingServiceTest {
 		}
 	}
 	/** Encoded prefix segments consume raw boundaries and retain encoded remainder text for the next level. */
-	@org.junit.jupiter.params.ParameterizedTest
-	@org.junit.jupiter.params.provider.CsvSource(delimiter = '|', value = {
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
 		"/%50RODUCT/x|/x|200", "/PRODUCT/a%2Fb|/a%2Fb|200", "/PRODUCT/a%3Fb?q=v|/a%3Fb|200",
 		"/PRODUCT/a%20b|/a%20b|200", "/PRODUCT/%C5%bE|/%C5%bE|200",
 		"/PRODUCT/%252F|/%252F|200", "/PRODUCT/a+b|/a+b|200", "/PRODUCT/x///|/x|200",

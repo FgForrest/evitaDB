@@ -671,13 +671,6 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns true if query targets specific entity type.
-	 */
-	public boolean isEntityTypeRequested() {
-		return this.entityType != null;
-	}
-
-	/**
 	 * Returns type of the entity this query targets. Allows to choose
 	 * proper {@link EntityCollectionContract}.
 	 */
@@ -1034,23 +1027,23 @@ public class EvitaRequest {
 	 *
 	 * @return the price content mode requested for the main entities, {@link PriceContentMode#NONE} when the query
 	 *         fetches no prices at all
-	 * @throws EvitaInvalidUsageException when two content requirements of the same kind contradict each other
+	 * @throws EvitaInvalidUsageException when content requirements conflict or default accompanying lists are missing
 	 */
 	@Nonnull
 	public PriceContentMode getRequiresEntityPrices() {
 		if (this.entityPrices == null) {
 			final EntityFetch entityFetch = getEntityRequirement();
 			if (entityFetch == null) {
-				this.entityPrices = PriceContentMode.NONE;
 				this.additionalPriceLists = ArrayUtils.EMPTY_STRING_ARRAY;
 				this.accompanyingPrices = AccompanyingPrice.EMPTY_ARRAY;
+				this.entityPrices = PriceContentMode.NONE;
 			} else {
 				final Optional<PriceContent> priceContentRequirement =
 					ofNullable(QueryUtils.findConstraint(
 						entityFetch, PriceContent.class,
 						SeparateEntityContentRequireContainer.class
 					));
-				this.entityPrices = priceContentRequirement
+				final PriceContentMode fetchMode = priceContentRequirement
 					.map(PriceContent::getFetchMode)
 					.orElse(PriceContentMode.NONE);
 				final String[] theDefaultAccompaniedPriceLists =
@@ -1061,11 +1054,11 @@ public class EvitaRequest {
 						AccompanyingPriceContent.class,
 						SeparateEntityContentRequireContainer.class
 					);
+				final AccompanyingPrice[] accompanyingResult;
 				if (accompanyingPriceContents.isEmpty()) {
-					this.accompanyingPrices = AccompanyingPrice.EMPTY_ARRAY;
+					accompanyingResult = AccompanyingPrice.EMPTY_ARRAY;
 				} else {
-					final AccompanyingPrice[] accompanyingResult =
-						new AccompanyingPrice[accompanyingPriceContents.size()];
+					accompanyingResult = new AccompanyingPrice[accompanyingPriceContents.size()];
 					for (int i = 0; i < accompanyingPriceContents.size(); i++) {
 						final AccompanyingPriceContent apc = accompanyingPriceContents.get(i);
 						final String priceName =
@@ -1087,32 +1080,33 @@ public class EvitaRequest {
 							);
 						}
 					}
-					this.accompanyingPrices = accompanyingResult;
 				}
-				if (theDefaultAccompaniedPriceLists.length == 0 &&
-					this.accompanyingPrices.length == 0) {
-					this.additionalPriceLists = priceContentRequirement
-						.map(PriceContent::getAdditionalPriceListsToFetch)
-						.orElse(ArrayUtils.EMPTY_STRING_ARRAY);
+
+				final String[] additionalFromRequirement = priceContentRequirement
+					.map(PriceContent::getAdditionalPriceListsToFetch)
+					.orElse(ArrayUtils.EMPTY_STRING_ARRAY);
+				final String[] additionalResult;
+				if (theDefaultAccompaniedPriceLists.length == 0 && accompanyingResult.length == 0) {
+					additionalResult = additionalFromRequirement;
 				} else {
-					// default accompanying price lists are always fetched,
-					// so we can merge them with additional price lists
-					final String[] additionalFromRequirement = priceContentRequirement
-						.map(PriceContent::getAdditionalPriceListsToFetch)
-						.orElse(ArrayUtils.EMPTY_STRING_ARRAY);
+					// Default accompanying price lists are always fetched, so merge them with additional price lists.
 					int estimatedSize = theDefaultAccompaniedPriceLists.length + additionalFromRequirement.length;
-					for (final AccompanyingPrice ap : this.accompanyingPrices) {
+					for (final AccompanyingPrice ap : accompanyingResult) {
 						estimatedSize += ap.priceListPriority().length;
 					}
-					final LinkedHashSet<String> merged =
-						CollectionUtils.createLinkedHashSet(estimatedSize);
+					final LinkedHashSet<String> merged = CollectionUtils.createLinkedHashSet(estimatedSize);
 					Collections.addAll(merged, theDefaultAccompaniedPriceLists);
 					Collections.addAll(merged, additionalFromRequirement);
-					for (final AccompanyingPrice ap : this.accompanyingPrices) {
+					for (final AccompanyingPrice ap : accompanyingResult) {
 						Collections.addAll(merged, ap.priceListPriority());
 					}
-					this.additionalPriceLists = merged.toArray(String[]::new);
+					additionalResult = merged.toArray(String[]::new);
 				}
+
+				// Publish only after every requested price list has been validated.
+				this.additionalPriceLists = additionalResult;
+				this.accompanyingPrices = accompanyingResult;
+				this.entityPrices = fetchMode;
 			}
 		}
 		return this.entityPrices;
@@ -1169,18 +1163,31 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns TRUE if any {@link PriceInPriceLists} is present in the
-	 * query. Accessor method caches the found result so that
-	 * consecutive calls of this method are pretty fast.
+	 * Resolves and caches whether the request contains a {@link PriceInPriceLists} constraint.
+	 *
+	 * @return whether a price-list constraint is present, including an explicit empty constraint
+	 * @throws EvitaInvalidUsageException when the query contains more than one price-list constraint
 	 */
 	public boolean isRequiresPriceLists() {
+		Assert.isTrue(
+			tryResolveRequiredPriceLists(),
+			"Query can not contain more than one price in price lists filter constraints!"
+		);
+		return this.requiresPriceLists;
+	}
+
+	/**
+	 * Resolves and caches the request's price lists when there is at most one price-list constraint.
+	 *
+	 * @return whether at most one price-list constraint was found or the lists were already resolved
+	 */
+	private boolean tryResolveRequiredPriceLists() {
 		if (this.requiresPriceLists == null) {
 			final List<PriceInPriceLists> priceInPriceLists =
 				QueryUtils.findFilters(this.query, PriceInPriceLists.class);
-			Assert.isTrue(
-				priceInPriceLists.size() <= 1,
-				"Query can not contain more than one price in price lists filter constraints!"
-			);
+			if (priceInPriceLists.size() > 1) {
+				return false;
+			}
 			if (priceInPriceLists.isEmpty()) {
 				this.priceLists = ArrayUtils.EMPTY_STRING_ARRAY;
 				this.requiresPriceLists = false;
@@ -1189,14 +1196,14 @@ public class EvitaRequest {
 				this.requiresPriceLists = true;
 			}
 		}
-		return this.requiresPriceLists;
+		return true;
 	}
 
 	/**
-	 * Returns array of price list ids if filter
-	 * {@link PriceInPriceLists} is present in the query. Accessor
-	 * method caches the found result so that consecutive calls of
-	 * this method are pretty fast.
+	 * Returns the cached price-list priority, resolving it from {@link PriceInPriceLists} if needed.
+	 *
+	 * @return the ordered price-list names, or an empty array when the request specifies no lists
+	 * @throws EvitaInvalidUsageException when the query contains more than one price-list constraint
 	 */
 	@Nonnull
 	public String[] getRequiresPriceLists() {
@@ -1207,13 +1214,26 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns set of price list ids if requirement
-	 * {@link PriceInCurrency} is present in the query. Accessor
-	 * method caches the found result so that consecutive calls of
-	 * this method are pretty fast.
+	 * Returns the currency resolved from the query's {@link PriceInCurrency} filters and caches the result.
+	 *
+	 * @return the currency, or null when the request specifies no currency
+	 * @throws EvitaInvalidUsageException when the filters specify different currencies
 	 */
 	@Nullable
 	public Currency getRequiresCurrency() {
+		Assert.isTrue(
+			tryResolveRequiredCurrency(),
+			"Query can not contain more than one currency filtering constraints!"
+		);
+		return this.currency;
+	}
+
+	/**
+	 * Resolves and caches the request's currency, allowing repeated filters for the same currency.
+	 *
+	 * @return whether the currency was already resolved or the filters agree on one currency or specify none
+	 */
+	private boolean tryResolveRequiredCurrency() {
 		if (this.currencySet == null) {
 			final List<PriceInCurrency> currencyConstraints =
 				QueryUtils.findFilters(this.query, PriceInCurrency.class);
@@ -1222,27 +1242,61 @@ public class EvitaRequest {
 				final Currency curr = pic.getCurrency();
 				if (foundCurrency == null) {
 					foundCurrency = curr;
-				} else {
-					Assert.isTrue(
-						Objects.equals(foundCurrency, curr),
-						"Query can not contain more than one currency filtering constraints!"
-					);
+				} else if (!Objects.equals(foundCurrency, curr)) {
+					return false;
 				}
 			}
 			this.currency = foundCurrency;
 			this.currencySet = true;
 		}
-		return this.currency;
+		return true;
 	}
 
 	/**
-	 * Returns price valid in datetime if requirement
-	 * {@link io.evitadb.api.query.filter.PriceValidIn} is present
-	 * in the query. Accessor method caches the found result so that
-	 * consecutive calls of this method are pretty fast.
+	 * Checks the currency and ordered price lists needed for selling-price calculation. The check reuses
+	 * resolved values and caches successful lookups. Repeated occurrences of the same currency are allowed.
+	 * Multiple price-list constraints make the context unavailable even when their lists are identical.
+	 * The strict accessors still reject conflicting currency or list constraints. Price validity is resolved
+	 * separately by {@link #getRequiresPriceValidIn()}.
+	 *
+	 * @return whether the request resolves to a currency and at least one price list
+	 */
+	public boolean isSellingPriceContextAvailable() {
+		return tryResolveRequiredCurrency() && this.currency != null &&
+			(this.priceLists != null || tryResolveRequiredPriceLists()) && !ArrayUtils.isEmpty(this.priceLists);
+	}
+
+	/**
+	 * Returns the cached validity moment, resolving it from {@link PriceValidIn} if needed.
+	 *
+	 * @return the request-wide moment, or null when the request specifies none
+	 * @throws EvitaInvalidUsageException when the filters specify different validity moments
 	 */
 	@Nullable
 	public OffsetDateTime getRequiresPriceValidIn() {
+		Assert.isTrue(
+			tryResolveRequiredPriceValidIn(),
+			"Query can not contain more than one price validity constraints!"
+		);
+		return this.priceValidInTime;
+	}
+
+	/**
+	 * Checks whether a local validity criterion can use the request-wide validity context.
+	 *
+	 * @param moment local validity moment, or null when validity is unrestricted locally
+	 * @return whether the request resolves unambiguously to the same moment, including absent validity
+	 */
+	public boolean matchesRequiredPriceValidity(@Nullable OffsetDateTime moment) {
+		return tryResolveRequiredPriceValidIn() && Objects.equals(moment, this.priceValidInTime);
+	}
+
+	/**
+	 * Resolves and caches validity when all validity constraints agree.
+	 *
+	 * @return whether validity was already resolved or the filters agree on one moment or specify none
+	 */
+	private boolean tryResolveRequiredPriceValidIn() {
 		if (this.priceValidInTimeSet == null) {
 			final List<PriceValidIn> priceValidInConstraints = QueryUtils.findFilters(this.query, PriceValidIn.class);
 			OffsetDateTime foundValidIn = null;
@@ -1252,17 +1306,14 @@ public class EvitaRequest {
 				if (!foundAny) {
 					foundValidIn = moment;
 					foundAny = true;
-				} else {
-					Assert.isTrue(
-						Objects.equals(foundValidIn, moment),
-						"Query can not contain more than one price validity constraints!"
-					);
+				} else if (!Objects.equals(foundValidIn, moment)) {
+					return false;
 				}
 			}
 			this.priceValidInTime = foundValidIn;
 			this.priceValidInTimeSet = true;
 		}
-		return this.priceValidInTime;
+		return true;
 	}
 
 	/**
@@ -1374,7 +1425,7 @@ public class EvitaRequest {
 	 * is the same set as negating the group's own disjunction (`!(a || b)`). A constraint declared at one level is
 	 * consequently returned for the other one too, so that the engine reaches the same answer whichever level the
 	 * code path asking happens to be deciding. The equivalence holds while the *other* relation stays at its
-	 * system default; {@link io.evitadb.api.query.require.FacetCalculationRules} can break it, and a query that
+	 * system default; {@link FacetCalculationRules} can break it, and a query that
 	 * changes the defaults has to state the level it means.
 	 *
 	 * The three other relations are keyed by reference name **and** level, because for them the two levels are
@@ -1481,12 +1532,11 @@ public class EvitaRequest {
 
 	/**
 	 * Returns TRUE if requirement {@link QueryTelemetry} is present in the query **and** asks for the formula plan
-	 * via {@link io.evitadb.api.query.require.QueryTelemetryContent#PLAN}. Accessor method caches the found result
+	 * via its {@link QueryTelemetryPlan} child. Accessor method caches the found result
 	 * so that consecutive calls of this method are pretty fast.
 	 *
-	 * This is the single guard that keeps plan rendering off every query that did not ask for it - a query at the
-	 * default {@link io.evitadb.api.query.require.QueryTelemetryContent#TIMINGS} level, i.e. plain
-	 * `queryTelemetry()`, gets its timings and builds no plan structure whatsoever.
+	 * This is the single guard that keeps plan rendering off every query that did not ask for it - a plain
+	 * `queryTelemetry()` gets its timings and builds no plan structure whatsoever.
 	 */
 	public boolean isQueryTelemetryPlanRequested() {
 		if (this.queryTelemetryPlanRequested == null) {

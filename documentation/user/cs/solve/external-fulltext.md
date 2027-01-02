@@ -1,10 +1,10 @@
 ---
 title: Integrace externího fulltextového enginu
 date: '17.1.2023'
-author: Ing. Jan Novotný
+author: Jan Novotný
 translated: 'true'
-commit: '100ac8e256be7a6cc5aa876484bbfdb21c276865'
+commit: '793670e84a91663e50227f2e6c10e6b3865e0a9b'
 ---
-**Práce na článku probíhají**
+**Článek připravujeme**
 
-Tento článek bude obsahovat ukázkové řešení pro integraci externího fulltextového enginu.
+V článku ukážeme, jak zapojit externí nástroj pro fulltextové vyhledávání.

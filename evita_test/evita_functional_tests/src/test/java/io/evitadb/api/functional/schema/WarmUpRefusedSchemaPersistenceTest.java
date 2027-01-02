@@ -437,7 +437,7 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 			WarmUpRefusedSchemaPersistenceTest.this.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
-					session.getEntitySchemaOrThrow(Entities.CATEGORY)
+					session.getEntitySchemaOrThrowException(Entities.CATEGORY)
 						.openForWrite()
 						.withReflectedReferenceToEntity(
 							REFERENCE_REFLECTED_PRODUCTS, Entities.PRODUCT, REFERENCE_CATEGORY,
@@ -452,7 +452,7 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 				TEST_CATALOG,
 				session -> {
 					assertTrue(
-						session.getEntitySchemaOrThrow(Entities.CATEGORY)
+						session.getEntitySchemaOrThrowException(Entities.CATEGORY)
 							.getReference(REFERENCE_REFLECTED_PRODUCTS).isPresent(),
 						"An accepted reflected reference must survive the reopen - otherwise the assertion above " +
 							"proves nothing"
@@ -722,9 +722,9 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 			// does not run for the session that calls it
 			WarmUpRefusedSchemaPersistenceTest.this.defineProductWithPlainAttribute();
 
-			// the barrier here is raised by the go-live operator, and the deactivation it schedules races that same
-			// operator's finalization for the catalog's conflict key - so awaiting it also pins the retry in
-			// `Catalog#attemptDeactivation`
+			// The go-live operator raises the barrier while holding the catalog's conflict key.
+			// Waiting for deactivation covers the recovery that runs once the go-live operator
+			// has finalized and released the key.
 			CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
 				WarmUpRefusedSchemaPersistenceTest.this.evita, TEST_CATALOG,
 				InvalidSchemaMutationException.class,
@@ -817,7 +817,8 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 				TEST_CATALOG,
 				session -> {
 					assertFalse(
-						session.getEntitySchemaOrThrow(Entities.PRODUCT).getReference(REFERENCE_BRAND).isPresent(),
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT)
+							.getReference(REFERENCE_BRAND).isPresent(),
 						"Activation must hand back the schema of the last state the catalog published"
 					);
 					assertTrue(
@@ -1784,7 +1785,7 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 		return this.evita.queryCatalog(
 			TEST_CATALOG,
 			session -> {
-				return session.getEntitySchemaOrThrow(Entities.PRODUCT);
+				return session.getEntitySchemaOrThrowException(Entities.PRODUCT);
 			}
 		);
 	}
@@ -1852,7 +1853,7 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 		this.evita.updateCatalog(
 			TEST_CATALOG,
 			session -> {
-				session.getEntitySchemaOrThrow(Entities.CATEGORY)
+				session.getEntitySchemaOrThrowException(Entities.CATEGORY)
 					.openForWrite()
 					.withReflectedReferenceToEntity(
 						REFERENCE_REFLECTED_PRODUCTS, Entities.PRODUCT, REFERENCE_CATEGORY,

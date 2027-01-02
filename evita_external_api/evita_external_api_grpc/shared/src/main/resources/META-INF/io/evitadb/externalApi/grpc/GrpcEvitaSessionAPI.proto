@@ -565,7 +565,8 @@ message GrpcEntityCollectionSizeResponse {
 
 // Request for Close, which commits or rollbacks the changes in the session and terminates it.
 message GrpcCloseRequest {
-  // Contains the requested commit behaviour
+  // Contains the requested commit behaviour. If omitted, the server uses the proto3 zero value,
+  // `WAIT_FOR_CONFLICT_RESOLUTION`.
   GrpcCommitBehavior commitBehaviour = 1;
   // Name of the catalog to which the session relates.
   string catalogName = 2;
@@ -863,6 +864,10 @@ message GrpcUpsertEntityResponse {
     // side effect of the upsert.
     GrpcEntityReferenceWithAssignedPrimaryKeys entityReferenceWithAssignedPrimaryKeys = 3;
   }
+  // New catalog schema version when the upsert evolves a collection schema or creates a collection. Previously
+  // fetched schemas in this session may be stale. Other sessions see the change after the commit.
+  // Absent if the upsert left the schema unchanged or the server predates this field.
+  optional int32 catalogSchemaVersion = 4;
 }
 
 // Response to DeleteEntity request.
@@ -948,6 +953,9 @@ message GrpcTransactionResponse {
   int64 catalogVersion = 1;
   // The id of the opened transaction.
   GrpcUuid transactionId = 2;
+  // True when the transaction can only be rolled back: the client asked for it, or a failure made the transaction
+  // impossible to commit. Further writes are lost when the session is closed.
+  bool rollbackOnly = 3;
 }
 
 // This service contains RPCs that could be called by gRPC clients on evitaDB's catalog by usage of a before created session.

@@ -52,7 +52,7 @@ import java.util.function.Function;
  * **Array Comparison**
  *
  * The method includes special handling for array properties. When both the new value and existing value are arrays,
- * the method uses {@link java.util.Arrays#equals(Object[], Object[])} for deep equality comparison rather than
+ * the method uses {@link Arrays#equals(Object[], Object[])} for deep equality comparison rather than
  * {@link Object#equals(Object)}.
  *
  * **Implementors**
@@ -74,7 +74,7 @@ public interface CreateMutation {
 	 * function. If the values are equal, returns null (no mutation needed).
 	 *
 	 * This method handles both simple object properties and array properties. For arrays, it uses
-	 * {@link java.util.Arrays#equals(Object[], Object[])} for deep equality comparison.
+	 * {@link Arrays#equals(Object[], Object[])} for deep equality comparison.
 	 *
 	 * @param mutationType      the class type of the schema being compared (e.g., `AttributeSchemaContract.class`);
 	 *                          used to avoid type ambiguity in method signatures

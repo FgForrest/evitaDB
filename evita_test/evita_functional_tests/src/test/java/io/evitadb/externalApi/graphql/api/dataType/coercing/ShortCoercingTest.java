@@ -173,10 +173,8 @@ class ShortCoercingTest {
 		@Test
 		@DisplayName("rejects a literal that is not an int literal")
 		void shouldThrowExceptionWhenLiteralIsNotIntValue() {
-			// a non-int literal is reported through CoercingParseValueException, which is the established behaviour
-			// of this coercing - the assertion pins it so that a future change to the exception type is deliberate
 			assertThrows(
-				CoercingParseValueException.class,
+				CoercingParseLiteralException.class,
 				() -> ShortCoercingTest.this.coercing.parseLiteral(StringValue.of("42"), VARIABLES, GRAPHQL_CONTEXT, LOCALE)
 			);
 		}

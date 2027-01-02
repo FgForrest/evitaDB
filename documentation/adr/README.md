@@ -33,7 +33,24 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-18 | [A replaced reference row is removed before its replacement is inserted, in execution order only](2026-12-18-replaced-reference-row-removed-first-in-execution-order.md) | fix | accepted | #2371, PR #2373 |
+| 2026-12-14 | [Stamp every traffic recording container and query constraint with its serialVersionUID, and refuse recordings that predate the stamps](2026-12-14-versioned-traffic-recording-format.md) | feature | accepted | #2139, PR #2311 |
+| 2026-12-14 | [Release a new release branch through a dispatch from CI Master, never through the push that creates it](2026-12-14-dispatch-ci-release-for-a-new-release-branch.md) | fix | accepted | #2296, PR #2299 |
+| 2026-12-14 | [Build the release notes from the release pull request and let the model write only the prose, spliced in by a script](2026-12-14-release-notes-prose-spliced-by-script.md) | infrastructure | accepted | PR #2301 |
+| 2026-12-14 | [A query proven empty is still checked, but over empty stand-ins only, and its remaining cost against 2026.2 is accepted](2026-12-14-empty-query-check-reads-no-data.md) | optimization | accepted | #2275, PR #2285, PR #2286, PR #2287 |
+| 2026-12-10 | [Pin Netty and tcnative with the Netty BOM until Armeria catches up](2026-12-10-netty-pinned-by-bom-ahead-of-armeria.md) | infrastructure | accepted | PR #2256 |
+| 2026-12-10 | [Bind reflected references through one catalog step](2026-12-10-reflected-references-bound-by-one-binder.md) | fix | accepted | #2253, #2109, #2112 |
+| 2026-12-09 | [Share source-controlled contributor instructions and checks across coding agents](2026-12-09-share-agent-harness.md) | infrastructure | accepted | PR #2250 |
+| 2026-12-08 | [Price sorting takes prices from the admitting `or` arm where executed filters prove it](2026-12-08-price-sorting-by-admitting-filter-arm.md) | fix | accepted | #2228, #2224, PR #2244, PR #2252 |
+| 2026-12-08 | [A scope change and reference edits in one upsert reconcile the reflected ends inside that upsert, gated on the move](2026-12-08-reflected-reference-scope-change-reconciled-in-one-upsert.md) | fix | accepted | #2223, #2238, #2239, PR #2243, PR #2269, PR #2271 |
+| 2026-12-06 | [A prefetched price filter is offered only when the entity body can evaluate the constraint's own criteria](2026-12-06-prefetched-price-filters-evaluate-their-own-criteria.md) | fix | accepted | #2196, #2213, #2216, PR #2197 |
+| 2026-12-04 | [Entities report prices at full precision and both query routes select at indexed precision](2026-12-04-price-selection-at-indexed-precision.md) | fix | accepted | #2187, #2195, PR #2179 |
+| 2026-12-03 | [A gRPC session applies the commit behaviour it requests; a warming-up session echoes the default](2026-12-03-grpc-session-applies-requested-commit-behaviour.md) | fix | accepted | #2132, #2153, PR #2141, PR #2156 |
+| 2026-12-01 | [Compound elements must be comparable, checked once on the finished entity schema where a change touches them](2026-12-01-compound-elements-checked-on-finished-schema.md) | fix | accepted | #2049, PR #2128 |
+| 2026-12-01 | [Ask for the parts of a query profile with child constraints of queryTelemetry, not with an enumerated level](2026-12-01-query-telemetry-parts-as-child-constraints.md) | feature | accepted | #2135, PR #2136, PR #2157 |
+| 2026-11-30 | [Number catalog folders from one engine-wide counter seeded from every token the engine state names](2026-11-30-engine-global-catalog-folder-generation.md) | refactor | accepted | #1573, PR #2114 |
 | 2026-11-27 | [Readiness waits until every start-up catalog is published or can no longer be, decided in the observability stack](2026-11-27-readiness-waits-for-catalog-publication.md) | fix | accepted | #2082, PR #2083 |
+| 2026-11-26 | [The REST and GraphQL system APIs back up and restore catalogs as server tasks with a generic task and file API, binary transfers over plain HTTP routes and a chunked upload shared with gRPC](2026-11-26-backup-and-restore-through-rest-and-graphql.md) | feature | accepted | #627 |
 | 2026-11-24 | [Self-reference work runs on the entity executor](2026-11-24-self-reference-work-runs-on-the-entity-executor.md) | fix | accepted | #2002, PR #2066 |
 | 2026-11-23 | [Cross-entity dispatch reads array histogram sources from storage](2026-11-23-cross-entity-dispatch-reads-array-histogram-sources-from-storage.md) | fix | accepted | #1778, PR #2056 |
 | 2026-11-21 | [A referenced-entity predecessor orders only its owner's references from the owner's rows and is never indexed](2026-11-21-referenced-entity-predecessor-owner-local-order.md) | fix | accepted | #1691, PR #2052 |
@@ -43,8 +60,9 @@ filename date that disagrees with `date:`.
 | 2026-11-18 | [Every engine mutation is tracked by its transaction id, its outcome retained as a compact record, and the GraphQL/REST system APIs expose blocking and asynchronous engine operations as a hard replace](2026-11-18-engine-mutation-progress-by-id.md) | feature | accepted | #995 |
 | 2026-11-16 | [Route external API requests with own copy-on-write routers instead of the Undertow-derived tree or Armeria reconfigure](2026-11-16-copy-on-write-path-routing.md) | refactor | accepted | #1956, #1959, #1967, #1968, PR #1957, PR #1974 |
 | 2026-11-16 | [A warm-up schema change refused when its expression triggers are built raises the unpublishable barrier, and the inline DDL flush waits until they build](2026-11-16-warm-up-trigger-build-refusal-raises-the-barrier.md) | fix | accepted | #1922, PR #1970 |
+| 2026-11-14 | [Reuse formula results by declared value identity, inject complete tuples at execution, and disable the owning cache on a verified mismatch](2026-11-14-formula-cache-redesign.md) | refactor | accepted | #37, PR #1963 |
 | 2026-11-13 | [Cache parsed and validated GraphQL documents per GraphQL instance in a Caffeine cache bounded by bytes](2026-11-13-graphql-parsed-document-cache.md) | optimization | accepted | #1191, PR #1958 |
-| 2026-11-12 | [Null arguments in query constraints follow one rule set in Java, EvitaQL and REST](2026-11-12-null-arguments-in-query-constraints.md) | fix | accepted | #1943, #2013, PR #1965, PR #2016 |
+| 2026-11-12 | [Null arguments in query constraints follow one rule set in Java, EvitaQL and REST](2026-11-12-null-arguments-in-query-constraints.md) | fix | accepted | #1943, #1964, #2013, PR #1965, PR #2016 |
 | 2026-11-11 | [A reference's histogram contribution is withdrawn by the first mutation that can change it and added once per run of the deferred queue](2026-11-11-reference-histogram-net-change-per-run.md) | fix | accepted | #1911, #1916, #1918, #1922, #1923, #1948, #2029, PR #1921, PR #1954, PR #1955, PR #1970, PR #2031 |
 | 2026-11-06 | [A catalog rename or replace waits for the commit pipeline on the caller's thread, then acts on the instance that wait found](2026-11-06-catalog-handover-waits-for-commit-pipeline.md) | fix | accepted | #1889, PR #1890 |
 | 2026-11-05 | [An export that cannot fit the export storage stops at the limit and names the setting to raise](2026-11-05-backup-stops-at-the-export-limit.md) | fix | accepted | #1881, PR #1885 |
@@ -60,7 +78,7 @@ filename date that disagrees with `date:`.
 | 2026-10-20 | [The filter of referenceContent is evaluated row by row over the fetched owners' references, and its index route is deleted](2026-10-20-reference-content-filter-row-by-row.md) | refactor | accepted | #1615, PR #1738 |
 | 2026-10-20 | [Tests that pin the code's structure by scanning sources or bytecode against hand-kept lists are removed; the rule goes into the javadoc of the type it constrains, the compiler where it can, and a runtime refusal where one exists](2026-10-20-structure-guards-yield-to-javadoc-and-runtime-failures.md) | process | accepted | #1615, PR #1738 |
 | 2026-10-20 | [Only the management reads of the B+ trees are session-free, so only their walks keep reader-side guards](2026-10-20-session-free-tree-reads-are-management-only.md) | refactor | accepted | #1761, PR #1764 |
-| 2026-10-20 | [A single-owner partition of a filtering-only reference is a row of a per-reference registry, and an index object exists only while a partition has two or more owners](2026-10-20-single-owner-partitions-as-registry-rows.md) | optimization | accepted | #1615, PR #1738 |
+| 2026-10-20 | [A single-owner partition of a filtering-only reference is a row of a per-reference registry, and an index object exists only while a partition has two or more owners](2026-10-20-single-owner-partitions-as-registry-rows.md) | optimization | accepted | #1615, #2177, PR #1738 |
 | 2026-10-08 | [Standalone unique indexes key every value exactly as the filter index does](2026-10-08-unique-indexes-normalize-like-filter-indexes.md) | fix | accepted | #1712, #1713, PR #1722 |
 | 2026-10-08 | [Restore the content of a trapped storage part on rollback from a pre-image journalled when the part is read inside a savepoint](2026-10-08-trapped-storage-part-content-pre-images.md) | fix | accepted | #1678, PR #1724 |
 | 2026-10-08 | [Every requested scope is planned, checked and counted as if it were queried alone, and the facet summary predicts exactly what facetHaving selects](2026-10-08-scope-faithful-planning-and-facet-summary-parity.md) | fix | accepted | #1681, #1686, #1695, PR #1720 |
@@ -79,7 +97,7 @@ filename date that disagrees with `date:`.
 | 2026-09-18 | [The range counting kernel drives its merge from chunk buckets, and a finished chunk crosses into the bitmap writer whole](2026-09-18-range-counting-kernel-per-operand-overhead.md) | optimization | proposed | #1604, PR #1605 |
 | 2026-09-18 | [Answer reference-planning cardinality from the owner→partition map, widened and retuned to 64](2026-09-18-reference-planning-from-owner-membership.md) | optimization | partially-implemented | #1585, #1603 |
 | 2026-09-17 | [A referenceHaving body is a predicate about one reference row, evaluated by transposing the planned formula per reduced index](2026-09-17-row-scoped-reference-having-body/) | fix | partially-implemented | #1585, #1644, PR #1646, PR #1667, PR #1668 |
-| 2026-09-15 | [Push release_* branches from CI as a GitHub App on the ruleset bypass list, not as GITHUB_TOKEN](2026-09-15-release-branch-pushes-as-a-github-app.md) | infrastructure | accepted | #1591, PR #1592, PR #1593 |
+| 2026-09-15 | [Push release_* branches from CI as a GitHub App on the ruleset bypass list, not as GITHUB_TOKEN](2026-09-15-release-branch-pushes-as-a-github-app.md) | infrastructure | superseded | #1591, PR #1592, PR #1593 |
 | 2026-09-15 | [Mark the formulas an optimiser may not collapse, rather than special-casing the container that holds them](2026-09-15-non-collapsible-formula-marker.md) | fix | accepted | #1547, PR #1548, PR #1568 |
 | 2026-09-15 | [Answer a referenceHaving from whichever end of a bidirectional reference is cheaper, and stop emitting provably-empty null subtractions](2026-09-15-bidirectional-reference-counterpart-rewrite.md) | optimization | accepted | #1547, #1583, #1584, #1585, PR #1548, PR #1568 |
 | 2026-09-14 | [A resource handed to a JVM-lifetime registry is released by its owner's close, never by the registry](2026-09-14-closed-engine-resource-release.md) | fix | accepted | — |
@@ -103,7 +121,7 @@ filename date that disagrees with `date:`.
 | 2026-09-03 | [Size the value tree's leaf columns to their live content instead of adding a second array-backed representation](2026-09-03-content-sized-value-tree-columns.md) | optimization | accepted | #1486 |
 | 2026-08-31 | [Store front-coded String keys as WTF-8 rather than refusing values UTF-8 cannot carry](2026-08-31-front-coded-column-stores-wtf8.md) | fix | accepted | #1454 |
 | 2026-08-31 | [Gate cross-entity histogram removal on a pre-mutation condition pre-pass, not bucket membership](2026-08-31-cross-entity-histogram-removal-pre-pass.md) | fix | accepted | #1467, PR #1468, PR #1469 |
-| 2026-08-31 | [Drop the netty version override instead of pinning tcnative to take netty 4.2.17](2026-08-31-netty-override-removal.md) | infrastructure | accepted | PR #1474 |
+| 2026-08-31 | [Drop the netty version override instead of pinning tcnative to take netty 4.2.17](2026-08-31-netty-override-removal.md) | infrastructure | superseded | PR #1474 |
 | 2026-08-31 | [Cut the trigram substring query path's per-candidate cost sixfold, and leave the selectivity gate alone](2026-08-31-trigram-query-path-optimization.md) | optimization | accepted | #1454 |
 | 2026-08-28 | [Index caches memoize the bitmap, never the formula, because a formula node carries per-query state](2026-08-28-index-lifetime-formula-memoization.md) | fix | accepted | #1458, PR #1459, PR #1460 |
 | 2026-08-28 | [Count each evitaDB error once, at the hierarchy root, and record where it was created](2026-08-28-attributable-internal-error-metrics.md) | fix | accepted | #1461, PR #1462, PR #1463 |
@@ -123,7 +141,7 @@ filename date that disagrees with `date:`.
 | 2026-08-06 | [Bind catalogs to opaque folder tokens, and make rename and replace a pointer swap](2026-08-06-catalog-folder-decoupling.md) | refactor | partially-implemented | #649 |
 | 2026-08-05 | [Share schema-derived attribute keys and resolve reference schemas once per run instead of per mutation](2026-08-05-schema-handling-write-path-optimizations.md) | optimization | accepted | #1390, PR #1395 |
 | 2026-08-05 | [Never decorate a streaming gRPC channel with RetryingClient](2026-08-05-streaming-calls-must-not-be-retry-decorated.md) | fix | accepted | #1388, PR #1389 |
-| 2026-08-04 | [Turn query telemetry into an actionable profile, and render the formula plan without ever computing it](2026-08-04-query-telemetry-actionable-profile.md) | feature | accepted | #1341, PR #1385 |
+| 2026-08-04 | [Turn query telemetry into an actionable profile, and render the formula plan without ever computing it](2026-08-04-query-telemetry-actionable-profile.md) | feature | superseded | #1341, PR #1385 |
 | 2026-08-04 | [Report HTTP/2 RST_STREAM floods instead of enforcing against them, and turn the Rapid-Reset defence off by default](2026-08-04-http2-connection-teardown-observability.md) | fix | accepted | #1369, PR #1383 |
 | 2026-08-04 | [Fail fast on client pool saturation and never run consumer callbacks on the submitting thread](2026-08-04-client-pool-fail-fast-and-cdc-channel-isolation.md) | fix | accepted | #1387, PR #1389 |
 | 2026-08-03 | [hierarchyContent gains HierarchyParentsBehaviour; MATCHING stays the default and COMPLETE opts into the whole chain](2026-08-03-hierarchy-content-parents-behaviour.md) | fix | accepted | #1365, PR #1370 |
@@ -146,7 +164,7 @@ filename date that disagrees with `date:`.
 | 2026-05-27 | [Range-typed source attributes and an array-shaped bucketed() annotation for reference histograms](2026-05-27-range-and-multi-histogram-schema.md) | feature | accepted | #1161, PR #1192, PR #1247, PR #1248, PR #1249 |
 | 2026-05-06 | [Expose reference histograms via ReferenceSummary plus a first-class histogramHaving constraint, with group-scoped baseline relaxation](2026-05-06-reference-histogram-statistics.md) | feature | accepted | #8, PR #1136, PR #1150 |
 | 2026-04-23 | [Conditionally index per-reference attribute histograms via a dedicated HistogramIndex family](2026-04-23-bucketed-histogram-indexing.md) | feature | accepted | #8, PR #1136 |
-| 2026-04-23 | [Conditional (partial) facet indexing via schema-compiled expression triggers, not per-mutation full-entity evaluation](2026-04-23-conditional-facet-indexing.md) | feature | accepted | #8, PR #1136 |
+| 2026-04-23 | [Conditional (partial) facet indexing via schema-compiled expression triggers, not per-mutation full-entity evaluation](2026-04-23-conditional-facet-indexing.md) | feature | accepted | #8, #1734, PR #1136, PR #2111 |
 | 2026-03-15 | [Replace JavaDocCopy with an LLM-generated JavaDoc summarizer for QueryConstraints](2026-03-15-javadoc-summarizer.md) | infrastructure | accepted | — |
 
 <!-- ADR-INDEX:END -->

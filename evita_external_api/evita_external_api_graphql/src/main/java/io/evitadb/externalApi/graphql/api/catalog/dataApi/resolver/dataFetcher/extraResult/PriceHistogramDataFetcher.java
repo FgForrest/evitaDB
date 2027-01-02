@@ -53,7 +53,7 @@ public class PriceHistogramDataFetcher implements DataFetcher<HistogramContract>
 		return INSTANCE;
 	}
 
-	@Nonnull
+	@Nullable
 	@Override
 	public HistogramContract get(DataFetchingEnvironment environment) throws Exception {
 		final EvitaResponse<?> response = environment.getSource();

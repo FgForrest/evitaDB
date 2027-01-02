@@ -26,12 +26,11 @@ package io.evitadb.api.query.expression.bool;
 
 import io.evitadb.api.query.expression.AbstractBinaryOperator;
 import io.evitadb.api.query.expression.ExpressionPrecedence;
-import io.evitadb.api.query.expression.exception.ParserException;
 import io.evitadb.dataType.BigDecimalNumberRange;
-import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.exception.UnsupportedDataTypeException;
 import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import io.evitadb.dataType.expression.ExpressionNode;
+import io.evitadb.exception.ExpressionEvaluationException;
 import io.evitadb.utils.Assert;
 import lombok.EqualsAndHashCode;
 
@@ -79,13 +78,20 @@ public class NotEqualsOperator extends AbstractBinaryOperator implements Boolean
 
 		Assert.isTrue(
 			value1 instanceof Comparable,
-			() -> new ParserException("Not equals function operand must be comparable!")
+			() -> new ExpressionEvaluationException(
+				"Not equals function left operand must be comparable!",
+				"Not equals function operand must be comparable!"
+			)
 		);
 		Assert.isTrue(
 			value2 instanceof Comparable,
-			() -> new ParserException("Not equals function operand must be comparable!")
+			() -> new ExpressionEvaluationException(
+				"Not equals function right operand must be comparable!",
+				"Not equals function operand must be comparable!"
+			)
 		);
-		final Serializable convertedValue2 = Objects.requireNonNull(EvitaDataTypes.toTargetType(value2, value1.getClass()));
+		final Serializable convertedValue2 =
+			Objects.requireNonNull(ExpressionNode.convertOperand(value2, value1.getClass()));
 
 		//noinspection rawtypes,unchecked
 		return ((Comparable) value1).compareTo(convertedValue2) != 0;

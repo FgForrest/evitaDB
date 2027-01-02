@@ -23,6 +23,8 @@
 
 package io.evitadb.externalApi.api.catalog.dataApi.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
 
@@ -56,6 +58,7 @@ import java.util.OptionalLong;
  * @param prefetched           whether the planner filtered over prefetched entity bodies instead of consulting indexes
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
+@JsonInclude(Include.NON_NULL)
 public record QueryTelemetryMetricsDto(@Nullable Long estimatedCardinality,
 									   @Nullable Long actualCardinality,
 									   @Nullable Long estimatedCost,

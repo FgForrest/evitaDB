@@ -43,6 +43,7 @@ import java.io.Closeable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
@@ -224,6 +225,29 @@ public class EngineMutationProgressRegistry implements Closeable {
 	@Nonnull
 	public Flow.Publisher<EngineMutationProgressStatus> subscribe(@Nonnull UUID progressId) {
 		return subscriber -> subscribe(progressId, subscriber);
+	}
+
+	/**
+	 * Returns the current status of the operation with the given id - the latest percentage of a running operation,
+	 * the outcome of a finished one - for clients that poll rather than subscribe. Reading the status does not extend
+	 * the retention of a finished outcome.
+	 *
+	 * @param progressId id of the operation
+	 * @return the status, empty for an unknown or expired id and after the registry was closed
+	 */
+	@Nonnull
+	public Optional<EngineMutationProgressStatus> getStatus(@Nonnull UUID progressId) {
+		if (this.closed.get()) {
+			return Optional.empty();
+		}
+		final Entry entry = this.cache.getIfPresent(progressId);
+		if (entry instanceof RunningEntry runningEntry) {
+			return Optional.of(runningEntry.currentStatus());
+		} else if (entry instanceof FinishedEntry finishedEntry) {
+			return Optional.of(finishedEntry.status());
+		} else {
+			return Optional.empty();
+		}
 	}
 
 	@Override
@@ -456,6 +480,21 @@ public class EngineMutationProgressRegistry implements Closeable {
 					this.publishers.add(publisher);
 					offerIntermediate(publisher, this.current);
 				}
+			} finally {
+				this.lock.unlock();
+			}
+		}
+
+		/**
+		 * Returns the current status of the operation - its outcome once it finished.
+		 *
+		 * @return the current status
+		 */
+		@Nonnull
+		EngineMutationProgressStatus currentStatus() {
+			this.lock.lock();
+			try {
+				return this.terminal == null ? this.current : this.terminal;
 			} finally {
 				this.lock.unlock();
 			}

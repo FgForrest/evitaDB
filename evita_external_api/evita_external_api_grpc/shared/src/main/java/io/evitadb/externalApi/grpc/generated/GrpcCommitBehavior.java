@@ -56,8 +56,6 @@ public enum GrpcCommitBehavior
    * may decide to fsync changes from multiple transactions at once, so the transaction may wait longer than
    * necessary. This behaviour still does not guarantee that the changes will be visible immediately after
    * the commit - because they still need to be propagated to indexes in order new data can be found by queries.
-   *
-   * This behaviour is default.
    * </pre>
    *
    * <code>WAIT_FOR_LOG_PERSISTENCE = 1;</code>
@@ -68,8 +66,7 @@ public enum GrpcCommitBehavior
    * Changes performed in the transaction are passed to evitaDB server, checked for conflicts and if no conflict
    * is found, they are written to Write Ahead Log (WAL). Then the WAL is processed and all changes are propagated
    * to indexes. After that the transaction is marked as completed and commit is finished. This behaviour is
-   * slowest but guarantees that the changes are persisted on disk and durable and that they are visible
-   * immediately after the commit is marked as completed.
+   * slowest but guarantees that the changes are durable and visible to sessions opened after the commit completes.
    * </pre>
    *
    * <code>WAIT_FOR_CHANGES_VISIBLE = 2;</code>
@@ -98,8 +95,6 @@ public enum GrpcCommitBehavior
    * may decide to fsync changes from multiple transactions at once, so the transaction may wait longer than
    * necessary. This behaviour still does not guarantee that the changes will be visible immediately after
    * the commit - because they still need to be propagated to indexes in order new data can be found by queries.
-   *
-   * This behaviour is default.
    * </pre>
    *
    * <code>WAIT_FOR_LOG_PERSISTENCE = 1;</code>
@@ -110,8 +105,7 @@ public enum GrpcCommitBehavior
    * Changes performed in the transaction are passed to evitaDB server, checked for conflicts and if no conflict
    * is found, they are written to Write Ahead Log (WAL). Then the WAL is processed and all changes are propagated
    * to indexes. After that the transaction is marked as completed and commit is finished. This behaviour is
-   * slowest but guarantees that the changes are persisted on disk and durable and that they are visible
-   * immediately after the commit is marked as completed.
+   * slowest but guarantees that the changes are durable and visible to sessions opened after the commit completes.
    * </pre>
    *
    * <code>WAIT_FOR_CHANGES_VISIBLE = 2;</code>

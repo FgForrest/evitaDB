@@ -39,7 +39,7 @@ import static io.evitadb.externalApi.api.model.TypePropertyDataTypeDescriptor.nu
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nullable;
 
 /**
- * Descriptor representing {@link io.evitadb.api.requestResponse.schema.mutation.attribute.CreateGlobalAttributeSchemaMutation}.
+ * Descriptor representing {@link CreateGlobalAttributeSchemaMutation}.
  *
  * Note: this descriptor has static structure.
  *
@@ -68,11 +68,11 @@ public interface CreateGlobalAttributeSchemaMutationDescriptor extends Attribute
 		.description("""
 			The ScopedAttributeUniquenessType class encapsulates the relationship between an attribute's
 			uniqueness type and the scope in which this uniqueness characteristic is enforced.
-			
+
 			It makes use of two parameters:
 			- scope: Defines the context or domain (live or archived) where the attribute resides.
 			- uniquenessType: Determines the uniqueness enforcement (e.g., unique within the entire collection or specific locale).
-			
+
 			The combination of these parameters allows for scoped uniqueness checks within attribute schemas,
 			providing fine-grained control over attribute constraints based on the entity's scope.
 			""")
@@ -87,11 +87,11 @@ public interface CreateGlobalAttributeSchemaMutationDescriptor extends Attribute
 		.description("""
 			Encapsulates the relationship between an attribute's
 			uniqueness type and the scope in which this uniqueness characteristic is enforced.
-			
+
 			It makes use of two parameters:
 			- scope: Defines the context or domain (live or archived) where the attribute resides.
 			- uniquenessType: Determines the uniqueness enforcement (e.g., unique within the entire catalog or specific locale).
-			
+
 			The combination of these parameters allows for scoped uniqueness checks within attribute schemas,
 			providing fine-grained control over attribute constraints based on the entity's scope.
 			""")
@@ -106,7 +106,7 @@ public interface CreateGlobalAttributeSchemaMutationDescriptor extends Attribute
 			When attribute is filterable, it is possible to filter entities by this attribute. Do not mark attribute
 			as filterable unless you know that you'll search entities by this attribute. Each filterable attribute occupies
 			(memory/disk) space in the form of index.
-			
+
 			This array defines in which scopes the attribute will be filterable. It will not be filterable in not-specified scopes.
 			""")
 		.type(nullable(Scope[].class))
@@ -134,7 +134,7 @@ public interface CreateGlobalAttributeSchemaMutationDescriptor extends Attribute
 			When attribute is sortable, it is possible to sort entities by this attribute. Do not mark attribute
 			as sortable unless you know that you'll sort entities along this attribute. Each sortable attribute occupies
 			(memory/disk) space in the form of index.
-			
+
 			This array defines in which scopes the attribute will be sortable. It will not be sortable in not-specified scopes.
 			""")
 		.type(nullable(Scope[].class))

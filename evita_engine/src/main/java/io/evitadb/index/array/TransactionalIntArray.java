@@ -153,6 +153,17 @@ public class TransactionalIntArray
 		}
 	}
 
+	/** Removes all records from the current writer's view of this array. */
+	public void clear() {
+		final IntArrayChanges layer = Transaction.getOrCreateTransactionalMemoryLayer(this);
+		if (layer == null) {
+			recordWarmUpSavepointTouch();
+			this.delegate = ArrayUtils.EMPTY_INT_ARRAY;
+		} else {
+			layer.clear();
+		}
+	}
+
 	/**
 	 * Captures the {@link #delegate} array REFERENCE for the warm-up savepoint bracketing the current root entity
 	 * mutation, if one is open, so that a failed mutation rewinds this array to exactly the contents it held before the

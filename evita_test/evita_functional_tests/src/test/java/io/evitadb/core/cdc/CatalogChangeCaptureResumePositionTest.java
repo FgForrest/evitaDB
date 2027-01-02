@@ -692,6 +692,28 @@ class CatalogChangeCaptureResumePositionTest implements EvitaTestSupport {
 	@DisplayName("Catalog identity on captures")
 	class CaptureIdentity {
 
+		/**
+		 * A live catalog can begin its WAL after the version requested by a reverse history query.
+		 */
+		@Test
+		@DisplayName("should return empty reverse history before the first live transaction")
+		void shouldReturnEmptyReverseHistoryBeforeFirstLiveTransaction() {
+			final long firstVersion = commitEntity(TEST_CATALOG, 1);
+			commitEntity(TEST_CATALOG, 2);
+			assertTrue(firstVersion > 1L);
+
+			CatalogChangeCaptureResumePositionTest.this.evita.queryCatalog(
+				TEST_CATALOG,
+				session -> {
+					for (final long sinceVersion : new long[]{0L, 1L}) {
+						assertTrue(readAll(session.getMutationsHistoryReversed(
+							productRequest(null, sinceVersion)
+						)).isEmpty());
+					}
+				}
+			);
+		}
+
 		@Test
 		@DisplayName("should stamp the catalog identity on every capture delivered live")
 		void shouldStampCatalogIdOnLiveCaptures() throws Exception {

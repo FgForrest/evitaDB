@@ -92,7 +92,7 @@ public class LocaleCoercing implements Coercing<Locale, String> {
         @Nonnull Locale locale
     ) throws CoercingParseLiteralException {
         if (!(input instanceof StringValue stringValue)) {
-            throw new CoercingParseValueException("Locale input is not a StringValue.");
+			throw new CoercingParseLiteralException("Locale input is not a StringValue.");
         }
         try {
             return Objects.requireNonNull(EvitaDataTypes.toTargetType(stringValue.getValue(), Locale.class));

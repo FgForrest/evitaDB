@@ -33,17 +33,18 @@ public interface MyEntityEditor extends MyEntity {
 	// if the NULL value is set - associatedData will be removed from the instance
 	void setLocalization(@Nullable Localization localization, @Nonnull Locale locale);
 
-	// removes attribute `name` of particular locale from the entity
+	// removes associated data `warrantySpecification` for the specified locale
 	// returns reference to self instance to allow builder pattern chaining
-	// alternative for calling `setName(null, locale)`
+	// alternative for calling `setWarrantySpecification(null, locale)`
 	@RemoveWhenExists
-	@AttributeRef("warrantySpecification")
+	@AssociatedDataRef("warrantySpecification")
 	@Nonnull
 	MyEntityEditor removeWarrantySpecification(@Nonnull Locale locale);
 
-	// removes attribute `markets` from the entity and returns the removed value as the result
+	// removes associated data `parameters` and returns the removed value
 	// alternatives returning `List` or `Set` or array types are also available
-	@AttributeRef("parameters")
+	@RemoveWhenExists
+	@AssociatedDataRef("parameters")
 	@Nonnull
 	Collection<String> removeParameters();
 

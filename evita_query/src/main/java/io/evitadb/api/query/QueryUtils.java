@@ -104,7 +104,7 @@ import java.util.function.Predicate;
  *
  * **Implementation Details**
  *
- * All search methods delegate to {@link io.evitadb.api.query.visitor.FinderVisitor}, which traverses the
+ * All search methods delegate to {@link FinderVisitor}, which traverses the
  * constraint tree using the visitor pattern. The visitor:
  * - Recursively walks the constraint tree
  * - Applies matcher predicates to find matching constraints
@@ -1139,12 +1139,12 @@ public class QueryUtils {
 	 * collection, which has scopes of its own - an `inScope` placed there restricts that other entity and is not
 	 * nested in the outer one:
 	 *
-	 * - filter: every {@link io.evitadb.api.query.filter.SeparateEntityScopeContainer} except
+	 * - filter: every {@link SeparateEntityScopeContainer} except
 	 *   {@link ReferenceHaving} and {@link FacetHaving}, whose bodies filter reference attributes kept in the
 	 *   owner's own indexes
-	 * - order: {@link io.evitadb.api.query.order.EntityProperty}, {@link io.evitadb.api.query.order.EntityGroupProperty}
-	 *   and every {@link io.evitadb.api.query.order.ReferenceOrderingSpecification}
-	 * - require: every {@link io.evitadb.api.query.require.SeparateEntityContentRequireContainer}
+	 * - order: {@link EntityProperty}, {@link EntityGroupProperty}
+	 *   and every {@link ReferenceOrderingSpecification}
+	 * - require: every {@link SeparateEntityContentRequireContainer}
 	 *
 	 * Every `inScope` container of the query is checked, including those inside the stopping containers, so a nesting
 	 * within the other entity's own context is refused as well. The check is one traversal of the query that
@@ -1324,7 +1324,7 @@ public class QueryUtils {
 	 * constraints of a specific class. It implements {@link PredicateWithDescription} to provide readable
 	 * error messages when constraints are not found.
 	 *
-	 * The `toString()` method is used by {@link io.evitadb.api.query.visitor.FinderVisitor} to generate
+	 * The `toString()` method is used by {@link FinderVisitor} to generate
 	 * descriptive exception messages.
 	 */
 	@RequiredArgsConstructor

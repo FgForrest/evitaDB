@@ -160,7 +160,7 @@ public class TransactionalBitmap
 		if (layer == null) {
 			return this;
 		} else {
-			return new BaseBitmap(layer.getMergedBitmap());
+			return new BaseBitmap(layer.getBitmapForCommit());
 		}
 	}
 
@@ -201,6 +201,18 @@ public class TransactionalBitmap
 		} else {
 			return layer.getMergedBitmap();
 		}
+	}
+
+	/**
+	 * Returns the same read-only representation that the transaction will commit. Without a diff layer, including
+	 * during warm-up, the delegate is returned untouched. Never optimize a live delegate from the serializer.
+	 *
+	 * @return the bitmap to serialize, valid for read-only access
+	 */
+	@Nonnull
+	public PersistentRoaringBitmap getRoaringBitmapForPersistence() {
+		final BitmapChanges layer = getTransactionalMemoryLayerIfExists(this);
+		return layer == null ? this.roaringBitmap : layer.getBitmapForCommit();
 	}
 
 	@Override

@@ -31,6 +31,7 @@ import io.evitadb.dataType.exception.InvalidDataObjectException;
 import io.evitadb.dataType.exception.SerializableClassRequiredException;
 import io.evitadb.dataType.exception.SerializationFailedException;
 import io.evitadb.dataType.exception.UnsupportedDataTypeException;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.function.TriFunction;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
@@ -174,7 +175,8 @@ public class ComplexDataObjectConverter<T extends Serializable> {
 	 * 1. Finding a constructor that directly matches property names
 	 * 2. Handling discarded and renamed properties through annotations
 	 * 3. Finding a partial match constructor if exact match isn't possible
-	 * 4. Falling back to default constructor as a last resort
+	 * 4. Falling back to the default constructor
+	 * 5. Matching a constructor with omitted reference arguments if all earlier searches fail
 	 *
 	 * @param <X>                        The type of container to instantiate
 	 * @param containerClass             The class to instantiate
@@ -182,6 +184,8 @@ public class ComplexDataObjectConverter<T extends Serializable> {
 	 * @param extractionCtx              Context tracking the extraction process
 	 * @param propertyNamesWithoutSetter Properties needing constructor initialization (not settable via methods)
 	 * @param allPropertyNames           All available property names in the serialized form
+	 * @param serializedForm             Stored properties and their values for the omitted-argument fallback
+	 * @param writers                    Setters available after construction
 	 * @param argumentFetcher            Function to fetch and convert values for constructor arguments
 	 * @return A new instance of the container
 	 * @throws InvalidDataObjectException If no suitable constructor can be found or instantiation fails
@@ -193,6 +197,8 @@ public class ComplexDataObjectConverter<T extends Serializable> {
 		@Nonnull ExtractionContext extractionCtx,
 		@Nonnull Set<ArgumentKey> propertyNamesWithoutSetter,
 		@Nonnull Set<ArgumentKey> allPropertyNames,
+		@Nonnull DataItemMap serializedForm,
+		@Nonnull Collection<Method> writers,
 		@Nonnull TriFunction<String, Class<?>, Type, Object> argumentFetcher
 	) {
 		// Step 1: Check for properties that should be discarded (marked with @DiscardedData)
@@ -222,14 +228,26 @@ public class ComplexDataObjectConverter<T extends Serializable> {
 			if (appropriateConstructor == null) {
 				appropriateConstructor = reflectionLookup.findAnyMatchingConstructor(containerClass, allPropertyNames);
 
-				// Step 6: Last resort, use default no-arg constructor if available
+				// Step 6: Use the default no-arg constructor if available
 				if (appropriateConstructor == null) {
-					appropriateConstructor = reflectionLookup.findConstructor(containerClass, Collections.emptySet());
+					try {
+						appropriateConstructor = reflectionLookup.findConstructor(
+							containerClass, Collections.emptySet()
+						);
+					} catch (EvitaInvalidUsageException noDefaultConstructor) {
+						// Step 7: Missing reference values can be restored as null by the argument fetcher
+						appropriateConstructor = findConstructorWithOmittedArguments(
+							containerClass, reflectionLookup, serializedForm, writers, discards, renames
+						);
+						if (appropriateConstructor == null) {
+							throw noDefaultConstructor;
+						}
+					}
 				}
 			}
 		}
 
-		// Step 7: Create the actual instance with appropriate constructor arguments
+		// Step 8: Create the actual instance with appropriate constructor arguments
 		final X resultContainer;
 		try {
 			// Prepare arguments for the selected constructor
@@ -245,6 +263,165 @@ public class ComplexDataObjectConverter<T extends Serializable> {
 			);
 		}
 		return resultContainer;
+	}
+
+	/**
+	 * Finds a public constructor that consumes the stored properties required for construction. Records use their
+	 * canonical constructor. For other classes, prefer the most parameters among constructors that preserve the
+	 * shape of stored values, using the signature to break ties. Missing reference arguments are allowed.
+	 *
+	 * @param <X>              The type of container to instantiate
+	 * @param containerClass   The class to search for constructors
+	 * @param reflectionLookup Reflection utility for finding setter annotations
+	 * @param serializedForm   Properties present in the serialized data
+	 * @param writers          Setters available after construction
+	 * @param discards         Properties that may be left unread
+	 * @param renames          Mapping from parameter names to their original serialized property names
+	 * @return A matching constructor, or null if none can consume the required properties
+	 * @throws InvalidDataObjectException If an otherwise matching constructor requires an omitted primitive value
+	 */
+	@Nullable
+	private static <X> Constructor<X> findConstructorWithOmittedArguments(
+		@Nonnull Class<X> containerClass,
+		@Nonnull ReflectionLookup reflectionLookup,
+		@Nonnull DataItemMap serializedForm,
+		@Nonnull Collection<Method> writers,
+		@Nonnull Set<String> discards,
+		@Nonnull Map<String, String> renames
+	) {
+		final Set<String> storedProperties = serializedForm.getPropertyNames();
+		final Set<String> requiredProperties = new HashSet<>(storedProperties);
+		requiredProperties.removeAll(discards);
+		removeSetterProperties(requiredProperties, serializedForm, writers, reflectionLookup);
+
+		final Constructor<?>[] candidates = containerClass.getConstructors();
+		final Class<?>[] recordComponentTypes;
+		if (containerClass.isRecord()) {
+			recordComponentTypes = Arrays.stream(containerClass.getRecordComponents())
+				.map(RecordComponent::getType)
+				.toArray(Class<?>[]::new);
+		} else {
+			recordComponentTypes = null;
+			Arrays.sort(candidates, Comparator.<Constructor<?>>comparingInt(Constructor::getParameterCount)
+				.reversed()
+				.thenComparing(Constructor::toGenericString));
+		}
+
+		String missingPrimitive = null;
+		candidateSearch:
+		for (Constructor<?> candidate : candidates) {
+			if (recordComponentTypes != null && !Arrays.equals(recordComponentTypes, candidate.getParameterTypes())) {
+				continue;
+			}
+			final Set<String> unmatchedProperties = new HashSet<>(requiredProperties);
+			String missingPrimitiveForCandidate = null;
+			for (Parameter parameter : candidate.getParameters()) {
+				final String propertyName = renames.getOrDefault(parameter.getName(), parameter.getName());
+				final Class<?> parameterType = parameter.getType();
+				if (storedProperties.contains(propertyName)) {
+					if (recordComponentTypes == null &&
+						!hasMatchingShape(serializedForm.getProperty(propertyName), parameterType)) {
+						continue candidateSearch;
+					}
+					unmatchedProperties.remove(propertyName);
+				} else if (missingPrimitiveForCandidate == null && parameterType.isPrimitive()) {
+					missingPrimitiveForCandidate = propertyName;
+				}
+			}
+			if (unmatchedProperties.isEmpty()) {
+				if (missingPrimitiveForCandidate == null) {
+					//noinspection unchecked
+					return (Constructor<X>) candidate;
+				}
+				if (missingPrimitive == null) {
+					missingPrimitive = missingPrimitiveForCandidate;
+				}
+			}
+		}
+		if (missingPrimitive != null) {
+			throw new InvalidDataObjectException(
+				"Missing property `" + missingPrimitive + "` for a primitive constructor argument on class: " +
+					containerClass
+			);
+		}
+		return null;
+	}
+
+	/**
+	 * Checks whether a stored value can be used without converting between single values and sequences.
+	 *
+	 * @param item          The stored value, or null when the property is absent
+	 * @param parameterType The type of the constructor parameter that would receive the value
+	 * @return True when the value is absent, a null marker, or has the same single-or-sequence shape as the parameter
+	 */
+	private static boolean hasMatchingShape(@Nullable DataItem item, @Nonnull Class<?> parameterType) {
+		if (item == null || item instanceof DataItemValue value && value.value() instanceof Class<?>) {
+			return true;
+		}
+		final boolean sequence = parameterType.isArray() || List.class.isAssignableFrom(parameterType) ||
+			Set.class.isAssignableFrom(parameterType);
+		return (item instanceof DataItemArray) == sequence;
+	}
+
+	/**
+	 * Removes properties read by active setters from the keys a constructor is required to consume.
+	 *
+	 * @param requiredProperties The stored property names a constructor must consume; modified in place
+	 * @param serializedForm     Properties present in the serialized data
+	 * @param writers            Setters available after construction
+	 * @param reflectionLookup   Reflection utility for finding setter annotations
+	 */
+	private static void removeSetterProperties(
+		@Nonnull Set<String> requiredProperties,
+		@Nonnull DataItemMap serializedForm,
+		@Nonnull Collection<Method> writers,
+		@Nonnull ReflectionLookup reflectionLookup
+	) {
+		for (Method setter : writers) {
+			if (reflectionLookup.getAnnotationInstanceForProperty(setter, NonSerializedData.class) != null) {
+				continue;
+			}
+			final String propertyName = ReflectionLookup.getPropertyNameFromMethodName(setter.getName());
+			final DataItem property = serializedForm.getProperty(propertyName);
+			final RenamedData rename = reflectionLookup.getAnnotationInstanceForProperty(setter, RenamedData.class);
+			if (rename == null || property != null) {
+				requiredProperties.remove(propertyName);
+			}
+			final Class<?> propertyType = setter.getParameterTypes()[0];
+			if (rename != null && isNullWhenExtracted(property, propertyType)) {
+				// Setter extraction reads aliases in order and stops as soon as one yields a value.
+				for (String alias : rename.value()) {
+					final DataItem aliasProperty = serializedForm.getProperty(alias);
+					if (aliasProperty != null) {
+						requiredProperties.remove(alias);
+						if (!isNullWhenExtracted(aliasProperty, propertyType)) {
+							break;
+						}
+					}
+				}
+			}
+		}
+	}
+
+	/**
+	 * Mirrors the null cases in item extraction without constructing nested objects during constructor lookup.
+	 *
+	 * @param item         The stored value, or null when the property is absent
+	 * @param propertyType The type of the setter parameter that would receive the value
+	 * @return True when extracting the value for the given type yields null
+	 */
+	private static boolean isNullWhenExtracted(@Nullable DataItem item, @Nonnull Class<?> propertyType) {
+		if (item instanceof DataItemArray array && EvitaDataTypes.isSupportedType(propertyType) && !array.isEmpty()) {
+			return isNullWhenExtracted(array.children()[0], propertyType);
+		}
+		if (item instanceof DataItemValue value) {
+			return value.value() instanceof Class<?> || value.value() == null && (
+				EvitaDataTypes.isSupportedType(propertyType) ||
+				propertyType == Float.class || propertyType == float.class ||
+				propertyType == Double.class || propertyType == double.class
+			);
+		}
+		return item == null;
 	}
 
 	/**
@@ -1012,6 +1189,7 @@ public class ComplexDataObjectConverter<T extends Serializable> {
 		// Instantiate the target object using constructor arguments from the serialized form
 		final X resultContainer = instantiateContainerByMatchingConstructor(
 			containerClass, reflectionLookup, extractionCtx, unknownProperties, allPropertyNames,
+			serializedForm, writers,
 			// Function to extract and register values from the serialized form for constructor arguments
 			(propertyName, requiredType, requiredGenericType) -> extractValueAndRegisterIt(
 				serializedForm, reflectionLookup, extractionCtx, propertyName, requiredType, requiredGenericType

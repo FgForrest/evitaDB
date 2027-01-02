@@ -26,6 +26,7 @@ package io.evitadb.core.collection;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.EntityCollectionContract;
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.exception.AttributeAlreadyPresentInEntitySchemaException;
 import io.evitadb.api.exception.ConcurrentSchemaUpdateException;
 import io.evitadb.api.exception.EntityAlreadyRemovedException;
 import io.evitadb.api.exception.EntityMissingException;
@@ -35,6 +36,7 @@ import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.exception.SchemaAlteringException;
 import io.evitadb.api.exception.SchemaNotFoundException;
+import io.evitadb.api.exception.SortableAttributeCompoundSchemaException;
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
@@ -56,6 +58,9 @@ import io.evitadb.api.requestResponse.data.mutation.EntityMutation;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
 import io.evitadb.api.requestResponse.data.mutation.EntityRemoveMutation;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
+import io.evitadb.api.requestResponse.data.mutation.LocalMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.mutation.scope.SetEntityScopeMutation;
 import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
@@ -80,11 +85,16 @@ import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.EntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.ReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.associatedData.ModifyAssociatedDataSchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.UseGlobalAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
-import io.evitadb.api.requestResponse.schema.mutation.entity.SetEntitySchemaWithHierarchyMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceAttributeSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSortableAttributeCompoundSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReflectedReferenceAttributeInheritanceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.sortableAttributeCompound.*;
 import io.evitadb.api.statistics.*;
 import io.evitadb.api.statistics.CollectionIndexSummary.IndexTypeCount;
 import io.evitadb.core.buffer.DataStoreChanges;
@@ -99,6 +109,8 @@ import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.catalog.CatalogExpressionTriggerRegistry;
 import io.evitadb.core.catalog.CatalogRelatedDataStructure;
 import io.evitadb.core.catalog.FragmentationProjection;
+import io.evitadb.core.catalog.ReflectedReferenceBinder;
+import io.evitadb.core.catalog.ReflectedReferenceBinder.BindingMode;
 import io.evitadb.core.catalog.StoragePartProjection;
 import io.evitadb.core.catalog.VolatileStateProjection;
 import io.evitadb.core.expression.trigger.DependencyType;
@@ -230,6 +242,27 @@ public final class EntityCollection implements
 			"filtering and sorting by the new name miss those entities. Index the entities again (a full reindex) to " +
 			"move their values to the new name.";
 
+	/**
+	 * Explains the missing sort index entries after a sortable attribute compound rename.
+	 */
+	private static final String RENAMED_COMPOUND_CONSEQUENCE =
+		"Ordering by the new name covers only entities written after the rename. " +
+			"A full reindex is needed to populate the new sort index for stored entities.";
+
+	/**
+	 * Explains the stored value keys after an associated-data rename.
+	 */
+	private static final String RENAMED_ASSOCIATED_DATA_CONSEQUENCE =
+		"Stored values stay under the old name. Load the entities again (a full reindex) with their values " +
+			"under the new name.";
+
+	/**
+	 * Requested-scope mask of a mutation that writes no scope: entity removals and the counterpart mutations that
+	 * reference propagation generates, which never carry a scope write. Such a mutation never starts scope
+	 * reconciliation in the storage executor.
+	 */
+	static final int NO_REQUESTED_SCOPES = 0;
+
 	@Getter private final long id = TransactionalObjectVersion.SEQUENCE.nextId();
 	/**
 	 * Contains a unique identifier of the entity type that is assigned on entity collection creation and never changes.
@@ -320,17 +353,13 @@ public final class EntityCollection implements
 	 */
 	private final DataStoreReader dataStoreReader;
 	/**
-	 * Formula supervisor is an entry point to the Evita cache. The idea is that each {@link Formula} can be identified
-	 * by its {@link Formula#getHash()} method and when the supervisor identifies that certain
-	 * formula is frequently used in query formulas it moves its memoized results to the cache. The non-computed formula
-	 * of the same hash will be exchanged in next query that contains it with the cached formula that already contains
-	 * memoized result.
+	 * Analysis seam for query formulas and extra-result computers. The configured supervisor returns its inputs.
 	 */
 	private final CacheSupervisor cacheSupervisor;
 	/**
 	 * Counts, per capability this collection's schema declares, how many queries **requested** it against how many
 	 * entity mutations **touched** it - the reading that says whether a `filterable()`, `sortable()` or `unique()` flag
-	 * earns the indexes it costs. Unlike {@link io.evitadb.index.IndexActivity}, which reports one physical index, an
+	 * earns the indexes it costs. Unlike {@link IndexActivity}, which reports one physical index, an
 	 * entry here aggregates every index maintaining one schema element, because the remedial action - dropping the
 	 * flag - removes all of them at once.
 	 *
@@ -384,30 +413,15 @@ public final class EntityCollection implements
 	private TransactionalReference<EntitySchemaDecorator> schema;
 
 	/**
-	 * Retrieves the last assigned internal primary key for pricing within the entity collection.
-	 * The method determines the starting sequence value based on the entity header's current
-	 * state and optionally fetches it from a global index if necessary.
+	 * Returns the value the collection's price ID sequence is seeded with: the last internal price ID its header
+	 * records. A header that records none - a newly created collection's header, for example - carries `-1`, and the
+	 * sequence is then seeded with 0.
 	 *
-	 * @param entityHeader The header of the entity collection containing information about pricing keys.
-	 * @param entityCollectionPersistenceService A service that allows fetching data from persistent storage.
-	 * @param catalogVersion The version of the catalog used for fetching the data related to pricing.
-	 * @return The last assigned internal primary key for pricing. If no key is assigned, returns 0.
+	 * @param entityHeader the header holding the collection's price ID counter
+	 * @return the last assigned internal price ID, or zero when the counter is unset
 	 */
-	private static int getLastAssignedPriceInternalPrimaryKey(
-		@Nonnull EntityCollectionHeader entityHeader,
-		@Nonnull EntityCollectionPersistenceService<StorageDescriptor, EntityCollectionHeader> entityCollectionPersistenceService,
-		long catalogVersion
-	) {
-		// if entity header has no last internal price id, initialized and there is global index available
-		final Integer globalEntityIndexPrimaryKey = entityHeader.globalEntityIndexPrimaryKey();
-		return entityHeader.lastInternalPriceId() == -1 && globalEntityIndexPrimaryKey != null ?
-			// try to initialize sequence from deprecated storage key format
-			entityCollectionPersistenceService.fetchLastAssignedInternalPriceIdFromGlobalIndex(
-				catalogVersion,
-				globalEntityIndexPrimaryKey
-			).orElse(0) :
-			// otherwise initialize from the last internal price id - when it's initialized, othewise start from 0
-			entityHeader.lastInternalPriceId() == -1 ? 0 : entityHeader.lastInternalPriceId();
+	private static int getLastAssignedPriceInternalPrimaryKey(@Nonnull EntityCollectionHeader entityHeader) {
+		return entityHeader.lastInternalPriceId() == -1 ? 0 : entityHeader.lastInternalPriceId();
 	}
 
 	/**
@@ -445,11 +459,9 @@ public final class EntityCollection implements
 			this.indexPkSequence = sequenceService.getOrCreateSequence(
 				catalogName, SequenceType.INDEX, entityType, entityHeader.lastEntityIndexPrimaryKey()
 			);
-			// we need to initialize the price sequence here, in order to initialize correctly the last internal price id
-			// from older storage format when it was stored as a part of the global index
 			this.pricePkSequence = sequenceService.getOrCreateSequence(
 				catalogName, SequenceType.PRICE, entityType,
-				getLastAssignedPriceInternalPrimaryKey(entityHeader, entityCollectionPersistenceService, catalogVersion)
+				getLastAssignedPriceInternalPrimaryKey(entityHeader)
 			);
 
 			// initialize container buffer
@@ -554,11 +566,9 @@ public final class EntityCollection implements
 		this.indexPkSequence = sequenceService.getOrCreateSequence(
 			catalogName, SequenceType.INDEX, entityType, entityHeader.lastEntityIndexPrimaryKey()
 		);
-		// we need to initialize the price sequence here, in order to initialize correctly the last internal price id
-		// from older storage format when it was stored as a part of the global index
 		this.pricePkSequence = sequenceService.getOrCreateSequence(
 			catalogName, SequenceType.PRICE, entityType,
-			getLastAssignedPriceInternalPrimaryKey(entityHeader, this.persistenceService, catalogVersion)
+			getLastAssignedPriceInternalPrimaryKey(entityHeader)
 		);
 
 		this.dataStoreBuffer = catalogState == CatalogState.WARMING_UP ?
@@ -1093,6 +1103,29 @@ public final class EntityCollection implements
 		applyMutationInternal(session, entityMutation, createLocalMutationExecutorCollector());
 	}
 
+	/**
+	 * Completes the child mutations, compound and namespace checks, reflection bindings and collection checks before
+	 * exchanging any affected schema. A refusal from these checks leaves the collection and its bindings intact.
+	 * Rebuilds hierarchy roots when the finished schema enables hierarchy on a non-hierarchical collection.
+	 *
+	 * The catalog builds expression triggers later, at the end of its batch. A refusal there raises the warm-up
+	 * publication barrier or rolls back the live transaction. With `ADDING_ENTITY_TYPES`, implicit collection
+	 * creation is a separate catalog operation that may already have published before this update is refused.
+	 *
+	 * An update applied by a session is also refused, with the builder's error, when it makes an attribute and a
+	 * sortable attribute compound share a name. A replayed update is not checked for such a clash, so a catalog that
+	 * already holds such a pair still loads. Reference renames are followed on both paths, so a replay rebinds a
+	 * renamed reference and its reflections exactly as the session that applied the update did.
+	 *
+	 * @param sessionId the originating session, or null during replay
+	 * @param catalogSchema the catalog schema at this mutation's position in the batch
+	 * @param schemaMutation the child mutations to apply in order
+	 * @return the resulting entity schema
+	 * @throws SchemaAlteringException when the schema update is refused
+	 * @throws AttributeAlreadyPresentInEntitySchemaException when an update applied by a session gives an attribute
+	 *                                                        and a sortable attribute compound the same name in
+	 *                                                        an affected schema
+	 */
 	@Nonnull
 	@Override
 	public SealedEntitySchema updateSchema(
@@ -1100,34 +1133,81 @@ public final class EntityCollection implements
 		@Nonnull CatalogSchemaContract catalogSchema,
 		@Nonnull LocalEntitySchemaMutation... schemaMutation
 	) throws SchemaAlteringException {
-		// internal schema is expected to be produced on the server side
 		final EntitySchema originalSchema = getInternalSchema();
-		try {
-			EntitySchema updatedSchema = originalSchema;
-			final Set<String> updatedReferenceSchemas = CollectionUtils.createHashSet(originalSchema.getReferences().size());
-			for (EntitySchemaMutation theMutation : schemaMutation) {
-				updatedSchema = (EntitySchema) theMutation.mutate(catalogSchema, updatedSchema);
-				/* TOBEDONE #409 JNO - this should be diverted to separate class and handle all necessary DDL operations */
-				if (theMutation instanceof SetEntitySchemaWithHierarchyMutation setHierarchy) {
-					if (!originalSchema.isWithHierarchy() && setHierarchy.isWithHierarchy()) {
-						getGlobalIndexIfExists()
-							.ifPresent(it -> it.initRootNodes(it.getAllPrimaryKeys()));
-					}
+		EntitySchema updatedSchema = originalSchema;
+		final Set<String> addressedReferences = CollectionUtils.createHashSet(originalSchema.getReferences().size());
+		final boolean validateNamespace = sessionId != null;
+		// renames are followed on replay too, so that the replay rebinds a renamed reflected reference exactly as
+		// the session that validated it did - only the namespace checks are reserved for a session; a name renamed
+		// away or removed maps to `null`, which `getOrDefault` returns as stored, so a reference created under that
+		// name later in the batch is checked as new rather than against the reference it replaced
+		final Map<String, String> referenceOrigins = CollectionUtils.createHashMap(0);
+		for (final EntitySchemaMutation mutation : schemaMutation) {
+			final EntitySchema before = updatedSchema;
+			updatedSchema = (EntitySchema) mutation.mutate(catalogSchema, before);
+			if (validateNamespace) {
+				AttributeNamespaceValidator.checkDeclarations(before, updatedSchema);
+			}
+			if (mutation instanceof ReferenceSchemaMutation referenceMutation) {
+				final String referenceName = referenceMutation.getName();
+				addressedReferences.add(referenceName);
+				if (validateNamespace) {
+					AttributeNamespaceValidator.checkDeclarations(
+						before.getReferences().get(referenceName), updatedSchema.getReferences().get(referenceName)
+					);
 				}
-				if (theMutation instanceof ReferenceSchemaMutation referenceSchemaMutation) {
-					updatedReferenceSchemas.add(referenceSchemaMutation.getName());
+				if (mutation instanceof ModifyReferenceSchemaNameMutation rename &&
+					!referenceName.equals(rename.getNewName())) {
+					referenceOrigins.put(
+						rename.getNewName(), referenceOrigins.getOrDefault(referenceName, referenceName)
+					);
+					referenceOrigins.put(referenceName, null);
+					addressedReferences.add(rename.getNewName());
+				} else if (mutation instanceof RemoveReferenceSchemaMutation) {
+					referenceOrigins.put(referenceName, null);
 				}
 			}
+		}
 
-			Assert.isPremiseValid(updatedSchema != null, "Entity collection cannot be dropped by updating schema!");
-			Assert.isPremiseValid(updatedSchema instanceof EntitySchema, "Mutation is expected to produce EntitySchema instance!");
+		Assert.isPremiseValid(updatedSchema != null, "Entity collection cannot be dropped by updating schema!");
+		SortableAttributeCompoundSchemaValidator.checkChangedCompounds(originalSchema, updatedSchema, schemaMutation);
+		verifyReferenceCompoundRenames(catalogSchema, updatedSchema, schemaMutation);
 
-			updatedSchema = refreshReflectedSchemas(originalSchema, updatedSchema, updatedReferenceSchemas);
+		this.catalog.rebindReflectedReferences(
+			updatedSchema, Map.of(updatedSchema.getName(), addressedReferences), referenceOrigins,
+			validateNamespace,
+			boundSchema -> checkAndInstallSchemaUpdate(originalSchema, boundSchema, schemaMutation)
+		);
+		return getSchema();
+	}
 
-			verifyNoAcceleratorAddedToNonEmptyCollection(originalSchema, updatedSchema);
-			warnAboutReferenceIndexesMissingStoredEntities(originalSchema, updatedSchema);
-			warnAboutRenamedAttributesOfStoredEntities(originalSchema, updatedSchema, schemaMutation);
+	/**
+	 * Checks the finished schema and then installs the collection's own update. Refusals during validation leave its
+	 * schema, indexes and storage buffer alone. A successful exchange stores the internal schema, including any
+	 * reflection bindings computed for this collection.
+	 *
+	 * @param originalSchema the schema at the start of the update
+	 * @param updatedSchema the finished schema
+	 * @param mutations the child mutations applied in order
+	 */
+	private void checkAndInstallSchemaUpdate(
+		@Nonnull EntitySchema originalSchema,
+		@Nonnull EntitySchema updatedSchema,
+		@Nonnull LocalEntitySchemaMutation[] mutations
+	) {
+		verifyNoAcceleratorAddedToNonEmptyCollection(originalSchema, updatedSchema);
+		warnAboutReferenceIndexesMissingStoredEntities(originalSchema, updatedSchema);
+		warnAboutSchemaRenamesOverStoredEntities(originalSchema, mutations);
 
+		try {
+			if (!originalSchema.isWithHierarchy() && updatedSchema.isWithHierarchy()) {
+				getGlobalIndexIfExists().ifPresent(globalIndex -> {
+					final GlobalEntityIndex writableIndex = this.dataStoreBuffer.getOrCreateIndexForModification(
+						globalIndex.getIndexKey(), key -> globalIndex
+					);
+					writableIndex.rebuildRootNodes(writableIndex.getAllPrimaryKeys());
+				});
+			}
 			if (updatedSchema.version() > originalSchema.version()) {
 				exchangeSchema(originalSchema, updatedSchema);
 			}
@@ -1137,12 +1217,10 @@ public final class EntityCollection implements
 			this.schema.set(decorator);
 			throw ex;
 		} finally {
-			// finally, store the updated catalog schema to disk
+			// Store the internal schema after the exchange attempt, retaining the original on exchange failure.
 			final EntitySchema updatedInternalSchema = getInternalSchema();
 			this.dataStoreBuffer.update(this.catalog.getVersion(), new EntitySchemaStoragePart(updatedInternalSchema));
 		}
-
-		return getSchema();
 	}
 
 	@Override
@@ -1335,7 +1413,7 @@ public final class EntityCollection implements
 	 *
 	 * **`maxRecordSizeBytes` is *largest ever seen*, not *largest currently stored*.** It is only ever widened, so
 	 * removing the biggest record never lowers it - see
-	 * {@link io.evitadb.spi.store.catalog.persistence.EntityCollectionPersistenceService#getMaxRecordSizeBytes()}.
+	 * {@link EntityCollectionPersistenceService#getMaxRecordSizeBytes()}.
 	 *
 	 * @return the {@link CatalogStatisticsComponent#COLLECTIONS} component of this collection
 	 */
@@ -1480,157 +1558,31 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Notifies that other entity type in catalog has been renamed. When any of reference in this schema refers to
-	 * the renamed entity schema, it needs to be automatically altered to refer to the new name.
+	 * Adopts the schema through the usual exchange and stages it for persistence, even when its version is unchanged.
 	 *
-	 * @param oldName       the old name of the entity type
-	 * @param newCollection the instance of the updated (renamed) collection
-	 * @return {@code true} if the schema was updated, {@code false} otherwise
+	 * @param originalSchema the schema that the collection held before the update
+	 * @param updatedSchema the schema to install and store
 	 */
-	public boolean notifyEntityTypeRenamed(@Nonnull String oldName, @Nonnull EntityCollection newCollection) {
-		final EntitySchema originalSchema = getInternalSchema();
-		final SealedEntitySchema newSchema = newCollection.getSchema();
-		final String newSchemaName = newSchema.getName();
-
-		EntitySchema updatedSchema = originalSchema;
-		for (ReferenceSchemaContract referenceSchemaContract : originalSchema.getReferences().values()) {
-			if (referenceSchemaContract.isReferencedEntityTypeManaged() && referenceSchemaContract.getReferencedEntityType().equals(oldName)) {
-				if (referenceSchemaContract instanceof ReflectedReferenceSchema referenceSchema) {
-					final Optional<ReferenceSchemaContract> updatedReference = newSchema.getReference(referenceSchema.getReflectedReferenceName());
-					if (updatedReference.isPresent()) {
-						updatedSchema = updatedSchema.withReplacedReferenceSchema(
-							// a rename changes no indexed scope, so the plain binding is exact
-							referenceSchema.withReferencedSchema(updatedReference.get())
-								.withUpdatedReferencedEntityType(newSchemaName)
-						);
-					} else {
-						updatedSchema = updatedSchema.withReplacedReferenceSchema(
-							referenceSchema.withUpdatedReferencedEntityType(newSchemaName)
-						);
-					}
-				} else if (referenceSchemaContract instanceof ReferenceSchema referenceSchema) {
-					updatedSchema = updatedSchema.withReplacedReferenceSchema(
-						referenceSchema.withUpdatedReferencedEntityType(newSchemaName)
-					);
-				}
-			}
-			if (referenceSchemaContract.isReferencedGroupTypeManaged() && Objects.equals(referenceSchemaContract.getReferencedGroupType(), oldName)) {
-				if (referenceSchemaContract instanceof ReferenceSchema referenceSchema) {
-					updatedSchema = updatedSchema.withReplacedReferenceSchema(
-						referenceSchema.withUpdatedReferencedGroupType(newSchemaName)
-					);
-				}
-			}
-		}
-		if (originalSchema != updatedSchema) {
-			exchangeSchema(originalSchema, updatedSchema);
-			return true;
-		} else {
-			return false;
-		}
+	public void exchangeAndStoreSchema(@Nonnull EntitySchema originalSchema, @Nonnull EntitySchema updatedSchema) {
+		exchangeSchema(originalSchema, updatedSchema);
+		this.dataStoreBuffer.update(this.catalog.getVersion(), new EntitySchemaStoragePart(updatedSchema));
 	}
 
 	/**
-	 * Method is part of internal API and should be called at the moment entity collection is first created.
-	 * It should initialize all {@link ReflectedReferenceSchemaContract} in {@link EntitySchemaContract} with copies
-	 * that contain reference to the original {@link ReferenceSchemaContract} they relate to. This is necessary to
-	 * properly calculate inherited properties and attributes.
+	 * Binds reflections when a collection is loaded or copied. Stored scopes keep their persisted components, and
+	 * the binding is installed only in memory.
 	 */
 	public void initSchema() {
 		final EntitySchema originalSchema = getInternalSchema();
-		final EntitySchema boundSchema = bindReflectedReferences(
+		final EntitySchema boundSchema = ReflectedReferenceBinder.bind(
 			originalSchema,
-			entityType -> this.catalog.getCollectionForEntity(entityType).map(EntityCollectionContract::getSchema)
+			entityType -> this.catalog.getCollectionForEntity(entityType).map(EntityCollectionContract::getSchema),
+			BindingMode.STORED_STATE,
+			Map.of()
 		);
-		// exchange schema if it was updated
 		if (boundSchema != originalSchema) {
 			exchangeSchema(originalSchema, boundSchema);
 		}
-	}
-
-	/**
-	 * Binds every reflected reference of a stored schema to the reference it reflects, so that whatever the reflected
-	 * reference inherits from it - its indexing, its indexed components, its attributes - can be answered. A reflected
-	 * reference whose source entity type or source reference cannot be found is left as it is. This is the binding
-	 * {@link #initSchema()} performs when a catalog loads; the storage protocol migrations use it to classify the
-	 * stored indexes of a collection against the very schema the loaded catalog will have.
-	 *
-	 * @param schema       the schema as stored
-	 * @param schemaLookup finds the schema of another entity type of the catalog by its name
-	 * @return the schema with its reflected references bound, or the very same instance when there is nothing to bind
-	 */
-	@Nonnull
-	public static EntitySchema bindReflectedReferences(
-		@Nonnull EntitySchema schema,
-		@Nonnull Function<String, Optional<? extends EntitySchemaContract>> schemaLookup
-	) {
-		final Collection<ReferenceSchemaContract> referenceSchemas = schema.getReferences().values();
-		final List<ReferenceSchemaContract> updatedReferenceSchemas = new ArrayList<>(referenceSchemas.size());
-		for (ReferenceSchemaContract referenceSchema : referenceSchemas) {
-			if (referenceSchema instanceof ReflectedReferenceSchema reflectedReferenceSchema) {
-				// the plain binding, never `withReferencedSchemaAfterSchemaChange`: this runs on catalog load (and on the
-				// goLive / handover rebuilds), where the schema is the stored one and nothing about it has changed - a
-				// stored scope indexed without components never indexed anything, and filling it here would make it
-				// claim indexes that were never built and silence the checks that refuse it
-				findReflectedReference(schema, reflectedReferenceSchema, schemaLookup, new HashSet<>(4))
-					.ifPresent(
-						originalReference -> updatedReferenceSchemas.add(
-							reflectedReferenceSchema.withReferencedSchema(originalReference)
-						)
-					);
-			}
-		}
-		return updatedReferenceSchemas.isEmpty() ?
-			schema :
-			schema.withReplacedReferenceSchema(updatedReferenceSchemas.toArray(ReferenceSchemaContract[]::new));
-	}
-
-	/**
-	 * Finds the reference a reflected reference reflects. When that reference is itself a reflected reference the
-	 * lookup returns unbound, it is bound first, along the whole chain of reflections. The storage migrations look up
-	 * the schemas as stored, and a catalog load binds its collections one at a time, so a schema of another entity
-	 * type may not be bound yet. Binding to an unbound reflected reference fails as soon as the binding reads a
-	 * property both of them inherit, such as `faceted`.
-	 *
-	 * In a valid schema the chain of reflections ends in a plain reference. A cycle ends the search with nothing found,
-	 * and the reflected reference is then left as it is, like one whose source cannot be found.
-	 *
-	 * @param schema             the schema that holds the reflected reference
-	 * @param reflectedReference the reflected reference whose source is looked up
-	 * @param schemaLookup       finds the schema of another entity type of the catalog by its name
-	 * @param visited            the reflected references already met on the chain, as entity type and reference name
-	 * @return the source reference, bound when it is a reflected reference itself, or empty when it cannot be found
-	 */
-	@Nonnull
-	private static Optional<ReferenceSchemaContract> findReflectedReference(
-		@Nonnull EntitySchemaContract schema,
-		@Nonnull ReflectedReferenceSchema reflectedReference,
-		@Nonnull Function<String, Optional<? extends EntitySchemaContract>> schemaLookup,
-		@Nonnull Set<Entry<String, String>> visited
-	) {
-		if (!visited.add(Map.entry(schema.getName(), reflectedReference.getName()))) {
-			return empty();
-		}
-		final String targetEntityType = reflectedReference.getReferencedEntityType();
-		// a self referenced schema is its own target
-		final Optional<? extends EntitySchemaContract> targetEntitySchema = schema.getName().equals(targetEntityType) ?
-			of(schema) : schemaLookup.apply(targetEntityType);
-		if (targetEntitySchema.isEmpty()) {
-			return empty();
-		}
-		final EntitySchemaContract targetSchema = targetEntitySchema.get();
-		final Optional<ReferenceSchemaContract> sourceReference = targetSchema.getReference(
-			reflectedReference.getReflectedReferenceName()
-		);
-		if (
-			sourceReference.isPresent() &&
-				sourceReference.get() instanceof ReflectedReferenceSchema reflectedSource &&
-				!reflectedSource.isReflectedReferenceAvailable()
-		) {
-			return findReflectedReference(targetSchema, reflectedSource, schemaLookup, visited)
-				.map(reflectedSource::withReferencedSchema);
-		}
-		return sourceReference;
 	}
 
 	/**
@@ -1640,13 +1592,18 @@ public final class EntityCollection implements
 	 *
 	 * @param primaryKeys an array of integer values representing the primary keys of the entities to be fetched
 	 * @param evitaRequest an instance of EvitaRequest that contains the request parameters
-	 * @param session an instance of EvitaSessionContract that represents the current session context
+	 * @param queryContext originating context whose verification state the fetch inherits
 	 *
 	 * @return a list of SealedEntity objects matching the provided primary keys and request parameters
 	 */
 	@Nonnull
-	public List<SealedEntity> fetchEntities(@Nonnull int[] primaryKeys, @Nonnull EvitaRequest evitaRequest, @Nonnull EvitaSessionContract session) {
-		final ReferenceFetcher referenceFetcher = createReferenceFetcher(evitaRequest, session);
+	public List<SealedEntity> fetchEntities(
+		@Nonnull int[] primaryKeys, @Nonnull EvitaRequest evitaRequest, @Nonnull QueryPlanningContext queryContext
+	) {
+		final EvitaSession session = Objects.requireNonNull(queryContext.getEvitaSession());
+		final ReferenceFetcher referenceFetcher = createReferenceFetcher(
+			evitaRequest, createFetchQueryContext(evitaRequest, queryContext)
+		);
 		return fetchEntities(primaryKeys, evitaRequest, session, referenceFetcher);
 	}
 
@@ -1657,12 +1614,17 @@ public final class EntityCollection implements
 	 *
 	 * @param primaryKey the unique identifier for the desired entity
 	 * @param evitaRequest the request object containing parameters and configurations for fetching the entity
-	 * @param session the session contract that manages interaction contexts for fetching entities
+	 * @param queryContext originating context whose verification state the fetch inherits
 	 * @return an {@link Optional} containing the sealed entity if found, otherwise an empty Optional
 	 */
 	@Nonnull
-	public Optional<SealedEntity> fetchEntity(int primaryKey, @Nonnull EvitaRequest evitaRequest, @Nonnull EvitaSessionContract session) {
-		final ReferenceFetcher referenceFetcher = createReferenceFetcher(evitaRequest, session);
+	public Optional<SealedEntity> fetchEntity(
+		int primaryKey, @Nonnull EvitaRequest evitaRequest, @Nonnull QueryPlanningContext queryContext
+	) {
+		final EvitaSession session = Objects.requireNonNull(queryContext.getEvitaSession());
+		final ReferenceFetcher referenceFetcher = createReferenceFetcher(
+			evitaRequest, createFetchQueryContext(evitaRequest, queryContext)
+		);
 		return fetchEntity(primaryKey, evitaRequest, session, referenceFetcher);
 	}
 
@@ -1687,7 +1649,7 @@ public final class EntityCollection implements
 	) {
 		// retrieve current version of entity
 		final List<ServerEntityDecorator> entityDecorators = Arrays.stream(primaryKeys)
-			.mapToObj(it -> fetchEntityDecorator(it, evitaRequest, session))
+			.mapToObj(it -> fetchEntityDecorator(it, evitaRequest))
 			.filter(Optional::isPresent)
 			.map(Optional::get)
 			.toList();
@@ -1700,45 +1662,32 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Returns the entity body that reflects input request object using provided session and primary key.
-	 * The method will try to fetch the entity from cache if possible, otherwise it will fetch it from the underlying
-	 * storage and registers it as an cache adept.
+	 * Returns the entity body for the primary key with the requested content.
+	 * Fetches the entity from storage, checks its locale and wraps it for the request.
 	 *
 	 * @param primaryKey the primary key of the entity to retrieve
 	 * @param evitaRequest the request context containing parameters required for fetching the entity
-	 * @param session the current session associated with the request
 	 * @return an {@link Optional} containing the {@link ServerEntityDecorator} if the entity is found and meets
 	 * the criteria, otherwise an empty {@link Optional}
 	 */
 	@Nonnull
 	public Optional<ServerEntityDecorator> fetchEntityDecorator(
 		int primaryKey,
-		@Nonnull EvitaRequest evitaRequest,
-		@Nonnull EvitaSessionContract session
+		@Nonnull EvitaRequest evitaRequest
 	) {
 		final SealedEntitySchema theSchema = getSchema();
-		return this.cacheSupervisor.analyse(
-			session,
-			primaryKey,
-			theSchema.getName(),
-			evitaRequest.getAlignedNow(),
-			evitaRequest.getEntityRequirement(),
-			() -> {
-				final EntityWithFetchCount internalEntity = getEntityById(primaryKey, evitaRequest);
-				if (internalEntity == null) {
-					return null;
-				} else if (
-					!ofNullable(evitaRequest.getRequiredOrImplicitLocale())
-						.map(it -> !theSchema.isLocalized() || internalEntity.entity().getLocales().contains(it))
-						.orElse(true)
-				) {
-					return null;
-				} else {
-					return wrapToDecorator(evitaRequest, internalEntity, null);
-				}
-			},
-			theEntity -> enrichEntityInternal(theEntity, evitaRequest)
-		);
+		final EntityWithFetchCount internalEntity = getEntityById(primaryKey, evitaRequest);
+		if (internalEntity == null) {
+			return empty();
+		} else if (
+			!ofNullable(evitaRequest.getRequiredOrImplicitLocale())
+				.map(it -> !theSchema.isLocalized() || internalEntity.entity().getLocales().contains(it))
+				.orElse(true)
+		) {
+			return empty();
+		} else {
+			return of(wrapToDecorator(evitaRequest, internalEntity, null));
+		}
 	}
 
 	/**
@@ -2034,9 +1983,9 @@ public final class EntityCollection implements
 	 *
 	 * It hangs off {@link #exchangeSchema} rather than off {@link #updateSchema} because that is where every schema
 	 * change converges: a **reflected** reference inherits its index type from another collection's reference and is
-	 * resolved by `notifyAboutExternalReferenceUpdate` → `exchangeSchema`, a path that never passes through
-	 * `updateSchema` (see the note in `verifyNoAcceleratorAddedToNonEmptyCollection`). Hooked one level up, that
-	 * reference would keep a lookup nothing maintains.
+	 * resolved by {@link Catalog#rebindReflectedReferences}. A binding installed by
+	 * {@link #exchangeAndStoreSchema} bypasses this collection's `updateSchema`, so the exchange itself must
+	 * discard the lookup when the reflected reference loses its indexing.
 	 *
 	 * @param updatedSchema the schema this collection has just been exchanged to
 	 */
@@ -2280,13 +2229,18 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Method creates {@link QueryPlanningContext} that is used for read operations.
+	 * Creates a collection context inheriting the parent query's execution state.
+	 *
+	 * @param queryContext the parent context
+	 * @param evitaRequest the request for the nested query
+	 * @param session the parent session, or null during sessionless evaluation
+	 * @return the nested context for this collection
 	 */
 	@Nonnull
 	public QueryPlanningContext createQueryContext(
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull EvitaRequest evitaRequest,
-		@Nonnull EvitaSession session
+		@Nullable EvitaSession session
 	) {
 		return new QueryPlanningContext(
 			queryContext,
@@ -2724,7 +2678,7 @@ public final class EntityCollection implements
 		@Nonnull ReferenceFetcher referenceFetcher
 	) {
 		// retrieve current version of entity
-		return fetchEntityDecorator(primaryKey, evitaRequest, session)
+		return fetchEntityDecorator(primaryKey, evitaRequest)
 			.map(it -> limitEntity(it, evitaRequest, session))
 			.map(it -> applyReferenceFetcher(evitaRequest, it, referenceFetcher));
 	}
@@ -2748,6 +2702,7 @@ public final class EntityCollection implements
 			case ServerEntityRemoveMutation removeMutation -> applyMutations(
 				session,
 				removeMutation,
+				NO_REQUESTED_SCOPES,
 				removeMutation.shouldRollbackOnError(),
 				removeMutation.shouldVerifyConsistency(),
 				null,
@@ -2758,6 +2713,7 @@ public final class EntityCollection implements
 			case EntityRemoveMutation entityRemoveMutation -> applyMutations(
 				session,
 				entityRemoveMutation,
+				NO_REQUESTED_SCOPES,
 				true,
 				true,
 				null,
@@ -2773,7 +2729,14 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Deletes passed entity both from indexes and the storage.
+	 * Deletes the entity from the indexes and storage.
+	 *
+	 * @param primaryKey key of the entity to delete
+	 * @param session session issuing the deletion
+	 * @param returnDeletedEntity content to fetch from the entity before deletion, or null
+	 * @param returnType type of deletion result requested by the session
+	 * @param <T> result type selected by the caller
+	 * @return the requested result if the entity was deleted
 	 */
 	@Nonnull
 	private <T> Optional<T> deleteEntityInternal(
@@ -2785,6 +2748,7 @@ public final class EntityCollection implements
 		return applyMutations(
 			session,
 			new EntityRemoveMutation(getEntityType(), primaryKey),
+			NO_REQUESTED_SCOPES,
 			true,
 			true,
 			returnDeletedEntity,
@@ -2800,8 +2764,10 @@ public final class EntityCollection implements
 	 *
 	 * @param primaryKey the primary key of the entity whose scope is to be changed
 	 * @param scope the new scope to be assigned to the entity
+	 * @param session session issuing the move
 	 * @param returnEntity request to return the archived entity if present, otherwise null
 	 * @param returnType the class type of the object to be returned
+	 * @param <T> result type selected by the caller
 	 * @return the result of the mutation operation, which can be null if the operation fails or no entity is found
 	 */
 	@Nonnull
@@ -2820,6 +2786,7 @@ public final class EntityCollection implements
 				EntityExistence.MAY_EXIST,
 				new SetEntityScopeMutation(scope)
 			),
+			1 << scope.ordinal(),
 			true,
 			true,
 			returnEntity,
@@ -2830,13 +2797,12 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Dry-runs the given mutations against this collection's current schema and raises two refusals **without
-	 * exchanging anything**: the accelerator-on-populated-collection refusal and the reflected reference inheritance
-	 * refusal.
+	 * Dry-runs the given mutations against this collection's current schema to catch accelerator, reflected
+	 * reference inheritance and compound element refusals before any collection exchanges its schema.
 	 *
 	 * The first is raised here because a catalog-level change to a global attribute fans out into one
-	 * {@link io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation} per consuming
-	 * collection, and {@link io.evitadb.core.catalog.Catalog#updateSchema} applies them one at a time - each
+	 * {@link ModifyEntitySchemaMutation} per consuming
+	 * collection, and {@link Catalog#updateSchema} applies them one at a time - each
 	 * exchanging its schema and persisting a storage part in its own `finally`. A refusal raised by the *third*
 	 * collection therefore cannot undo the first two: the catalog's revert restores only the catalog schema. Running
 	 * this over every affected collection before the first exchange is what makes the cascade all-or-nothing.
@@ -2858,20 +2824,23 @@ public final class EntityCollection implements
 	 * - The other refusals the mutations raise themselves - wrong data type, accelerator on a reference attribute -
 	 *   depend only on the attribute, which a cascade sends identically to every consuming collection. They therefore
 	 *   fire on the *first* collection visited, before anything has been exchanged, and need no preflight to be atomic.
-	 * - Among the rules a cascade can trigger, the non-empty-collection refusal is the one whose verdict differs
-	 *   *per collection*, which is exactly what lets it accept collection A and then refuse collection B, so all
-	 *   affected collections must be checked.
 	 *
-	 * @param catalogSchema             the catalog schema the mutations are applied against
-	 * @param entityTypesChangedEarlier entity types that mutations preceding these in the same batch create, remove,
-	 *                                  rename or modify
-	 * @param schemaMutation            the mutations that are about to be applied
+	 * Compound validation runs after the accelerator check. It uses the dry run for compounds whose inputs are
+	 * current and follows names through the same renames as the ordered pass. The ordered pass handles compounds
+	 * that depend on earlier changes to this entity, a reflected source, or a global attribute.
+	 *
+	 * @param catalogSchema                  the catalog schema the mutations are applied against
+	 * @param entityTypesChangedEarlier      entity types earlier mutations create, remove, rename or modify
+	 * @param globalAttributesChangedEarlier global attribute names earlier mutations change
+	 * @param schemaMutation                 the mutations that are about to be applied
 	 * @throws InvalidSchemaMutationException when an accelerator would be added to this non-empty collection or
 	 *                                       inheritance would replace a reflected reference's local declaration
+	 * @throws SortableAttributeCompoundSchemaException when an affected compound has an unsupported element type
 	 */
 	public void verifySchemaMutationsApplicable(
 		@Nonnull CatalogSchemaContract catalogSchema,
 		@Nonnull Set<String> entityTypesChangedEarlier,
+		@Nonnull Set<String> globalAttributesChangedEarlier,
 		@Nonnull LocalEntitySchemaMutation... schemaMutation
 	) {
 		final EntitySchema originalSchema = getInternalSchema();
@@ -2901,11 +2870,54 @@ public final class EntityCollection implements
 			}
 		}
 		verifyNoAcceleratorAddedToNonEmptyCollection(originalSchema, updatedSchema);
+		if (!entityTypesChangedEarlier.contains(getEntityType())) {
+			SortableAttributeCompoundSchemaValidator.checkChangedCompounds(
+				originalSchema, updatedSchema,
+				getStaleAttributeNames(originalSchema, globalAttributesChangedEarlier, schemaMutation),
+				entityTypesChangedEarlier,
+				schemaMutation
+			);
+		}
+	}
+
+	/**
+	 * Identifies attributes affected by a global mutation earlier in the catalog batch.
+	 *
+	 * @param schema the collection schema before the batch
+	 * @param globalAttributesChangedEarlier global attribute names changed earlier in the batch
+	 * @param mutations the child mutations being preflighted
+	 * @return names of stale attributes, including attachment and rename destinations
+	 */
+	@Nonnull
+	private static Set<String> getStaleAttributeNames(
+		@Nonnull EntitySchema schema,
+		@Nonnull Set<String> globalAttributesChangedEarlier,
+		@Nonnull LocalEntitySchemaMutation[] mutations
+	) {
+		if (globalAttributesChangedEarlier.isEmpty()) {
+			return Set.of();
+		}
+		final Set<String> staleAttributes = CollectionUtils.createHashSet(globalAttributesChangedEarlier.size());
+		for (final String name : globalAttributesChangedEarlier) {
+			if (schema.getAttributes().get(name) instanceof GlobalAttributeSchemaContract) {
+				staleAttributes.add(name);
+			}
+		}
+		for (final LocalEntitySchemaMutation mutation : mutations) {
+			if (mutation instanceof UseGlobalAttributeSchemaMutation attach &&
+				globalAttributesChangedEarlier.contains(attach.getName())) {
+				staleAttributes.add(attach.getName());
+			} else if (mutation instanceof ModifyAttributeSchemaNameMutation rename &&
+				staleAttributes.contains(rename.getName())) {
+				staleAttributes.add(rename.getNewName());
+			}
+		}
+		return staleAttributes;
 	}
 
 	/**
 	 * Refuses a schema change that would newly declare a
-	 * {@link io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator} on a collection that already holds
+	 * {@link AttributeFilterAccelerator} on a collection that already holds
 	 * entities.
 	 *
 	 * **Why this is a refusal rather than a rebuild.** The indexes backing a filter accelerator are built incrementally
@@ -2927,14 +2939,15 @@ public final class EntityCollection implements
 	 * pipeline collapses those into.
 	 *
 	 * **Attributes are matched by name, so a rename of an attribute that carries an accelerator is refused too.**
-	 * {@link io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaNameMutation} moves the
+	 * {@link ModifyAttributeSchemaNameMutation} moves the
 	 * attribute to its new name in the schema, but nothing moves its data: the values of the stored entities and the
 	 * indexes built from them stay under the old name. To this check the new name is an attribute that newly declares
 	 * the accelerator. A rename to a name that never held values would in fact be harmless - its shared value tree is
 	 * created empty on the first write, and the attribute then behaves as a renamed one without an accelerator, which
-	 * is accepted with the warning of {@link #warnAboutRenamedAttributesOfStoredEntities(EntitySchema, EntitySchema,
-	 * LocalEntitySchemaMutation[])}. But the new name may still hold a populated tree left behind by an attribute that
-	 * was renamed away from it or removed, and the attach then fails exactly as described above. The schema does not
+	 * is accepted with the warning of
+	 * {@link #warnAboutSchemaRenamesOverStoredEntities(EntitySchema, LocalEntitySchemaMutation[])}. The new name
+	 * may still hold a populated tree left behind by an attribute renamed away from it or removed. The attach then
+	 * fails exactly as described above. The schema does not
 	 * say which of the two cases a rename is, so the refusal stays for both; renaming a plain attribute is unaffected.
 	 * `AttributeFilterAcceleratorRefusalTest.UnrelatedChanges` pins the refused and the accepted rename.
 	 *
@@ -2944,8 +2957,8 @@ public final class EntityCollection implements
 	 * {@link #isEmpty()} is consulted **only when an accelerator was actually added**, because it is a storage read and
 	 * the overwhelmingly common schema change adds none. In a transactional catalog that read *does* include the open
 	 * transaction's own writes: {@link #isEmpty()} goes through the collection's {@link DataStoreReader}, which is
-	 * backed by {@link io.evitadb.core.buffer.TransactionalDataStoreMemoryBuffer} once the catalog is live, and
-	 * {@link io.evitadb.core.buffer.DataStoreChanges#countStorageParts} layers the transaction's trapped inserts and
+	 * backed by {@link TransactionalDataStoreMemoryBuffer} once the catalog is live, and
+	 * {@link DataStoreChanges#countStorageParts} layers the transaction's trapped inserts and
 	 * removals over the persisted count. An entity upserted earlier in the same transaction therefore makes the
 	 * collection non-empty here, and the accelerator is refused - proven by the `AfterGoingLive` group of
 	 * `AttributeFilterAcceleratorRefusalTest`, whose same-transaction upsert case is refused while its otherwise
@@ -2969,9 +2982,8 @@ public final class EntityCollection implements
 		// reference attribute before it can reach a schema at all. That restriction is documented as liftable once the
 		// index learns to host reference attribute values, and on the day it is lifted this loop becomes the live
 		// guard - so it has to be correct for reflected references already. They are the awkward shape here: a
-		// reflected reference is resolved by `notifyAboutExternalReferenceUpdate` -> `exchangeSchema`, a path that
-		// never passes through `updateSchema` and so never reaches this check. Whatever it declares therefore has to
-		// be vetted here, while its target is still missing, rather than deferred to the resolution that follows
+		// binding installed by the catalog through `exchangeAndStoreSchema` bypasses this collection's own update.
+		// Check its declarations here even if its source is still missing.
 		for (final ReferenceSchemaContract updatedReference : updatedSchema.getReferences().values()) {
 			final ReferenceSchemaContract originalReference = originalSchema.getReferences()
 				.get(updatedReference.getName());
@@ -3053,54 +3065,80 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Logs one warning for every attribute of the entity or of one of its references the schema change renames while
-	 * the collection holds entities.
+	 * Logs one warning for every attribute, sortable attribute compound or associated data of the entity or of one of
+	 * its references the schema change renames while the collection holds entities.
 	 *
-	 * A rename moves the attribute to its new name in the schema, but nothing moves the data: the values the stored
-	 * entities hold for the attribute, and the indexes built from them, stay under the old name. Filtering and
-	 * sorting by the new name therefore miss every entity stored before the rename, until the entities are indexed
-	 * again. Like the gained indexing
+	 * A rename moves the definition to its new name in the schema, but nothing moves the data: the values the stored
+	 * entities hold for an attribute or associated data, and the indexes built from them - including the sort index
+	 * of a compound - stay under the old name. Filtering, sorting and fetching by the new name therefore miss every
+	 * entity stored before the rename, until the entities are indexed again. Like the gained indexing
 	 * {@link #warnAboutReferenceIndexesMissingStoredEntities(EntitySchema, EntitySchema)} reports, the change is
 	 * accepted rather than refused. A rename of a global attribute reaches the collection as the rename of the
 	 * attribute in the entity, so it is reported here too.
 	 *
-	 * A rename to the name the attribute already has moves nothing and is not reported. An attribute the same update
+	 * A rename to the name the definition already has moves nothing and is not reported. An attribute the same update
 	 * creates holds no stored values, so only an attribute the original schema declares is reported - for a reflected
-	 * reference, one it declares itself (see {@link #isAttributeDeclared(EntitySchema, String, String)}).
-	 * {@link #isEmpty()} is consulted only when there is such a rename, because it is a storage read.
+	 * reference, one it declares itself (see {@link #isAttributeDeclared(EntitySchema, String, String)}). Compound and
+	 * associated-data renames are reported without that check. {@link #isEmpty()} is consulted only when there is such
+	 * a rename, because it is a storage read.
 	 *
 	 * @param originalSchema the schema as it stood before the mutations were applied
-	 * @param updatedSchema  the schema the mutations produced
 	 * @param mutations      the mutations that were applied
 	 */
-	private void warnAboutRenamedAttributesOfStoredEntities(
+	private void warnAboutSchemaRenamesOverStoredEntities(
 		@Nonnull EntitySchema originalSchema,
-		@Nonnull EntitySchema updatedSchema,
 		@Nonnull LocalEntitySchemaMutation[] mutations
 	) {
-		// the storage read is made once, at the first rename of a stored attribute
 		boolean emptinessChecked = false;
 		for (final LocalEntitySchemaMutation mutation : mutations) {
 			final String referenceName;
-			final ModifyAttributeSchemaNameMutation rename;
-			if (mutation instanceof ModifyAttributeSchemaNameMutation entityAttributeRename) {
+			final String oldName;
+			final String newName;
+			final String kind;
+			final String consequence;
+			if (mutation instanceof ModifyAttributeSchemaNameMutation rename) {
 				referenceName = null;
-				rename = entityAttributeRename;
-			} else if (
-				mutation instanceof ModifyReferenceAttributeSchemaMutation referenceAttributeMutation &&
-					referenceAttributeMutation.getAttributeSchemaMutation()
-						instanceof ModifyAttributeSchemaNameMutation referenceAttributeRename
-			) {
-				referenceName = referenceAttributeMutation.getName();
-				rename = referenceAttributeRename;
+				oldName = rename.getName();
+				newName = rename.getNewName();
+				kind = "Attribute";
+				consequence = RENAMED_ATTRIBUTE_CONSEQUENCE;
+				if (!isAttributeDeclared(originalSchema, null, oldName)) {
+					continue;
+				}
+			} else if (mutation instanceof ModifyReferenceAttributeSchemaMutation wrapper &&
+				wrapper.getAttributeSchemaMutation() instanceof ModifyAttributeSchemaNameMutation rename) {
+				referenceName = wrapper.getName();
+				oldName = rename.getName();
+				newName = rename.getNewName();
+				kind = "Attribute";
+				consequence = RENAMED_ATTRIBUTE_CONSEQUENCE;
+				if (!isAttributeDeclared(originalSchema, referenceName, oldName)) {
+					continue;
+				}
+			} else if (mutation instanceof ModifySortableAttributeCompoundSchemaNameMutation rename) {
+				referenceName = null;
+				oldName = rename.getName();
+				newName = rename.getNewName();
+				kind = "Sortable attribute compound";
+				consequence = RENAMED_COMPOUND_CONSEQUENCE;
+			} else if (mutation instanceof ModifyReferenceSortableAttributeCompoundSchemaMutation wrapper &&
+				wrapper.getSortableAttributeCompoundSchemaMutation()
+					instanceof ModifySortableAttributeCompoundSchemaNameMutation rename) {
+				referenceName = wrapper.getName();
+				oldName = rename.getName();
+				newName = rename.getNewName();
+				kind = "Sortable attribute compound";
+				consequence = RENAMED_COMPOUND_CONSEQUENCE;
+			} else if (mutation instanceof ModifyAssociatedDataSchemaNameMutation rename) {
+				referenceName = null;
+				oldName = rename.getName();
+				newName = rename.getNewName();
+				kind = "Associated data";
+				consequence = RENAMED_ASSOCIATED_DATA_CONSEQUENCE;
 			} else {
 				continue;
 			}
-			if (rename.getName().equals(rename.getNewName())) {
-				// a rename to the name the attribute already has leaves the schema and the stored values as they are
-				continue;
-			}
-			if (!isAttributeDeclared(originalSchema, referenceName, rename.getName())) {
+			if (oldName.equals(newName)) {
 				continue;
 			}
 			if (!emptinessChecked) {
@@ -3111,15 +3149,14 @@ public final class EntityCollection implements
 			}
 			if (referenceName == null) {
 				log.warn(
-					"Attribute `{}` of entity `{}` was renamed to `{}` while the collection already contains " +
-						"entities! " + RENAMED_ATTRIBUTE_CONSEQUENCE,
-					rename.getName(), updatedSchema.getName(), rename.getNewName()
+					"{} `{}` of entity `{}` was renamed to `{}` while the collection already contains entities! {}",
+					kind, oldName, originalSchema.getName(), newName, consequence
 				);
 			} else {
 				log.warn(
-					"Attribute `{}` of reference `{}` of entity `{}` was renamed to `{}` while the collection " +
-						"already contains entities! " + RENAMED_ATTRIBUTE_CONSEQUENCE,
-					rename.getName(), referenceName, updatedSchema.getName(), rename.getNewName()
+					"{} `{}` of reference `{}` of entity `{}` was renamed to `{}` while the collection already " +
+						"contains entities! {}",
+					kind, oldName, referenceName, originalSchema.getName(), newName, consequence
 				);
 			}
 		}
@@ -3304,120 +3341,83 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Refreshes the given schemas based on the references provided.
+	 * Checks surviving source compound rename destinations against the reflections that inherit them.
+	 * This runs on the finished working schema before reflection refresh can exchange another collection's schema.
 	 *
-	 * @param originalSchema          the original schema to be refreshed
-	 * @param updatedSchema           the updated schema containing new references
-	 * @param updatedReferenceSchemas the set of updated reference schemas
-	 * @return the updated entity schema
-	 * @throws GenericEvitaInternalError if a reference is expected to exist but is not found
+	 * @param catalogSchema the schemas of other entities at this point in the update
+	 * @param updatedSchema the finished working schema of the entity being modified
+	 * @param mutations the child mutations applied in order
+	 * @throws InvalidSchemaMutationException when a rename would cause a collision on a reflection
 	 */
-	@Nonnull
-	private EntitySchema refreshReflectedSchemas(
-		@Nonnull EntitySchema originalSchema,
+	private static void verifyReferenceCompoundRenames(
+		@Nonnull CatalogSchemaContract catalogSchema,
 		@Nonnull EntitySchema updatedSchema,
-		@Nonnull Set<String> updatedReferenceSchemas
+		@Nonnull LocalEntitySchemaMutation[] mutations
 	) {
-		for (String referenceName : updatedReferenceSchemas) {
-			final Optional<ReferenceSchemaContract> updatedReference = updatedSchema.getReference(referenceName);
-			final Optional<ReferenceSchemaContract> referenceInStakeRef = updatedReference
-				.or(() -> originalSchema.getReference(referenceName));
-			if (referenceInStakeRef.isEmpty()) {
-				// the schema was not present before - we may skip it
-				continue;
+		final Map<String, Set<String>> destinations = getReferenceCompoundRenameDestinations(mutations);
+		destinations.forEach((referenceName, names) -> {
+			final ReferenceSchemaContract reference = updatedSchema.getReferences().get(referenceName);
+			if (names.isEmpty() || reference == null || reference instanceof ReflectedReferenceSchema ||
+				!reference.isReferencedEntityTypeManaged()) {
+				return;
 			}
-			final ReferenceSchemaContract referenceInStake = referenceInStakeRef.get();
-			if (referenceInStake instanceof ReflectedReferenceSchema reflectedReferenceSchema && updatedReference.isPresent()) {
-				final Optional<EntitySchemaContract> referencedEntitySchema = reflectedReferenceSchema.getReferencedEntityType().equals(updatedSchema.getName()) ?
-					of(updatedSchema) :
-					this.catalog.getCollectionForEntity(reflectedReferenceSchema.getReferencedEntityType()).map(EntityCollectionContract::getSchema);
-				final ReferenceSchemaContract originalReference = referencedEntitySchema
-					.flatMap(it -> it.getReference(reflectedReferenceSchema.getReflectedReferenceName()))
-					.orElse(null);
-				if (originalReference != null) {
-					// a schema-change path: the reflected reference itself was just mutated - and a self-referencing one
-					// created in the same batch as the reference it reflects is bound here for the first time, because
-					// the create mutation looked its original up in the catalog schema, which does not hold it yet
-					updatedSchema = updatedSchema.withReplacedReferenceSchema(
-						reflectedReferenceSchema.withReferencedSchemaAfterSchemaChange(originalReference)
-					);
-				}
-			} else if (referenceInStake.isReferencedEntityTypeManaged() && updatedReference.isPresent()) {
-				if (referenceInStake.getReferencedEntityType().equals(updatedSchema.getName())) {
-					// a self-referencing reference re-binds the reflected references in the schema this change is
-					// about to exchange - notifying this very collection would re-bind them in the schema it holds
-					// now, and the exchange of this change would silently replace that result
-					updatedSchema = withReflectedReferencesReboundTo(updatedSchema, updatedSchema, updatedReference.get());
-				} else {
-					// notify the target entity schema about the reference change in our schema
-					EntitySchema finalUpdatedSchema = updatedSchema;
-					this.catalog.getCollectionForEntity(referenceInStake.getReferencedEntityType())
-						.ifPresent(it -> ((EntityCollection) it).notifyAboutExternalReferenceUpdate(finalUpdatedSchema, updatedReference.get()));
+			final EntitySchemaContract otherEnd = reference.getReferencedEntityType().equals(updatedSchema.getName()) ?
+				updatedSchema : catalogSchema.getEntitySchema(reference.getReferencedEntityType()).orElse(null);
+			if (otherEnd == null) {
+				return;
+			}
+			for (final ReferenceSchemaContract candidate : otherEnd.getReferences().values()) {
+				if (candidate instanceof ReflectedReferenceSchema reflection &&
+					updatedSchema.getName().equals(reflection.getReferencedEntityType()) &&
+					referenceName.equals(reflection.getReflectedReferenceName())) {
+					for (final String name : names) {
+						reflection.verifyCompoundRenameAgainstInheritance(
+							reference, reference.getSortableAttributeCompounds().get(name)
+						);
+					}
 				}
 			}
-		}
-		return updatedSchema;
+		});
 	}
 
 	/**
-	 * Notifies about an external reference update. Method will iterate over reference schemas and finds all
-	 * {@link ReflectedReferenceSchemaContract} that relate to the updated reference schema and replaces them with
-	 * updated instance pointing to the current version of the original reference schema it reflects.
+	 * Tracks the surviving rename destinations as compounds or their owning references are renamed or removed.
 	 *
-	 * If any of such reference is found entire entity schema is updated.
-	 *
-	 * @param updatedReferenceEntitySchema the updated reference entity schema, must not be null
-	 * @param updatedReferenceSchema       the updated reference schema, must not be null
-	 */
-	private void notifyAboutExternalReferenceUpdate(
-		@Nonnull EntitySchema updatedReferenceEntitySchema,
-		@Nonnull ReferenceSchemaContract updatedReferenceSchema
-	) {
-		final EntitySchema originalSchema = getInternalSchema();
-		final EntitySchema updatedSchema = withReflectedReferencesReboundTo(
-			originalSchema, updatedReferenceEntitySchema, updatedReferenceSchema
-		);
-		if (updatedSchema != originalSchema) {
-			exchangeSchema(originalSchema, updatedSchema);
-			// the binding may have filled default components into a scope the reference it reflects has just gained,
-			// and catalog load re-binds with the plain `withReferencedSchema`, which deliberately fills nothing - so
-			// unless the schema is stored here, the filled components would exist in memory only and a restart would
-			// load the scope without them, over indexes that were built with them
-			this.dataStoreBuffer.update(this.catalog.getVersion(), new EntitySchemaStoragePart(updatedSchema));
-		}
-	}
-
-	/**
-	 * Re-binds every {@link ReflectedReferenceSchema} of `schema` that reflects `updatedReferenceSchema` of
-	 * `updatedReferenceEntitySchema` to that updated reference. It is a schema-change path: the reference they reflect
-	 * was just mutated, possibly gaining a scope, so the binding fills default components into newly indexed scopes
-	 * (see {@link ReflectedReferenceSchema#withReferencedSchemaAfterSchemaChange}).
-	 *
-	 * @param schema                       the schema whose reflected references are re-bound
-	 * @param updatedReferenceEntitySchema the schema owning the updated reference
-	 * @param updatedReferenceSchema       the updated reference the reflected references reflect
-	 * @return `schema` itself when no reflected reference reflects the updated one, otherwise a copy with them re-bound
+	 * @param mutations the child mutations applied in order
+	 * @return rename destinations by final reference name
 	 */
 	@Nonnull
-	private static EntitySchema withReflectedReferencesReboundTo(
-		@Nonnull EntitySchema schema,
-		@Nonnull EntitySchema updatedReferenceEntitySchema,
-		@Nonnull ReferenceSchemaContract updatedReferenceSchema
+	private static Map<String, Set<String>> getReferenceCompoundRenameDestinations(
+		@Nonnull LocalEntitySchemaMutation[] mutations
 	) {
-		final List<ReflectedReferenceSchema> reboundReferenceSchemas = new LinkedList<>();
-		for (ReferenceSchemaContract referenceSchema : schema.getReferences().values()) {
-			if (referenceSchema instanceof ReflectedReferenceSchema reflectedReferenceSchema &&
-				reflectedReferenceSchema.getReferencedEntityType().equals(updatedReferenceEntitySchema.getName()) &&
-				reflectedReferenceSchema.getReflectedReferenceName().equals(updatedReferenceSchema.getName())
-			) {
-				reboundReferenceSchemas.add(
-					reflectedReferenceSchema.withReferencedSchemaAfterSchemaChange(updatedReferenceSchema)
-				);
+		final Map<String, Set<String>> destinations = CollectionUtils.createHashMap(0);
+		for (final LocalEntitySchemaMutation mutation : mutations) {
+			if (mutation instanceof ModifyReferenceSortableAttributeCompoundSchemaMutation wrapper) {
+				if (wrapper.getSortableAttributeCompoundSchemaMutation()
+					instanceof ModifySortableAttributeCompoundSchemaNameMutation rename &&
+					!rename.getName().equals(rename.getNewName())) {
+					final Set<String> names = destinations.computeIfAbsent(
+						wrapper.getName(), key -> CollectionUtils.createHashSet(1)
+					);
+					names.remove(rename.getName());
+					names.add(rename.getNewName());
+				} else if (wrapper.getSortableAttributeCompoundSchemaMutation()
+					instanceof RemoveSortableAttributeCompoundSchemaMutation remove) {
+					final Set<String> names = destinations.get(wrapper.getName());
+					if (names != null) {
+						names.remove(remove.getName());
+					}
+				}
+			} else if (mutation instanceof ModifyReferenceSchemaNameMutation rename) {
+				final Set<String> names = destinations.remove(rename.getName());
+				if (names != null) {
+					destinations.put(rename.getNewName(), names);
+				}
+			} else if (mutation instanceof RemoveReferenceSchemaMutation remove) {
+				destinations.remove(remove.getName());
 			}
 		}
-		return reboundReferenceSchemas.isEmpty() ?
-			schema :
-			schema.withReplacedReferenceSchema(reboundReferenceSchemas.toArray(new ReflectedReferenceSchema[0]));
+		return destinations;
 	}
 
 	/**
@@ -3905,9 +3905,42 @@ public final class EntityCollection implements
 		@Nonnull EvitaRequest evitaRequest,
 		@Nonnull EvitaSessionContract session
 	) {
+		return createReferenceFetcher(evitaRequest, createQueryContext(evitaRequest, session));
+	}
+
+	/**
+	 * Plans body fetching as a root from its own request, preserving the ordinary fetch policy and accounting.
+	 * Verification roots share only execution state and the key-free sibling policy with the originating query.
+	 *
+	 * @param request the body-fetch request whose own policy and accounting define the fetch root
+	 * @param origin the originating query context whose session and available shared execution state are reused
+	 * @return a fresh fetch planning root sharing verification state when the origin carries it
+	 */
+	@Nonnull
+	private QueryPlanningContext createFetchQueryContext(
+		@Nonnull EvitaRequest request, @Nonnull QueryPlanningContext origin
+	) {
+		return origin.hasSharedExecutionState() ?
+			origin.createFetchContext(this, request, this.indexes, this.indexesByPrimaryKey,
+				this.cacheSupervisor) :
+			createQueryContext(request, Objects.requireNonNull(origin.getEvitaSession()));
+	}
+
+	/**
+	 * Creates the fetcher with the root context selected for this body fetch.
+	 *
+	 * @param evitaRequest the body-fetch request describing the reference and hierarchy content to load
+	 * @param queryContext the selected fetch root used to create the reference fetcher's execution context
+	 * @return a fresh reference fetcher, or {@link ReferenceFetcher#NO_IMPLEMENTATION} when no references or
+	 *     parent content are requested
+	 */
+	@Nonnull
+	private ReferenceFetcher createReferenceFetcher(
+		@Nonnull EvitaRequest evitaRequest,
+		@Nonnull QueryPlanningContext queryContext
+	) {
 		final Map<String, RequirementContext> referenceEntityFetch = evitaRequest.getReferenceEntityFetch();
 		final Map<ReferenceContentKey, RequirementContext> namedReferenceEntityFetch = evitaRequest.getNamedReferenceEntityFetch();
-		final QueryPlanningContext queryContext = createQueryContext(evitaRequest, session);
 		return referenceEntityFetch.isEmpty() &&
 			namedReferenceEntityFetch.isEmpty() &&
 			!evitaRequest.isRequiresEntityReferences() &&
@@ -4043,7 +4076,8 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Validates and applies an upsert with the collector of its root mutation.
+	 * Validates and applies an upsert with the collector of its root mutation. Session writes validate inserted
+	 * reference keys before evolving the schema. Replay can apply legacy zero-target inserts.
 	 *
 	 * @param session the session, or null for internal replay
 	 * @param entityMutation the entity upsert
@@ -4073,18 +4107,20 @@ public final class EntityCollection implements
 				"Entity type `" + entityType + "` is not matching the entity collection type `" + this.getEntityType() + "`!"
 			)
 		);
-		// evitaDB reserves this primary key and never assigns it, which is what lets indexes use it as an
-		// unambiguous "no entity" sentinel (see EvitaDataTypes#RESERVED_PRIMARY_KEY). Reject it at the single point
-		// where entities enter the engine, so no index can ever come to hold it.
+		// evitaDB reserves this primary key and never assigns it to an entity, which is what lets indexes use it as a
+		// "no entity" sentinel (see EvitaDataTypes#RESERVED_PRIMARY_KEY) - reference rows stored before new references
+		// to it were refused may still target it. Reject it at the single point where entities enter the engine, so it
+		// cannot be indexed as an entity's own primary key.
 		final Integer mutatedPrimaryKey = entityMutation.getEntityPrimaryKey();
 		Assert.isTrue(
 			mutatedPrimaryKey == null || mutatedPrimaryKey != EvitaDataTypes.RESERVED_PRIMARY_KEY,
 			() -> new InvalidMutationException(
 				"Primary key `" + EvitaDataTypes.RESERVED_PRIMARY_KEY + "` is reserved by evitaDB and cannot be " +
-					"assigned to an entity of type `" + entityType + "` - use a positive primary key, or let " +
+					"assigned to an entity of type `" + entityType + "` - use a non-zero primary key, or let " +
 					"evitaDB assign one automatically."
 			)
 		);
+		final int requestedScopes = inspectUpsertMutations(entityMutation, session != null);
 		entityMutation.verifyOrEvolveSchema(catalogSchema, getSchema(), this.emptyOnStart && isEmpty())
 			.ifPresent(
 				it -> {
@@ -4121,6 +4157,7 @@ public final class EntityCollection implements
 			return applyMutations(
 				session,
 				entityMutationToUpsert,
+				requestedScopes,
 				veum.shouldRollbackOnError(),
 				veum.shouldVerifyConsistency(),
 				returnUpdatedEntity,
@@ -4133,6 +4170,7 @@ public final class EntityCollection implements
 			return applyMutations(
 				session,
 				entityMutationToUpsert,
+				requestedScopes,
 				true,
 				true,
 				returnUpdatedEntity,
@@ -4141,6 +4179,57 @@ public final class EntityCollection implements
 				returnType
 			);
 		}
+	}
+
+	/**
+	 * Collects requested scopes while checking inserts to the key reserved to mean no entity.
+	 * Replay still applies inserts committed before the reserved-key check was introduced.
+	 *
+	 * @param entityMutation the upsert whose local mutations are inspected
+	 * @param validateInserts whether to enforce the reserved target key rule on this write
+	 * @return bit mask of scopes explicitly requested anywhere in the upsert
+	 * @throws InvalidMutationException when a checked insert targets the reserved primary key
+	 */
+	private static int inspectUpsertMutations(@Nonnull EntityMutation entityMutation, boolean validateInserts) {
+		final List<? extends LocalMutation<?, ?>> localMutations = entityMutation.getLocalMutations();
+		int requestedScopes = 0;
+		// Indexed traversal allocates no iterator, but stays linear only on a random-access list.
+		if (localMutations instanceof RandomAccess) {
+			final int mutationCount = localMutations.size();
+			for (int i = 0; i < mutationCount; i++) {
+				requestedScopes |= inspectUpsertMutation(localMutations.get(i), validateInserts);
+			}
+		} else {
+			for (final LocalMutation<?, ?> mutation : localMutations) {
+				requestedScopes |= inspectUpsertMutation(mutation, validateInserts);
+			}
+		}
+		return requestedScopes;
+	}
+
+	/**
+	 * Reads the requested scope or checks an inserted reference target.
+	 *
+	 * @param mutation the local mutation to inspect
+	 * @param validateInserts whether the insert is subject to session validation
+	 * @return the requested scope bit, or zero for any other local mutation
+	 * @throws InvalidMutationException when a checked insert targets the reserved primary key
+	 */
+	private static int inspectUpsertMutation(@Nonnull LocalMutation<?, ?> mutation, boolean validateInserts) {
+		if (mutation instanceof SetEntityScopeMutation setScope) {
+			return 1 << setScope.getScope().ordinal();
+		}
+		if (validateInserts && mutation instanceof InsertReferenceMutation insert) {
+			final ReferenceKey referenceKey = insert.getReferenceKey();
+			if (referenceKey.primaryKey() == EvitaDataTypes.RESERVED_PRIMARY_KEY) {
+				throw new InvalidMutationException(
+					"Reference `" + referenceKey.referenceName() + "` cannot target primary key `" +
+						EvitaDataTypes.RESERVED_PRIMARY_KEY + "` because evitaDB reserves it to mean \"no entity\". " +
+						"Use a non-zero primary key."
+				);
+			}
+		}
+		return 0;
 	}
 
 	/**
@@ -4191,22 +4280,31 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Method applies all `localMutations` on entity with passed `entityPrimaryKey`.
+	 * Applies one entity mutation through the shared collector: creates the storage and index executors of the entity,
+	 * prepares scope reconciliation when the mutation moves an existing entity, and lets the collector execute it.
 	 *
+	 * @param session                   session issuing the write, or null during replay
 	 * @param entityMutation            entity mutation to apply
+	 * @param requestedScopes           bit mask of the scopes the upsert writes: bit `n` is set when the scope with
+	 *                                  ordinal `n` is requested ({@code 1 << scope.ordinal()});
+	 *                                  {@link #NO_REQUESTED_SCOPES} when the mutation writes no scope
 	 * @param atomicRollback            whether a failed mutation should be atomically reverted via the
 	 *                                  diff-layer savepoint; only effective when a transaction
 	 *                                  is active — pass {@code false} for WAL replay, where no rollback is needed
 	 * @param checkConsistency          whether to check the consistency of the entity after the mutation
 	 *                                  (if set to false, the consistency will not be checked)
-	 * @param generateImplicitMutations set of implicit mutations to generate
-	 *                                  (if set to empty set, no implicit mutations will be generated)
-	 * @return entity with fetch count
+	 * @param returnUpdatedEntity       content requested by a fetching mutation, or null for a reference result
+	 * @param generateImplicitMutations set of implicit work to generate for this write
+	 * @param localMutationExecutorCollector collector shared by the root and generated entity mutations
+	 * @param requestedType             type of result to return to the session
+	 * @param <T>                       result type selected by the caller
+	 * @return the requested mutation result when one was produced
 	 */
 	@Nonnull
 	<T> Optional<T> applyMutations(
 		@Nullable EvitaSessionContract session,
 		@Nonnull EntityMutation entityMutation,
+		int requestedScopes,
 		boolean atomicRollback,
 		boolean checkConsistency,
 		@Nullable EvitaRequest returnUpdatedEntity,
@@ -4233,6 +4331,9 @@ public final class EntityCollection implements
 			this::nextInternalPriceId,
 			entityMutation instanceof EntityRemoveMutation
 		);
+		if (requestedScopes != NO_REQUESTED_SCOPES) {
+			changeCollector.prepareScopeChange(requestedScopes);
+		}
 		final String entityType = getInternalSchema().getName();
 		final EntityIndexLocalMutationExecutor entityIndexUpdater = new EntityIndexLocalMutationExecutor(
 			changeCollector,

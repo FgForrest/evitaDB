@@ -727,29 +727,26 @@ public class ReferencePropertyTranslator implements OrderingConstraintTranslator
 	/**
 	 * Traverses the child constraints within the provided {@link ReferenceProperty}
 	 * and applies the specified {@link OrderByVisitor} to handle the ordering constraints.
-	 * This method handles specific constraints such as {@link EntityProperty} with
-	 * {@link EntityPrimaryKeyNatural}, skipping unsupported or already processed types.
+	 * An {@link EntityProperty} wrapping {@link EntityPrimaryKeyNatural} is translated directly as an order
+	 * by the referenced key. Reference ordering specifications are handled separately.
 	 *
 	 * @param referenceProperty The {@link ReferenceProperty} containing the order constraints to be traversed.
 	 * @param orderByVisitor    The {@link OrderByVisitor} responsible for handling and applying the ordering logic
 	 *                          during the traversal of constraints.
 	 */
-	private static void traverseChildConstraints(@Nonnull ReferenceProperty referenceProperty, @Nonnull OrderByVisitor orderByVisitor) {
-		for (OrderConstraint innerConstraint : referenceProperty.getOrderConstraints()) {
-			// explicit support for `entityProperty(entityPrimaryKeyNatural())` - other variants
-			// of `entityProperty` doesn't make sense in this context
-			if (innerConstraint instanceof EntityProperty entityProperty) {
-				final OrderConstraint[] childrenConstraints = entityProperty.getChildren();
-				if (childrenConstraints.length == 1 && childrenConstraints[0] instanceof EntityPrimaryKeyNatural primaryKeyNatural) {
-					primaryKeyNatural.accept(orderByVisitor);
-					continue;
+	private static void traverseChildConstraints(
+		@Nonnull ReferenceProperty referenceProperty, @Nonnull OrderByVisitor orderByVisitor
+	) {
+		final OrderConstraint[] orders = referenceProperty.getOrderConstraints().toArray(OrderConstraint[]::new);
+		for (int i = 0; i < orders.length; i++) {
+			if (orders[i] instanceof EntityProperty entityProperty) {
+				final OrderConstraint[] children = entityProperty.getChildren();
+				if (children.length == 1 && children[0] instanceof EntityPrimaryKeyNatural) {
+					orders[i] = children[0];
 				}
-			} else if (innerConstraint instanceof TraverseByEntityProperty || innerConstraint instanceof PickFirstByEntityProperty) {
-				// skip this constraint as it is already handled by this translator
-				continue;
 			}
-			innerConstraint.accept(orderByVisitor);
 		}
+		orderByVisitor.visitChildren(orders);
 	}
 
 	/**
@@ -1088,6 +1085,7 @@ public class ReferencePropertyTranslator implements OrderingConstraintTranslator
 
 	/**
 	 * Plans owner ordering, validating reference attributes before either route inspects the partitions.
+	 * A schema-only translation checks the same ordering specifications and children over stand-ins.
 	 *
 	 * @param referenceProperty ordering by the reference of each owner
 	 * @param orderByVisitor planning context for this ordering
@@ -1130,9 +1128,11 @@ public class ReferencePropertyTranslator implements OrderingConstraintTranslator
 			referenceProperty, referenceSchema, orderByVisitor.getQueryContext()
 		);
 
-		final Map<Scope, Bitmap> hierarchyBounds = collectHierarchyBounds(orderByVisitor, referenceName);
+		final boolean checkOnly = orderByVisitor.getQueryContext().isConstraintCheckOnly();
+		final Map<Scope, Bitmap> hierarchyBounds = checkOnly ? Map.of() :
+			collectHierarchyBounds(orderByVisitor, referenceName);
 		if (orderingSpecification instanceof PickFirstByEntityProperty pfbep) {
-			if (!hasAnyReducedIndex(orderByVisitor, referenceName)) {
+			if (checkOnly || !hasAnyReducedIndex(orderByVisitor, referenceName)) {
 				// no owner has a row of this reference in the processed scopes - there is nothing to sort by, but the
 				// nested constraints are checked against the schemas all the same
 				checkChildConstraintsWithoutRows(
@@ -1177,18 +1177,19 @@ public class ReferencePropertyTranslator implements OrderingConstraintTranslator
 		final NestedContextSorter traversalSorter = createTraversalSorter(
 			orderByVisitor, referenceSchema, traversalOrdering
 		);
-		final ReferencePartition[] sortedReducedIndexes = selectPlanningReducedIndexes(
-			orderByVisitor,
-			referenceName,
-			hierarchyBounds,
-			referenceIndexIds -> referencedEntityHierarchical ?
-				getTraversedAndSortedReducedIndexPrimaryKeys(
-					orderByVisitor, referenceSchema, traversalOrdering, traversalSorter, tbep.getTraversalMode(),
-					referenceIndexIds
-				) :
-				getSortedReducedIndexPrimaryKeys(traversalOrdering, traversalSorter, referenceIndexIds),
-			true
-		);
+		final ReferencePartition[] sortedReducedIndexes = checkOnly ? EMPTY_PARTITIONS :
+			selectPlanningReducedIndexes(
+				orderByVisitor,
+				referenceName,
+				hierarchyBounds,
+				referenceIndexIds -> referencedEntityHierarchical ?
+					getTraversedAndSortedReducedIndexPrimaryKeys(
+						orderByVisitor, referenceSchema, traversalOrdering, traversalSorter, tbep.getTraversalMode(),
+						referenceIndexIds
+					) :
+					getSortedReducedIndexPrimaryKeys(traversalOrdering, traversalSorter, referenceIndexIds),
+				true
+			);
 		if (sortedReducedIndexes.length == 0) {
 			// no owner has a row of this reference in the processed scopes, or none of the referenced entities sits in
 			// a tree of them - there is nothing to sort by, but the nested constraints are checked against the schemas

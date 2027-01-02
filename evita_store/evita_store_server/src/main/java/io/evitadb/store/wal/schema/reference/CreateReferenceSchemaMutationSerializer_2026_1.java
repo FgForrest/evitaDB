@@ -40,6 +40,10 @@ import io.evitadb.store.wal.schema.MutationSerializationFunctions;
  * Backward-compatible read-only serializer for {@link CreateReferenceSchemaMutation}
  * that reads the format without the `indexedComponentsInScopes` and `facetedPartiallyInScopes` fields.
  *
+ * @deprecated evitaDB 2025.7 to 2026.1 wrote this format, and the engine WAL keeps such records from 2025.7 on.
+ *             Remove this reader when 2026.1 support ends and the engine WAL no longer has to read records
+ *             written before 2026.2.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 @Deprecated(since = "2026.2", forRemoval = true)

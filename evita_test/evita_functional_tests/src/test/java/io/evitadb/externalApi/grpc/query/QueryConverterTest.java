@@ -39,7 +39,6 @@ import io.evitadb.api.query.require.HierarchyParentsBehaviour;
 import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.query.require.ManagedReferencesBehaviour;
 import io.evitadb.api.query.require.QueryPriceMode;
-import io.evitadb.api.query.require.QueryTelemetryContent;
 import io.evitadb.api.query.visitor.PrettyPrintingVisitor.StringWithParameters;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.core.Evita;
@@ -96,6 +95,7 @@ import static io.evitadb.api.query.QueryConstraints.histogramHaving;
 import static io.evitadb.api.query.QueryConstraints.histogramStatistics;
 import static io.evitadb.api.query.QueryConstraints.orderBy;
 import static io.evitadb.api.query.QueryConstraints.page;
+import static io.evitadb.api.query.QueryConstraints.plan;
 import static io.evitadb.api.query.QueryConstraints.queryTelemetry;
 import static io.evitadb.api.query.QueryConstraints.referenceContent;
 import static io.evitadb.api.query.QueryConstraints.referenceContentWithAttributes;
@@ -112,6 +112,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -272,59 +273,20 @@ class QueryConverterTest {
 	}
 
 	/**
-	 * Every telemetry level has to survive the trip through `GrpcQueryParam` in both directions. A real query only
-	 * ever extracts `PLAN` - `TIMINGS` is an implicit argument the client leaves out - but the conversion maps the
-	 * type, so it must not depend on which constant a query happens to carry.
-	 */
-	@Test
-	@DisplayName("should convert every query telemetry content level in both directions")
-	void shouldConvertQueryTelemetryContentInBothDirections() {
-		for (final QueryTelemetryContent content : QueryTelemetryContent.values()) {
-			assertEquals(content, convertQueryParam(content));
-		}
-	}
-
-	/**
-	 * The numbers on the wire are the contract with clients generated from the proto files, which never see the Java
-	 * conversion. Two mirrored mistakes in that conversion would cancel out between a Java client and a Java server,
-	 * so each level is checked against its wire number after a real serialization - including `TIMINGS`, whose zero
-	 * value must still arrive as a set parameter.
-	 *
-	 * @throws InvalidProtocolBufferException when the serialized parameter cannot be parsed back
-	 */
-	@Test
-	@DisplayName("should put each query telemetry content level on the wire under its own number")
-	void shouldSerializeQueryTelemetryContentUnderItsWireNumber() throws InvalidProtocolBufferException {
-		final Map<QueryTelemetryContent, Integer> wireNumbers = Map.of(
-			QueryTelemetryContent.TIMINGS, 0,
-			QueryTelemetryContent.PLAN, 1
-		);
-		assertEquals(QueryTelemetryContent.values().length, wireNumbers.size());
-		for (final QueryTelemetryContent content : QueryTelemetryContent.values()) {
-			final GrpcQueryParam received = GrpcQueryParam.parseFrom(
-				QueryConverter.convertQueryParam(content).toByteArray()
-			);
-			assertEquals(QueryParamCase.QUERYTELEMETRYCONTENT, received.getQueryParamCase());
-			assertEquals(wireNumbers.get(content).intValue(), received.getQueryTelemetryContentValue());
-			assertEquals(content, QueryConverter.convertQueryParam(received));
-		}
-	}
-
-	/**
-	 * The client sends `queryTelemetry(PLAN)` as `queryTelemetry(?)` with the level as a positional parameter, so the
-	 * level reaches the server only if that parameter encodes and the server parses it back into the same query.
+	 * The parts of the query profile are child constraints, so `queryTelemetry(plan())` travels inside the query text
+	 * itself and needs no `GrpcQueryParam` arm - the server must parse it back into the same query.
 	 */
 	@Test
 	@DisplayName("should round-trip a query asking for the formula plan through the gRPC query converter")
 	void shouldRoundTripQueryTelemetryPlanThroughTheWire() {
 		final Query original = query(
 			collection("product"),
-			require(queryTelemetry(QueryTelemetryContent.PLAN))
+			require(queryTelemetry(plan()))
 		).normalizeQuery();
 		final StringWithParameters extracted = original.toStringWithParameterExtraction();
 		assertTrue(
-			extracted.parameters().contains(QueryTelemetryContent.PLAN),
-			"The level must travel as a parameter, or this test does not exercise the gRPC parameter at all."
+			extracted.query().contains("queryTelemetry(plan())"),
+			"The plan must travel in the query text: " + extracted.query()
 		);
 		final List<GrpcQueryParam> encoded = extracted.parameters().stream()
 			.map(QueryConverter::convertQueryParam)
@@ -335,6 +297,22 @@ class QueryConverterTest {
 			(queryString, positionalArguments, namedArguments, error) -> fail(error)
 		);
 		assertEquals(original, parsed.parsedQuery());
+	}
+
+	/**
+	 * Field 29 carried the telemetry level of a pre-release proto. It is reserved, so a parameter sent by a client
+	 * built against that proto arrives as an unknown field and is refused rather than read as something else.
+	 *
+	 * @throws InvalidProtocolBufferException when the hand-made parameter cannot be parsed
+	 */
+	@Test
+	@DisplayName("should refuse a parameter in the reserved former telemetry level field")
+	void shouldRefuseParameterInReservedTelemetryLevelField() throws InvalidProtocolBufferException {
+		assertNull(GrpcQueryParam.getDescriptor().findFieldByNumber(29));
+		// field 29 as a varint: tag (29 << 3 | 0) = 232 encodes as 0xE8 0x01, followed by the value 1 (the former PLAN)
+		final GrpcQueryParam received = GrpcQueryParam.parseFrom(new byte[]{(byte) 0xE8, 0x01, 0x01});
+		assertEquals(QueryParamCase.QUERYPARAM_NOT_SET, received.getQueryParamCase());
+		assertThrows(EvitaInvalidUsageException.class, () -> QueryConverter.convertQueryParam(received));
 	}
 
 	@Test

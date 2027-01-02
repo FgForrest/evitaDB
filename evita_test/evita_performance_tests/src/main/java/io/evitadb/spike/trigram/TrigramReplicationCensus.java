@@ -101,7 +101,7 @@ import java.util.TreeSet;
  * upwards until `getIndexCount()` of them have been found (what the older `IndexMemoryFootprintSpike` does) can
  * silently stop short, and a census that misses indexes answers the wrong question.
  *
- * The heap figures cannot come from the same place. {@link io.evitadb.api.statistics.BrowsedIndex} carries no memory
+ * The heap figures cannot come from the same place. {@link BrowsedIndex} carries no memory
  * reading at all - deliberately, see {@link IndexBrowseOrdering#ENTITY_COUNT} - and
  * {@link io.evitadb.api.statistics.IndexDetail} carries only the index total, never the attribute-index share this
  * census is about. So each browsed row is resolved back to its live {@link EntityIndex} through

@@ -358,168 +358,169 @@ public final class GrpcEvitaManagementAPI {
       "alApi.grpc.generated.GrpcEntityCollectio" +
       "nStatisticsSnapshot\"D\n\031GrpcRestoreCatalo" +
       "gRequest\022\023\n\013catalogName\030\001 \001(\t\022\022\n\nbackupF" +
-      "ile\030\002 \001(\014\"\244\001\n\036GrpcRestoreCatalogUnaryReq" +
+      "ile\030\002 \001(\014\"\321\001\n\036GrpcRestoreCatalogUnaryReq" +
       "uest\022\023\n\013catalogName\030\001 \001(\t\022\022\n\nbackupFile\030" +
       "\002 \001(\014\022?\n\006fileId\030\003 \001(\0132/.io.evitadb.exter" +
       "nalApi.grpc.generated.GrpcUuid\022\030\n\020totalS" +
-      "izeInBytes\030\004 \001(\003\"\177\n\'GrpcRestoreCatalogFr" +
-      "omServerFileRequest\022\023\n\013catalogName\030\001 \001(\t" +
-      "\022?\n\006fileId\030\002 \001(\0132/.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcUuid\"o\n\032GrpcRestore" +
-      "CatalogResponse\022\014\n\004read\030\001 \001(\003\022C\n\004task\030\003 " +
-      "\001(\01325.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcTaskStatus\"\265\001\n\037GrpcRestoreCatalo" +
-      "gUnaryResponse\022\014\n\004read\030\001 \001(\003\022?\n\006fileId\030\002" +
-      " \001(\0132/.io.evitadb.externalApi.grpc.gener" +
-      "ated.GrpcUuid\022C\n\004task\030\003 \001(\01325.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcTaskStat" +
-      "us\"\366\001\n\"GrpcRestoreCatalogToVersionReques" +
-      "t\022\023\n\013catalogName\030\001 \001(\t\022M\n\npastMoment\030\002 \001" +
-      "(\01329.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcOffsetDateTime\0223\n\016catalogVersion\030" +
-      "\003 \001(\0132\033.google.protobuf.Int64Value\0227\n\021ta" +
-      "rgetCatalogName\030\004 \001(\0132\034.google.protobuf." +
-      "StringValue\"j\n#GrpcRestoreCatalogToVersi" +
-      "onResponse\022C\n\004task\030\001 \001(\01325.io.evitadb.ex" +
-      "ternalApi.grpc.generated.GrpcTaskStatus\"" +
-      "\310\001\n\027GrpcTaskStatusesRequest\022\022\n\npageNumbe" +
-      "r\030\001 \001(\005\022\020\n\010pageSize\030\002 \001(\005\022.\n\010taskType\030\003 " +
-      "\003(\0132\034.google.protobuf.StringValue\022W\n\017sim" +
-      "plifiedState\030\004 \003(\0162>.io.evitadb.external" +
-      "Api.grpc.generated.GrpcTaskSimplifiedSta" +
-      "te\"\251\001\n\030GrpcTaskStatusesResponse\022\020\n\010pageS" +
-      "ize\030\001 \001(\005\022\022\n\npageNumber\030\002 \001(\005\022I\n\ntaskSta" +
-      "tus\030\003 \003(\01325.io.evitadb.externalApi.grpc." +
-      "generated.GrpcTaskStatus\022\034\n\024totalNumberO" +
-      "fRecords\030\004 \001(\005\"d\n GrpcSpecifiedTaskStatu" +
-      "sesRequest\022@\n\007taskIds\030\001 \003(\0132/.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcUuid\"n\n!" +
-      "GrpcSpecifiedTaskStatusesResponse\022I\n\ntas" +
-      "kStatus\030\001 \003(\01325.io.evitadb.externalApi.g" +
-      "rpc.generated.GrpcTaskStatus\"X\n\025GrpcTask" +
-      "StatusRequest\022?\n\006taskId\030\001 \001(\0132/.io.evita" +
-      "db.externalApi.grpc.generated.GrpcUuid\"c" +
-      "\n\026GrpcTaskStatusResponse\022I\n\ntaskStatus\030\001" +
-      " \001(\01325.io.evitadb.externalApi.grpc.gener" +
-      "ated.GrpcTaskStatus\"X\n\025GrpcCancelTaskReq" +
-      "uest\022?\n\006taskId\030\001 \001(\0132/.io.evitadb.extern" +
-      "alApi.grpc.generated.GrpcUuid\")\n\026GrpcCan" +
-      "celTaskResponse\022\017\n\007success\030\001 \001(\010\"m\n\027Grpc" +
-      "FilesToFetchRequest\022\022\n\npageNumber\030\001 \001(\005\022" +
-      "\020\n\010pageSize\030\002 \001(\005\022,\n\006origin\030\003 \003(\0132\034.goog" +
-      "le.protobuf.StringValue\"\245\001\n\030GrpcFilesToF" +
-      "etchResponse\022\020\n\010pageSize\030\001 \001(\005\022\022\n\npageNu" +
-      "mber\030\002 \001(\005\022E\n\014filesToFetch\030\003 \003(\0132/.io.ev" +
-      "itadb.externalApi.grpc.generated.GrpcFil" +
-      "e\022\034\n\024totalNumberOfRecords\030\004 \001(\005\"Y\n\026GrpcF" +
-      "ileToFetchRequest\022?\n\006fileId\030\001 \001(\0132/.io.e" +
-      "vitadb.externalApi.grpc.generated.GrpcUu" +
-      "id\"_\n\027GrpcFileToFetchResponse\022D\n\013fileToF" +
-      "etch\030\001 \001(\0132/.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcFile\"W\n\024GrpcFetchFileRequ" +
-      "est\022?\n\006fileId\030\001 \001(\0132/.io.evitadb.externa" +
-      "lApi.grpc.generated.GrpcUuid\"G\n\025GrpcFetc" +
-      "hFileResponse\022\024\n\014fileContents\030\001 \001(\014\022\030\n\020t" +
-      "otalSizeInBytes\030\002 \001(\003\"_\n\034GrpcDeleteFileT" +
-      "oFetchRequest\022?\n\006fileId\030\001 \001(\0132/.io.evita" +
-      "db.externalApi.grpc.generated.GrpcUuid\"0" +
-      "\n\035GrpcDeleteFileToFetchResponse\022\017\n\007succe" +
-      "ss\030\001 \001(\010\"\213\001\n\023GrpcReservedKeyword\022Q\n\016clas" +
-      "sifierType\030\001 \001(\01629.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcClassifierType\022\022\n\nc" +
-      "lassifier\030\002 \001(\t\022\r\n\005words\030\003 \003(\t\"l\n\034GrpcRe" +
-      "servedKeywordsResponse\022L\n\010keywords\030\001 \003(\013" +
-      "2:.io.evitadb.externalApi.grpc.generated" +
-      ".GrpcReservedKeyword2\335\033\n\026EvitaManagement" +
-      "Service\022l\n\014ServerStatus\022\026.google.protobu" +
-      "f.Empty\032D.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcEvitaServerStatusResponse\022q\n" +
-      "\020GetConfiguration\022\026.google.protobuf.Empt" +
-      "y\032E.io.evitadb.externalApi.grpc.generate" +
-      "d.GrpcEvitaConfigurationResponse\022s\n\021GetE" +
-      "ngineSettings\022\026.google.protobuf.Empty\032F." +
+      "izeInBytes\030\004 \001(\003\022+\n\006offset\030\005 \001(\0132\033.googl" +
+      "e.protobuf.Int64Value\"\177\n\'GrpcRestoreCata" +
+      "logFromServerFileRequest\022\023\n\013catalogName\030" +
+      "\001 \001(\t\022?\n\006fileId\030\002 \001(\0132/.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcUuid\"o\n\032GrpcRe" +
+      "storeCatalogResponse\022\014\n\004read\030\001 \001(\003\022C\n\004ta" +
+      "sk\030\003 \001(\01325.io.evitadb.externalApi.grpc.g" +
+      "enerated.GrpcTaskStatus\"\265\001\n\037GrpcRestoreC" +
+      "atalogUnaryResponse\022\014\n\004read\030\001 \001(\003\022?\n\006fil" +
+      "eId\030\002 \001(\0132/.io.evitadb.externalApi.grpc." +
+      "generated.GrpcUuid\022C\n\004task\030\003 \001(\01325.io.ev" +
+      "itadb.externalApi.grpc.generated.GrpcTas" +
+      "kStatus\"\366\001\n\"GrpcRestoreCatalogToVersionR" +
+      "equest\022\023\n\013catalogName\030\001 \001(\t\022M\n\npastMomen" +
+      "t\030\002 \001(\01329.io.evitadb.externalApi.grpc.ge" +
+      "nerated.GrpcOffsetDateTime\0223\n\016catalogVer" +
+      "sion\030\003 \001(\0132\033.google.protobuf.Int64Value\022" +
+      "7\n\021targetCatalogName\030\004 \001(\0132\034.google.prot" +
+      "obuf.StringValue\"j\n#GrpcRestoreCatalogTo" +
+      "VersionResponse\022C\n\004task\030\001 \001(\01325.io.evita" +
+      "db.externalApi.grpc.generated.GrpcTaskSt" +
+      "atus\"\310\001\n\027GrpcTaskStatusesRequest\022\022\n\npage" +
+      "Number\030\001 \001(\005\022\020\n\010pageSize\030\002 \001(\005\022.\n\010taskTy" +
+      "pe\030\003 \003(\0132\034.google.protobuf.StringValue\022W" +
+      "\n\017simplifiedState\030\004 \003(\0162>.io.evitadb.ext" +
+      "ernalApi.grpc.generated.GrpcTaskSimplifi" +
+      "edState\"\251\001\n\030GrpcTaskStatusesResponse\022\020\n\010" +
+      "pageSize\030\001 \001(\005\022\022\n\npageNumber\030\002 \001(\005\022I\n\nta" +
+      "skStatus\030\003 \003(\01325.io.evitadb.externalApi." +
+      "grpc.generated.GrpcTaskStatus\022\034\n\024totalNu" +
+      "mberOfRecords\030\004 \001(\005\"d\n GrpcSpecifiedTask" +
+      "StatusesRequest\022@\n\007taskIds\030\001 \003(\0132/.io.ev" +
+      "itadb.externalApi.grpc.generated.GrpcUui" +
+      "d\"n\n!GrpcSpecifiedTaskStatusesResponse\022I" +
+      "\n\ntaskStatus\030\001 \003(\01325.io.evitadb.external" +
+      "Api.grpc.generated.GrpcTaskStatus\"X\n\025Grp" +
+      "cTaskStatusRequest\022?\n\006taskId\030\001 \001(\0132/.io." +
+      "evitadb.externalApi.grpc.generated.GrpcU" +
+      "uid\"c\n\026GrpcTaskStatusResponse\022I\n\ntaskSta" +
+      "tus\030\001 \001(\01325.io.evitadb.externalApi.grpc." +
+      "generated.GrpcTaskStatus\"X\n\025GrpcCancelTa" +
+      "skRequest\022?\n\006taskId\030\001 \001(\0132/.io.evitadb.e" +
+      "xternalApi.grpc.generated.GrpcUuid\")\n\026Gr" +
+      "pcCancelTaskResponse\022\017\n\007success\030\001 \001(\010\"m\n" +
+      "\027GrpcFilesToFetchRequest\022\022\n\npageNumber\030\001" +
+      " \001(\005\022\020\n\010pageSize\030\002 \001(\005\022,\n\006origin\030\003 \003(\0132\034" +
+      ".google.protobuf.StringValue\"\245\001\n\030GrpcFil" +
+      "esToFetchResponse\022\020\n\010pageSize\030\001 \001(\005\022\022\n\np" +
+      "ageNumber\030\002 \001(\005\022E\n\014filesToFetch\030\003 \003(\0132/." +
       "io.evitadb.externalApi.grpc.generated.Gr" +
-      "pcEvitaEngineSettingsResponse\022~\n\024GetCata" +
-      "logStatistics\022\026.google.protobuf.Empty\032I." +
-      "io.evitadb.externalApi.grpc.generated.Gr" +
-      "pcEvitaCatalogStatisticsResponse\"\003\210\002\001\022\271\001" +
-      "\n\034GetCatalogStatisticsSnapshot\022K.io.evit" +
-      "adb.externalApi.grpc.generated.GrpcCatal" +
-      "ogStatisticsSnapshotRequest\032L.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcCatalogS" +
-      "tatisticsSnapshotResponse\022\303\001\n GetAllCata" +
-      "logStatisticsSnapshots\022N.io.evitadb.exte" +
-      "rnalApi.grpc.generated.GrpcAllCatalogSta" +
-      "tisticsSnapshotRequest\032O.io.evitadb.exte" +
-      "rnalApi.grpc.generated.GrpcAllCatalogSta" +
-      "tisticsSnapshotResponse\022\324\001\n%GetEntityCol" +
-      "lectionStatisticsSnapshot\022T.io.evitadb.e" +
-      "xternalApi.grpc.generated.GrpcEntityColl" +
-      "ectionStatisticsSnapshotRequest\032U.io.evi" +
-      "tadb.externalApi.grpc.generated.GrpcEnti" +
-      "tyCollectionStatisticsSnapshotResponse\022\216" +
-      "\001\n\rBrowseIndexes\022=.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcIndexBrowseRequest\032" +
-      ">.io.evitadb.externalApi.grpc.generated." +
-      "GrpcIndexBrowseResponse\022\217\001\n\016GetIndexDeta" +
-      "il\022=.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcIndexDetailRequest\032>.io.evitadb.e" +
-      "xternalApi.grpc.generated.GrpcIndexDetai" +
-      "lResponse\022\256\001\n\031ListSchemaCapabilityUsage\022" +
-      "G.io.evitadb.externalApi.grpc.generated." +
-      "GrpcSchemaCapabilityUsageRequest\032H.io.ev" +
-      "itadb.externalApi.grpc.generated.GrpcSch" +
-      "emaCapabilityUsageResponse\022\227\001\n\016RestoreCa" +
-      "talog\022@.io.evitadb.externalApi.grpc.gene" +
-      "rated.GrpcRestoreCatalogRequest\032A.io.evi" +
-      "tadb.externalApi.grpc.generated.GrpcRest" +
-      "oreCatalogResponse(\001\022\244\001\n\023RestoreCatalogU" +
-      "nary\022E.io.evitadb.externalApi.grpc.gener" +
-      "ated.GrpcRestoreCatalogUnaryRequest\032F.io" +
+      "pcFile\022\034\n\024totalNumberOfRecords\030\004 \001(\005\"Y\n\026" +
+      "GrpcFileToFetchRequest\022?\n\006fileId\030\001 \001(\0132/" +
+      ".io.evitadb.externalApi.grpc.generated.G" +
+      "rpcUuid\"_\n\027GrpcFileToFetchResponse\022D\n\013fi" +
+      "leToFetch\030\001 \001(\0132/.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcFile\"W\n\024GrpcFetchFil" +
+      "eRequest\022?\n\006fileId\030\001 \001(\0132/.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcUuid\"G\n\025Grp" +
+      "cFetchFileResponse\022\024\n\014fileContents\030\001 \001(\014" +
+      "\022\030\n\020totalSizeInBytes\030\002 \001(\003\"_\n\034GrpcDelete" +
+      "FileToFetchRequest\022?\n\006fileId\030\001 \001(\0132/.io." +
+      "evitadb.externalApi.grpc.generated.GrpcU" +
+      "uid\"0\n\035GrpcDeleteFileToFetchResponse\022\017\n\007" +
+      "success\030\001 \001(\010\"\213\001\n\023GrpcReservedKeyword\022Q\n" +
+      "\016classifierType\030\001 \001(\01629.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcClassifierType" +
+      "\022\022\n\nclassifier\030\002 \001(\t\022\r\n\005words\030\003 \003(\t\"l\n\034G" +
+      "rpcReservedKeywordsResponse\022L\n\010keywords\030" +
+      "\001 \003(\0132:.io.evitadb.externalApi.grpc.gene" +
+      "rated.GrpcReservedKeyword2\335\033\n\026EvitaManag" +
+      "ementService\022l\n\014ServerStatus\022\026.google.pr" +
+      "otobuf.Empty\032D.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcEvitaServerStatusRespon" +
+      "se\022q\n\020GetConfiguration\022\026.google.protobuf" +
+      ".Empty\032E.io.evitadb.externalApi.grpc.gen" +
+      "erated.GrpcEvitaConfigurationResponse\022s\n" +
+      "\021GetEngineSettings\022\026.google.protobuf.Emp" +
+      "ty\032F.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcEvitaEngineSettingsResponse\022~\n\024Ge" +
+      "tCatalogStatistics\022\026.google.protobuf.Emp" +
+      "ty\032I.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcEvitaCatalogStatisticsResponse\"\003\210" +
+      "\002\001\022\271\001\n\034GetCatalogStatisticsSnapshot\022K.io" +
       ".evitadb.externalApi.grpc.generated.Grpc" +
-      "RestoreCatalogUnaryResponse\022\261\001\n\034RestoreC" +
-      "atalogFromServerFile\022N.io.evitadb.extern" +
-      "alApi.grpc.generated.GrpcRestoreCatalogF" +
-      "romServerFileRequest\032A.io.evitadb.extern" +
-      "alApi.grpc.generated.GrpcRestoreCatalogR" +
-      "esponse\022\260\001\n\027RestoreCatalogToVersion\022I.io" +
-      ".evitadb.externalApi.grpc.generated.Grpc" +
-      "RestoreCatalogToVersionRequest\032J.io.evit" +
-      "adb.externalApi.grpc.generated.GrpcResto" +
-      "reCatalogToVersionResponse\022\223\001\n\020ListTaskS" +
-      "tatuses\022>.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcTaskStatusesRequest\032?.io.evi" +
-      "tadb.externalApi.grpc.generated.GrpcTask" +
-      "StatusesResponse\022\214\001\n\rGetTaskStatus\022<.io." +
-      "evitadb.externalApi.grpc.generated.GrpcT" +
-      "askStatusRequest\032=.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcTaskStatusResponse\022" +
-      "\244\001\n\017GetTaskStatuses\022G.io.evitadb.externa" +
-      "lApi.grpc.generated.GrpcSpecifiedTaskSta" +
-      "tusesRequest\032H.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcSpecifiedTaskStatusesRe" +
-      "sponse\022\211\001\n\nCancelTask\022<.io.evitadb.exter" +
-      "nalApi.grpc.generated.GrpcCancelTaskRequ" +
-      "est\032=.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcCancelTaskResponse\022\223\001\n\020ListFiles" +
-      "ToFetch\022>.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcFilesToFetchRequest\032?.io.evi" +
-      "tadb.externalApi.grpc.generated.GrpcFile" +
-      "sToFetchResponse\022\217\001\n\016GetFileToFetch\022=.io" +
-      ".evitadb.externalApi.grpc.generated.Grpc" +
-      "FileToFetchRequest\032>.io.evitadb.external" +
-      "Api.grpc.generated.GrpcFileToFetchRespon" +
-      "se\022\210\001\n\tFetchFile\022;.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcFetchFileRequest\032<." +
-      "io.evitadb.externalApi.grpc.generated.Gr" +
-      "pcFetchFileResponse0\001\022\227\001\n\nDeleteFile\022C.i" +
+      "CatalogStatisticsSnapshotRequest\032L.io.ev" +
+      "itadb.externalApi.grpc.generated.GrpcCat" +
+      "alogStatisticsSnapshotResponse\022\303\001\n GetAl" +
+      "lCatalogStatisticsSnapshots\022N.io.evitadb" +
+      ".externalApi.grpc.generated.GrpcAllCatal" +
+      "ogStatisticsSnapshotRequest\032O.io.evitadb" +
+      ".externalApi.grpc.generated.GrpcAllCatal" +
+      "ogStatisticsSnapshotResponse\022\324\001\n%GetEnti" +
+      "tyCollectionStatisticsSnapshot\022T.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcEntit" +
+      "yCollectionStatisticsSnapshotRequest\032U.i" +
       "o.evitadb.externalApi.grpc.generated.Grp" +
-      "cDeleteFileToFetchRequest\032D.io.evitadb.e" +
-      "xternalApi.grpc.generated.GrpcDeleteFile" +
-      "ToFetchResponse\022s\n\024ListReservedKeywords\022" +
-      "\026.google.protobuf.Empty\032C.io.evitadb.ext" +
-      "ernalApi.grpc.generated.GrpcReservedKeyw" +
-      "ordsResponseB\014P\001\252\002\007EvitaDBb\006proto3"
+      "cEntityCollectionStatisticsSnapshotRespo" +
+      "nse\022\216\001\n\rBrowseIndexes\022=.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcIndexBrowseReq" +
+      "uest\032>.io.evitadb.externalApi.grpc.gener" +
+      "ated.GrpcIndexBrowseResponse\022\217\001\n\016GetInde" +
+      "xDetail\022=.io.evitadb.externalApi.grpc.ge" +
+      "nerated.GrpcIndexDetailRequest\032>.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcIndex" +
+      "DetailResponse\022\256\001\n\031ListSchemaCapabilityU" +
+      "sage\022G.io.evitadb.externalApi.grpc.gener" +
+      "ated.GrpcSchemaCapabilityUsageRequest\032H." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcSchemaCapabilityUsageResponse\022\227\001\n\016Rest" +
+      "oreCatalog\022@.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcRestoreCatalogRequest\032A.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cRestoreCatalogResponse(\001\022\244\001\n\023RestoreCat" +
+      "alogUnary\022E.io.evitadb.externalApi.grpc." +
+      "generated.GrpcRestoreCatalogUnaryRequest" +
+      "\032F.io.evitadb.externalApi.grpc.generated" +
+      ".GrpcRestoreCatalogUnaryResponse\022\261\001\n\034Res" +
+      "toreCatalogFromServerFile\022N.io.evitadb.e" +
+      "xternalApi.grpc.generated.GrpcRestoreCat" +
+      "alogFromServerFileRequest\032A.io.evitadb.e" +
+      "xternalApi.grpc.generated.GrpcRestoreCat" +
+      "alogResponse\022\260\001\n\027RestoreCatalogToVersion" +
+      "\022I.io.evitadb.externalApi.grpc.generated" +
+      ".GrpcRestoreCatalogToVersionRequest\032J.io" +
+      ".evitadb.externalApi.grpc.generated.Grpc" +
+      "RestoreCatalogToVersionResponse\022\223\001\n\020List" +
+      "TaskStatuses\022>.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcTaskStatusesRequest\032?.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cTaskStatusesResponse\022\214\001\n\rGetTaskStatus\022" +
+      "<.io.evitadb.externalApi.grpc.generated." +
+      "GrpcTaskStatusRequest\032=.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcTaskStatusResp" +
+      "onse\022\244\001\n\017GetTaskStatuses\022G.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcSpecifiedTa" +
+      "skStatusesRequest\032H.io.evitadb.externalA" +
+      "pi.grpc.generated.GrpcSpecifiedTaskStatu" +
+      "sesResponse\022\211\001\n\nCancelTask\022<.io.evitadb." +
+      "externalApi.grpc.generated.GrpcCancelTas" +
+      "kRequest\032=.io.evitadb.externalApi.grpc.g" +
+      "enerated.GrpcCancelTaskResponse\022\223\001\n\020List" +
+      "FilesToFetch\022>.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcFilesToFetchRequest\032?.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cFilesToFetchResponse\022\217\001\n\016GetFileToFetch" +
+      "\022=.io.evitadb.externalApi.grpc.generated" +
+      ".GrpcFileToFetchRequest\032>.io.evitadb.ext" +
+      "ernalApi.grpc.generated.GrpcFileToFetchR" +
+      "esponse\022\210\001\n\tFetchFile\022;.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcFetchFileReque" +
+      "st\032<.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcFetchFileResponse0\001\022\227\001\n\nDeleteFil" +
+      "e\022C.io.evitadb.externalApi.grpc.generate" +
+      "d.GrpcDeleteFileToFetchRequest\032D.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcDelet" +
+      "eFileToFetchResponse\022s\n\024ListReservedKeyw" +
+      "ords\022\026.google.protobuf.Empty\032C.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcReserve" +
+      "dKeywordsResponseB\014P\001\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -655,7 +656,7 @@ public final class GrpcEvitaManagementAPI {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcRestoreCatalogUnaryRequest_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcRestoreCatalogUnaryRequest_descriptor,
-        new java.lang.String[] { "CatalogName", "BackupFile", "FileId", "TotalSizeInBytes", });
+        new java.lang.String[] { "CatalogName", "BackupFile", "FileId", "TotalSizeInBytes", "Offset", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcRestoreCatalogFromServerFileRequest_descriptor =
       getDescriptor().getMessageTypes().get(20);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcRestoreCatalogFromServerFileRequest_fieldAccessorTable = new

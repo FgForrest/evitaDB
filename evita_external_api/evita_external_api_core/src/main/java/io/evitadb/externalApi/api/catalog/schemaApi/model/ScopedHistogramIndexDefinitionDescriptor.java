@@ -73,7 +73,7 @@ public interface ScopedHistogramIndexDefinitionDescriptor extends ScopedDataDesc
 		.description("""
 			The expression computing the histogram bucket value for each referenced entity.
 			The expression is evaluated against the entity data and must return a numeric value.
-			When null, no value expression is applied.
+			Has no value when the histogram does not apply a value expression.
 			""")
 		.type(nullable(String.class))
 		.build();
@@ -88,7 +88,7 @@ public interface ScopedHistogramIndexDefinitionDescriptor extends ScopedDataDesc
 			expression evaluates to `true` participate in this histogram. Multiple histograms
 			on the same reference may declare overlapping or disjoint predicates; overlap is
 			allowed but means a record participates in every histogram whose predicate evaluates
-			to `true`. When null, no per-histogram restriction applies and the histogram contains
+			to `true`. With no predicate value, the histogram has no further restriction and contains
 			every referenced entity already eligible per the gate.
 			""")
 		.type(nullable(String.class))

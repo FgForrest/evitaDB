@@ -56,7 +56,7 @@ import lombok.RequiredArgsConstructor;
  *
  * **Type Resolution**
  *
- * At application startup, {@link io.evitadb.api.query.descriptor.ConstraintProcessor} determines each constraint's
+ * At application startup, {@link ConstraintProcessor} determines each constraint's
  * property type by checking which marker interface it implements. The `{@link #getRepresentingInterface()}` method
  * returns the interface that defines each property type. Every constraint class must implement exactly one
  * property-type-defining interface.
@@ -99,8 +99,8 @@ import lombok.RequiredArgsConstructor;
  * - `{@link GenericConstraint}`, `{@link EntityConstraint}`, `{@link AttributeConstraint}`,
  * `{@link AssociatedDataConstraint}`, `{@link PriceConstraint}`, `{@link ReferenceConstraint}`,
  * `{@link HierarchyConstraint}`, `{@link FacetConstraint}` - Property-type-defining marker interfaces
- * - `{@link io.evitadb.api.query.descriptor.ConstraintProcessor}` - Resolves property type at startup
- * - `{@link io.evitadb.api.query.descriptor.ConstraintDescriptor}` - Runtime descriptor containing the resolved
+ * - `{@link ConstraintProcessor}` - Resolves property type at startup
+ * - `{@link ConstraintDescriptor}` - Runtime descriptor containing the resolved
  * property type
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
