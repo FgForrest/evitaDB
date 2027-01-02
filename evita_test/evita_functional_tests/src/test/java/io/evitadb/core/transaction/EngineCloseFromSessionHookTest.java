@@ -27,6 +27,7 @@ import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.ServerOptions;
 import io.evitadb.api.configuration.ThreadPoolOptions;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.requestResponse.schema.mutation.engine.CreateCatalogSchemaMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.test.EvitaTestSupport;
@@ -45,13 +46,15 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.TRANSACTION;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Exercises engine shutdown requested by a session termination hook that holds the engine state lock.
+ * Exercises engine shutdown requested by a termination hook on a worker or under the engine lock.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -128,6 +131,7 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 	 * @throws Exception if the callback or the subsequent ordinary close fails to return
 	 */
 	@Test
+	@DisplayName("A worker can request shutdown without waiting for its own pool")
 	void shouldHandOffCloseFromTransactionWorkerWithoutEngineLock() throws Exception {
 		this.evita.defineCatalog(SOURCE);
 		final EvitaSessionContract reader = this.evita.createReadOnlySession(SOURCE);
@@ -141,6 +145,44 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 		await(returned);
 		CompletableFuture.runAsync(this.evita::close).get(WAIT_SECONDS, TimeUnit.SECONDS);
 		awaitExecutorsTerminated();
+	}
+
+	/**
+	 * A client can cancel its copy of progress while the real rename is queued behind busy workers.
+	 *
+	 * @throws Exception if shutdown does not observe the completed rename after the workers resume
+	 */
+	@Test
+	@DisplayName("Shutdown drains a rename whose caller cancelled progress and refuses new operations")
+	void shouldAwaitRenameDespiteCancelledProgress() throws Exception {
+		this.evita.defineCatalog(SOURCE);
+		final CountDownLatch occupied = new CountDownLatch(TRANSACTION_WORKERS);
+		final CountDownLatch resume = new CountDownLatch(1);
+		final CompletableFuture<Void> drained;
+		try {
+			for (int i = 0; i < TRANSACTION_WORKERS; i++) {
+				this.evita.getTransactionExecutor().execute(() -> {
+					occupied.countDown();
+					await(resume);
+				});
+			}
+			await(occupied);
+			assertTrue(
+				this.evita.renameCatalogWithProgress(SOURCE, TARGET).onCompletion().toCompletableFuture().cancel(false)
+			);
+			drained = CompletableFuture.runAsync(
+				this.evita.getEngineTransactionManager()::stopAdmissionAndAwaitHandovers
+			);
+			assertThrows(TimeoutException.class, () -> drained.get(250, TimeUnit.MILLISECONDS));
+		} finally {
+			resume.countDown();
+		}
+		drained.get(WAIT_SECONDS, TimeUnit.SECONDS);
+		assertTrue(this.evita.getCatalogInstance(TARGET).isPresent());
+		assertThrows(
+			InstanceTerminatedException.class,
+			() -> this.evita.applyMutation(new CreateCatalogSchemaMutation(OTHER))
+		);
 	}
 
 	/**

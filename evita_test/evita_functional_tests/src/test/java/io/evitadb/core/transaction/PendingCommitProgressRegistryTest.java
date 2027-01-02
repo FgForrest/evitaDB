@@ -824,6 +824,7 @@ class PendingCommitProgressRegistryTest {
 
 		/** Shutdown inside the first hook must be able to settle the next record in the same round. */
 		@Test
+		@DisplayName("Shutdown in the first hook can recover the rest of the round")
 		void shouldExposeTheWholePublishedRangeBeforeCallingTheFirstHook() {
 			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
 			final CommitProgressRecord second = new CommitProgressRecord();
@@ -844,6 +845,7 @@ class PendingCommitProgressRegistryTest {
 
 		/** Client cancellation of visibility must leave lost executor work recoverable. */
 		@Test
+		@DisplayName("Cancelling visibility leaves a lost WAL notification recoverable")
 		void shouldRecoverWalAfterClientCancelsVisibility() {
 			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
 			final CommitProgressRecord record = new CommitProgressRecord();
@@ -860,8 +862,30 @@ class PendingCommitProgressRegistryTest {
 			assertEquals(0, registry.size());
 		}
 
+		/** The caller owns its future but the pipeline owns termination. */
+		@ParameterizedTest
+		@EnumSource(CommitBehavior.class)
+		@DisplayName("Cancelling the termination stage cannot suppress the publication hook")
+		void shouldTerminateWhenClientCancelledTheStage(@Nonnull CommitBehavior stage) {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final AtomicInteger calls = new AtomicInteger();
+			final CommitProgressRecord record = new CommitProgressRecord(
+				(versions, failure) -> calls.incrementAndGet()
+			);
+			record.setTerminationStage(stage);
+			registry.register(5L, record, new CommitVersions(5L, 1));
+			record.on(stage).toCompletableFuture().cancel(false);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			registry.claimPublication(4L, 5L, submission, SYNCHRONOUS);
+			submission.complete(null);
+			assertEquals(1, calls.get());
+			assertTrue(record.on(stage).toCompletableFuture().isCancelled());
+			assertEquals(0, registry.size());
+		}
+
 		/** A greedy publication may reach the second commit before the WAL worker announces it. */
 		@Test
+		@DisplayName("Publication supplies a WAL notification delayed by another commit in the same force")
 		void shouldDeliverMissingWalBeforeVisibilityAcrossOneForce() {
 			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
 			final List<String> events = new ArrayList<>();
@@ -883,6 +907,7 @@ class PendingCommitProgressRegistryTest {
 
 		/** The watchdog must replay a dropped delivery with the published outcome, even without shutdown. */
 		@Test
+		@DisplayName("The watchdog recovers lost delivery and preserves the termination outcome")
 		void shouldRecoverDroppedPublicationWithoutRepeatingTermination() {
 			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
 			final AtomicInteger calls = new AtomicInteger();

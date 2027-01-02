@@ -175,6 +175,7 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 	 * @throws InterruptedException if waiting for the folder is interrupted
 	 */
 	@Test
+	@DisplayName("A timed-out schema publisher leaves the reservation reusable")
 	void shouldReleaseFolderAfterTimeoutAndRetry() throws InterruptedException {
 		createCatalog(SOURCE);
 		final Runnable release = this.evita.reserveSchemaSubmission(SOURCE, 0);

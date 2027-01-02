@@ -161,8 +161,8 @@ public class EngineTransactionManager implements Closeable {
 	private boolean closing;
 	/** Prevents installs after the shutdown snapshot. Guarded by engineStateLock. */
 	private boolean stateFrozen;
-	/** Private operator futures. A caller can cancel or time out the public progress independently. */
-	private final Map<ProgressingFuture<?>, EngineMutation<?>> activeOperators =
+	/** Private signals completed after operator cleanup, independent of client cancellation. */
+	private final Map<CompletableFuture<Void>, EngineMutation<?>> activeOperators =
 		CollectionUtils.createConcurrentHashMap(16);
 	/**
 	 * Handed to the preconditioned {@link #applyMutation} overload by the plain one, so that the ordinary path
@@ -654,11 +654,7 @@ public class EngineTransactionManager implements Closeable {
 	 * failure escape the wait is precisely what leaves the engine's folder lock held for the life of the process.
 	 */
 	public void close() {
-		CompletableFuture.allOf(
-			this.activeOperators.keySet().stream()
-				.map(it -> it.exceptionally(ex -> null))
-				.toArray(CompletableFuture[]::new)
-		).join();
+		CompletableFuture.allOf(this.activeOperators.keySet().toArray(CompletableFuture[]::new)).join();
 		// close the engine executor
 		IOUtils.closeQuietly(
 			this.progressRegistry::close,
@@ -683,7 +679,7 @@ public class EngineTransactionManager implements Closeable {
 			// be able to observe cleared engine state and compensate before the final drain in close().
 			this.activeOperators.entrySet().stream()
 				.filter(it -> it.getValue() instanceof ModifyCatalogSchemaNameMutation)
-				.map(it -> it.getKey().exceptionally(ex -> null))
+				.map(Map.Entry::getKey)
 				.toArray(CompletableFuture[]::new)
 		).join();
 		this.engineStateLock.lock();
@@ -920,9 +916,6 @@ public class EngineTransactionManager implements Closeable {
 				this::updateEngineStateAfterEngineMutation
 			);
 
-			this.activeOperators.put(operatorFuture, engineMutation);
-			operatorFuture.whenComplete((result, failure) -> this.activeOperators.remove(operatorFuture));
-
 			// The callbacks are built after `operatorFuture` only because the completion callback captures it: it
 			// runs inside `whenComplete` of that future, where the record's own `onCompletion()` is not complete yet,
 			// so the outcome has to be read from the operator future itself. Where the lambdas are created does not
@@ -954,6 +947,8 @@ public class EngineTransactionManager implements Closeable {
 				};
 			}
 
+			final CompletableFuture<Void> finalized = new CompletableFuture<>();
+			this.activeOperators.put(finalized, engineMutation);
 			try {
 				return new ProgressRecord<>(
 					transactionId,
@@ -961,7 +956,14 @@ public class EngineTransactionManager implements Closeable {
 					progressObserver == null ? Functions.noOpIntConsumer() : progressObserver,
 					operatorFuture,
 					onProgressExecution,
-					onProgressCompletion,
+					progress -> {
+						try {
+							onProgressCompletion.accept(progress);
+						} finally {
+							this.activeOperators.remove(finalized);
+							finalized.complete(null);
+						}
+					},
 					ProgressingFuture.unrejectableExecutor(this.engineExecutor)
 				);
 			} catch (Throwable ex) {
@@ -982,7 +984,13 @@ public class EngineTransactionManager implements Closeable {
 				// path builds the future's completion callback only AFTER the submissions that can be rejected.
 				// A statement added below that call in `ProgressRecord` would break this, silently: the future
 				// could then be complete before this catch is entered.
-				operatorFuture.completeExceptionally(ex);
+				try {
+					operatorFuture.completeExceptionally(ex);
+				} finally {
+					// Construction can fail before the completion callback is registered.
+					this.activeOperators.remove(finalized);
+					finalized.complete(null);
+				}
 				// the caller gets an exception and no id, so the entry registered above would be an orphan
 				this.progressRegistry.remove(transactionId);
 				throw ex;

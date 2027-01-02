@@ -337,13 +337,17 @@ public final class PendingCommitProgressRegistry {
 	private void deliverPublication(@Nonnull PendingEntry entry, @Nonnull Executor executor) {
 		final CommitProgressRecord record = entry.record();
 		final CommitVersions versions = entry.commitVersions();
+		// A caller may have cancelled the configured stage before the pipeline ran its termination hook.
+		final CommitBehavior missingHook = record.isTerminationStarted() ? null : record.getTerminationStage();
 		if (entry.terminationReason().get() != null || this.terminalReason != null) {
 			record.complete(versions);
 		} else {
-			if (!record.onConflictResolved().toCompletableFuture().isDone()) {
+			if (!record.onConflictResolved().toCompletableFuture().isDone() ||
+				missingHook == CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION) {
 				record.complete(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, versions, executor);
 			}
-			if (!record.onWalAppended().toCompletableFuture().isDone()) {
+			if (!record.onWalAppended().toCompletableFuture().isDone() ||
+				missingHook == CommitBehavior.WAIT_FOR_WAL_PERSISTENCE) {
 				record.complete(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, versions, executor);
 			}
 			record.complete(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, versions, executor);
@@ -479,7 +483,7 @@ public final class PendingCommitProgressRegistry {
 
 	/**
 	 * Settles pending records, failing unclaimed records with a [TransactionException] describing the
-	 * reason and removes it from the registry. Intended for a pipeline that will not complete the
+	 * reason. Settled records leave the registry. Intended for a pipeline that will not complete the
 	 * registered records - a suspended catalog, and through [#failAllPendingAndLaterRegistrations] a
 	 * closed transaction manager or a retired catalog incarnation. Records registered later are not
 	 * affected.

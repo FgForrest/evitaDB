@@ -98,6 +98,7 @@ class CommitProgressMilestoneOrderTest {
 
 	/** Both immediate and chained dispatch failures must preserve the outcome and release the next slot. */
 	@Test
+	@DisplayName("Both immediate and deferred executor failures release the next slot")
 	void shouldRecoverFromDispatchFailureAtEitherEndOfTheQueue() {
 		final CommitProgressRecord record = new CommitProgressRecord();
 		final CommitVersions versions = new CommitVersions(2L, 1);
