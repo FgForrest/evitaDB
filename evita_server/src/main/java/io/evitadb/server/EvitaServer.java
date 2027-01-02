@@ -38,6 +38,7 @@ import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.ExportOptions;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.core.Evita;
+import io.evitadb.core.ShutdownResult;
 import io.evitadb.externalApi.configuration.AbstractApiOptions;
 import io.evitadb.externalApi.configuration.ApiOptions;
 import io.evitadb.externalApi.configuration.TlsMode;
@@ -79,6 +80,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -819,15 +821,38 @@ public class EvitaServer {
 			if (evita == null) {
 				ConsoleWriter.write("evitaDB instance is still being initialized (aborting initialization).\n\n");
 			} else {
-				try (evita) {
-					evita.getServiceExecutor().prepareForBeingShutdown();
-					this.evitaServer.stop()
-						.thenAccept(unused -> stop())
-						.get(30, TimeUnit.SECONDS);
-				} catch (ExecutionException | InterruptedException | TimeoutException e) {
-					ConsoleWriter.write("Failed to stop evita server in dedicated time (30 secs.).\n");
-				} finally {
-					ConsoleWriter.write("evitaDB instance closed, all files synced on disk.\n\n");
+				final long budget = TimeUnit.MILLISECONDS.toNanos(
+					evita.getConfiguration().server().shutdownTimeoutInMilliseconds()
+				);
+				final long deadline = System.nanoTime() + budget;
+				evita.getServiceExecutor().prepareForBeingShutdown();
+				try {
+					// Even a synchronous provider callback can block. Reserve at least half the budget for the engine.
+					CompletableFuture.supplyAsync(this.evitaServer::stop, Thread::startVirtualThread)
+						.thenCompose(future -> future)
+						.get(deadline - budget / 2 - System.nanoTime(), TimeUnit.NANOSECONDS);
+				} catch (ExecutionException | TimeoutException ex) {
+					ConsoleWriter.write("External APIs did not stop cleanly. Continuing engine shutdown.\n");
+				} catch (InterruptedException ex) {
+					Thread.currentThread().interrupt();
+				}
+
+				try {
+					final Duration remaining = Duration.ofNanos(Math.max(0, deadline - System.nanoTime()));
+					final ShutdownResult result = evita.closeAsync(remaining).toCompletableFuture()
+						.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+					if (result.status() == ShutdownResult.Status.CLOSED) {
+						ConsoleWriter.write("evitaDB instance closed.\n");
+					} else {
+						ConsoleWriter.write("Engine shutdown " + result.status() + " during " + result.phase() + ".\n");
+					}
+					CompletableFuture.runAsync(this::stop, Thread::startVirtualThread)
+						.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+				} catch (ExecutionException | TimeoutException ex) {
+					ConsoleWriter.write("Server shutdown did not finish cleanly within its budget.\n");
+				} catch (InterruptedException ex) {
+					Thread.currentThread().interrupt();
+					ConsoleWriter.write("Server shutdown interrupted.\n");
 				}
 			}
 		}

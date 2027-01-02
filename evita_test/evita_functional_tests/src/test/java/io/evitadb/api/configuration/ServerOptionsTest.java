@@ -44,6 +44,16 @@ import static io.evitadb.test.TestTags.MANAGEMENT;
 class ServerOptionsTest {
 
 	@Test
+	void shouldValidateAndCopyShutdownBudget() {
+		assertEquals(60_000L, new ServerOptions().shutdownTimeoutInMilliseconds());
+		final ServerOptions options = ServerOptions.builder().shutdownTimeoutInMilliseconds(123).build();
+		assertEquals(123, ServerOptions.builder(options).build().shutdownTimeoutInMilliseconds());
+		assertThrows(
+			EvitaInvalidUsageException.class, () -> ServerOptions.builder().shutdownTimeoutInMilliseconds(0).build()
+		);
+	}
+
+	@Test
 	@DisplayName(
 		"should initialize request thread pool defaults"
 	)

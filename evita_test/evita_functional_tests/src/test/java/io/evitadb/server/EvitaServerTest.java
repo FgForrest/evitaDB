@@ -45,6 +45,7 @@ import io.evitadb.api.configuration.ExportOptions;
 import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
+import io.evitadb.api.configuration.ServerOptions;
 import io.evitadb.core.Evita;
 import io.evitadb.driver.EvitaClient;
 import io.evitadb.driver.config.ClientTlsOptions;
@@ -103,6 +104,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -982,6 +984,43 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 		}
 	}
 
+	/**
+	 * A synchronous provider callback can block before the server even returns a stop future.
+	 *
+	 * @throws Exception if the shutdown hook cannot finish independently of the provider
+	 */
+	@Test
+	void shouldReserveEngineShutdownTimeWhenProviderBlocks() throws Exception {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final CompletableFuture<Void> release = new CompletableFuture<>();
+		try (final Evita engine = new Evita(
+			newTestEvitaConfigurationBuilder(paths)
+				.server(ServerOptions.builder().shutdownTimeoutInMilliseconds(2000).build()).build()
+		)) {
+			engine.waitUntilFullyInitialized();
+			final EvitaServer server = new EvitaServer(engine, ApiOptions.builder().build()) {
+				@Override
+				@Nonnull
+				public CompletableFuture<Void> stop() {
+					release.join();
+					return CompletableFuture.completedFuture(null);
+				}
+			};
+			final EvitaServer.ShutdownSequence hook = new EvitaServer.ShutdownSequence(server) {
+				@Override
+				protected void stop() {
+					// Keep the test JVM's logging context alive.
+				}
+			};
+			CompletableFuture.runAsync(hook).get(10, TimeUnit.SECONDS);
+			assertFalse(engine.isActive());
+			assertTrue(engine.awaitClosed(java.time.Duration.ofSeconds(30)));
+		} finally {
+			release.complete(null);
+			cleanupTestPaths(paths);
+		}
+	}
+
 	@Test
 	void shouldResolveMillisecondNamedPropertiesFromBundledDefaultsCorrectly() {
 		// regression guard: SpecialConfigInputFormatsHandler must scale the seconds-based TIME_FORMAT shorthand
@@ -998,6 +1037,7 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 
 			final Evita evita = evitaServer.getEvita();
 			assertEquals(5_000L, evita.getConfiguration().server().queryTimeoutInMilliseconds());
+			assertEquals(60_000L, evita.getConfiguration().server().shutdownTimeoutInMilliseconds());
 			assertEquals(300_000L, evita.getConfiguration().server().transactionTimeoutInMilliseconds());
 			assertEquals(60_000L, evita.getConfiguration().server().trafficRecording().trafficFlushIntervalInMilliseconds());
 			// same shorthand-resolution mechanism backs the new compaction cadence knobs

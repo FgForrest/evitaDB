@@ -33,6 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2027-01-02 | [Bound the shutdown wait and retain storage until workers terminate](2027-01-02-engine-shutdown-deadline.md) | feature | proposed | — |
 | 2026-12-18 | [A replaced reference row is removed before its replacement is inserted, in execution order only](2026-12-18-replaced-reference-row-removed-first-in-execution-order.md) | fix | accepted | #2371, PR #2373 |
 | 2026-12-14 | [Stamp every traffic recording container and query constraint with its serialVersionUID, and refuse recordings that predate the stamps](2026-12-14-versioned-traffic-recording-format.md) | feature | accepted | #2139, PR #2311 |
 | 2026-12-14 | [Release a new release branch through a dispatch from CI Master, never through the push that creates it](2026-12-14-dispatch-ci-release-for-a-new-release-branch.md) | fix | accepted | #2296, PR #2299 |

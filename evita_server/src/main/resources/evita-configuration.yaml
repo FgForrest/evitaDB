@@ -25,6 +25,7 @@ server:
   usageStatisticsTracking: ${server.usageStatisticsTracking:true}
   engineMutationProgressRetentionInSeconds: ${server.engineMutationProgressRetentionInSeconds:300}
   engineMutationProgressRetentionLimit: ${server.engineMutationProgressRetentionLimit:100}
+  shutdownTimeoutInMilliseconds: ${server.shutdownTimeoutInMilliseconds:60000}
   trafficRecording:
     enabled: ${server.trafficRecording.enabled:false}
     sourceQueryTracking: ${server.trafficRecording.sourceQueryTracking:false}

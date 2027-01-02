@@ -37,6 +37,7 @@ server:                                           # [see Server configuration](#
   usageStatisticsTracking: true
   engineMutationProgressRetentionInSeconds: 300
   engineMutationProgressRetentionLimit: 100
+  shutdownTimeoutInMilliseconds: 60s
   trafficRecording:
     enabled: false
     sourceQueryTracking: false
@@ -523,6 +524,18 @@ This section contains general settings for the evitaDB server. It allows configu
            the operation has finished still learns how it ended. Running operations are never forgotten.</p>
         <p>The outcomes are kept in memory only: after a server restart, or on another node of a cluster, the id is
            unknown and the client has to read the state of the catalog instead.</p>
+    </dd>
+    <dt>shutdownTimeoutInMilliseconds</dt>
+    <dd>
+        <p>The default is `60000` (60 seconds). This setting limits how long the initiating caller waits for
+           engine shutdown. The standalone shutdown hook shares its budget across external APIs, the engine and
+           logging. External APIs can use up to half of it.</p>
+        <p>In embedded Java, `evita.closeAsync()` starts shutdown and reports `CLOSED`, `FAILED` or `TIMED_OUT`
+           with the shutdown phase. An ordinary initiating `close()` throws `IllegalStateException` on failure
+           or timeout. Repeated calls and calls from session termination hooks return immediately.</p>
+        <p>Cleanup continues after a timeout. Before reopening storage, check that
+           `evita.awaitClosed(Duration.ofSeconds(10))` returns `true`. A blocked worker can retain the storage
+           lock indefinitely. Use an external process supervisor if the JVM must exit by a fixed deadline.</p>
     </dd>
     <dt>engineMutationProgressRetentionLimit</dt>
     <dd>

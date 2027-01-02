@@ -30,7 +30,10 @@ import io.evitadb.api.configuration.ThreadPoolOptions;
 import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.requestResponse.schema.mutation.engine.CreateCatalogSchemaMutation;
 import io.evitadb.core.Evita;
+import io.evitadb.core.ShutdownResult;
+import io.evitadb.exception.FolderAlreadyUsedException;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.utils.FolderLock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -42,6 +45,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import javax.annotation.Nonnull;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -50,6 +54,8 @@ import java.util.concurrent.TimeoutException;
 
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.TRANSACTION;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -97,9 +103,14 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 	void setUp() throws IOException {
 		this.paths = createTestPaths(getClass().getSimpleName());
 		Files.createDirectories(this.paths.storage());
+		startEngine(ServerOptions.DEFAULT_SHUTDOWN_TIMEOUT_IN_MILLISECONDS);
+	}
+
+	/** @param budget total shutdown timeout in milliseconds */
+	private void startEngine(long budget) {
 		this.evita = new Evita(
 			newTestEvitaConfigurationBuilder(this.paths)
-				.server(ServerOptions.builder().transactionThreadPool(
+				.server(ServerOptions.builder().shutdownTimeoutInMilliseconds(budget).transactionThreadPool(
 					ThreadPoolOptions.transactionThreadPoolBuilder()
 						.minThreadCount(TRANSACTION_WORKERS).maxThreadCount(TRANSACTION_WORKERS).build()
 				).serviceThreadPool(
@@ -123,6 +134,85 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 			awaitExecutorsTerminated();
 		}
 		cleanupTestPaths(this.paths);
+	}
+
+	/**
+	 * A blocked callback must leave both the caller and the independent deadline observer free to return.
+	 *
+	 * @throws Exception if the observer misses the deadline or cleanup cannot resume
+	 */
+	@Test
+	void shouldTimeOutDuringSessionTerminationAndFinishLater() throws Exception {
+		this.evita.close();
+		startEngine(500);
+		this.evita.defineCatalog(SOURCE);
+		this.renameReader = this.evita.createReadOnlySession(SOURCE).getId();
+		final CountDownLatch resume = new CountDownLatch(1);
+		this.readerClosed = () -> await(resume);
+		try {
+			final CompletableFuture<Void> caller = CompletableFuture.runAsync(
+				() -> assertThrows(IllegalStateException.class, this.evita::close)
+			);
+			await(this.renameStarted);
+			caller.get(5, TimeUnit.SECONDS);
+			final ShutdownResult result = this.evita.closeAsync().toCompletableFuture().get(5, TimeUnit.SECONDS);
+			assertEquals(ShutdownResult.Status.TIMED_OUT, result.status());
+			assertEquals(ShutdownResult.Phase.SESSIONS, result.phase());
+			assertFalse(this.evita.awaitClosed(Duration.ZERO));
+			assertThrows(FolderAlreadyUsedException.class, () -> new FolderLock(this.paths.storage()));
+		} finally {
+			resume.countDown();
+		}
+		awaitExecutorsTerminated();
+		assertEquals(ShutdownResult.Status.TIMED_OUT, this.evita.closeAsync().toCompletableFuture().join().status());
+		try (final Evita reopened = new Evita(this.evita.getConfiguration())) {
+			reopened.waitUntilFullyInitialized();
+			assertTrue(reopened.getCatalogInstance(SOURCE).isPresent());
+		}
+	}
+
+	/**
+	 * Even after forced interruption a surviving worker retains storage ownership.
+	 *
+	 * @throws Exception if the observer depends on a worker or releasing the worker does not finish cleanup
+	 */
+	@Test
+	void shouldKeepStorageLockedWhileWorkerIgnoresInterruption() throws Exception {
+		this.evita.close();
+		startEngine(1000);
+		final CompletableFuture<Void> resume = new CompletableFuture<>();
+		final CountDownLatch started = new CountDownLatch(1);
+		this.evita.getRequestExecutor().execute(() -> {
+			started.countDown();
+			resume.join();
+		});
+		await(started);
+		try {
+			this.evita.closeAsync().toCompletableFuture().cancel(true);
+			final ShutdownResult result = this.evita.closeAsync().toCompletableFuture().get(5, TimeUnit.SECONDS);
+			assertEquals(ShutdownResult.Status.TIMED_OUT, result.status());
+			assertEquals(ShutdownResult.Phase.EXECUTORS, result.phase());
+			assertFalse(this.evita.awaitClosed(Duration.ZERO));
+			assertThrows(FolderAlreadyUsedException.class, () -> new FolderLock(this.paths.storage()));
+		} finally {
+			resume.complete(null);
+		}
+		awaitExecutorsTerminated();
+		try (final FolderLock ignored = new FolderLock(this.paths.storage())) {
+			assertTrue(this.evita.awaitClosed(Duration.ZERO));
+		}
+	}
+
+	/**
+	 * @throws Exception if any observer fails to receive the same successful outcome
+	 */
+	@Test
+	void shouldPublishSuccessAfterReleasingStorage() throws Exception {
+		assertFalse(this.evita.awaitClosed(Duration.ZERO));
+		final ShutdownResult result = this.evita.closeAsync().toCompletableFuture().get(WAIT_SECONDS, TimeUnit.SECONDS);
+		assertEquals(ShutdownResult.Status.CLOSED, result.status());
+		assertEquals(result, this.evita.closeAsync().toCompletableFuture().join());
+		assertTrue(this.evita.awaitClosed(Duration.ZERO));
 	}
 
 	/**
@@ -179,6 +269,33 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 			resume.countDown();
 		}
 		awaitExecutorsTerminated();
+	}
+
+	/**
+	 * A stalled rename must retain ownership until its private completion signal arrives.
+	 *
+	 * @throws Exception if shutdown depends on the occupied pool to report a timeout
+	 */
+	@Test
+	void shouldTimeOutWhileAcceptedRenameWaitsForWorkers() throws Exception {
+		this.evita.defineCatalog(SOURCE);
+		final CountDownLatch resume = new CountDownLatch(1);
+		try {
+			occupyWorkers(resume);
+			this.evita.renameCatalogWithProgress(SOURCE, TARGET).onCompletion().toCompletableFuture().cancel(false);
+			this.evita.closeAsync(Duration.ofMillis(500));
+			final ShutdownResult result = this.evita.closeAsync().toCompletableFuture().get(5, TimeUnit.SECONDS);
+			assertEquals(ShutdownResult.Status.TIMED_OUT, result.status());
+			assertEquals(ShutdownResult.Phase.HANDOVERS, result.phase());
+			assertFalse(this.evita.awaitClosed(Duration.ZERO));
+		} finally {
+			resume.countDown();
+		}
+		awaitExecutorsTerminated();
+		try (final Evita reopened = new Evita(this.evita.getConfiguration())) {
+			reopened.waitUntilFullyInitialized();
+			assertTrue(reopened.getCatalogInstance(TARGET).isPresent());
+		}
 	}
 
 	/**
@@ -298,6 +415,7 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 	 * @throws InterruptedException if the wait is interrupted
 	 */
 	private void awaitExecutorsTerminated() throws InterruptedException {
+		assertTrue(this.evita.awaitClosed(Duration.ofSeconds(WAIT_SECONDS)));
 		assertTrue(this.evita.getRequestExecutor().awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
 		assertTrue(this.evita.getTransactionExecutor().awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
 		assertTrue(this.evita.getServiceExecutor().awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));

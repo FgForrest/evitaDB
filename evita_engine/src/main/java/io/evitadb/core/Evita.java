@@ -138,6 +138,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.ThreadSafe;
 import java.io.Closeable;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -155,7 +156,6 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -343,27 +343,8 @@ public final class Evita implements EvitaContract {
 	 */
 	private final Map<String, Runnable> catalogStatisticsHooks = CollectionUtils.createConcurrentHashMap(16);
 
-	/**
-	 * Shuts down passed executor service in a safe manner.
-	 *
-	 * @param name            name of the executor service
-	 * @param executorService executor service to be shut down
-	 * @param waitSeconds     number of seconds to wait for the executor service to shut down
-	 */
-	private static void shutdownScheduler(
-		@Nonnull String name, @Nonnull ExecutorService executorService, int waitSeconds) {
-		executorService.shutdown();
-		try {
-			if (!executorService.awaitTermination(waitSeconds, TimeUnit.SECONDS)) {
-				log.warn("EvitaDB executor `" + name + "` did not terminate in time, forcing shutdown.");
-				executorService.shutdownNow();
-			}
-		} catch (InterruptedException ex) {
-			log.warn("EvitaDB executor `" + name + "` did not terminate in time (interrupted), forcing shutdown.");
-			executorService.shutdownNow();
-			Thread.currentThread().interrupt();
-		}
-	}
+	/** Shared by all shutdown callers, including termination callbacks. */
+	private final EngineShutdown shutdown = new EngineShutdown();
 
 	/**
 	 * Constructs a new `Evita` instance with the given configuration. Initial catalog loading is
@@ -1318,27 +1299,80 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
-	 * Closes sessions, catalogs and executors and releases storage synchronously for ordinary callers.
-	 * A termination callback can run under the engine lock or on a worker needed by an accepted mutation.
-	 * In either case it must return before shutdown waits for that mutation. Shutdown then runs on a separate
-	 * thread and storage remains locked until teardown finishes. Repeated calls return immediately, including
-	 * calls from listeners invoked by shutdown itself.
+	 * Initiates shutdown and waits up to the configured shutdown budget. Termination callbacks, callers
+	 * holding the engine lock and repeated calls return immediately to avoid waiting on themselves.
+	 * Use {@link #closeAsync()} to observe the outcome in those cases.
+	 *
+	 * @throws IllegalStateException if the initiating caller waits and shutdown fails or times out
 	 */
 	@Override
 	public void close() {
-		if (this.active.compareAndSet(true, false)) {
-			if (this.inTerminationCallback.get() != null ||
-				this.engineTransactionManager.isStateLockHeldByCurrentThread()) {
-				try {
-					Thread.ofPlatform().daemon(false).name("evita-close").start(this::closeInternal);
-				} catch (RuntimeException | Error ex) {
-					// No thread took ownership. Allow another caller to retry.
-					this.active.set(true);
-					throw ex;
-				}
-			} else {
-				closeInternal();
+		if (startShutdown(Long.MAX_VALUE) && this.inTerminationCallback.get() == null &&
+			!this.engineTransactionManager.isStateLockHeldByCurrentThread()) {
+			final ShutdownResult result = this.shutdown.awaitOutcome();
+			if (result.status() == ShutdownResult.Status.TIMED_OUT) {
+				throw new IllegalStateException("Engine shutdown timed out during " + result.phase());
+			} else if (result.status() == ShutdownResult.Status.FAILED) {
+				throw new IllegalStateException("Engine shutdown failed during " + result.phase(), result.failure());
 			}
+		}
+	}
+
+	/**
+	 * Starts shutdown once. A timeout leaves cleanup running and storage may still be locked.
+	 *
+	 * @return the shared deadline outcome through a view that cannot cancel teardown
+	 */
+	@Nonnull
+	public CompletionStage<ShutdownResult> closeAsync() {
+		startShutdown(Long.MAX_VALUE);
+		return this.shutdown.result();
+	}
+
+	/**
+	 * Starts shutdown within a host's remaining budget. The first caller fixes the deadline. Subsequent
+	 * calls observe the same result and cannot shorten or extend the original budget.
+	 *
+	 * @param remaining non-negative time available to the host, capped at the configured shutdown timeout
+	 * @return the same shutdown outcome as {@link #closeAsync()}
+	 */
+	@Nonnull
+	public CompletionStage<ShutdownResult> closeAsync(@Nonnull Duration remaining) {
+		if (remaining.isNegative()) {
+			throw new IllegalArgumentException("The remaining shutdown duration must be non-negative.");
+		}
+		startShutdown(TimeUnit.NANOSECONDS.convert(remaining));
+		return this.shutdown.result();
+	}
+
+	/**
+	 * Waits for actual cleanup without initiating shutdown or extending the shutdown deadline.
+	 *
+	 * @param timeout maximum wait, zero to poll
+	 * @return true only after successful cleanup, including cleanup completed after the deadline
+	 * @throws InterruptedException if interrupted while waiting
+	 */
+	public boolean awaitClosed(@Nonnull Duration timeout) throws InterruptedException {
+		return this.shutdown.awaitClosed(timeout);
+	}
+
+	/**
+	 * @param availableNanos host budget in nanoseconds
+	 * @return whether this caller initiated shutdown
+	 */
+	private boolean startShutdown(long availableNanos) {
+		if (!this.active.compareAndSet(true, false)) {
+			return false;
+		}
+		try {
+			final long configured = TimeUnit.MILLISECONDS.toNanos(
+				this.configuration.server().shutdownTimeoutInMilliseconds()
+			);
+			this.shutdown.start(Math.min(availableNanos, configured), this::closeInternal);
+			return true;
+		} catch (RuntimeException | Error ex) {
+			this.active.set(true);
+			throw ex;
 		}
 	}
 
@@ -2351,6 +2385,7 @@ public final class Evita implements EvitaContract {
 	 * Attempts to close all resources of evitaDB.
 	 */
 	private void closeInternal() {
+		this.shutdown.enter(ShutdownResult.Phase.HANDOVERS);
 		// An accepted rename may still replace the catalog that shutdown must terminate.
 		this.engineTransactionManager.stopAdmissionAndAwaitHandovers();
 		// hand the JFR hooks back - they are held by a static of the JDK, so one left behind outlives every
@@ -2358,18 +2393,19 @@ public final class Evita implements EvitaContract {
 		retireStatisticsHooks();
 
 		RuntimeException exception = null;
+		ShutdownResult.Phase failedPhase = ShutdownResult.Phase.SESSIONS;
 		try {
-			// first close all sessions
+			this.shutdown.enter(ShutdownResult.Phase.SESSIONS);
 			CompletableFuture.allOf(
-				CompletableFuture.runAsync(this::closeAllSessions),
-				CompletableFuture.runAsync(this.changeObserver::close),
-				CompletableFuture.runAsync(this.cacheSupervisor::close),
-				CompletableFuture.runAsync(() -> {
+				runCleanup(this::closeAllSessions),
+				runCleanup(this.changeObserver::close),
+				runCleanup(this.cacheSupervisor::close),
+				runCleanup(() -> {
 					if (this.sessionKiller != null) {
 						this.sessionKiller.close();
 					}
 				}),
-				CompletableFuture.runAsync(() -> {
+				runCleanup(() -> {
 					if (this.collationKeyCacheSweeper != null) {
 						this.collationKeyCacheSweeper.close();
 					}
@@ -2380,34 +2416,57 @@ public final class Evita implements EvitaContract {
 		}
 
 		try {
+			this.shutdown.enter(ShutdownResult.Phase.CATALOGS);
 			closeCatalogs().join();
 		} catch (RuntimeException ex) {
 			if (exception == null) {
+				failedPhase = ShutdownResult.Phase.CATALOGS;
 				exception = ex;
 			} else {
 				exception.addSuppressed(ex);
 			}
 		}
 
+		this.shutdown.enter(ShutdownResult.Phase.MUTATIONS);
+		this.engineTransactionManager.awaitOperators();
+		this.shutdown.enter(ShutdownResult.Phase.EXECUTORS);
 		try {
-			// then close all thread pools and management services
 			CompletableFuture.allOf(
-				CompletableFuture.runAsync(this.management::close),
-				CompletableFuture.runAsync(() -> shutdownScheduler("request", this.requestExecutor, 60)),
-				CompletableFuture.runAsync(() -> shutdownScheduler("transaction", this.transactionExecutor, 60)),
-				CompletableFuture.runAsync(() -> shutdownScheduler("service", this.serviceExecutor, 60))
+				runCleanup(this.management::close),
+				runCleanup(() -> this.shutdown.stop(this.requestExecutor)),
+				runCleanup(() -> this.shutdown.stop(this.transactionExecutor)),
+				runCleanup(() -> this.shutdown.stop(this.serviceExecutor))
 			).join();
 		} catch (RuntimeException ex) {
-			if (exception == null) {
-				exception = ex;
-			} else {
-				exception.addSuppressed(ex);
+			if (exception != null) {
+				ex.addSuppressed(exception);
 			}
+			failedPhase = ShutdownResult.Phase.EXECUTORS;
+			exception = ex;
 		}
 
-		if (exception != null) {
-			log.error("Failed to close evitaDB. Some resources might not have been released properly.", exception);
+		if (this.requestExecutor.isTerminated() && this.transactionExecutor.isTerminated() &&
+			this.serviceExecutor.isTerminated()) {
+			this.shutdown.enter(ShutdownResult.Phase.STORAGE);
+			this.engineTransactionManager.close();
+		} else if (exception == null) {
+			throw new IllegalStateException("Engine workers still own storage.");
 		}
+		if (exception != null) {
+			this.shutdown.enter(failedPhase);
+			throw exception;
+		}
+	}
+
+	/**
+	 * Avoid depending on the common pool or an engine executor that is itself being stopped.
+	 *
+	 * @param action independent cleanup step
+	 * @return completion of the step
+	 */
+	@Nonnull
+	private static CompletableFuture<Void> runCleanup(@Nonnull Runnable action) {
+		return CompletableFuture.runAsync(action, Thread::startVirtualThread);
 	}
 
 	/**
@@ -2418,40 +2477,18 @@ public final class Evita implements EvitaContract {
 	@Nonnull
 	private CompletableFuture<Void> closeCatalogs() {
 		final ExpandedEngineState expandedEngineState = this.engineState.get();
-		final Executor executor = this.engineTransactionManager.getExecutor();
-
-		// first we need to cancel all initial load futures - just in case some are still running
-		final ProgressingFuture<Catalog>[] initialFutures = this.getInitialLoadCatalogFutures();
-		for (ProgressingFuture<Catalog> initialFuture : initialFutures) {
+		for (ProgressingFuture<Catalog> initialFuture : this.getInitialLoadCatalogFutures()) {
 			initialFuture.cancel(true);
 		}
-		// then we need to close all catalogs in parallel
-		final ProgressingFuture<Void> closedFuture = new ProgressingFuture<>(
-			0,
-			// first we need to close all catalogs
-			expandedEngineState
-				.getCatalogCollection()
-				.stream()
-				.map(
-					catalog -> new ProgressingFuture<Void>(
-						0,
-						future -> {
-							catalog.terminate();
-							return null;
-						}
-					)
-				)
-				.toList(),
-			(future, __) -> {
-				// then clear engine state and close transaction manager
-				this.engineState.set(null);
-				this.engineTransactionManager.close();
-				return null;
-			},
-			Functions.noOpConsumer()
-		);
-		closedFuture.execute(ProgressingFuture.unrejectableExecutor(executor));
-		return closedFuture;
+		// A saturated or stopped transaction pool must not prevent catalog cleanup.
+		return CompletableFuture.allOf(
+			expandedEngineState.getCatalogCollection().stream()
+				.map(catalog -> runCleanup(catalog::terminate))
+				.toArray(CompletableFuture[]::new)
+		).whenComplete((ignored, failure) -> {
+			// Let remaining operators observe shutdown and compensate before their workers stop.
+			this.engineState.set(null);
+		});
 	}
 
 	/**

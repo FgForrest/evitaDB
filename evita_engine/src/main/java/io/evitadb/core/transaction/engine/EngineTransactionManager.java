@@ -654,13 +654,21 @@ public class EngineTransactionManager implements Closeable {
 	 * failure escape the wait is precisely what leaves the engine's folder lock held for the life of the process.
 	 */
 	public void close() {
-		CompletableFuture.allOf(this.activeOperators.keySet().toArray(CompletableFuture[]::new)).join();
-		// close the engine executor
-		IOUtils.closeQuietly(
+		awaitOperators();
+		IOUtils.close(
+			() -> new IllegalStateException("Failed to release engine resources."),
 			this.progressRegistry::close,
 			this.changeObserver::close,
 			this.enginePersistenceService::close
 		);
+	}
+
+	/**
+	 * Drains accepted mutations while workers are still available. The engine retains the storage lock
+	 * until it calls {@link #close()} after worker termination.
+	 */
+	public void awaitOperators() {
+		CompletableFuture.allOf(this.activeOperators.keySet().toArray(CompletableFuture[]::new)).join();
 	}
 
 	/**

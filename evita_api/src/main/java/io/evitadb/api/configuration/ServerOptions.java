@@ -88,6 +88,7 @@ import javax.annotation.Nullable;
  *                                              towards the limit and are never evicted. The limit is shared by all
  *                                              callers (GraphQL, REST, gRPC, Java API), so a burst of mutations may
  *                                              evict an outcome before a slow client subscribes to it.
+ * @param shutdownTimeoutInMilliseconds        Total time to wait for engine shutdown, in milliseconds.
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 public record ServerOptions(
@@ -104,8 +105,10 @@ public record ServerOptions(
 	boolean quiet,
 	boolean usageStatisticsTracking,
 	int engineMutationProgressRetentionInSeconds,
-	int engineMutationProgressRetentionLimit
+	int engineMutationProgressRetentionLimit,
+	long shutdownTimeoutInMilliseconds
 ) {
+	public static final long DEFAULT_SHUTDOWN_TIMEOUT_IN_MILLISECONDS = 60_000L;
 	public static final long DEFAULT_QUERY_TIMEOUT_IN_MILLISECONDS = 5000L;
 	/** Default read-write transaction timeout: 5 minutes (`300 * 1000` ms). */
 	public static final long DEFAULT_TRANSACTION_TIMEOUT_IN_MILLISECONDS = 300 * 1000L;
@@ -183,8 +186,11 @@ public record ServerOptions(
 		boolean quiet,
 		boolean usageStatisticsTracking,
 		int engineMutationProgressRetentionInSeconds,
-		int engineMutationProgressRetentionLimit
+		int engineMutationProgressRetentionLimit,
+		long shutdownTimeoutInMilliseconds
 	) {
+		Assert.isTrue(shutdownTimeoutInMilliseconds > 0, "`shutdownTimeoutInMilliseconds` must be positive.");
+		this.shutdownTimeoutInMilliseconds = shutdownTimeoutInMilliseconds;
 		Assert.isTrue(
 			engineMutationProgressRetentionInSeconds >= 0,
 			"`engineMutationProgressRetentionInSeconds` must not be negative, but was: " +
@@ -209,6 +215,49 @@ public record ServerOptions(
 		this.usageStatisticsTracking = usageStatisticsTracking;
 		this.engineMutationProgressRetentionInSeconds = engineMutationProgressRetentionInSeconds;
 		this.engineMutationProgressRetentionLimit = engineMutationProgressRetentionLimit;
+	}
+
+	/**
+	 * Preserves the previous constructor with the default shutdown budget.
+	 *
+	 * @param requestThreadPool request workers or null for defaults
+	 * @param transactionThreadPool transaction workers or null for defaults
+	 * @param serviceThreadPool service workers or null for defaults
+	 * @param queryTimeoutInMilliseconds query timeout in milliseconds
+	 * @param transactionTimeoutInMilliseconds transaction timeout in milliseconds
+	 * @param closeSessionsAfterSecondsOfInactivity idle session lifetime in seconds
+	 * @param dropCollationKeysAfterSecondsOfInactivity idle collation key lifetime in seconds
+	 * @param changeDataCapture change capture configuration or null for defaults
+	 * @param trafficRecording recording configuration or null for defaults
+	 * @param readOnly whether writes are disabled
+	 * @param quiet whether startup output is suppressed
+	 * @param usageStatisticsTracking whether to track index usage
+	 * @param engineMutationProgressRetentionInSeconds completed mutation retention in seconds
+	 * @param engineMutationProgressRetentionLimit maximum retained mutation count
+	 */
+	public ServerOptions(
+		@Nullable ThreadPoolOptions requestThreadPool,
+		@Nullable ThreadPoolOptions transactionThreadPool,
+		@Nullable ThreadPoolOptions serviceThreadPool,
+		long queryTimeoutInMilliseconds,
+		long transactionTimeoutInMilliseconds,
+		int closeSessionsAfterSecondsOfInactivity,
+		int dropCollationKeysAfterSecondsOfInactivity,
+		@Nullable ChangeDataCaptureOptions changeDataCapture,
+		@Nullable TrafficRecordingOptions trafficRecording,
+		boolean readOnly,
+		boolean quiet,
+		boolean usageStatisticsTracking,
+		int engineMutationProgressRetentionInSeconds,
+		int engineMutationProgressRetentionLimit
+	) {
+		this(
+			requestThreadPool, transactionThreadPool, serviceThreadPool, queryTimeoutInMilliseconds,
+			transactionTimeoutInMilliseconds, closeSessionsAfterSecondsOfInactivity,
+			dropCollationKeysAfterSecondsOfInactivity, changeDataCapture, trafficRecording, readOnly, quiet,
+			usageStatisticsTracking, engineMutationProgressRetentionInSeconds, engineMutationProgressRetentionLimit,
+			DEFAULT_SHUTDOWN_TIMEOUT_IN_MILLISECONDS
+		);
 	}
 
 	public ServerOptions() {
@@ -238,6 +287,7 @@ public record ServerOptions(
 		private ThreadPoolOptions requestThreadPool = ThreadPoolOptions.requestThreadPoolBuilder().build();
 		private ThreadPoolOptions transactionThreadPool = ThreadPoolOptions.transactionThreadPoolBuilder().build();
 		private ThreadPoolOptions serviceThreadPool = ThreadPoolOptions.serviceThreadPoolBuilder().build();
+		private long shutdownTimeoutInMilliseconds = DEFAULT_SHUTDOWN_TIMEOUT_IN_MILLISECONDS;
 		private long queryTimeoutInMilliseconds = DEFAULT_QUERY_TIMEOUT_IN_MILLISECONDS;
 		private long transactionTimeoutInMilliseconds = DEFAULT_TRANSACTION_TIMEOUT_IN_MILLISECONDS;
 		private int closeSessionsAfterSecondsOfInactivity = DEFAULT_CLOSE_SESSIONS_AFTER_SECONDS_OF_INACTIVITY;
@@ -254,6 +304,7 @@ public record ServerOptions(
 		}
 
 		Builder(@Nonnull ServerOptions serverOptions) {
+			this.shutdownTimeoutInMilliseconds = serverOptions.shutdownTimeoutInMilliseconds();
 			this.requestThreadPool = serverOptions.requestThreadPool();
 			this.transactionThreadPool = serverOptions.transactionThreadPool();
 			this.serviceThreadPool = serverOptions.serviceThreadPool();
@@ -268,6 +319,18 @@ public record ServerOptions(
 			this.usageStatisticsTracking = serverOptions.usageStatisticsTracking();
 			this.engineMutationProgressRetentionInSeconds = serverOptions.engineMutationProgressRetentionInSeconds();
 			this.engineMutationProgressRetentionLimit = serverOptions.engineMutationProgressRetentionLimit();
+		}
+
+		/**
+		 * Sets the total shutdown budget across all phases.
+		 *
+		 * @param milliseconds positive timeout in milliseconds
+		 * @return this builder
+		 */
+		@Nonnull
+		public Builder shutdownTimeoutInMilliseconds(long milliseconds) {
+			this.shutdownTimeoutInMilliseconds = milliseconds;
+			return this;
 		}
 
 		@Nonnull
@@ -395,7 +458,8 @@ public record ServerOptions(
 				this.quiet,
 				this.usageStatisticsTracking,
 				this.engineMutationProgressRetentionInSeconds,
-				this.engineMutationProgressRetentionLimit
+				this.engineMutationProgressRetentionLimit,
+				this.shutdownTimeoutInMilliseconds
 			);
 		}
 
