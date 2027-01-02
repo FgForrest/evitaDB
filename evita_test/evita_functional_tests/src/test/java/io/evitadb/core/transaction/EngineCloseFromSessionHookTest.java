@@ -108,16 +108,39 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 		this.evita.waitUntilFullyInitialized();
 	}
 
-	/** Closes the engine and removes its storage. */
+	/**
+	 * Removes storage only after teardown has finished, including on an assertion failure.
+	 *
+	 * @throws Exception if shutdown does not finish in time
+	 */
 	@AfterEach
-	void tearDown() {
-		try {
-			if (this.evita != null) {
-				this.evita.close();
-			}
-		} finally {
-			cleanupTestPaths(this.paths);
+	void tearDown() throws Exception {
+		if (this.evita != null) {
+			CompletableFuture.runAsync(this.evita::close).get(WAIT_SECONDS, TimeUnit.SECONDS);
+			awaitExecutorsTerminated();
 		}
+		cleanupTestPaths(this.paths);
+	}
+
+	/**
+	 * A callback on a transaction worker cannot synchronously wait for shutdown of its own pool.
+	 *
+	 * @throws Exception if the callback or the subsequent ordinary close fails to return
+	 */
+	@Test
+	void shouldHandOffCloseFromTransactionWorkerWithoutEngineLock() throws Exception {
+		this.evita.defineCatalog(SOURCE);
+		final EvitaSessionContract reader = this.evita.createReadOnlySession(SOURCE);
+		this.renameReader = reader.getId();
+		final CountDownLatch returned = new CountDownLatch(1);
+		this.readerClosed = () -> {
+			this.evita.close();
+			returned.countDown();
+		};
+		this.evita.getTransactionExecutor().execute(reader::close);
+		await(returned);
+		CompletableFuture.runAsync(this.evita::close).get(WAIT_SECONDS, TimeUnit.SECONDS);
+		awaitExecutorsTerminated();
 	}
 
 	/**
@@ -145,26 +168,18 @@ class EngineCloseFromSessionHookTest implements EvitaTestSupport {
 		try {
 			await(occupied);
 			// the engine executor is the transaction pool, so the creation is accepted and waits behind its workers
-			final CompletableFuture<CommitVersions> other = this.evita
-				.applyMutation(new CreateCatalogSchemaMutation(OTHER)).onCompletion().toCompletableFuture();
+			this.evita.applyMutation(new CreateCatalogSchemaMutation(OTHER));
 			this.readerClosed = () -> {
 				resume.countDown();
 				this.evita.close();
 				returned.countDown();
 			};
 			final CompletableFuture<CommitVersions> rename = startRename();
-			try {
-				assertTrue(
-					returned.await(WAIT_SECONDS, TimeUnit.SECONDS),
-					"Session hook waited for the operator behind its lock"
-				);
-			} finally {
-				if (returned.getCount() != 0) {
-					// Stop teardown waiting for the outstanding progress on the failure path.
-					other.completeExceptionally(new IllegalStateException("Release the blocked shutdown"));
-				}
-			}
-			rename.handle((result, failure) -> null).get(WAIT_SECONDS, TimeUnit.SECONDS);
+			assertTrue(
+				returned.await(WAIT_SECONDS, TimeUnit.SECONDS),
+				"Session hook waited for the operator behind its lock"
+			);
+			rename.get(WAIT_SECONDS, TimeUnit.SECONDS);
 			awaitExecutorsTerminated();
 		} finally {
 			resume.countDown();

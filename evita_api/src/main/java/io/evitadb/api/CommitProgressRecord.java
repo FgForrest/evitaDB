@@ -199,7 +199,7 @@ public class CommitProgressRecord implements CommitProgress {
 	/**
 	 * Serial queue backing the async {@link #complete(CommitBehavior, CommitVersions, Executor)} variant.
 	 *
-	 * Every stage-completion action is appended here instead of being fired directly, so that a stage's
+	 * Each asynchronous request reserves a slot before invoking termination, so that a stage's
 	 * actual `complete()` call — including the synchronous firing of every listener already registered on
 	 * it — always finishes running before the next queued stage's `complete()` call begins.
 	 *
@@ -299,7 +299,8 @@ public class CommitProgressRecord implements CommitProgress {
 	 * The callback is invoked just before marking the stage configured in {@link #terminationStage} as complete.
 	 * This allows session cleanup logic to execute at the appropriate commit milestone.
 	 *
-	 * @param terminationSequence callback invoked before completing the termination stage; must not throw exceptions
+	 * @param terminationSequence callback invoked before completing the termination stage. It must return
+	 *                            without waiting for that stage or later stages of the same commit.
 	 */
 	public CommitProgressRecord(@Nonnull BiConsumer<CommitVersions, Throwable> terminationSequence) {
 		this.terminationSequence = terminationSequence;

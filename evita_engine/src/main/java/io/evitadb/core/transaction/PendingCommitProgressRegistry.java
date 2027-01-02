@@ -82,7 +82,7 @@ import java.util.function.LongSupplier;
  * failing trunk task, the sweep and the failure of the whole pipeline wins, and the others leave the
  * record alone - so the session is terminated exactly once. A successful claim queues the completion of
  * the future on an executor; the sweep and a pipeline failure may still fail a future whose queued
- * completion never ran, without terminating the session again.
+ * completion never ran. A confirmed publication instead replays success without repeating termination.
  *
  * A publication round claims its records before it moves the live view, because it submits its schema notifications
  * only afterwards ([#claimPublication]). Until it has submitted them, the round's outcome decides the
@@ -169,9 +169,16 @@ public final class PendingCommitProgressRegistry {
 			new AtomicReference<>()
 		);
 		this.pending.put(catalogVersion, entry);
-		record.onChangesVisible().whenComplete(
-			(result, throwable) -> removeIfSettled(catalogVersion, entry)
-		);
+		record.onChangesVisible().whenComplete((result, throwable) -> {
+			if (record.isDone()) {
+				removeIfSettled(catalogVersion, entry);
+			} else {
+				// A client timeout can settle visibility while an earlier notification is still queued.
+				CompletableFuture.allOf(
+					record.onConflictResolved().toCompletableFuture(), record.onWalAppended().toCompletableFuture()
+				).whenComplete((ignored, failure) -> removeIfSettled(catalogVersion, entry));
+			}
+		});
 		final String reason = this.terminalReason;
 		if (reason != null) {
 			failTerminatedEntry(catalogVersion, entry, reason);
@@ -266,8 +273,8 @@ public final class PendingCommitProgressRegistry {
 	 * submission is completed after the lock is released, which is where the settlement runs, because completing a
 	 * record runs its session termination inline.
 	 *
-	 * - **submitted**: the claim stays a success and the visibility completes on `executor`. Pipeline failures,
-	 *   before or after, leave the record alone - its round is visible and its notifications are in the engine WAL.
+	 * - **submitted**: deliver on `executor`. On termination or a stalled executor, replay success inline.
+	 *   The round is visible and any schema notifications reached the engine WAL.
 	 * - **refused**: the claim is released before the round's own failure handling runs, so that handling can claim
 	 *   the record; a pipeline failure that was deferred meanwhile is replayed.
 	 *
@@ -373,7 +380,7 @@ public final class PendingCommitProgressRegistry {
 	 *   it, which no amount of further progress repairs.
 	 *
 	 * A record whose successful completion has been queued is lost only once that completion has not run
-	 * for `maxStall` either: until then it merely waits for its executor.
+	 * for `maxStall` either. Confirmed publications replay success and do not count as failures.
 	 *
 	 * The age counts from the registration, which is the moment the pipeline took the record over, not
 	 * from [CommitProgressRecord#getCommitStartTime]: a session creates its record when it opens, so
@@ -451,7 +458,7 @@ public final class PendingCommitProgressRegistry {
 	}
 
 	/**
-	 * Fails every still-registered record with a [TransactionException] describing the supplied
+	 * Settles pending records, failing unclaimed records with a [TransactionException] describing the
 	 * reason and removes it from the registry. Intended for a pipeline that will not complete the
 	 * registered records - a suspended catalog, and through [#failAllPendingAndLaterRegistrations] a
 	 * closed transaction manager or a retired catalog incarnation. Records registered later are not
@@ -459,7 +466,7 @@ public final class PendingCommitProgressRegistry {
 	 *
 	 * A record whose successful completion is still running its session termination keeps that claim
 	 * and stays registered until its completion settles it; one whose completion is only queued is
-	 * failed without terminating its session again. A record claimed by a publication round that has not
+	 * replayed on confirmed publication and failed otherwise. A record claimed by a publication round that has not
 	 * submitted its notifications yet is settled by that round ([#claimPublication]).
 	 *
 	 * @param reason human-readable description included in the exception message (e.g.
@@ -487,7 +494,7 @@ public final class PendingCommitProgressRegistry {
 	}
 
 	/**
-	 * Fails one record on pipeline termination, including a record registered concurrently with termination.
+	 * Settles a record on pipeline termination or defers the decision to its publisher.
 	 *
 	 * @param version version assigned to the record
 	 * @param entry pending record at that version
@@ -497,7 +504,7 @@ public final class PendingCommitProgressRegistry {
 		// stored first, so that a publication round holding the claim replays this failure if its submission is refused
 		entry.terminationReason().set(reason);
 		if (!isSettled(entry.record()) && entry.claim().get() != Completion.PUBLISHING) {
-			log.warn("Failing dangling CommitProgressRecord for catalog version {} because {}.", version, reason);
+			log.warn("Settling pending commit for catalog version {} because {}.", version, reason);
 			failStalledEntry(
 				entry,
 				new TransactionException(
@@ -523,19 +530,18 @@ public final class PendingCommitProgressRegistry {
 	}
 
 	/**
-	 * Tells whether the visibility of the commit is complete and the session has been terminated. The completed stage
+	 * Checks that termination has started and all three stages have settled. A completed visibility stage
 	 * alone is not enough, the client may have completed it itself.
 	 *
 	 * @param record the record to check
 	 * @return true if the pipeline has nothing left to do for the record
 	 */
 	private static boolean isSettled(@Nonnull CommitProgressRecord record) {
-		return record.isTerminationStarted() && record.onChangesVisible().toCompletableFuture().isDone();
+		return record.isTerminationStarted() && record.isDone();
 	}
 
 	/**
-	 * Fails a stalled record. Publication establishes durability even when an earlier milestone notification
-	 * is missing, so the session can terminate successfully while stranded futures report failure.
+	 * Replays confirmed publications, leaves an active publication to its owner and fails lost records.
 	 *
 	 * @param entry stalled record and its claim
 	 * @param failure cause to report
@@ -602,16 +608,13 @@ public final class PendingCommitProgressRegistry {
 	 * The completion that owns the record's session termination callback.
 	 */
 	private enum Completion {
-		/**
-		 * The successful publisher owns session termination. A publication round that submitted its notifications keeps
-		 * this claim until the queued completion settles the record, so a pipeline failure leaves the record alone.
-		 */
+		/** A trunk task or range fan-out owns session termination while it queues visibility. */
 		SUCCESS,
 		/** Termination has returned and only the queued future completion may need recovery. */
 		SUCCESS_QUEUED,
 		/** A publication round decides the outcome once it has submitted or failed to submit its notifications. */
 		PUBLISHING,
-		/** A successful publication whose executor delivery can be replayed after shutdown. */
+		/** A successful publication whose executor delivery can be replayed by the watchdog or at shutdown. */
 		PUBLISHED_QUEUED,
 		/** The failing publisher owns session termination and future completion. */
 		FAILURE

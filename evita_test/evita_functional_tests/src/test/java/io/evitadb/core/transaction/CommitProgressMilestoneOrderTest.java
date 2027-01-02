@@ -32,10 +32,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import javax.annotation.Nonnull;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static io.evitadb.test.TestTags.ENGINE;
@@ -92,6 +94,25 @@ class CommitProgressMilestoneOrderTest {
 		assertEquals(List.of("wal", "visible"), delivered);
 		assertEquals(versions, record.onWalAppended().toCompletableFuture().get(WAIT_SECONDS, TimeUnit.SECONDS));
 		assertEquals(versions, record.onChangesVisible().toCompletableFuture().get(WAIT_SECONDS, TimeUnit.SECONDS));
+	}
+
+	/** Both immediate and chained dispatch failures must preserve the outcome and release the next slot. */
+	@Test
+	void shouldRecoverFromDispatchFailureAtEitherEndOfTheQueue() {
+		final CommitProgressRecord record = new CommitProgressRecord();
+		final CommitVersions versions = new CommitVersions(2L, 1);
+		final List<Runnable> queued = new ArrayList<>();
+		record.complete(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, versions, task -> {
+			throw new IllegalStateException("Executor stopped");
+		});
+		assertEquals(versions, record.onConflictResolved().toCompletableFuture().getNow(null));
+		record.complete(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, versions, queued::add);
+		record.complete(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, versions, task -> {
+			throw new RejectedExecutionException();
+		});
+		assertFalse(record.onChangesVisible().toCompletableFuture().isDone());
+		queued.getFirst().run();
+		assertTrue(record.isCompletedSuccessfully());
 	}
 
 	/**

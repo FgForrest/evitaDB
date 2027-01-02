@@ -62,6 +62,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
@@ -82,17 +84,13 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Drives a real engine through the moments where a commit's progress record meets the engine's own lifecycle: a
- * slow session hook at the WAL milestone,
- * two incarnations of one catalog publishing schema rounds across a reload, and a
- * schema round whose notification was submitted just before the engine closes.
- *
- * The pipeline is held at its real milestones - session termination hooks, the live-view callback of a catalog
- * attached by the test, and log statements of the pipeline - so the tests do not depend on timing. The one
- * exception is a short negative wait in the reload test, explained where it is used.
+ * Exercises schema publication across reactivation and shutdown after a schema or data round.
+ * Latches hold the publisher at real pipeline milestones. A short negative wait checks the successor
+ * stays pending, then the engine WAL proves the order of the two notifications.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -172,6 +170,24 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 	}
 
 	/**
+	 * A timed-out publisher must leave the current owner in place and the next publisher free to retry.
+	 *
+	 * @throws InterruptedException if waiting for the folder is interrupted
+	 */
+	@Test
+	void shouldReleaseFolderAfterTimeoutAndRetry() throws InterruptedException {
+		createCatalog(SOURCE);
+		final Runnable release = this.evita.reserveSchemaSubmission(SOURCE, 0);
+		try {
+			assertThrows(TransactionTimedOutException.class, () -> this.evita.reserveSchemaSubmission(SOURCE, 0));
+			assertThrows(TransactionTimedOutException.class, () -> this.evita.reserveSchemaSubmission(SOURCE, 0));
+		} finally {
+			release.run();
+		}
+		this.evita.reserveSchemaSubmission(SOURCE, 0).run();
+	}
+
+	/**
 	 * Holds the retired publisher after its live marker, reactivates the catalog, lets the successor publish, and then
 	 * reads both schema records of the catalog from the engine WAL.
 	 *
@@ -183,7 +199,7 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 		final TransactionManager old = createCatalog(SOURCE);
 		final long start = this.evita.getEngineState().version() + 1;
 		final CatalogFolderId folder = this.evita.getEngineState().boundFolderIdFor(SOURCE);
-		startSchemaDrain(SOURCE, old);
+		final CommitProgress drained = startSchemaDrain(SOURCE, old);
 		final CompletableFuture<CommitVersions> successor;
 		try {
 			this.evita.deactivateCatalog(SOURCE);
@@ -198,18 +214,15 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 			final CommitProgress commit = session.closeNowWithProgress();
 			awaitWal(commit);
 			successor = commit.onChangesVisible().toCompletableFuture();
-			try {
-				// Negative wait: the successor must not finish while its predecessor is held. A build that does not
-				// order the two writes the successor's engine record within this window, so the order check below
-				// fails deterministically; on a loaded machine it may instead lose the race after the release.
-				successor.get(SUCCESSOR_WINDOW_MILLIS, TimeUnit.MILLISECONDS);
-			} catch (final TimeoutException expectedWhilePredecessorIsHeld) {
-				// the successor waits for the retired publisher's engine record
-			}
+			assertThrows(
+				TimeoutException.class,
+				() -> successor.get(SUCCESSOR_WINDOW_MILLIS, TimeUnit.MILLISECONDS)
+			);
 		} finally {
 			this.releaseSchemaPublication.countDown();
 			this.releaseSchemaWal.countDown();
 		}
+		drained.onChangesVisible().toCompletableFuture().get(WAIT_SECONDS, TimeUnit.SECONDS);
 		successor.get(WAIT_SECONDS, TimeUnit.SECONDS);
 		// the retired publisher runs on the only service worker, so a task queued behind it runs once it has finished
 		this.evita.getServiceExecutor().submit(() -> {}).get(WAIT_SECONDS, TimeUnit.SECONDS);
@@ -224,14 +237,15 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Closes the engine after a schema round was published and its notification written to the engine WAL, while the
-	 * trunk task that published it has not yet finished.
+	 * Closes the engine after publication, while the publishing trunk task has not returned.
 	 *
+	 * @param schemaChange whether the round also emits a schema notification to the engine WAL
 	 * @throws Exception if the commit or the shutdown cannot finish
 	 */
-	@Test
-	@DisplayName("should report a submitted schema round as visible when the engine closes before its trunk task ends")
-	void shouldKeepSubmittedSchemaVisibleDuringEngineClose() throws Exception {
+	@ParameterizedTest
+	@ValueSource(booleans = {true, false})
+	@DisplayName("should keep a published round visible when the engine closes before its trunk task ends")
+	void shouldKeepPublishedRoundVisibleDuringEngineClose(boolean schemaChange) throws Exception {
 		createCatalog(SOURCE);
 		this.releaseSchemaPublication.countDown();
 		final CountDownLatch propagated = new CountDownLatch(1);
@@ -250,12 +264,16 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 			final EvitaSessionContract writer = this.evita.createSession(
 				new SessionTraits(SOURCE, CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, SessionFlags.READ_WRITE)
 			);
-			writer.defineEntitySchema(PUBLISHED_ENTITY).updateVia(writer);
+			if (schemaChange) {
+				writer.defineEntitySchema(PUBLISHED_ENTITY).updateVia(writer);
+			} else {
+				writer.upsertEntity(writer.createNewEntity(Entities.PRODUCT, 1));
+			}
 			final CommitProgress progress = writer.closeNowWithProgress();
 			final CommitVersions versions = awaitWal(progress);
 			await(propagated);
 			try (final Stream<EngineMutation<?>> wal = this.evita.getCommittedMutationStream(1)) {
-				assertTrue(wal.anyMatch(record -> record instanceof ModifyCatalogSchemaMutation &&
+				assertEquals(schemaChange, wal.anyMatch(record -> record instanceof ModifyCatalogSchemaMutation &&
 					record.toString().contains(PUBLISHED_ENTITY)));
 			}
 			final CompletableFuture<Void> closed = CompletableFuture.runAsync(this.evita::close);
@@ -322,7 +340,7 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 	 *
 	 * @param name catalog whose schema changes
 	 * @param manager transaction manager that owns its WAL
-	 * @return schema commit progress
+	 * @return progress of the retired publisher
 	 */
 	@Nonnull
 	private CommitProgress startSchemaDrain(@Nonnull String name, @Nonnull TransactionManager manager) {
@@ -331,7 +349,7 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 		);
 		this.schemaWriter = session.getId();
 		session.defineEntitySchema(DRAINED_ENTITY).updateVia(session);
-		final CommitProgress commit = session.closeNowWithProgress();
+		final CommitProgress progress = session.closeNowWithProgress();
 		await(this.schemaWalReached);
 		manager.retryTransactionProcessing(
 			new TrunkIncorporationTransactionTask(
@@ -340,7 +358,7 @@ class CommitProgressOrderAndEngineCloseTest implements EvitaTestSupport {
 			new TransactionTimedOutException("Send the schema round to WAL recovery")
 		);
 		await(this.schemaPublished);
-		return commit;
+		return progress;
 	}
 
 	/**

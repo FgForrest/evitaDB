@@ -157,8 +157,13 @@ public class EngineTransactionManager implements Closeable {
 	 * Lock that is used to synchronize access to the engine state.
 	 */
 	private final ReentrantLock engineStateLock = new ReentrantLock();
-	/** Protected by the engine state lock. */
+	/** Stops new mutation registrations under the engine state lock. */
 	private boolean closing;
+	/** Prevents installs after the shutdown snapshot. Guarded by engineStateLock. */
+	private boolean stateFrozen;
+	/** Private operator futures. A caller can cancel or time out the public progress independently. */
+	private final Map<ProgressingFuture<?>, EngineMutation<?>> activeOperators =
+		CollectionUtils.createConcurrentHashMap(16);
 	/**
 	 * Handed to the preconditioned {@link #applyMutation} overload by the plain one, so that the ordinary path
 	 * that constrains nothing allocates no array per mutation.
@@ -381,6 +386,7 @@ public class EngineTransactionManager implements Closeable {
 	 * @throws TransactionTimedOutException if the engine state lock cannot be acquired in the allotted time, or if
 	 *                                      the thread is interrupted while waiting for it - the `InterruptedException`
 	 *                                      is then the cause and the thread's interrupt flag stays set
+	 * @throws InstanceTerminatedException if shutdown has stopped admission
 	 * @throws InvalidMutationException if the specified mutation is not applicable
 	 */
 	@Nonnull
@@ -415,6 +421,7 @@ public class EngineTransactionManager implements Closeable {
 	 * @throws TransactionTimedOutException if the engine state lock cannot be acquired in the allotted time, or if
 	 *                                      the thread is interrupted while waiting for it - the `InterruptedException`
 	 *                                      is then the cause and the thread's interrupt flag stays set
+	 * @throws InstanceTerminatedException if shutdown has stopped admission
 	 * @throws InvalidMutationException if the specified mutation is not applicable
 	 * @throws io.evitadb.api.exception.UnexpectedCatalogIncarnationException if a named catalog was substituted
 	 */
@@ -642,12 +649,16 @@ public class EngineTransactionManager implements Closeable {
 	 * underlying persistence service is properly closed to prevent resource leaks.
 	 *
 	 * It waits for every engine mutation still in flight to reach **completion**, which is not the same as reaching
-	 * success: a mutation caught by the shutdown fails by construction, and its failure neither propagates out of
+	 * success: a mutation caught by the shutdown can fail, and its failure neither propagates out of
 	 * this method nor delays the release below. That is a contract rather than an implementation detail - letting a
 	 * failure escape the wait is precisely what leaves the engine's folder lock held for the life of the process.
 	 */
 	public void close() {
-		stopAcceptingMutationsAndDrain();
+		CompletableFuture.allOf(
+			this.activeOperators.keySet().stream()
+				.map(it -> it.exceptionally(ex -> null))
+				.toArray(CompletableFuture[]::new)
+		).join();
 		// close the engine executor
 		IOUtils.closeQuietly(
 			this.progressRegistry::close,
@@ -660,7 +671,7 @@ public class EngineTransactionManager implements Closeable {
 	 * Stops admission under the same lock as mutation registration. Waits outside the lock because the
 	 * asynchronous half needs it to install the final engine state. A failed operation is settled too.
 	 */
-	public void stopAcceptingMutationsAndDrain() {
+	public void stopAdmissionAndAwaitHandovers() {
 		this.engineStateLock.lock();
 		try {
 			this.closing = true;
@@ -668,10 +679,21 @@ public class EngineTransactionManager implements Closeable {
 			this.engineStateLock.unlock();
 		}
 		CompletableFuture.allOf(
-			this.currentCatalogMutations.values().stream()
-				.map(it -> it.onCompletion().toCompletableFuture().exceptionally(ex -> null))
+			// A rename or replace reopens the catalog. Other operators, including go-live, must still
+			// be able to observe cleared engine state and compensate before the final drain in close().
+			this.activeOperators.entrySet().stream()
+				.filter(it -> it.getValue() instanceof ModifyCatalogSchemaNameMutation)
+				.map(it -> it.getKey().exceptionally(ex -> null))
 				.toArray(CompletableFuture[]::new)
 		).join();
+		this.engineStateLock.lock();
+		try {
+			// Operators still working must take their existing shutdown compensation path. The current
+			// state stays readable until catalog termination has released the resources it names.
+			this.stateFrozen = true;
+		} finally {
+			this.engineStateLock.unlock();
+		}
 	}
 
 	/**
@@ -898,6 +920,9 @@ public class EngineTransactionManager implements Closeable {
 				this::updateEngineStateAfterEngineMutation
 			);
 
+			this.activeOperators.put(operatorFuture, engineMutation);
+			operatorFuture.whenComplete((result, failure) -> this.activeOperators.remove(operatorFuture));
+
 			// The callbacks are built after `operatorFuture` only because the completion callback captures it: it
 			// runs inside `whenComplete` of that future, where the record's own `onCompletion()` is not complete yet,
 			// so the outcome has to be read from the operator future itself. Where the lambdas are created does not
@@ -1020,18 +1045,16 @@ public class EngineTransactionManager implements Closeable {
 	 * to derive the next engine state, and updates the engine with the new state.
 	 *
 	 * @param engineStateUpdater a function that modifies the current engine state and returns the updated state; must not be null
-	 * @throws InstanceTerminatedException when the engine has already been shut down and its state cleared, so
-	 *                                     there is no state left for the mutation to build on
+	 * @throws InstanceTerminatedException when shutdown has frozen or cleared the engine state
 	 */
 	private void updateEngineStateBeforeEngineMutation(@Nonnull EngineStateUpdater engineStateUpdater) {
 		this.engineStateLock.lock();
 		try {
-			// same refusal as in `updateEngineStateAfterEngineMutation`, and for the same reason: the transition
-			// phase of a mutation submitted as the engine goes down finds the state already cleared, and refusing
-			// by name reads in an operator's log where a `NullPointerException` does not
+			// same refusal as in `updateEngineStateAfterEngineMutation`, and for the same reason: the snapshot
+			// used by shutdown must cover every catalog that an operator installs.
 			final ExpandedEngineState currentEngineState = this.evita.getEngineState();
 			//noinspection ConstantValue
-			if (currentEngineState == null) {
+			if (this.stateFrozen || currentEngineState == null) {
 				throw new InstanceTerminatedException("instance");
 			}
 			this.evita.setNextEngineState(
@@ -1050,15 +1073,12 @@ public class EngineTransactionManager implements Closeable {
 	 * observers about the change.
 	 *
 	 * @param engineStateUpdater A function that takes the current engine state and returns an updated version of it.
-	 * @throws InstanceTerminatedException when the engine has already been shut down and its state cleared, so
-	 *                                     there is no state left for the mutation to build on
+	 * @throws InstanceTerminatedException when shutdown has frozen or cleared the engine state
 	 */
 	private void updateEngineStateAfterEngineMutation(@Nonnull EngineStateUpdater engineStateUpdater) {
 		this.engineStateLock.lock();
 		try {
-			// `Evita#closeCatalogs` clears the engine state before draining the mutations still in flight, so
-			// a mutation that reaches here during shutdown has nothing to build its next state on. Refusing by
-			// name rather than dereferencing the null keeps the operator's log readable.
+			// From the shutdown snapshot onwards an install would escape catalog termination.
 			//
 			// **The refusal is about the ENGINE record, and claims nothing wider.** Refusing ahead of the append
 			// below means no write-ahead-log entry and no engine bootstrap record - this mutation leaves no
@@ -1071,7 +1091,7 @@ public class EngineTransactionManager implements Closeable {
 			// being told is that the ENGINE did not record the transition, and that is exactly true
 			final ExpandedEngineState currentEngineState = this.evita.getEngineState();
 			//noinspection ConstantValue
-			if (currentEngineState == null) {
+			if (this.stateFrozen || currentEngineState == null) {
 				throw new InstanceTerminatedException("instance");
 			}
 

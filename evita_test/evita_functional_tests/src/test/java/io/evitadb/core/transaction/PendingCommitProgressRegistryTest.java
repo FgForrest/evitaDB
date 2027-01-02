@@ -822,6 +822,65 @@ class PendingCommitProgressRegistryTest {
 	@DisplayName("Claim of a schema round that submits its notifications after the live view moves")
 	class SchemaPublicationClaimTest {
 
+		/** Client cancellation of visibility must leave lost executor work recoverable. */
+		@Test
+		void shouldRecoverWalAfterClientCancelsVisibility() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			registry.register(5L, record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			registry.claimPublication(4L, 5L, submission, ignored -> {});
+			submission.complete(null);
+			record.onChangesVisible().toCompletableFuture().cancel(false);
+			assertEquals(1, registry.size());
+			registry.failAllPendingAndLaterRegistrations("shutdown");
+			assertEquals(versions, record.onWalAppended().toCompletableFuture().getNow(null));
+			assertTrue(record.onChangesVisible().toCompletableFuture().isCancelled());
+			assertEquals(0, registry.size());
+		}
+
+		/** A greedy publication may reach the second commit before the WAL worker announces it. */
+		@Test
+		void shouldDeliverMissingWalBeforeVisibilityAcrossOneForce() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final List<String> events = new ArrayList<>();
+			final CommitProgressRecord record = new CommitProgressRecord((versions, failure) -> events.add("hook"));
+			record.setTerminationStage(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE);
+			final CommitVersions versions = new CommitVersions(6L, 1);
+			record.complete(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, versions);
+			record.onWalAppended().thenRun(() -> events.add("wal"));
+			record.onChangesVisible().thenRun(() -> events.add("visible"));
+			registry.register(6L, record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			registry.claimPublication(4L, 6L, submission, SYNCHRONOUS);
+			submission.complete(null);
+			assertEquals(List.of("hook", "wal", "visible"), events);
+			record.complete(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, versions, SYNCHRONOUS);
+			assertEquals(3, events.size());
+			assertEquals(0, registry.size());
+		}
+
+		/** The watchdog must replay a dropped delivery with the published outcome, even without shutdown. */
+		@Test
+		void shouldRecoverDroppedPublicationWithoutRepeatingTermination() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final AtomicInteger calls = new AtomicInteger();
+			final CommitProgressRecord record = new CommitProgressRecord(
+				(versions, failure) -> calls.incrementAndGet()
+			);
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			registry.register(5L, record, versions);
+			final CompletableFuture<Void> submission = new CompletableFuture<>();
+			registry.claimPublication(4L, 5L, submission, ignored -> {});
+			submission.complete(null);
+			assertFalse(record.isDone());
+			assertEquals(0, registry.sweepStalledRecords(Duration.ZERO, 5L));
+			assertTrue(record.isCompletedSuccessfully());
+			assertEquals(1, calls.get());
+			assertEquals(0, registry.size());
+		}
+
 		/**
 		 * The pipeline stops while the round is between its live marker and its notifications: the failure waits for
 		 * the round's outcome, and a submitted round reports the record visible.
@@ -836,13 +895,16 @@ class PendingCommitProgressRegistryTest {
 			preCompleteUpstreamStages(record, versions);
 			final CompletableFuture<Void> submission = new CompletableFuture<>();
 
-			registry.claimPublication(4L, 5L, submission, SYNCHRONOUS);
+			final CommitProgressRecord next = new CommitProgressRecord();
+			registry.register(6L, next, new CommitVersions(6L, 1));
+			registry.claimPublication(4L, 5L, submission, ignored -> {});
 			registry.failAllPendingAndLaterRegistrations("the transaction manager is being closed");
 			assertFalse(
 				record.onChangesVisible().toCompletableFuture().isDone(),
 				"the pipeline failure took a record its schema round still decides"
 			);
 
+			assertTrue(next.onChangesVisible().toCompletableFuture().isCompletedExceptionally());
 			submission.complete(null);
 			assertTrue(record.isCompletedSuccessfully(), "a submitted schema round must report its record visible");
 			assertEquals(0, registry.size());
@@ -850,7 +912,7 @@ class PendingCommitProgressRegistryTest {
 
 		/**
 		 * The pipeline stops after the round submitted its notifications but before the queued completion of the
-		 * visibility ran: the queued completion still reports the record visible.
+		 * visibility ran. Shutdown must recover that success even if the task never runs.
 		 */
 		@Test
 		@DisplayName("should not fail a submitted schema round whose visibility completion is still queued")
@@ -865,6 +927,8 @@ class PendingCommitProgressRegistryTest {
 
 			registry.claimPublication(4L, 5L, submission, queued::add);
 			submission.complete(null);
+			assertEquals(1, queued.size());
+			assertFalse(record.isDone());
 			registry.failAllPendingAndLaterRegistrations("the transaction manager is being closed");
 			// Simulate shutdownNow discarding the accepted task.
 			queued.clear();

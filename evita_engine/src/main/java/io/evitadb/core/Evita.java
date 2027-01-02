@@ -153,6 +153,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Flow;
@@ -259,14 +260,8 @@ public final class Evita implements EvitaContract {
 	 */
 	@Getter
 	private final Scheduler serviceExecutor;
-	/**
-	 * Last place in the engine WAL order of the schema notifications of each persistent catalog folder. Successive
-	 * transaction managers of one folder - a catalog deactivated and activated again - queue here, so that their
-	 * schema records reach the engine WAL in the order their rounds reached the live view. An entry leaves the map once
-	 * the round holding the last place has ended its submission. See {@link #reserveSchemaSubmission}.
-	 */
-	private final Map<CatalogFolderId, CompletableFuture<Void>> schemaSubmissionTails =
-		CollectionUtils.createConcurrentHashMap(16);
+	/** A schema publisher may outlive deactivation. Its successor shares the folder and engine WAL. */
+	private final Map<CatalogFolderId, CountDownLatch> schemaSubmissions = CollectionUtils.createConcurrentHashMap(16);
 	/**
 	 * Transaction manager that is responsible for managing engine transactions in the evitaDB engine.
 	 */
@@ -306,8 +301,7 @@ public final class Evita implements EvitaContract {
 	@Getter private final CompletableFuture<Void> fullyInitialized;
 	/** Set only while invoking an embedded session termination callback, including nested callbacks. */
 	private final ThreadLocal<Boolean> inTerminationCallback = new ThreadLocal<>();
-	/** Published before starting the shutdown thread so a second close can wait for storage release. */
-	private final AtomicReference<CompletableFuture<Void>> deferredClose = new AtomicReference<>();
+	/** Cleared when shutdown starts to refuse new work. */
 	@Getter private final AtomicBoolean active = new AtomicBoolean(false);
 	/**
 	 * Flag that is initially set to {@link ServerOptions#readOnly()} from {@link EvitaConfiguration}.
@@ -502,7 +496,17 @@ public final class Evita implements EvitaContract {
 		this.onSessionCreationCallback = onSessionCreationCallback == null ?
 			Functions.noOpConsumer() : onSessionCreationCallback;
 		this.onSessionTerminationCallback = onSessionTerminationCallback == null ?
-			Functions.noOpConsumer() : onSessionTerminationCallback;
+			Functions.noOpConsumer() : session -> {
+				final boolean nested = this.inTerminationCallback.get() != null;
+				this.inTerminationCallback.set(true);
+				try {
+					onSessionTerminationCallback.accept(session);
+				} finally {
+					if (!nested) {
+						this.inTerminationCallback.remove();
+					}
+				}
+			};
 		// resolved before any executor or storage exists, so that a malformed value stops the start with nothing to
 		// release, rather than failing a catalog load later as if the catalog were corrupted
 		this.missingHistogramValueBehavior = MissingHistogramValueBehavior.fromSystemProperty();
@@ -965,30 +969,35 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
-	 * Takes the next place in the engine WAL order of the schema notifications of a catalog folder. A publishing
-	 * round takes it before it moves the live view and waits for the returned predecessor before it
-	 * submits its notifications. The rounds of one transaction manager are already serialized by its propagation
-	 * lock; the order matters across the managers that serve one folder in turn, because the retired one may still be
-	 * submitting when the reactivated one publishes its first round.
+	 * Reserves the folder through submission of the round's engine WAL records. A reactivated manager
+	 * must wait for the retired publisher before moving its own live marker. On timeout it can still
+	 * retry publication. A timeout leaves no waiter in the map.
 	 *
-	 * @param folder   persistent folder the publishing catalog is bound to
-	 * @param finished completes, normally or exceptionally, once the round's submission attempt has ended
-	 * @return future that completes once every earlier round of the folder has ended its submission attempt
+	 * @param catalogName name whose current binding identifies the storage folder
+	 * @param timeoutMillis maximum wait for the previous publisher in milliseconds
+	 * @return action to run when the submission ends, including failure, before delivering client callbacks
+	 * @throws InterruptedException if interrupted while waiting for the retired publisher
+	 * @throws TransactionTimedOutException if the folder remains busy
+	 * @throws CatalogPublicationSkippedException if the catalog no longer has a binding
 	 */
 	@Nonnull
-	public CompletableFuture<Void> reserveSchemaSubmission(
-		@Nonnull CatalogFolderId folder, @Nonnull CompletableFuture<Void> finished
-	) {
-		final CompletableFuture<Void> tail = new CompletableFuture<>();
-		final CompletableFuture<Void> previous = this.schemaSubmissionTails.put(folder, tail);
-		final CompletableFuture<Void> predecessor =
-			previous == null ? CompletableFuture.completedFuture(null) : previous;
-		// the place passes on once this round and every round before it have ended, whatever their outcome
-		predecessor.runAfterBoth(finished.handle((ignored, failure) -> null), () -> {
-			this.schemaSubmissionTails.remove(folder, tail);
-			tail.complete(null);
-		});
-		return predecessor;
+	public Runnable reserveSchemaSubmission(@Nonnull String catalogName, long timeoutMillis)
+		throws InterruptedException {
+		final ExpandedEngineState state = this.engineState.get();
+		final CatalogFolderId folder = state == null ? null : state.boundFolderIdFor(catalogName);
+		if (folder == null) {
+			throw new CatalogPublicationSkippedException(catalogName);
+		}
+		final CountDownLatch finished = new CountDownLatch(1);
+		final CountDownLatch previous = this.schemaSubmissions.putIfAbsent(folder, finished);
+		if (previous != null && (!previous.await(timeoutMillis, TimeUnit.MILLISECONDS) ||
+			this.schemaSubmissions.putIfAbsent(folder, finished) != null)) {
+			throw new TransactionTimedOutException("Previous schema submission did not finish in time.");
+		}
+		return () -> {
+			this.schemaSubmissions.remove(folder, finished);
+			finished.countDown();
+		};
 	}
 
 	@Override
@@ -1305,40 +1314,24 @@ public final class Evita implements EvitaContract {
 
 	/**
 	 * A termination callback can run under the engine lock or on a worker needed by an accepted mutation.
-	 * In either case it must return before shutdown waits for that mutation. An ordinary caller can join
-	 * the deferred shutdown by calling this method again before reopening the storage directory.
+	 * In either case it must return before shutdown waits for that mutation. Shutdown then runs on a separate
+	 * thread and storage remains locked until teardown finishes. Repeated calls return immediately, including
+	 * calls from listeners invoked by shutdown itself.
 	 */
 	@Override
 	public void close() {
-		final boolean defer = this.inTerminationCallback.get() != null ||
-			this.engineTransactionManager.isStateLockHeldByCurrentThread();
-		if (defer) {
-			if (this.active.get() && this.deferredClose.compareAndSet(null, new CompletableFuture<>())) {
-				final CompletableFuture<Void> finished = this.deferredClose.get();
+		if (this.active.compareAndSet(true, false)) {
+			if (this.inTerminationCallback.get() != null ||
+				this.engineTransactionManager.isStateLockHeldByCurrentThread()) {
 				try {
-					Thread.ofPlatform().daemon(false).name("evita-close").start(() -> {
-						try {
-							if (this.active.compareAndSet(true, false)) {
-								closeInternal();
-							}
-							finished.complete(null);
-						} catch (Throwable ex) {
-							finished.completeExceptionally(ex);
-							log.error("Deferred engine shutdown failed.", ex);
-						}
-					});
+					Thread.ofPlatform().daemon(false).name("evita-close").start(this::closeInternal);
 				} catch (RuntimeException | Error ex) {
-					this.deferredClose.compareAndSet(finished, null);
-					finished.completeExceptionally(ex);
+					// No thread took ownership. Allow another caller to retry.
+					this.active.set(true);
 					throw ex;
 				}
-			}
-		} else if (this.active.compareAndSet(true, false)) {
-			closeInternal();
-		} else {
-			final CompletableFuture<Void> finished = this.deferredClose.get();
-			if (finished != null) {
-				finished.join();
+			} else {
+				closeInternal();
 			}
 		}
 	}
@@ -2175,16 +2168,7 @@ public final class Evita implements EvitaContract {
 				final EvitaSessionTerminationCallback terminationCallback =
 					session -> {
 						sessionRegistry.removeSession((EvitaSession) session);
-						if (this.inTerminationCallback.get() != null) {
-							this.onSessionTerminationCallback.accept(session);
-						} else {
-							this.inTerminationCallback.set(true);
-							try {
-								this.onSessionTerminationCallback.accept(session);
-							} finally {
-								this.inTerminationCallback.remove();
-							}
-						}
+						this.onSessionTerminationCallback.accept(session);
 					};
 
 				// the session is built on the catalog the registry hands over, NOT on `catalog` above: the registry pins
@@ -2362,8 +2346,8 @@ public final class Evita implements EvitaContract {
 	 */
 	private void closeInternal() {
 		// An accepted rename may still replace the catalog that shutdown must terminate.
-		this.engineTransactionManager.stopAcceptingMutationsAndDrain();
-		// hand the JFR hooks back first - they are held by a static of the JDK, so one left behind outlives every
+		this.engineTransactionManager.stopAdmissionAndAwaitHandovers();
+		// hand the JFR hooks back - they are held by a static of the JDK, so one left behind outlives every
 		// other resource released below and pins this instance along with it
 		retireStatisticsHooks();
 
